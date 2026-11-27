@@ -17,6 +17,17 @@ public class ExpressionExtensions
     public static bool Equals(int value1, int value2) =>
         value1 == value2;
 
+    [ExcludeFromCodeCoverage]
+    public static int Original(string text, Func<string, bool>? filter) =>
+        1;
+
+    public static int Replacement(string text, Func<string, bool>? filter) =>
+        2;
+
+    [ExcludeFromCodeCoverage]
+    public static Expression<Func<string, object>> TakesSelector(Expression<Func<string, object>> selector) =>
+        selector;
+
     class BinaryOperationBinder :
         DynamicMetaObjectBinder
     {
@@ -31,6 +42,18 @@ public class ExpressionExtensions
             var expression = Expression.MakeBinary(operationType, target.Expression, args[0].Expression);
             return new DynamicMetaObject(expression, BindingRestrictions.GetTypeRestriction(target.Expression, target.LimitType));
         }
+    }
+
+    class Holder
+    {
+        public HolderPart Part { get; } = new();
+        public List<int> Values { get; } = [];
+        public int Value { get; set; }
+    }
+
+    class HolderPart
+    {
+        public int Value { get; set; }
     }
 
     class Node
@@ -311,6 +334,13 @@ public class ExpressionExtensions
         Assert.AreEqual(expected.ToString(), substituted.ToString());
     }
 
+    void SubstituteMethodsRebuildingTheSameTree(Expression expression)
+    {
+        var toString = typeof(object).GetMethod(nameof(ToString), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)!;
+        var substituted = expression.SubstituteMethods((toString, toString));
+        Assert.IsTrue(comparer.Equals(expression, substituted), "the substitution rebuilt a node with another type, kind or member");
+    }
+
     [TestMethod]
     public void SubstituteMethodsBlock() =>
         SubstituteMethods(Expression.Block(new ParameterExpression[] { Expression.Parameter(typeof(int)) }, Expression.Constant(1), Expression.Constant(2)));
@@ -328,8 +358,38 @@ public class ExpressionExtensions
         SubstituteMethods((Expression<Func<int, int, int>>)((a, b) => a < b ? -1 : 1));
 
     [TestMethod]
+    public void SubstituteMethodsConditionWithATypedNullBranch() =>
+        SubstituteMethodsRebuildingTheSameTree((Expression<Func<string, string?>>)(text => text.Length > 1 ? text : null));
+
+    [TestMethod]
+    public void SubstituteMethodsConstantNullOfADelegateType() =>
+        SubstituteMethodsRebuildingTheSameTree(Expression.Constant(null, typeof(Func<string, bool>)));
+
+    [TestMethod]
+    public void SubstituteMethodsConstantOfAnInterface() =>
+        SubstituteMethodsRebuildingTheSameTree(Expression.Constant(new List<int> { 1 }, typeof(IEnumerable<int>)));
+
+    [TestMethod]
+    public void SubstituteMethodsDefault() =>
+        SubstituteMethodsRebuildingTheSameTree(Expression.Default(typeof(string)));
+
+    [TestMethod]
     public void SubstituteMethodsDynamic() =>
         SubstituteMethods(Expression.Dynamic(new BinaryOperationBinder(ExpressionType.Add), typeof(object), Expression.Constant(1), Expression.Constant(2)));
+
+    [TestMethod]
+    public void SubstituteMethodsGivingATypedNull()
+    {
+        var text = Expression.Parameter(typeof(string), "text");
+        var original = typeof(ExpressionExtensions).GetMethod(nameof(Original))!;
+        var replacement = typeof(ExpressionExtensions).GetMethod(nameof(Replacement))!;
+        var lambda = Expression.Lambda<Func<string, int>>(Expression.Call(original, text, Expression.Constant(null, typeof(Func<string, bool>))), text);
+        var substituted = (Expression<Func<string, int>>)lambda.SubstituteMethods((original, replacement));
+        var call = (MethodCallExpression)substituted.Body;
+        Assert.AreEqual(replacement, call.Method);
+        Assert.AreEqual(typeof(Func<string, bool>), call.Arguments[1].Type, "the null given to the call lost its type");
+        Assert.AreEqual(2, substituted.Compile()("text"));
+    }
 
     [TestMethod]
     public void SubstituteMethodsGoto() =>
@@ -340,12 +400,30 @@ public class ExpressionExtensions
         SubstituteMethods(Expression.Goto(Expression.Label(), Expression.Constant(1)));
 
     [TestMethod]
+    [DataRow(GotoExpressionKind.Break)]
+    [DataRow(GotoExpressionKind.Continue)]
+    [DataRow(GotoExpressionKind.Return)]
+    public void SubstituteMethodsGotoOfKind(GotoExpressionKind kind) =>
+        SubstituteMethodsRebuildingTheSameTree(Expression.MakeGoto(kind, Expression.Label(typeof(int)), Expression.Constant(1), typeof(void)));
+
+    [TestMethod]
     public void SubstituteMethodsInvoke() =>
         SubstituteMethods(Expression.Invoke(Expression.Constant((Expression<Func<int, int, int>>)((a, b) => a + b)), Expression.Constant(1), Expression.Constant(2)));
 
     [TestMethod]
     public void SubstituteMethodsLabel() =>
         SubstituteMethods(Expression.Label(Expression.Label(), Expression.Constant(1)));
+
+    [TestMethod]
+    public void SubstituteMethodsLambdaOfACustomDelegate() =>
+        SubstituteMethodsRebuildingTheSameTree((Expression<Func<List<string>, bool>>)(list => list.Exists(item => item.Length > 1)));
+
+    [TestMethod]
+    public void SubstituteMethodsLambdaReturningLessDerived()
+    {
+        var text = Expression.Parameter(typeof(string), "text");
+        SubstituteMethodsRebuildingTheSameTree(Expression.Lambda<Func<string, object>>(text, text));
+    }
 
     [TestMethod]
     public void SubstituteMethodsListInit() =>
@@ -362,6 +440,10 @@ public class ExpressionExtensions
     [TestMethod]
     public void SubstituteMethodsMakeBinaryFactoryMethod() =>
         SubstituteMethods(Expression.MakeBinary(ExpressionType.Add, Expression.Constant(1), Expression.Constant(2), true, GetType().GetMethods().Single(method => method.IsPublic && method.IsStatic && method.Name == nameof(Add))));
+
+    [TestMethod]
+    public void SubstituteMethodsMakeBinaryLiftedToNull() =>
+        SubstituteMethodsRebuildingTheSameTree(Expression.Equal(Expression.Parameter(typeof(int?)), Expression.Parameter(typeof(int?)), true, null));
 
     [TestMethod]
     public void SubstituteMethodsMakeBinaryTypeConversion() =>
@@ -388,6 +470,19 @@ public class ExpressionExtensions
         SubstituteMethods(Expression.MemberInit(Expression.New(typeof(List<int>)), Expression.Bind(typeof(List<int>).GetProperty(nameof(List<int>.Capacity))!, Expression.Constant(1))));
 
     [TestMethod]
+    public void SubstituteMethodsMemberInitBindings()
+    {
+        var original = typeof(ExpressionExtensions).GetMethod(nameof(Original))!;
+        var replacement = typeof(ExpressionExtensions).GetMethod(nameof(Replacement))!;
+        Expression<Func<Holder>> lambda = () => new Holder { Value = Original("assigned", null), Values = { Original("listed", null) }, Part = { Value = Original("bound", null) } };
+        var substituted = (Expression<Func<Holder>>)lambda.SubstituteMethods((original, replacement));
+        var holder = substituted.Compile()();
+        Assert.AreEqual(2, holder.Value, "a method was not substituted in a member assignment");
+        CollectionAssert.AreEqual(new[] { 2 }, holder.Values, "a method was not substituted in a list binding");
+        Assert.AreEqual(2, holder.Part.Value, "a method was not substituted in a member binding");
+    }
+
+    [TestMethod]
     public void SubstituteMethodsNew() =>
         SubstituteMethods(Expression.New(typeof(List<int>).GetConstructor(new Type[] { typeof(int) })!, Expression.Constant(1)));
 
@@ -400,12 +495,35 @@ public class ExpressionExtensions
         SubstituteMethods(Expression.NewArrayInit(typeof(int), Expression.Constant(1), Expression.Constant(2)));
 
     [TestMethod]
+    public void SubstituteMethodsNewArrayInitWithATypedNull() =>
+        SubstituteMethodsRebuildingTheSameTree((Expression<Func<string?[]>>)(() => new string?[] { null }));
+
+    [TestMethod]
+    public void SubstituteMethodsNewOfAValueTypeWithoutAConstructor() =>
+        SubstituteMethodsRebuildingTheSameTree((Expression<Func<DateTime>>)(() => new DateTime()));
+
+    [TestMethod]
     public void SubstituteMethodsNewWithMembers() =>
         SubstituteMethods(Expression.New(typeof(List<int>).GetConstructor(new Type[] { typeof(int) })!, new Expression[] { Expression.Constant(1) }, typeof(List<int>).GetProperty(nameof(List<int>.Capacity))!));
 
     [TestMethod]
+    public void SubstituteMethodsQuoteOfALambdaReturningLessDerived()
+    {
+        var text = Expression.Parameter(typeof(string), "text");
+        SubstituteMethodsRebuildingTheSameTree(Expression.Call(typeof(ExpressionExtensions).GetMethod(nameof(TakesSelector))!, Expression.Quote(Expression.Lambda<Func<string, object>>(text, text))));
+    }
+
+    [TestMethod]
     public void SubstituteMethodsSwitch() =>
         SubstituteMethods(Expression.Switch(Expression.Constant(2), Expression.SwitchCase(Expression.Block(Expression.Call(typeof(Console).GetMethod("WriteLine", new[] { typeof(string) })!, Expression.Constant("Case 2 executed."))), Expression.Constant(2))));
+
+    [TestMethod]
+    public void SubstituteMethodsSwitchOfALessDerivedType() =>
+        SubstituteMethodsRebuildingTheSameTree(Expression.Switch(typeof(object), Expression.Constant(1), Expression.Constant("other"), null, Expression.SwitchCase(Expression.Constant("one"), Expression.Constant(1))));
+
+    [TestMethod]
+    public void SubstituteMethodsSwitchOfVoidWithoutDefaultBody() =>
+        SubstituteMethodsRebuildingTheSameTree(Expression.Switch(typeof(void), Expression.Constant(1), null, null, Expression.SwitchCase(Expression.Constant(1), Expression.Constant(1))));
 
     [TestMethod]
     public void SubstituteMethodsSwitchWithComparison() =>

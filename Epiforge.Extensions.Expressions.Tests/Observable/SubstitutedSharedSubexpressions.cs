@@ -40,6 +40,9 @@ public class SubstitutedSharedSubexpressions
 
         [return: DisposeWhenDiscarded]
         ValueQuery OpenFor(Item item, Perspective perspective);
+
+        [return: DisposeWhenDiscarded]
+        ValueQuery OpenWhere(Item item, Expression<Func<Item, bool>>? filter, Func<DateTimeOffset, DateTimeOffset>? transform);
     }
 
     public sealed class Item(DateTimeOffset value)
@@ -84,6 +87,13 @@ public class SubstitutedSharedSubexpressions
             ++Opened;
             return new(this, item.Value);
         }
+
+        [return: DisposeWhenDiscarded]
+        public ValueQuery OpenWhere(Item item, Expression<Func<Item, bool>>? filter, Func<DateTimeOffset, DateTimeOffset>? transform)
+        {
+            ++Opened;
+            return new(this, item.Value);
+        }
     }
 
     public sealed class ValueQuery(SealedCore core, DateTimeOffset value) :
@@ -118,7 +128,20 @@ public class SubstitutedSharedSubexpressions
 
     static readonly MethodInfo interfaceOpen = typeof(ICore).GetMethod(nameof(ICore.Open))!;
     static readonly MethodInfo interfaceOpenFor = typeof(ICore).GetMethod(nameof(ICore.OpenFor))!;
+    static readonly MethodInfo interfaceOpenWhere = typeof(ICore).GetMethod(nameof(ICore.OpenWhere))!;
     static readonly MethodInfo sealedOpen = typeof(SealedCore).GetMethod(nameof(SealedCore.Open))!;
+    static readonly MethodInfo sealedOpenWhere = typeof(SealedCore).GetMethod(nameof(SealedCore.OpenWhere))!;
+
+    /// <summary>
+    /// A predicate composed as a formula compiler composes one: the element's value read by invoking a lambda over a call given typed nulls for what it leaves out, compared with the clock read by invoking a lambda over it
+    /// </summary>
+    static Expression<Func<Item, bool>> InvokedLambdasGivingTypedNulls(Clock clock, ICore core)
+    {
+        Expression<Func<Item, DateTimeOffset>> value = element => core.OpenWhere(element, null, null).Value;
+        Expression<Func<DateTimeOffset>> now = () => clock.Now;
+        var item = Expression.Parameter(typeof(Item), "item");
+        return Expression.Lambda<Func<Item, bool>>(Expression.GreaterThan(Expression.Invoke(value, item), Expression.Invoke(now)), item);
+    }
 
     static Expression<Func<Item, bool>> Lambda(Clock clock, ICore core) =>
         item => core.Open(item).Value > clock.Now;
@@ -166,6 +189,20 @@ public class SubstitutedSharedSubexpressions
         var many = ReadsPerTick(useDirectSubscription, 82, substituted);
         Assert.AreEqual(two, many, "a tick read the clock again for each element once the predicate's methods were substituted");
         Assert.AreEqual(ReadsPerTick(useDirectSubscription, 2, lambda => lambda), two, "substituting the predicate's methods changed how often a tick reads the clock");
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ASubstitutedPredicateOfInvokedLambdasGivingTypedNullsReadsTheClockAsOftenForManyElementsAsForOne(bool useDirectSubscription)
+    {
+        static Expression<Func<Item, bool>> substituted(Clock clock, ICore core) =>
+            (Expression<Func<Item, bool>>)InvokedLambdasGivingTypedNulls(clock, core).SubstituteMethods((interfaceOpenWhere, sealedOpenWhere));
+
+        var two = ReadsPerTick(useDirectSubscription, 2, substituted);
+        var many = ReadsPerTick(useDirectSubscription, 82, substituted);
+        Assert.AreEqual(two, many, "a tick read the clock again for each element once the predicate's methods were substituted");
+        Assert.AreEqual(ReadsPerTick(useDirectSubscription, 2, InvokedLambdasGivingTypedNulls), two, "substituting the predicate's methods changed how often a tick reads the clock");
     }
 
     [TestMethod]

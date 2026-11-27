@@ -21,6 +21,30 @@ public static class ExpressionExtensions
     static bool IsValidInstance(Type instanceType, Type declaringType) =>
         instanceType == declaringType || !instanceType.IsValueType && declaringType.IsAssignableFrom(instanceType);
 
+    static MemberBinding SubstituteMethodsInBinding(MemberBinding memberBinding, (MethodInfo replace, MethodInfo substitution)[] substitutions) =>
+        memberBinding switch
+        {
+            MemberAssignment memberAssignment =>
+                Expression.Bind
+                (
+                    memberAssignment.Member,
+                    SubstituteMethodsImplementation(memberAssignment.Expression, substitutions)
+                ),
+            MemberListBinding memberListBinding =>
+                Expression.ListBind
+                (
+                    memberListBinding.Member,
+                    memberListBinding.Initializers.Select(i => Expression.ElementInit(SubstituteMethod(i.AddMethod, substitutions), i.Arguments.Select(e => SubstituteMethodsImplementation(e, substitutions))))
+                ),
+            MemberMemberBinding memberMemberBinding =>
+                Expression.MemberBind
+                (
+                    memberMemberBinding.Member,
+                    memberMemberBinding.Bindings.Select(b => SubstituteMethodsInBinding(b, substitutions))
+                ),
+            _ => memberBinding
+        };
+
     static MethodInfo SubstituteMethod(MethodInfo methodInfo, (MethodInfo replace, MethodInfo substitution)[] substitutions)
     {
         if (substitutions.FirstOrDefault(s => s.replace == methodInfo).substitution is { } substitution)
@@ -79,7 +103,9 @@ public static class ExpressionExtensions
                     (
                         binaryExpression.NodeType,
                         SubstituteMethodsImplementation(binaryExpression.Left, substitutions),
-                        SubstituteMethodsImplementation(binaryExpression.Right, substitutions)
+                        SubstituteMethodsImplementation(binaryExpression.Right, substitutions),
+                        binaryExpression.IsLiftedToNull,
+                        null
                     ),
                 BlockExpression blockExpression =>
                     Expression.Block
@@ -103,7 +129,8 @@ public static class ExpressionExtensions
                         ?
                         SubstituteMethodsImplementation(constantExpressionValue, substitutions)
                         :
-                        constantExpression.Value
+                        constantExpression.Value,
+                        constantExpression.Type
                     ),
                 DynamicExpression dynamicExpression =>
                     Expression.Dynamic
@@ -113,16 +140,19 @@ public static class ExpressionExtensions
                         dynamicExpression.Arguments.Select(e => SubstituteMethodsImplementation(e, substitutions))
                     ),
                 GotoExpression gotoExpression when gotoExpression.Value is { } gotoExpressionValue =>
-                    Expression.Goto
+                    Expression.MakeGoto
                     (
+                        gotoExpression.Kind,
                         gotoExpression.Target,
                         SubstituteMethodsImplementation(gotoExpressionValue, substitutions),
                         gotoExpression.Type
                     ),
                 GotoExpression gotoExpression =>
-                    Expression.Goto
+                    Expression.MakeGoto
                     (
+                        gotoExpression.Kind,
                         gotoExpression.Target,
+                        null,
                         gotoExpression.Type
                     ),
                 IndexExpression indexExpression =>
@@ -147,6 +177,7 @@ public static class ExpressionExtensions
                 LambdaExpression lambdaExpression =>
                     Expression.Lambda
                     (
+                        lambdaExpression.Type,
                         SubstituteMethodsImplementation(lambdaExpression.Body, substitutions),
                         lambdaExpression.Name,
                         lambdaExpression.TailCall,
@@ -175,7 +206,7 @@ public static class ExpressionExtensions
                     Expression.MemberInit
                     (
                         (NewExpression)SubstituteMethodsImplementation(memberInitExpression.NewExpression, substitutions),
-                        memberInitExpression.Bindings
+                        memberInitExpression.Bindings.Select(b => SubstituteMethodsInBinding(b, substitutions))
                     ),
                 MethodCallExpression methodCallExpression when SubstituteMethod(methodCallExpression.Method, substitutions) is { } method && methodCallExpression.Object is { } methodCallExpressionObject =>
                     Expression.Call
@@ -202,6 +233,8 @@ public static class ExpressionExtensions
                         newArrayExpression.Type.IsArray ? newArrayExpression.Type.GetElementType()! : newArrayExpression.Type!,
                         newArrayExpression.Expressions.Select(e => SubstituteMethodsImplementation(e, substitutions))
                     ),
+                NewExpression newExpression when newExpression.Constructor is null =>
+                    newExpression,
                 NewExpression newExpression when newExpression.Members is { } newExpressionMembers =>
                     Expression.New
                     (
@@ -227,14 +260,19 @@ public static class ExpressionExtensions
                 SwitchExpression switchExpression when switchExpression.DefaultBody is { } switchExpressionDefaultBody =>
                     Expression.Switch
                     (
+                        switchExpression.Type,
                         SubstituteMethodsImplementation(switchExpression.SwitchValue, substitutions),
                         SubstituteMethodsImplementation(switchExpressionDefaultBody, substitutions),
+                        null,
                         [..switchExpression.Cases.Select(c => Expression.SwitchCase(SubstituteMethodsImplementation(c.Body, substitutions), c.TestValues.Select(e => SubstituteMethodsImplementation(e, substitutions))))]
                     ),
                 SwitchExpression switchExpression =>
                     Expression.Switch
                     (
+                        switchExpression.Type,
                         SubstituteMethodsImplementation(switchExpression.SwitchValue, substitutions),
+                        null,
+                        null,
                         [..switchExpression.Cases.Select(c => Expression.SwitchCase(SubstituteMethodsImplementation(c.Body, substitutions), c.TestValues.Select(e => SubstituteMethodsImplementation(e, substitutions))))]
                     ),
                 TryExpression tryExpression =>
