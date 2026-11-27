@@ -31,7 +31,7 @@ sealed class FixedSubexpressionRewriter :
     static readonly MethodInfo unwrapMethod = typeof(DirectObservableExpression).GetMethod(nameof(DirectObservableExpression.Unwrap), BindingFlags.NonPublic | BindingFlags.Static)!;
     static readonly ConstantExpression unresolved = Expression.Constant(DirectObservableExpression.Unresolved, typeof(object));
 
-    internal FixedSubexpressionRewriter(ParameterExpression values, ParameterExpression reached, ParameterExpression links, ParameterExpression held, IReadOnlyList<Expression> deferredGroups, IReadOnlyList<Expression> linkTargets, IReadOnlyList<(Expression Expression, bool Disposed)> heldSubexpressions, IReadOnlyList<MemberExpression> recaptured)
+    internal FixedSubexpressionRewriter(ParameterExpression values, ParameterExpression reached, ParameterExpression links, ParameterExpression held, IReadOnlyList<Expression> deferredGroups, IReadOnlyList<Expression> linkTargets, IReadOnlyList<(Expression Expression, bool Disposed)> heldSubexpressions, IReadOnlyList<MemberExpression> recaptured, IReadOnlyList<SharedSubexpression> shared)
     {
         this.deferredGroups = deferredGroups;
         this.held = held;
@@ -40,6 +40,7 @@ sealed class FixedSubexpressionRewriter :
         this.linkTargets = linkTargets;
         this.reached = reached;
         this.recaptured = recaptured;
+        this.shared = shared;
         this.values = values;
     }
 
@@ -51,6 +52,7 @@ sealed class FixedSubexpressionRewriter :
     readonly IReadOnlyList<Expression> linkTargets;
     readonly ParameterExpression reached;
     readonly IReadOnlyList<MemberExpression> recaptured;
+    readonly IReadOnlyList<SharedSubexpression> shared;
     readonly ParameterExpression values;
     int tries;
     Expression? wrapping;
@@ -184,6 +186,14 @@ sealed class FixedSubexpressionRewriter :
         return Expression.Block(target.Type, [held], Expression.Assign(held, target), Expression.Assign(Expression.ArrayAccess(links, Expression.Constant(link)), Expression.Convert(held, typeof(object))), held);
     }
 
+    Expression? Share(MethodCallExpression node)
+    {
+        for (int i = 0, ii = shared.Count; i < ii; ++i)
+            if (shared[i].ReadFrom(values, node) is { } read)
+                return read;
+        return null;
+    }
+
     UnaryExpression Substitute(MemberExpression memberExpression)
     {
         var index = fixedSubexpressions.Count;
@@ -214,6 +224,7 @@ sealed class FixedSubexpressionRewriter :
         {
             MemberExpression or MethodCallExpression when recaptured.Count > 0 && AsRead(node) is { } read && RecapturedOf(read) is var recapturedRead && recapturedRead >= 0 => Recapture(recapturedRead, read),
             MemberExpression memberExpression when DirectSubscriptionAnalyzer.IsFixed(memberExpression) => Substitute(memberExpression),
+            MethodCallExpression methodCallExpression when shared.Count > 0 && Share(methodCallExpression) is { } sharedRead => sharedRead,
             UnaryExpression { NodeType: ExpressionType.Quote } => node,
             _ => base.Visit(node)!
         };

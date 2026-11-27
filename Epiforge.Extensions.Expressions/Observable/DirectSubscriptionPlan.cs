@@ -8,13 +8,14 @@
 /// </remarks>
 public readonly record struct DirectSubscriptionPlan
 {
-    internal DirectSubscriptionPlan(DirectSubscriptionAnalysis analysis, IReadOnlyList<DirectSubscription>? subscriptions, IReadOnlyList<Expression>? deferredGroups, IReadOnlyList<Expression>? links, IReadOnlyList<(Expression Expression, bool Disposed)>? held, IReadOnlyList<MemberExpression>? recaptured)
+    internal DirectSubscriptionPlan(DirectSubscriptionAnalysis analysis, IReadOnlyList<DirectSubscription>? subscriptions, IReadOnlyList<Expression>? deferredGroups, IReadOnlyList<Expression>? links, IReadOnlyList<(Expression Expression, bool Disposed)>? held, IReadOnlyList<MemberExpression>? recaptured, IReadOnlyList<(MethodCallExpression Placeholder, bool Eager)>? shared)
     {
         Analysis = analysis;
         this.deferredGroups = deferredGroups;
         this.held = held;
         this.links = links;
         this.recaptured = recaptured;
+        this.shared = shared;
         this.subscriptions = subscriptions;
     }
 
@@ -22,6 +23,7 @@ public readonly record struct DirectSubscriptionPlan
     readonly IReadOnlyList<(Expression Expression, bool Disposed)>? held;
     readonly IReadOnlyList<Expression>? links;
     readonly IReadOnlyList<MemberExpression>? recaptured;
+    readonly IReadOnlyList<(MethodCallExpression Placeholder, bool Eager)>? shared;
     readonly IReadOnlyList<DirectSubscription>? subscriptions;
 
     /// <summary>
@@ -35,6 +37,12 @@ public readonly record struct DirectSubscriptionPlan
     /// </summary>
     internal IReadOnlyList<MemberExpression> Recaptured =>
         recaptured ?? [];
+
+    /// <summary>
+    /// Gets the readings of shared subexpressions the expression contains, each with whether it is reached outside every operand whose evaluation is deferred
+    /// </summary>
+    internal IReadOnlyList<(MethodCallExpression Placeholder, bool Eager)> Shared =>
+        shared ?? [];
 
     /// <summary>
     /// Gets whether the expression can be observed by subscribing directly to its change sources, and when it cannot, which part of it is responsible

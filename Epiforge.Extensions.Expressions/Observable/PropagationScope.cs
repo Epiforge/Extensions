@@ -6,6 +6,8 @@ namespace Epiforge.Extensions.Expressions.Observable;
 readonly ref struct PropagationScope
 {
     [ThreadStatic]
+    static List<DirectObservableExpression>? deferred;
+    [ThreadStatic]
     static int depth;
     [ThreadStatic]
     static List<IEvaluationAnnouncer>? pending;
@@ -15,6 +17,51 @@ readonly ref struct PropagationScope
     /// </summary>
     internal static bool IsPropagating =>
         depth != 0;
+
+    /// <summary>
+    /// Records an observation to be evaluated when the outermost scope ends, before anything it holds back is announced, unless it is recorded already, yielding whether the calling thread is propagating and so could record it
+    /// </summary>
+    /// <remarks>
+    /// An observation reading several shared subexpressions which one change moves is thereby evaluated once, after every one of them has taken that change, rather than once for each of them and part of the time against one which has yet to take it
+    /// </remarks>
+    internal static bool Defer(DirectObservableExpression observation)
+    {
+        if (depth == 0)
+            return false;
+        if (observation.MarkDeferred())
+            (deferred ??= []).Add(observation);
+        return true;
+    }
+
+    /// <summary>
+    /// Evaluates every observation recorded to be evaluated, and every one recorded while doing so, as the outermost scope ends, leaving none of them marked as recorded where an evaluation throws
+    /// </summary>
+    [SuppressMessage("Code Analysis", "CA1508: Avoid dead conditional code", Justification = "evaluating an observation can record another, which assigns the field, and the analyzer cannot see that")]
+    static void EvaluateDeferred()
+    {
+        while (deferred is { Count: > 0 } evaluating)
+        {
+            deferred = null;
+            var i = 0;
+            try
+            {
+                for (var ii = evaluating.Count; i < ii; ++i)
+                    evaluating[i].EvaluateDeferred();
+            }
+            catch
+            {
+                for (++i; i < evaluating.Count; ++i)
+                    evaluating[i].ClearDeferred();
+                if (deferred is { } recorded)
+                    for (int j = 0, jj = recorded.Count; j < jj; ++j)
+                        recorded[j].ClearDeferred();
+                deferred = null;
+                throw;
+            }
+            evaluating.Clear();
+            deferred ??= evaluating;
+        }
+    }
 
     /// <summary>
     /// Records an observation to be notified when the outermost scope ends, which each observation may do only once per propagation
@@ -29,6 +76,18 @@ readonly ref struct PropagationScope
     [SuppressMessage("Code Analysis", "CA1822: Mark members as static", Justification = "the using statement binds to an instance method, so a scope whose whole state is thread-static still cannot be static")]
     public void Dispose()
     {
+        if (depth == 1 && deferred is { Count: > 0 })
+        {
+            try
+            {
+                EvaluateDeferred();
+            }
+            catch
+            {
+                --depth;
+                throw;
+            }
+        }
         if (--depth != 0 || pending is not { Count: > 0 } flushing)
             return;
         pending = null;

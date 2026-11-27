@@ -76,6 +76,7 @@ public sealed class DirectSubscriptionAnalyzer
         internal readonly List<(Expression Expression, bool Disposed)> Held = [];
         internal readonly List<Expression> Links = [];
         internal readonly List<MemberExpression> Recaptured = [];
+        internal readonly List<MethodCallExpression> Shared = [];
         internal readonly List<DirectSubscription> Subscriptions = [];
 
         internal int CurrentGroup;
@@ -216,6 +217,17 @@ public sealed class DirectSubscriptionAnalyzer
             }
         }
 
+        /// <summary>
+        /// Yields each shared subexpression the expression reads, with whether it is reached outside every operand whose evaluation is deferred
+        /// </summary>
+        internal (MethodCallExpression Placeholder, bool Eager)[] ResolveShared()
+        {
+            var resolved = new (MethodCallExpression Placeholder, bool Eager)[Shared.Count];
+            for (var i = 0; i < resolved.Length; ++i)
+                resolved[i] = (Shared[i], groups[Shared[i]] == 0);
+            return resolved;
+        }
+
         internal bool Reached(Expression expression)
         {
             var group = expression is ConstantExpression or ParameterExpression ? 0 : CurrentGroup;
@@ -312,6 +324,7 @@ public sealed class DirectSubscriptionAnalyzer
     bool IsInvariant(Expression expression) =>
         IsFixed(expression) || expression switch
         {
+            MethodCallExpression sharedRead when SharedSubexpression.IsPlaceholder(sharedRead) => false,
             MethodCallExpression methodCallExpression => (methodCallExpression.Object is not { } target || IsInvariant(target)) && AreInvariant(methodCallExpression.Arguments),
             MemberExpression { Member: PropertyInfo property } memberExpression when isIgnoredPropertyChangeNotification(property) => memberExpression.Expression is not { } target || IsInvariant(target),
             MemberExpression { Member: PropertyInfo, Expression: { } target } when CannotNotify(target.Type) => IsInvariant(target),
@@ -652,6 +665,15 @@ public sealed class DirectSubscriptionAnalyzer
         return DirectSubscriptionAnalysis.Eligible;
     }
 
+    /// <summary>
+    /// Admits the reading of a shared subexpression, which plans no subscription of its own, the shared observation taking the subscriptions of what it reads, and which is never invariant, since what is shared is shared because it can change
+    /// </summary>
+    static DirectSubscriptionAnalysis AnalyzeShared(MethodCallExpression sharedRead, Planner? planner)
+    {
+        planner?.Shared.Add(sharedRead);
+        return DirectSubscriptionAnalysis.Eligible;
+    }
+
     DirectSubscriptionAnalysis AnalyzeShortCircuiting(BinaryExpression binaryExpression, Planner? planner)
     {
         if (binaryExpression.Conversion is not null)
@@ -691,6 +713,7 @@ public sealed class DirectSubscriptionAnalyzer
             MemberExpression memberExpression => AnalyzeMember(memberExpression, planner),
             MemberInitExpression memberInitExpression => AnalyzeMemberInit(memberInitExpression, planner),
             IndexExpression indexExpression => AnalyzeIndex(indexExpression, planner),
+            MethodCallExpression sharedRead when SharedSubexpression.IsPlaceholder(sharedRead) => AnalyzeShared(sharedRead, planner),
             MethodCallExpression methodCallExpressionForPropertyGet when ExpressionObserverOptions.PropertyGetMethodToProperty.GetOrAdd(methodCallExpressionForPropertyGet.Method, ExpressionObserverOptions.GetPropertyFromGetMethod) is { } property => AnalyzeNode(methodCallExpressionForPropertyGet.Arguments.Count > 0 ? Expression.MakeIndex(methodCallExpressionForPropertyGet.Object!, property, methodCallExpressionForPropertyGet.Arguments) : Expression.MakeMemberAccess(methodCallExpressionForPropertyGet.Object, property), planner),
             MethodCallExpression methodCallExpression => AnalyzeMethodCall(methodCallExpression, planner),
             NewExpression newExpression => AnalyzeNew(newExpression, planner),
@@ -719,7 +742,7 @@ public sealed class DirectSubscriptionAnalyzer
         ArgumentNullException.ThrowIfNull(expression);
         var planner = new Planner();
         var analysis = Resolved(expression, planner);
-        return analysis.IsEligible ? new(analysis, planner.Subscriptions.ToArray(), planner.DeferredGroups.ToArray(), planner.Links.ToArray(), planner.Held.ToArray(), planner.Recaptured.ToArray()) : new(analysis, null, null, null, null, null);
+        return analysis.IsEligible ? new(analysis, planner.Subscriptions.ToArray(), planner.DeferredGroups.ToArray(), planner.Links.ToArray(), planner.Held.ToArray(), planner.Recaptured.ToArray(), planner.ResolveShared()) : new(analysis, null, null, null, null, null, null);
     }
 
     DirectSubscriptionAnalysis Resolved(Expression expression, Planner planner)

@@ -1147,29 +1147,68 @@ public class ExpressionObserver :
         if (compiled.TryGetValue(lambdaExpression, out var evaluator))
             return evaluator;
         var observed = InvocationReducer.Reduce(optimizing ? (LambdaExpression)Optimizer!(lambdaExpression) : lambdaExpression);
-        var plan = (directSubscriptionAnalyzer ??= new DirectSubscriptionAnalyzer(this)).Plan(observed.Body);
-        if (!plan.IsEligible)
-        {
-            evaluator = DirectEvaluator.Ineligible;
-            TraceLogger?.LogDebug(EventIds.Epiforge_Extensions_Expressions_ExpressionNotEligibleForDirectSubscription, "{Expression} is not eligible to be observed by subscribing directly to its change sources and will be observed by a graph of observable expressions instead; {IneligibleExpression} is {Ineligibility}", observed, plan.Analysis.IneligibleExpression, plan.Analysis.Ineligibility);
-        }
-        else
-        {
-            var values = Expression.Parameter(typeof(object[]), "values");
-            var reached = Expression.Parameter(typeof(bool[]), "reached");
-            var links = Expression.Parameter(typeof(object[]), "links");
-            var held = Expression.Parameter(typeof(object[]), "held");
-            var rewriter = new FixedSubexpressionRewriter(values, reached, links, held, plan.DeferredGroups, plan.Links, plan.Held, plan.Recaptured);
-            var body = rewriter.Visit(observed.Body)!;
-            var fixedSubexpressions = rewriter.FixedSubexpressions;
-            var subscriptions = plan.Subscriptions;
-            var sites = new DirectSubscriptionSite[subscriptions.Count];
-            for (var i = 0; i < sites.Length; ++i)
-                sites[i] = Site(subscriptions[i], observed, fixedSubexpressions, plan.Links);
-            evaluator = new DirectEvaluator(lambdaExpression, CompileEvaluation<TArgument, TResult>(body, observed.Parameters[0], values, reached, links, held), [.. fixedSubexpressions], sites, plan.DeferredGroups.Count, plan.Links.Count, plan.Held, plan.Recaptured.Count);
-        }
+        evaluator = Compile<TArgument, TResult>(lambdaExpression, observed, null);
         compiled.AddOrUpdate(lambdaExpression, evaluator);
         return evaluator;
+    }
+
+    /// <summary>
+    /// Compiles an expression the optimizer and the invocation reducer have finished with, sharing each of its subexpressions which reads none of its parameters and can change, unless it is itself what is shared, which is what being given the shared subexpressions it is says
+    /// </summary>
+    DirectEvaluator Compile<TArgument, TResult>(LambdaExpression lambdaExpression, LambdaExpression observed, SharedSubexpression? sharing)
+    {
+        var analyzer = directSubscriptionAnalyzer ??= new DirectSubscriptionAnalyzer(this);
+        var plan = analyzer.Plan(observed.Body);
+        if (!plan.IsEligible)
+        {
+            TraceLogger?.LogDebug(EventIds.Epiforge_Extensions_Expressions_ExpressionNotEligibleForDirectSubscription, "{Expression} is not eligible to be observed by subscribing directly to its change sources and will be observed by a graph of observable expressions instead; {IneligibleExpression} is {Ineligibility}", observed, plan.Analysis.IneligibleExpression, plan.Analysis.Ineligibility);
+            return DirectEvaluator.Ineligible;
+        }
+        var observedBody = observed.Body;
+        var parameter = observed.Parameters[0];
+        SharedSubexpression[] shared = [];
+        if (sharing is null && SharedSubexpression.Find(analyzer, observed) is { } found && analyzer.Plan(found.Body) is { IsEligible: true } sharingPlan && CompileShared(SharedSubexpression.Group(this, found.Components, sharingPlan.Shared)) is { } compiledShared)
+        {
+            observedBody = found.Body;
+            plan = sharingPlan;
+            shared = compiledShared;
+        }
+        var values = Expression.Parameter(typeof(object[]), "values");
+        var reached = Expression.Parameter(typeof(bool[]), "reached");
+        var links = Expression.Parameter(typeof(object[]), "links");
+        var held = Expression.Parameter(typeof(object[]), "held");
+        var rewriter = new FixedSubexpressionRewriter(values, reached, links, held, plan.DeferredGroups, plan.Links, plan.Held, plan.Recaptured, shared);
+        var body = rewriter.Visit(observedBody)!;
+        if (sharing is not null)
+            body = sharing.Collect(body);
+        var fixedSubexpressions = rewriter.FixedSubexpressions;
+        var subscriptions = plan.Subscriptions;
+        var sites = new DirectSubscriptionSite[subscriptions.Count];
+        for (var i = 0; i < sites.Length; ++i)
+            sites[i] = Site(subscriptions[i], observedBody, parameter, fixedSubexpressions, plan.Links);
+        for (var i = 0; i < shared.Length; ++i)
+        {
+            shared[i].ValueOffset = fixedSubexpressions.Count;
+            fixedSubexpressions.AddRange(shared[i].Evaluator.FixedSubexpressions);
+        }
+        for (var i = 0; i < shared.Length; ++i)
+            shared[i].Slot = fixedSubexpressions.Count + 2 * i;
+        return new DirectEvaluator(lambdaExpression, CompileEvaluation<TArgument, TResult>(body, parameter, values, reached, links, held), [.. fixedSubexpressions], sites, plan.DeferredGroups.Count, plan.Links.Count, plan.Held, plan.Recaptured.Count, shared, sharing?.ResultType);
+    }
+
+    /// <summary>
+    /// Compiles each shared observation as a lambda of a parameter it never reads, its value carried as an object so that one instantiation serves every type a subexpression can have, while what it is compared and defaulted by is its own type, yielding nothing where one of them cannot be observed directly
+    /// </summary>
+    SharedSubexpression[]? CompileShared(SharedSubexpression[] shared)
+    {
+        for (var i = 0; i < shared.Length; ++i)
+        {
+            var lambdaExpression = Expression.Lambda<Func<object?, object?>>(shared[i].Body, Expression.Parameter(typeof(object), "unread"));
+            if (Compile<object?, object?>(lambdaExpression, lambdaExpression, shared[i]) is not { Sites: not null } evaluator)
+                return null;
+            shared[i].Evaluator = evaluator;
+        }
+        return shared;
     }
 
     /// <summary>
@@ -1187,10 +1226,10 @@ public class ExpressionObserver :
         return DirectEvaluationState.Spread(Expression.Lambda<Func<TArgument, DirectEvaluationState, TResult>>(DirectEvaluationState.Bind(body, state, values, reached, links, held), argument, state).Compile());
     }
 
-    static DirectSubscriptionSite Site(DirectSubscription subscription, LambdaExpression lambdaExpression, List<Expression> fixedSubexpressions, IReadOnlyList<Expression> links)
+    static DirectSubscriptionSite Site(DirectSubscription subscription, Expression body, ParameterExpression parameter, List<Expression> fixedSubexpressions, IReadOnlyList<Expression> links)
     {
         var source = subscription.Source!;
-        var forcesNotification = ReferenceEquals(source, lambdaExpression.Body);
+        var forcesNotification = ReferenceEquals(source, body);
         for (int i = 0, ii = links.Count; i < ii; ++i)
             if (ReferenceEquals(links[i], source))
                 return new(subscription, DirectSubscriptionSite.Constant, null, forcesNotification, i);
@@ -1199,7 +1238,7 @@ public class ExpressionObserver :
                 return new(subscription, i, null, forcesNotification, -1);
         return source switch
         {
-            ParameterExpression parameterExpression when ReferenceEquals(parameterExpression, lambdaExpression.Parameters[0]) => new(subscription, DirectSubscriptionSite.Argument, null, forcesNotification, -1),
+            ParameterExpression parameterExpression when ReferenceEquals(parameterExpression, parameter) => new(subscription, DirectSubscriptionSite.Argument, null, forcesNotification, -1),
             ConstantExpression constantExpression => new(subscription, DirectSubscriptionSite.Constant, constantExpression.Value, forcesNotification, -1),
             UnaryExpression { NodeType: ExpressionType.Quote } unaryExpression => new(subscription, DirectSubscriptionSite.Constant, unaryExpression.Operand, forcesNotification, -1),
             MemberExpression memberExpression when DirectSubscriptionAnalyzer.IsFixed(memberExpression) => Frozen(subscription, memberExpression, fixedSubexpressions, forcesNotification),
@@ -1224,25 +1263,42 @@ public class ExpressionObserver :
         return new(subscription, fixedSubexpressions.Count - 1, null, forcesNotification, -1);
     }
 
+    DirectObservableExpression<TArgument, TResult> Build<TArgument, TResult>(DirectEvaluator evaluator, TArgument argument, object?[] values)
+    {
+        var evaluate = (Func<TArgument, object?[], bool[], object?[], object?[], TResult>)evaluator.Evaluate;
+        object?[] held = evaluator.HeldCount == 0 ? [] : Unresolved(evaluator.HeldCount);
+        return evaluator.LinkCount > 0
+            ? new LinkingDirectObservableExpression<TArgument, TResult>(this, evaluator, evaluate, argument, values, held, evaluator.DeferredGroupCount == 0 ? [] : new bool[evaluator.DeferredGroupCount], new object?[evaluator.LinkCount])
+            : evaluator.DeferredGroupCount > 0 || evaluator.DefersShared
+            ? new DeferringDirectObservableExpression<TArgument, TResult>(this, evaluator, evaluate, argument, values, held, evaluator.DeferredGroupCount == 0 ? [] : new bool[evaluator.DeferredGroupCount])
+            : new DirectObservableExpression<TArgument, TResult>(this, evaluator, evaluate, argument, values, held);
+    }
+
+    /// <summary>
+    /// Builds the one observation of a shared subexpression for the inputs the observation taking it pinned
+    /// </summary>
+    internal ObservableExpression BuildShared(DirectEvaluator evaluator, object?[] values)
+    {
+        var shared = Build<object?, object?>(evaluator, null, values);
+        shared.Initialize();
+        return shared;
+    }
+
     DirectObservableExpression<TArgument, TResult>? DirectObservation<TArgument, TResult>(Expression<Func<TArgument, TResult>> lambdaExpression, TArgument argument, bool optimize)
     {
         if (!UseDirectSubscription || CompiledLambda(lambdaExpression, optimize) is not { Sites: not null } evaluator)
             return null;
         var fixedSubexpressions = evaluator.FixedSubexpressions;
-        var values = fixedSubexpressions.Length == 0 ? [] : new object?[fixedSubexpressions.Length];
+        var values = evaluator.ValueCount == 0 ? [] : new object?[evaluator.ValueCount];
         if (values.Length > 0)
         {
             var resolutionArgument = (object?)argument;
-            for (var i = 0; i < values.Length; ++i)
+            for (var i = 0; i < fixedSubexpressions.Length; ++i)
                 values[i] = DirectObservableExpression.Resolve(fixedSubexpressions[i], resolutionArgument);
+            for (var i = fixedSubexpressions.Length; i < values.Length; ++i)
+                values[i] = DirectObservableExpression.Unresolved;
         }
-        var evaluate = (Func<TArgument, object?[], bool[], object?[], object?[], TResult>)evaluator.Evaluate;
-        object?[] held = evaluator.HeldCount == 0 ? [] : Unresolved(evaluator.HeldCount);
-        DirectObservableExpression<TArgument, TResult> directObservableExpression = evaluator.LinkCount > 0
-            ? new LinkingDirectObservableExpression<TArgument, TResult>(this, evaluator, evaluate, argument, values, held, evaluator.DeferredGroupCount == 0 ? [] : new bool[evaluator.DeferredGroupCount], new object?[evaluator.LinkCount])
-            : evaluator.DeferredGroupCount > 0
-            ? new DeferringDirectObservableExpression<TArgument, TResult>(this, evaluator, evaluate, argument, values, held, new bool[evaluator.DeferredGroupCount])
-            : new DirectObservableExpression<TArgument, TResult>(this, evaluator, evaluate, argument, values, held);
+        var directObservableExpression = Build<TArgument, TResult>(evaluator, argument, values);
         directObservableExpression.Initialize();
         directObservableExpression.TakeFirstEvaluation();
         return directObservableExpression;

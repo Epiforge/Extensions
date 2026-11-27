@@ -15,8 +15,9 @@ sealed class DirectSlotFault(Exception exception)
     internal readonly ExceptionDispatchInfo Info = ExceptionDispatchInfo.Capture(exception);
 }
 
-abstract class DirectObservableExpression(ExpressionObserver observer, Type type) :
-    ObservableExpression(observer, type, false, true)
+abstract class DirectObservableExpression(ExpressionObserver observer, Type type, bool hasSoleDependent) :
+    ObservableExpression(observer, type, false, hasSoleDependent),
+    IObservableExpressionDependent
 {
     private protected static readonly bool[] noDeferredGroups = [];
     private protected static readonly object?[] noHeld = [];
@@ -50,6 +51,10 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
     /// What the observation is attached to: nothing, one attachment held alone, or an array of attachments, so that an observation of one source needs no array
     /// </summary>
     object? attachments;
+    /// <summary>
+    /// Whether the observation is recorded to be evaluated when a propagation ends, so that it is recorded once however many shared subexpressions that propagation moves
+    /// </summary>
+    bool deferred;
     private protected int released;
 
     internal override bool CanChange =>
@@ -186,6 +191,51 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
         return true;
     }
 
+    internal void ClearDeferred() =>
+        Volatile.Write(ref deferred, false);
+
+    /// <summary>
+    /// Evaluates the observation as the propagation which recorded it ends, no longer recorded from before the evaluation reads anything, so that a change made after that is recorded again
+    /// </summary>
+    internal void EvaluateDeferred()
+    {
+        Volatile.Write(ref deferred, false);
+        if (observer.IsThreadSafe)
+            Interlocked.MemoryBarrier();
+        EvaluateOnce(true);
+    }
+
+    /// <summary>
+    /// Marks the observation as recorded to be evaluated when the propagation ends, yielding whether it was not already
+    /// </summary>
+    /// <remarks>
+    /// The mark may be another thread's, about to clear it and evaluate, so where observations are shared between threads one seen marked is looked at again behind a full fence, as that thread clears it behind one of its own before evaluating; either it is seen clear and recorded here as well, or that evaluation reads what this change wrote
+    /// </remarks>
+    internal bool MarkDeferred()
+    {
+        if (Volatile.Read(ref deferred))
+        {
+            if (!observer.IsThreadSafe)
+                return false;
+            Interlocked.MemoryBarrier();
+            if (Volatile.Read(ref deferred))
+                return false;
+        }
+        Volatile.Write(ref deferred, true);
+        return true;
+    }
+
+    /// <summary>
+    /// Evaluates again when a shared subexpression the observation reads changes, as it would have when a source of that subexpression announced
+    /// </summary>
+    void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency) =>
+        OnSharedChanged();
+
+    void IObservableExpressionDependent.OnDependencyValueContentsChanged(ObservableExpression dependency) =>
+        OnSharedChanged();
+
+    private protected abstract void OnSharedChanged();
+
     internal void OnSourceChanged(bool forcesNotification)
     {
         EvaluateOnce(true);
@@ -212,10 +262,10 @@ class DirectObservableExpression<TArgument, TResult> :
     /// Everything belonging to the lambda rather than to this observation of it is reached through the evaluator, which every observation of that lambda shares, so that an observation carries a reference to it instead of one to each. What remains here is what differs between two observations of one lambda: the argument, the values resolved for it, and the slots its held subexpressions resolve into
     /// </remarks>
     internal DirectObservableExpression(ExpressionObserver observer, DirectEvaluator evaluator, Func<TArgument, object?[], bool[], object?[], object?[], TResult> evaluate, TArgument argument, object?[] values, object?[] held) :
-        base(observer, evaluator.LambdaExpression.Body.Type)
+        base(observer, evaluator.ResultType, !evaluator.IsShared)
     {
         this.argument = argument;
-        comparesBeforeBoxing = typeof(TResult).IsValueType && evaluator.LambdaExpression.Body.Type == typeof(TResult);
+        comparesBeforeBoxing = typeof(TResult).IsValueType && evaluator.ResultType == typeof(TResult);
         this.evaluate = evaluate;
         this.evaluator = evaluator;
         this.held = held;
@@ -242,6 +292,9 @@ class DirectObservableExpression<TArgument, TResult> :
 
     public TArgument Argument =>
         argument;
+
+    internal override bool CanChange =>
+        base.CanChange || evaluator.Shared.Length > 0;
 
     /// <summary>
     /// Gets the arguments the expression is observed with, made when something asks for it, since one observation is made per element of a query and nothing within the library reads it
@@ -286,10 +339,31 @@ class DirectObservableExpression<TArgument, TResult> :
         for (var i = 0; i < disposed.Length; ++i)
             if (held[disposed[i]] is { } value && !ReferenceEquals(value, Unresolved) && value is not DirectSlotFault)
                 observer.DisposeIfPossible(value);
+        var shared = evaluator.Shared;
+        for (var i = 0; i < shared.Length; ++i)
+            ReleaseShared(i);
     }
 
     private protected override Expression Materialize() =>
         ExpressionObserver.ReplaceParametersWithoutOptimization(evaluator.LambdaExpression, argument)!;
+
+    /// <summary>
+    /// Takes, and subscribes to, each shared subexpression reached outside every deferred operand, before anything is evaluated, so that a change made while the observation is being built asks for an evaluation once it is built; one whose observation attached to nothing can never change and is not subscribed to
+    /// </summary>
+    void AcquireShared()
+    {
+        var shared = evaluator.Shared;
+        for (var i = 0; i < shared.Length; ++i)
+        {
+            if (!shared[i].Eager)
+                continue;
+            var slot = shared[i].Slot;
+            var acquired = shared[i].Acquire(values);
+            values[slot] = acquired;
+            if (acquired.CanChange)
+                values[slot + 1] = acquired.SubscribeDependent(this);
+        }
+    }
 
     private protected static object? Box(TResult value) =>
         sharesBooleanBoxes ? BooleanBoxes.Box(EqualityComparer<TResult>.Default.Equals(value, trueResult)) : value;
@@ -324,6 +398,11 @@ class DirectObservableExpression<TArgument, TResult> :
     /// </summary>
     private protected override void NotifyDependentsChanged()
     {
+        if (evaluator.IsShared)
+        {
+            base.NotifyDependentsChanged();
+            return;
+        }
         if (Volatile.Read(ref disposing) != 0 || EvaluationAnnouncement.Enlisted(this, observer, ref notificationPending))
             return;
         RaiseIfEvaluationChanged();
@@ -331,6 +410,11 @@ class DirectObservableExpression<TArgument, TResult> :
 
     private protected override void NotifyDependentsOfValueContentsChanged()
     {
+        if (evaluator.IsShared)
+        {
+            base.NotifyDependentsOfValueContentsChanged();
+            return;
+        }
         if (Volatile.Read(ref disposing) != 0)
             return;
         notificationForced = true;
@@ -354,8 +438,46 @@ class DirectObservableExpression<TArgument, TResult> :
             RaiseIfEvaluationChanged();
     }
 
+    /// <summary>
+    /// Lets go of a shared subexpression the observation took, leaving its slots retired so that nothing reaching them afterwards takes it again
+    /// </summary>
+    void ReleaseShared(int index)
+    {
+        var slot = evaluator.Shared[index].Slot;
+        var taken = values[slot];
+        values[slot] = SharedSubexpression.Retired;
+        if (taken is not ObservableExpression shared)
+            return;
+        if (values[slot + 1] is ObservableExpressionSubscription subscription)
+            shared.UnsubscribeDependent(subscription);
+        values[slot + 1] = SharedSubexpression.Retired;
+        evaluator.Shared[index].Release(shared);
+    }
+
     bool IEvaluationAnnouncer.ResultEquals(object? x, object? y) =>
         AnnouncedResults<TResult>.AreEqual(x, y);
+
+    /// <summary>
+    /// Subscribes to each shared subexpression an evaluation took for the first time, which is done once the evaluation has returned, as the subscriptions of a deferred operand are, after which the evaluation is repeated so that the result kept is one read after the subscription was in place
+    /// </summary>
+    private protected bool SubscribeShared()
+    {
+        if (!evaluator.DefersShared)
+            return false;
+        var shared = evaluator.Shared;
+        var subscribed = false;
+        for (var i = 0; i < shared.Length; ++i)
+        {
+            var slot = shared[i].Slot;
+            if (shared[i].Eager || values[slot] is not ObservableExpression { CanChange: true } taken || !ReferenceEquals(values[slot + 1], Unresolved))
+                continue;
+            values[slot + 1] = taken.SubscribeDependent(this);
+            subscribed = true;
+            if (Volatile.Read(ref released) != 0)
+                ReleaseShared(i);
+        }
+        return subscribed;
+    }
 
     /// <summary>
     /// Reads the evaluation the observation was built to as the first one its consumer sees, unless an announcement since has read it already
@@ -375,6 +497,7 @@ class DirectObservableExpression<TArgument, TResult> :
     {
         try
         {
+            AcquireShared();
             Attach(evaluator.Sites!, argument, values, noLinks);
             EvaluateIfNotDeferred();
         }
@@ -383,6 +506,15 @@ class DirectObservableExpression<TArgument, TResult> :
             DisposeCore();
             ExceptionDispatchInfo.Capture(ex).Throw();
         }
+    }
+
+    /// <summary>
+    /// Evaluates now where the observation reads one shared subexpression, and otherwise once the propagation of the change has reached every shared subexpression it moves, so that the observation is evaluated once for one change however many of them it reads, and never against one which has yet to take that change
+    /// </summary>
+    private protected override void OnSharedChanged()
+    {
+        if (evaluator.Shared.Length == 1 || !PropagationScope.Defer(this))
+            EvaluateOnce(true);
     }
 }
 
@@ -448,7 +580,7 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
             try
             {
                 var value = evaluate(argument, values, reached, Links, held);
-                var again = AttachNewlyReached();
+                var again = AttachNewlyReached() | SubscribeShared();
                 if (!moved && AttachChangedLinks())
                     again = moved = true;
                 if (again)
@@ -460,7 +592,7 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
             }
             catch (Exception ex)
             {
-                var again = AttachNewlyReached();
+                var again = AttachNewlyReached() | SubscribeShared();
                 if (!moved && AttachChangedLinks())
                     again = moved = true;
                 if (again)
