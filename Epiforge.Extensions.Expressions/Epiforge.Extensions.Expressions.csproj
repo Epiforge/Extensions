@@ -4,8 +4,8 @@
 
     <PropertyGroup>
         <Product>Epiforge.Extensions.Expressions</Product>
-        <Version>7.1.8</Version>
-        <PackageValidationBaselineVersion>7.1.7</PackageValidationBaselineVersion>
+        <Version>7.2.0</Version>
+        <PackageValidationBaselineVersion>7.1.8</PackageValidationBaselineVersion>
         <Description>This package assists in operating with expressions.</Description>
     </PropertyGroup>
 

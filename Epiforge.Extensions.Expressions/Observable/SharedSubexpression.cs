@@ -181,6 +181,12 @@ sealed class SharedSubexpression
     internal static bool IsPlaceholder(MethodCallExpression methodCallExpression) =>
         methodCallExpression.Method == placeholderMethod;
 
+    /// <summary>
+    /// Yields the subexpression a placeholder stands for
+    /// </summary>
+    internal static Expression StandsFor(MethodCallExpression placeholderCall) =>
+        ((Component)((ConstantExpression)placeholderCall.Object!).Value!).Expression;
+
     static bool PinnedAlike(object? x, object? y) =>
         ReferenceEquals(x, y) || x is ValueType && x.Equals(y);
 

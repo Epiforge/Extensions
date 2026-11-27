@@ -295,12 +295,27 @@ public sealed class DirectSubscriptionAnalyzer
         planner.Add(owner, new(source, kind, propertyName, 0));
     }
 
+    /// <summary>
+    /// Determines whether the value of an expression is resolved once when an observation is built, without invoking anything, and cannot change afterwards
+    /// </summary>
+    /// <remarks>
+    /// A cast which invokes nothing and keeps the object it casts, being identity or between reference types, neither changes what it casts nor whether that can change, so it is fixed where what it casts is. What it casts is what is resolved when an observation is built; the cast itself is still made wherever an evaluation reaches it, so a cast which fails still faults the evaluation, as the graph's node for it does
+    /// </remarks>
     internal static bool IsFixed(Expression expression) =>
+        expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } unaryExpression && IsReferenceKeeping(unaryExpression) ? IsFixed(unaryExpression.Operand) : IsFixedRead(expression);
+
+    /// <summary>
+    /// Determines whether a cast yields the object it was given, which an identity cast and a cast between reference types do, and a boxing, unboxing or numeric conversion does not
+    /// </summary>
+    static bool IsReferenceKeeping(UnaryExpression unaryExpression) =>
+        unaryExpression.Type == unaryExpression.Operand.Type || !unaryExpression.Type.IsValueType && !unaryExpression.Operand.Type.IsValueType;
+
+    static bool IsFixedRead(Expression expression) =>
         expression switch
         {
             ConstantExpression => true,
             ParameterExpression parameterExpression => !InvocationReducer.IsLetVariable(parameterExpression),
-            MemberExpression { Member: FieldInfo } memberExpression => memberExpression.Expression is not { } target || IsFixed(target),
+            MemberExpression { Member: FieldInfo } memberExpression => memberExpression.Expression is not { } target || IsFixedRead(target),
             MemberExpression { Member: PropertyInfo, Expression: null } => true,
             UnaryExpression unaryExpression when unaryExpression.NodeType is ExpressionType.Quote => true,
             _ => false
@@ -321,10 +336,13 @@ public sealed class DirectSubscriptionAnalyzer
     /// <remarks>
     /// So is a property read on something which cannot change and whose type cannot notify. The graph's node for it attaches to nothing, the value it is read on being of a sealed type implementing none of the notification interfaces, and what it is read on never announces, so it is read once and kept
     /// </remarks>
+    /// <remarks>
+    /// A shared subexpression is as invariant as what it stands for: the shared observation holds a value which cannot change exactly as the observation would have, so an observation may hold what it makes from that value
+    /// </remarks>
     bool IsInvariant(Expression expression) =>
         IsFixed(expression) || expression switch
         {
-            MethodCallExpression sharedRead when SharedSubexpression.IsPlaceholder(sharedRead) => false,
+            MethodCallExpression sharedRead when SharedSubexpression.IsPlaceholder(sharedRead) => IsInvariant(SharedSubexpression.StandsFor(sharedRead)),
             MethodCallExpression methodCallExpression => (methodCallExpression.Object is not { } target || IsInvariant(target)) && AreInvariant(methodCallExpression.Arguments),
             MemberExpression { Member: PropertyInfo property } memberExpression when isIgnoredPropertyChangeNotification(property) => memberExpression.Expression is not { } target || IsInvariant(target),
             MemberExpression { Member: PropertyInfo, Expression: { } target } when CannotNotify(target.Type) => IsInvariant(target),

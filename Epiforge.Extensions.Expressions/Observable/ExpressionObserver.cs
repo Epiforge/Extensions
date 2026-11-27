@@ -1167,11 +1167,17 @@ public class ExpressionObserver :
         var observedBody = observed.Body;
         var parameter = observed.Parameters[0];
         SharedSubexpression[] shared = [];
-        if (sharing is null && SharedSubexpression.Find(analyzer, observed) is { } found && analyzer.Plan(found.Body) is { IsEligible: true } sharingPlan && CompileShared(SharedSubexpression.Group(this, found.Components, sharingPlan.Shared)) is { } compiledShared)
+        if (sharing is null && SharedSubexpression.Find(analyzer, observed) is { } found)
         {
-            observedBody = found.Body;
-            plan = sharingPlan;
-            shared = compiledShared;
+            if (analyzer.Plan(found.Body) is { IsEligible: true } sharingPlan && CompileShared(SharedSubexpression.Group(this, found.Components, sharingPlan.Shared)) is { } compiledShared)
+            {
+                observedBody = found.Body;
+                plan = sharingPlan;
+                shared = compiledShared;
+                TraceLogger?.LogDebug(EventIds.Epiforge_Extensions_Expressions_SubexpressionsShared, "{Expression} shares {Subexpressions}, which read none of its parameters, across its observations", observed, Subexpressions(found.Components));
+            }
+            else
+                TraceLogger?.LogDebug(EventIds.Epiforge_Extensions_Expressions_SubexpressionsNotShared, "{Expression} does not share {Subexpressions}, which read none of its parameters, and each of its observations will evaluate them itself, because with them shared it could not be observed directly", observed, Subexpressions(found.Components));
         }
         var values = Expression.Parameter(typeof(object[]), "values");
         var reached = Expression.Parameter(typeof(bool[]), "reached");
@@ -1195,6 +1201,9 @@ public class ExpressionObserver :
             shared[i].Slot = fixedSubexpressions.Count + 2 * i;
         return new DirectEvaluator(lambdaExpression, CompileEvaluation<TArgument, TResult>(body, parameter, values, reached, links, held), [.. fixedSubexpressions], sites, plan.DeferredGroups.Count, plan.Links.Count, plan.Held, plan.Recaptured.Count, shared, sharing?.ResultType);
     }
+
+    static string Subexpressions(SharedSubexpression.Component[] components) =>
+        string.Join(", ", components.Select(component => component.Expression.ToString()));
 
     /// <summary>
     /// Compiles each shared observation as a lambda of a parameter it never reads, its value carried as an object so that one instantiation serves every type a subexpression can have, while what it is compared and defaulted by is its own type, yielding nothing where one of them cannot be observed directly
@@ -1241,7 +1250,7 @@ public class ExpressionObserver :
             ParameterExpression parameterExpression when ReferenceEquals(parameterExpression, parameter) => new(subscription, DirectSubscriptionSite.Argument, null, forcesNotification, -1),
             ConstantExpression constantExpression => new(subscription, DirectSubscriptionSite.Constant, constantExpression.Value, forcesNotification, -1),
             UnaryExpression { NodeType: ExpressionType.Quote } unaryExpression => new(subscription, DirectSubscriptionSite.Constant, unaryExpression.Operand, forcesNotification, -1),
-            MemberExpression memberExpression when DirectSubscriptionAnalyzer.IsFixed(memberExpression) => Frozen(subscription, memberExpression, fixedSubexpressions, forcesNotification),
+            MemberExpression or UnaryExpression when DirectSubscriptionAnalyzer.IsFixed(source) => Frozen(subscription, source, fixedSubexpressions, forcesNotification),
             _ => throw new NotSupportedException($"the analyzer planned a subscription to {source}, which the execution path cannot resolve once per observation")
         };
     }
@@ -1257,9 +1266,9 @@ public class ExpressionObserver :
         return held;
     }
 
-    static DirectSubscriptionSite Frozen(DirectSubscription subscription, MemberExpression memberExpression, List<Expression> fixedSubexpressions, bool forcesNotification)
+    static DirectSubscriptionSite Frozen(DirectSubscription subscription, Expression fixedExpression, List<Expression> fixedSubexpressions, bool forcesNotification)
     {
-        fixedSubexpressions.Add(memberExpression);
+        fixedSubexpressions.Add(fixedExpression);
         return new(subscription, fixedSubexpressions.Count - 1, null, forcesNotification, -1);
     }
 

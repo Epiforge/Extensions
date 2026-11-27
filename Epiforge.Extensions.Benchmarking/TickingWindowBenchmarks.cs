@@ -9,16 +9,58 @@ namespace Epiforge.Extensions.Benchmarking;
 /// <remarks>
 /// The separate-ends arm passes the window's two ends to the comparison as two arguments rather than one value, so that each element reads two subexpressions which a moving tick moves together, which prices an element waiting for both before it is evaluated
 /// </remarks>
-[AgainstReleasedExpressions("7.1.7")]
+/// <remarks>
+/// The substituted arms also require of each element a disposable query opened through an interface on a captured core, and observe the predicate after substituting the core's own method for the interface's, as a consumer swapping in its implementations does, which casts what the call is made on
+/// </remarks>
+[AgainstReleasedExpressions("7.1.8")]
 [MemoryDiagnoser]
 public class TickingWindowBenchmarks
 {
+    public interface ISliceCore
+    {
+        [return: DisposeWhenDiscarded]
+        SliceQuery Open(BenchmarkSlice slice);
+    }
+
+    public sealed class SliceCore :
+        ISliceCore
+    {
+        [return: DisposeWhenDiscarded]
+        public SliceQuery Open(BenchmarkSlice slice) =>
+            new();
+    }
+
+    /// <summary>
+    /// Stands in for a query an element's predicate opens and disposes of, which releases nothing
+    /// </summary>
+    public sealed class SliceQuery :
+        IDisposable
+    {
+        public bool Included =>
+            true;
+
+        public void Dispose()
+        {
+        }
+    }
+
     sealed class Ticking :
         IDisposable
     {
         static readonly PropertyInfo endProperty = typeof(BenchmarkSlice).GetProperty(nameof(BenchmarkSlice.End))!;
+        static readonly MethodInfo interfaceOpen = typeof(ISliceCore).GetMethod(nameof(ISliceCore.Open))!;
         static readonly DateTimeOffset noon = new(2026, 11, 27, 12, 0, 0, TimeSpan.Zero);
+        static readonly MethodInfo sealedOpen = typeof(SliceCore).GetMethod(nameof(SliceCore.Open))!;
         static readonly PropertyInfo startProperty = typeof(BenchmarkSlice).GetProperty(nameof(BenchmarkSlice.Start))!;
+
+        static Expression<Func<BenchmarkSlice, bool>> Substituted(BenchmarkClock clock)
+        {
+            ISliceCore core = new SliceCore();
+            Expression<Func<BenchmarkSlice, bool>> included = slice => core.Open(slice).Included;
+            var predicate = Predicate(clock, false);
+            var parameter = predicate.Parameters[0];
+            return (Expression<Func<BenchmarkSlice, bool>>)Expression.Lambda<Func<BenchmarkSlice, bool>>(Expression.And(Expression.Invoke(included, parameter), predicate.Body), parameter).SubstituteMethods((interfaceOpen, sealedOpen));
+        }
 
         static Expression<Func<BenchmarkSlice, bool>> Predicate(BenchmarkClock clock, bool separateEnds)
         {
@@ -33,7 +75,7 @@ public class TickingWindowBenchmarks
             return Expression.Lambda<Func<BenchmarkSlice, bool>>(Expression.Invoke(overlaps, Expression.Property(slice, startProperty), Expression.Property(slice, endProperty), Expression.Invoke(toWindow, Expression.Invoke(today), Expression.Invoke(addDays, Expression.Invoke(today), Expression.Constant(1)))), slice);
         }
 
-        internal Ticking(int elementCount, bool observed, bool separateEnds = false)
+        internal Ticking(int elementCount, bool observed, bool separateEnds = false, bool substituted = false)
         {
             Clock.Set(noon);
             if (!observed)
@@ -47,7 +89,7 @@ public class TickingWindowBenchmarks
             source = new ObservableRangeCollection<BenchmarkSlice>(slices);
             var observer = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { Optimizer = ExpressionOptimizer.tryVisit }));
             sourceQuery = observer.ObserveReadOnlyList(source);
-            whereQuery = sourceQuery.ObserveWhere(Predicate(Clock, separateEnds));
+            whereQuery = sourceQuery.ObserveWhere(substituted ? Substituted(Clock) : Predicate(Clock, separateEnds));
         }
 
         internal readonly BenchmarkClock Clock = new();
@@ -87,8 +129,10 @@ public class TickingWindowBenchmarks
     Ticking movingAtOneThousand = null!;
     Ticking movingAtTenThousand = null!;
     Ticking movingSeparateEndsAtTenThousand = null!;
+    Ticking movingSubstitutedAtTenThousand = null!;
     Ticking stillAtOneThousand = null!;
     Ticking stillAtTenThousand = null!;
+    Ticking stillSubstitutedAtTenThousand = null!;
     Ticking unobserved = null!;
 
     [GlobalCleanup]
@@ -97,8 +141,10 @@ public class TickingWindowBenchmarks
         movingAtOneThousand?.Dispose();
         movingAtTenThousand?.Dispose();
         movingSeparateEndsAtTenThousand?.Dispose();
+        movingSubstitutedAtTenThousand?.Dispose();
         stillAtOneThousand?.Dispose();
         stillAtTenThousand?.Dispose();
+        stillSubstitutedAtTenThousand?.Dispose();
         unobserved?.Dispose();
     }
 
@@ -114,16 +160,22 @@ public class TickingWindowBenchmarks
     public void MovingTickOfSeparateEndsAtTenThousand() =>
         movingSeparateEndsAtTenThousand.MovingTick();
 
+    [Benchmark]
+    public void MovingTickSubstitutedAtTenThousand() =>
+        movingSubstitutedAtTenThousand.MovingTick();
+
     [GlobalSetup]
     public void Setup()
     {
         movingAtOneThousand = new(1000, true);
         movingAtTenThousand = new(10000, true);
         movingSeparateEndsAtTenThousand = new(10000, true, true);
+        movingSubstitutedAtTenThousand = new(10000, true, substituted: true);
         stillAtOneThousand = new(1000, true);
         stillAtTenThousand = new(10000, true);
+        stillSubstitutedAtTenThousand = new(10000, true, substituted: true);
         unobserved = new(0, false);
-        if (stillAtOneThousand.Count != 33 || stillAtTenThousand.Count != 333 || movingSeparateEndsAtTenThousand.Count != 333)
+        if (stillAtOneThousand.Count != 33 || stillAtTenThousand.Count != 333 || movingSeparateEndsAtTenThousand.Count != 333 || stillSubstitutedAtTenThousand.Count != 333)
             throw new InvalidOperationException("the window did not take in exactly the elements of its day");
     }
 
@@ -134,6 +186,10 @@ public class TickingWindowBenchmarks
     [Benchmark]
     public void StillTickAtTenThousand() =>
         stillAtTenThousand.StillTick();
+
+    [Benchmark]
+    public void StillTickSubstitutedAtTenThousand() =>
+        stillSubstitutedAtTenThousand.StillTick();
 
     [Benchmark(Baseline = true)]
     public void TickUnobserved() =>

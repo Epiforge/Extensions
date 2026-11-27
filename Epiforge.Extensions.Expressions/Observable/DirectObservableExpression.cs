@@ -44,6 +44,7 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
             MemberExpression { Member: FieldInfo field } memberExpression => Resolve(memberExpression.Expression!, argument) is { } target ? field.GetValue(target) : null,
             MemberExpression { Member: PropertyInfo property, Expression: null } => property.GetValue(null),
             UnaryExpression { NodeType: ExpressionType.Quote } unaryExpression => unaryExpression.Operand,
+            UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } unaryExpression => Resolve(unaryExpression.Operand, argument) is { } operand && unaryExpression.Type.IsInstanceOfType(operand) ? operand : null,
             _ => throw new NotSupportedException($"the analyzer planned a subscription to {expression}, whose value the execution path cannot resolve without invoking something")
         };
 

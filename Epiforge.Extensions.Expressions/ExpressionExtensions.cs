@@ -15,6 +15,12 @@ public static class ExpressionExtensions
         return new DuplicateExpressionVisitor().Visit(expression);
     }
 
+    /// <summary>
+    /// Determines whether a method declared by one type can be called on a value of another without a cast, which it can when the value is of that type, or of a reference type deriving from it or implementing it
+    /// </summary>
+    static bool IsValidInstance(Type instanceType, Type declaringType) =>
+        instanceType == declaringType || !instanceType.IsValueType && declaringType.IsAssignableFrom(instanceType);
+
     static MethodInfo SubstituteMethod(MethodInfo methodInfo, (MethodInfo replace, MethodInfo substitution)[] substitutions)
     {
         if (substitutions.FirstOrDefault(s => s.replace == methodInfo).substitution is { } substitution)
@@ -171,18 +177,18 @@ public static class ExpressionExtensions
                         (NewExpression)SubstituteMethodsImplementation(memberInitExpression.NewExpression, substitutions),
                         memberInitExpression.Bindings
                     ),
-                MethodCallExpression methodCallExpression when SubstituteMethod(methodCallExpression.Method, substitutions) is { } method && methodCallExpression.Object is { } methodCallExpressionObject && method.GetParameters() is { } methodParameters =>
+                MethodCallExpression methodCallExpression when SubstituteMethod(methodCallExpression.Method, substitutions) is { } method && methodCallExpression.Object is { } methodCallExpressionObject =>
                     Expression.Call
                     (
-                        SubstituteMethodsImplementation(methodCallExpressionObject.Type == method.DeclaringType ? methodCallExpressionObject : Expression.Convert(methodCallExpressionObject, method.DeclaringType!), substitutions),
+                        SubstituteMethodsImplementation(IsValidInstance(methodCallExpressionObject.Type, method.DeclaringType!) ? methodCallExpressionObject : Expression.Convert(methodCallExpressionObject, method.DeclaringType!), substitutions),
                         method,
-                        methodCallExpression.Arguments.Select((e, i) => Expression.Convert(SubstituteMethodsImplementation(e, substitutions), methodParameters[i].ParameterType))
+                        methodCallExpression.Arguments.Select(e => SubstituteMethodsImplementation(e, substitutions))
                     ),
-                MethodCallExpression methodCallExpression when methodCallExpression.Method.GetParameters() is { } methodParameters =>
+                MethodCallExpression methodCallExpression =>
                     Expression.Call
                     (
                         SubstituteMethod(methodCallExpression.Method, substitutions),
-                        methodCallExpression.Arguments.Select((e, i) => Expression.Convert(SubstituteMethodsImplementation(e, substitutions), methodParameters[i].ParameterType))
+                        methodCallExpression.Arguments.Select(e => SubstituteMethodsImplementation(e, substitutions))
                     ),
                 NewArrayExpression newArrayExpression when newArrayExpression.NodeType is ExpressionType.NewArrayBounds =>
                     Expression.NewArrayBounds

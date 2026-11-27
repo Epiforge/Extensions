@@ -17,4 +17,6 @@ public static class EventIds
     public static readonly EventId Epiforge_Extensions_Expressions_QueryFaulted = new(8, nameof(Epiforge_Extensions_Expressions_QueryFaulted));
     public static readonly EventId Epiforge_Extensions_Expressions_QueryEvaluated = new(9, nameof(Epiforge_Extensions_Expressions_QueryEvaluated));
     public static readonly EventId Epiforge_Extensions_Expressions_ExpressionNotEligibleForDirectSubscription = new(10, nameof(Epiforge_Extensions_Expressions_ExpressionNotEligibleForDirectSubscription));
+    public static readonly EventId Epiforge_Extensions_Expressions_SubexpressionsShared = new(11, nameof(Epiforge_Extensions_Expressions_SubexpressionsShared));
+    public static readonly EventId Epiforge_Extensions_Expressions_SubexpressionsNotShared = new(12, nameof(Epiforge_Extensions_Expressions_SubexpressionsNotShared));
 }

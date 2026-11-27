@@ -317,19 +317,11 @@ public class ExpressionExtensions
 
     [TestMethod]
     public void SubstituteMethodsCall() =>
-        SubstituteMethods
-        (
-            Expression.Call(Expression.Constant(1), typeof(int).GetMethod(nameof(int.ToString), new Type[] { typeof(string) })!, Expression.Constant("f")),
-            Expression.Call(Expression.Constant(1), typeof(int).GetMethod(nameof(int.ToString), new Type[] { typeof(string) })!, Expression.Convert(Expression.Constant("f"), typeof(string)))
-        );
+        SubstituteMethods(Expression.Call(Expression.Constant(1), typeof(int).GetMethod(nameof(int.ToString), new Type[] { typeof(string) })!, Expression.Constant("f")));
 
     [TestMethod]
     public void SubstituteMethodsCallStatic() =>
-        SubstituteMethods
-        (
-            Expression.Call(typeof(int).GetMethod(nameof(int.Parse), new Type[] { typeof(string) })!, Expression.Constant("1")),
-            Expression.Call(typeof(int).GetMethod(nameof(int.Parse), new Type[] { typeof(string) })!, Expression.Convert(Expression.Constant("1"), typeof(string)))
-        );
+        SubstituteMethods(Expression.Call(typeof(int).GetMethod(nameof(int.Parse), new Type[] { typeof(string) })!, Expression.Constant("1")));
 
     [TestMethod]
     public void SubstituteMethodsCondition() =>
