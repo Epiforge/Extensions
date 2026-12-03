@@ -42,6 +42,10 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     }
 
     const int maximumEnumerationSnapshotPatches = 128;
+    /// <summary>
+    /// How many observations are placed into the memberships at once, which keeps every array made to place them under the size the runtime puts on the large object heap
+    /// </summary>
+    const int placementChunk = 2048;
 
     readonly object access = new();
     int count;
@@ -198,23 +202,121 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     /// <summary>
     /// Observes an element, subscribing to the first observation of it before reading it, so that a change made on another thread in between is taken up once the lock is released rather than lost
     /// </summary>
-    void ObserveElementWithAccess(TElement element, ref FaultList? faultList, ref int runningCount)
+    /// <summary>
+    /// Observes an element, subscribing to the observation before reading it, and records it to be placed in the memberships by <see cref="PlaceObservedWithAccess"/> together with those observed beside it
+    /// </summary>
+    void ObserveElementWithAccess(TElement element, Observed observed, ref FaultList? faultList, ref int runningCount)
     {
         var observableExpression = collectionObserver.ExpressionObserver.ObserveWithoutOptimization(Predicate, element);
-        ref var state = ref StateOfWithAccess(observableExpression);
-        var isObserved = !Unsafe.IsNullRef(ref state);
-        if (!isObserved)
-            observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
+        observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
         var (fault, result) = observableExpression.Evaluation;
-        var node = memberships.Insert(memberships.Count, observableExpression, result ? 1 : 0);
+        observed.Add(observableExpression, result ? 1 : 0, fault);
         if (fault is not null)
             (faultList ??= new()).Add(new EvaluationFaultException(element, fault));
         if (result)
             ++runningCount;
-        if (isObserved)
-            state.Nodes.Add(node);
+    }
+
+    /// <summary>
+    /// The observations made of a run of elements, in order, each with its weight, and their faults, kept only where one of them has a fault
+    /// </summary>
+    sealed class Observed(int capacity) :
+        IReadOnlyList<(IObservableExpression<TElement, bool> Item, int Weight)>
+    {
+        int count;
+        Exception?[]? faults;
+        (IObservableExpression<TElement, bool> Item, int Weight)[] items = capacity == 0 ? [] : new (IObservableExpression<TElement, bool> Item, int Weight)[capacity];
+
+        public (IObservableExpression<TElement, bool> Item, int Weight) this[int index] =>
+            items[index];
+
+        public int Count =>
+            count;
+
+        internal void Add(IObservableExpression<TElement, bool> item, int weight, Exception? fault)
+        {
+            if (count == items.Length)
+                Array.Resize(ref items, Math.Max(4, count * 2));
+            if (fault is not null)
+            {
+                faults ??= new Exception?[items.Length];
+                if (faults.Length < items.Length)
+                    Array.Resize(ref faults, items.Length);
+                faults[count] = fault;
+            }
+            items[count++] = (item, weight);
+        }
+
+        internal void Clear()
+        {
+            count = 0;
+            if (faults is { } recorded)
+                Array.Clear(recorded);
+        }
+
+        internal Exception? FaultAt(int index) =>
+            faults is { } recorded && index < recorded.Length ? recorded[index] : null;
+
+        public IEnumerator<(IObservableExpression<TElement, bool> Item, int Weight)> GetEnumerator()
+        {
+            for (var i = 0; i < count; ++i)
+                yield return items[i];
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() =>
+            GetEnumerator();
+    }
+
+    /// <summary>
+    /// Places observations made by <see cref="ObserveElementWithAccess"/> into the memberships at once and records what the query keeps of each, letting go of a second subscription where two of them were one observation
+    /// </summary>
+    /// <summary>
+    /// Observes every element of the source in order, placing them at the end in runs short enough that no array made to place them is large enough for the large object heap
+    /// </summary>
+    void ObserveSourceWithAccess(ref FaultList? faultList, ref int runningCount)
+    {
+        var observed = new Observed(source.HasIndexerPenalty ? 0 : Math.Min(source.Count, placementChunk));
+        if (!source.HasIndexerPenalty)
+            for (int i = 0, ii = source.Count; i < ii; ++i)
+            {
+                ObserveElementWithAccess(source[i], observed, ref faultList, ref runningCount);
+                if (observed.Count == placementChunk)
+                {
+                    PlaceObservedWithAccess(memberships.Count, observed);
+                    observed.Clear();
+                }
+            }
         else
-            (observableExpressionStates ??= []).Add(observableExpression, (new(node), fault));
+            foreach (var element in source)
+            {
+                ObserveElementWithAccess(element, observed, ref faultList, ref runningCount);
+                if (observed.Count == placementChunk)
+                {
+                    PlaceObservedWithAccess(memberships.Count, observed);
+                    observed.Clear();
+                }
+            }
+        PlaceObservedWithAccess(memberships.Count, observed);
+    }
+
+    void PlaceObservedWithAccess(int index, Observed observed)
+    {
+        if (observed.Count == 0)
+            return;
+        var nodes = memberships.InsertRange(index, observed);
+        for (var i = 0; i < nodes.Length; ++i)
+        {
+            var node = nodes[i];
+            var observableExpression = node.Item;
+            ref var state = ref StateOfWithAccess(observableExpression);
+            if (Unsafe.IsNullRef(ref state))
+                (observableExpressionStates ??= []).Add(observableExpression, (new(node), observed.FaultAt(i)));
+            else
+            {
+                observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
+                state.Nodes.Add(node);
+            }
+        }
     }
 
     protected override void OnInitialization()
@@ -224,12 +326,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         {
             FaultList? faultList = null;
             var runningCount = 0;
-            if (!source.HasIndexerPenalty)
-                for (int i = 0, ii = source.Count; i < ii; ++i)
-                    ObserveElementWithAccess(source[i], ref faultList, ref runningCount);
-            else
-                foreach (var element in source)
-                    ObserveElementWithAccess(element, ref faultList, ref runningCount);
+            ObserveSourceWithAccess(ref faultList, ref runningCount);
             count = runningCount;
             OperationFault = faultList?.Fault;
             InheritOperationFault(source.OperationFault);
@@ -309,15 +406,40 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
             var newCount = 0;
             switch (e.Action)
             {
+                case NotifyCollectionChangedAction.Remove when e.NewItems is null && e.OldStartingIndex == 0 && e.OldItems is { } removedAll && removedAll.Count == memberships.Count:
+                    var removedItems = new ChangedElements<TElement>();
+                    for (var node = memberships.FirstNode; node is not null; node = memberships.Next(node))
+                        if (node.Weight == 1)
+                            removedItems.Add(node.Item.Argument);
+                    if (observableExpressionStates is { } removedStates)
+                    {
+                        foreach (var (observableExpression, state) in removedStates)
+                        {
+                            if (state.Fault is not null)
+                                faultList ??= new FaultList();
+                            observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
+                            for (int i = 0, ii = state.Nodes.Count; i < ii; ++i)
+                                observableExpression.Dispose();
+                        }
+                        removedStates.Clear();
+                    }
+                    memberships.Clear();
+                    enumerationSnapshot = null;
+                    enumerationSnapshotShared = false;
+                    if (removedItems.Count > 0)
+                        eventArgs = removedItems.ToRemoval(0);
+                    break;
                 case NotifyCollectionChangedAction.Add:
                 case NotifyCollectionChangedAction.Replace:
                 case NotifyCollectionChangedAction.Remove:
                     var oldItems = new ChangedElements<TElement>();
                     if (e.OldItems is not null && e.OldStartingIndex >= 0)
+                    {
+                        var removedNodes = e.OldItems.Count == 1 ? null : memberships.RemoveRange(e.OldStartingIndex, e.OldItems.Count);
                         for (var i = e.OldItems.Count - 1; i >= 0; --i)
                         {
                             var element = (TElement)e.OldItems[i]!;
-                            var node = memberships.RemoveAt(e.OldStartingIndex + i);
+                            var node = removedNodes is null ? memberships.RemoveAt(e.OldStartingIndex) : removedNodes[i];
                             var observableExpression = node.Item;
                             var fault = observableExpressionStates![observableExpression].Fault;
                             ReleaseMembershipWithAccess(node);
@@ -330,31 +452,58 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                                 oldItems.Add(element);
                             observableExpression.Dispose();
                         }
+                    }
                     oldItems.Reverse();
                     var newItems = new ChangedElements<TElement>();
-                    if (e.NewItems is not null && e.NewStartingIndex >= 0)
+                    if (e.NewItems is { Count: 1 } && e.NewStartingIndex >= 0)
+                    {
+                        var element = (TElement)e.NewItems[0]!;
+                        var observableExpression = collectionObserver.ExpressionObserver.ObserveWithoutOptimization(Predicate, element);
+                        ref var state = ref StateOfWithAccess(observableExpression);
+                        var isObserved = !Unsafe.IsNullRef(ref state);
+                        if (!isObserved)
+                            observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
+                        var (fault, result) = observableExpression.Evaluation;
+                        var node = memberships.Insert(e.NewStartingIndex, observableExpression, result ? 1 : 0);
+                        if (isObserved)
+                            state.Nodes.Add(node);
+                        else
+                            (observableExpressionStates ??= []).Add(observableExpression, (new(node), fault));
+                        if (fault is not null)
+                        {
+                            faultList ??= new FaultList(OwnOperationFault);
+                            faultList.Check(observableExpression);
+                        }
+                        if (result)
+                            newItems.Add(element);
+                    }
+                    else if (e.NewItems is not null && e.NewStartingIndex >= 0)
+                    {
+                        var observed = new Observed(Math.Min(e.NewItems.Count, placementChunk));
+                        var placed = 0;
                         for (var i = 0; i < e.NewItems.Count; ++i)
                         {
                             var element = (TElement)e.NewItems[i]!;
                             var observableExpression = collectionObserver.ExpressionObserver.ObserveWithoutOptimization(Predicate, element);
-                            ref var state = ref StateOfWithAccess(observableExpression);
-                            var isObserved = !Unsafe.IsNullRef(ref state);
-                            if (!isObserved)
-                                observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
+                            observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
                             var (fault, result) = observableExpression.Evaluation;
-                            var node = memberships.Insert(e.NewStartingIndex + i, observableExpression, result ? 1 : 0);
-                            if (isObserved)
-                                state.Nodes.Add(node);
-                            else
-                                (observableExpressionStates ??= []).Add(observableExpression, (new(node), fault));
-                            if (fault is not null)
-                            {
-                                faultList ??= new FaultList(OwnOperationFault);
-                                faultList.Check(observableExpression);
-                            }
+                            observed.Add(observableExpression, result ? 1 : 0, fault);
                             if (result)
                                 newItems.Add(element);
+                            if (observed.Count == placementChunk || i == e.NewItems.Count - 1)
+                            {
+                                PlaceObservedWithAccess(e.NewStartingIndex + placed, observed);
+                                for (var j = 0; j < observed.Count; ++j)
+                                    if (observed.FaultAt(j) is not null)
+                                    {
+                                        faultList ??= new FaultList(OwnOperationFault);
+                                        faultList.Check(observed[j].Item);
+                                    }
+                                placed += observed.Count;
+                                observed.Clear();
+                            }
                         }
+                    }
                     if (newItems.Count > 0)
                     {
                         var translatedIndex = memberships.PrefixWeightBefore(e.NewStartingIndex);
@@ -415,12 +564,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                     memberships.Clear();
                     enumerationSnapshot = null;
                     enumerationSnapshotShared = false;
-                    if (!source.HasIndexerPenalty)
-                        for (int i = 0, ii = source.Count; i < ii; ++i)
-                            ObserveElementWithAccess(source[i], ref faultList, ref newCount);
-                    else
-                        foreach (var element in source)
-                            ObserveElementWithAccess(element, ref faultList, ref newCount);
+                    ObserveSourceWithAccess(ref faultList, ref newCount);
                     eventArgs = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
                     break;
                 default:

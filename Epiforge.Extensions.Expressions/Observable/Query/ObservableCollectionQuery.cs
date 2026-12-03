@@ -114,6 +114,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         internal Dictionary<Type, ObservableQuery>? CastQueries;
         internal Dictionary<(int soughtComparison, IComparer<TElement> comparer), ObservableCollectionComparisonQuery<TElement>>? ComparisonQueries;
         internal ObservableCollectionCountQuery<TElement>? CountQuery;
+        internal Dictionary<IEqualityComparer<TElement>, ObservableCollectionDistinctQuery<TElement>>? DistinctQueries;
         internal Dictionary<(Expression keySelector, object keyEqualityComparer), ObservableQuery>? GroupByQueries;
         internal Dictionary<Func<int, int>, ObservableCollectionIndexForCountQuery<TElement>>? IndexForCountQueries;
         internal Dictionary<(Index? index, bool outOfRangeIsDefault), ObservableQuery>? IndexQueries;
@@ -218,6 +219,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
                     count += caches.CastQueries?.Values.Sum(castQuery => 1 + castQuery.CachedObservableQueries) ?? 0;
                     count += caches.ComparisonQueries?.Values.Sum(comparerQuery => 1 + comparerQuery.CachedObservableQueries) ?? 0;
                     count += caches.CountQuery is null ? 0 : 1 + caches.CountQuery.CachedObservableQueries;
+                    count += caches.DistinctQueries?.Values.Sum(distinctQuery => 1 + distinctQuery.CachedObservableQueries) ?? 0;
                     count += caches.GroupByQueries?.Values.Sum(groupByQuery => 1 + groupByQuery.CachedObservableQueries) ?? 0;
                     count += caches.IndexForCountQueries?.Values.Sum(indexForCountQuery => 1 + indexForCountQuery.CachedObservableQueries) ?? 0;
                     count += caches.IndexQueries?.Values.Sum(indexQuery => 1 + indexQuery.CachedObservableQueries) ?? 0;
@@ -1039,18 +1041,32 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     public IObservableCollectionQuery<TElement> ObserveDistinct(IEqualityComparer<TElement> comparer)
     {
         ArgumentNullException.ThrowIfNull(comparer);
-        var groupBy = ObserveGroupBy(IdentityLambdas.Selector, comparer);
-        try
+        ObservableCollectionDistinctQuery<TElement> distinctQuery;
+        lock (ChildrenAccess)
         {
-            var select = groupBy.ObserveSelect(IdentityLambdas.GroupingKey);
-            select.Disposed += (_, _) => groupBy.Dispose();
-            return select;
+            var caches = childQueryCaches ??= new();
+            if ((caches.DistinctQueries ??= []).TryGetValue(comparer, out distinctQuery!))
+            {
+                ++distinctQuery.Observations;
+                return distinctQuery.AsScoped();
+            }
         }
-        catch
+        var built = new ObservableCollectionDistinctQuery<TElement>(collectionObserver, this, comparer);
+        built.Observations = 1;
+        built.Initialize();
+        lock (ChildrenAccess)
         {
-            groupBy.Dispose();
-            throw;
+            var caches = childQueryCaches ??= new();
+            if (!(caches.DistinctQueries ??= []).TryGetValue(comparer, out distinctQuery!))
+            {
+                caches.DistinctQueries.Add(comparer, built);
+                built.IsCached = true;
+                return built.AsScoped();
+            }
+            ++distinctQuery.Observations;
         }
+        built.Release();
+        return distinctQuery.AsScoped();
     }
 
     [return: DisposeWhenDiscarded]
@@ -2279,6 +2295,23 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             {
                 if (prependQuery.IsCached)
                     childQueryCaches!.PrependQueries!.Remove(prependQuery.Prepended);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    internal bool QueryDisposed(ObservableCollectionDistinctQuery<TElement> distinctQuery)
+    {
+        lock (ChildrenAccess)
+        {
+            var remaining = --distinctQuery.Observations;
+            if (remaining < 0)
+                throw new InvalidOperationException("an observation was released more times than it was acquired");
+            if (remaining == 0)
+            {
+                if (distinctQuery.IsCached)
+                    childQueryCaches!.DistinctQueries!.Remove(distinctQuery.Comparer);
                 return true;
             }
         }

@@ -367,4 +367,27 @@ public class CollectionOrderBy
         Assert.AreEqual(0, collectionObserver.CachedObservableQueries);
         Assert.AreEqual(0, collectionObserver.ExpressionObserver.CachedObservableExpressions);
     }
+    [TestMethod]
+    public void AnEnumerationBegunBeforeChangesFinishesOverTheOrderItBeganWith()
+    {
+        var people = new ObservableRangeCollection<TestPerson>(new[] { "A", "BB", "CCC", "DDDD", "EEEEE" }.Select(name => new TestPerson(name)));
+        var collectionObserver = CollectionObserverHelpers.Create();
+        using var sourceQuery = collectionObserver.ObserveReadOnlyList(people);
+        using var orderByQuery = sourceQuery.ObserveOrderBy(person => person.Name!.Length);
+        var before = orderByQuery.ToList();
+        using var enumerator = orderByQuery.GetEnumerator();
+        Assert.IsTrue(enumerator.MoveNext());
+        people[0].Name = "AAAAAAA";
+        people.Add(new TestPerson("FF"));
+        people.RemoveAt(2);
+        var during = new List<TestPerson> { enumerator.Current };
+        while (enumerator.MoveNext())
+            during.Add(enumerator.Current);
+        CollectionAssert.AreEqual(before, during, "the enumeration begun before the changes did not finish over the order it began with");
+        var expected = people.OrderBy(person => person.Name!.Length).ToList();
+        CollectionAssert.AreEqual(expected, orderByQuery.ToList(), "an enumeration after the changes did not yield the order");
+        people[1].Name = "B";
+        people.Move(0, 3);
+        CollectionAssert.AreEqual(people.OrderBy(person => person.Name!.Length).ToList(), orderByQuery.ToList(), "a patched snapshot diverged from the order");
+    }
 }

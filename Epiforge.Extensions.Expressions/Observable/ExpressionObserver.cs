@@ -56,7 +56,7 @@ public class ExpressionObserver :
             case IndexExpression indexExpression:
                 return Expression.MakeIndex(ReplaceParameters(parameterTranslation, indexExpression.Object!), indexExpression.Indexer, indexExpression.Arguments.Select(argument => ReplaceParameters(parameterTranslation, argument)));
             case LambdaExpression lambdaExpression:
-                return lambdaExpression;
+                return ReplaceParametersInLambda(parameterTranslation, lambdaExpression);
             case MemberExpression memberExpression:
                 return Expression.MakeMemberAccess(memberExpression.Expression is { } instanceExpression ? ReplaceParameters(parameterTranslation, instanceExpression) : null, memberExpression.Member);
             case MemberInitExpression memberInitExpression:
@@ -69,7 +69,7 @@ public class ExpressionObserver :
                 var newArguments = newExpression.Arguments.Select(argument => ReplaceParameters(parameterTranslation, argument));
                 return newExpression.Constructor is null ? newExpression : newExpression.Members is null ? Expression.New(newExpression.Constructor, newArguments) : Expression.New(newExpression.Constructor, newArguments, newExpression.Members);
             case ParameterExpression parameterExpression:
-                return parameterTranslation[parameterExpression];
+                return parameterTranslation.TryGetValue(parameterExpression, out var replacement) ? replacement : parameterExpression;
             case TryExpression tryExpression:
                 ThrowIfUnobservable(tryExpression);
                 var catchBlocks = tryExpression.Handlers;
@@ -81,11 +81,31 @@ public class ExpressionObserver :
                 return Expression.TypeIs(ReplaceParameters(parameterTranslation, typeBinaryExpression.Expression), typeBinaryExpression.TypeOperand);
             case UnaryExpression { NodeType: ExpressionType.Throw, Operand: null }:
                 throw new NotSupportedException("A rethrow can be observed only as the whole body of a catch block");
+            case UnaryExpression { NodeType: ExpressionType.Quote } quoteExpression:
+                return quoteExpression;
             case UnaryExpression unaryExpression:
                 return Expression.MakeUnary(unaryExpression.NodeType, ReplaceParameters(parameterTranslation, unaryExpression.Operand), unaryExpression.Type, unaryExpression.Method);
             default:
                 throw new NotSupportedException($"Cannot replace parameters in {expression?.GetType().Name ?? "null expression"}");
         }
+    }
+
+    /// <summary>
+    /// Replaces the parameters of an enclosing lambda which a nested lambda reads, leaving the nested lambda's own parameters to it, so that a lambda the graph invokes is built over the same arguments its enclosing lambda was
+    /// </summary>
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Rebuilds a node the caller's expression already contains, with the same types and members, so whatever this needs the caller's own expression needed first")]
+    static LambdaExpression ReplaceParametersInLambda(Dictionary<ParameterExpression, ConstantExpression> parameterTranslation, LambdaExpression lambdaExpression)
+    {
+        var parameters = lambdaExpression.Parameters;
+        var translation = parameterTranslation;
+        for (int i = 0, ii = parameters.Count; i < ii; ++i)
+            if (translation.ContainsKey(parameters[i]))
+            {
+                if (ReferenceEquals(translation, parameterTranslation))
+                    translation = new(parameterTranslation);
+                translation.Remove(parameters[i]);
+            }
+        return Expression.Lambda(lambdaExpression.Type, ReplaceParameters(translation, lambdaExpression.Body), lambdaExpression.Name, lambdaExpression.TailCall, parameters);
     }
 
     internal static bool IsRethrow(Expression expression) =>
@@ -1192,6 +1212,17 @@ public class ExpressionObserver :
         var sites = new DirectSubscriptionSite[subscriptions.Count];
         for (var i = 0; i < sites.Length; ++i)
             sites[i] = Site(subscriptions[i], observedBody, parameter, fixedSubexpressions, plan.Links);
+        Func<Delegate>? settlerFactory = null;
+        if (plan.Links.Count > 0)
+        {
+            var linkGroups = new int[plan.Links.Count];
+            Array.Fill(linkGroups, -1);
+            for (var i = 0; i < sites.Length; ++i)
+                if (sites[i].Link is var link && link >= 0 && linkGroups[link] < 0)
+                    linkGroups[link] = sites[i].DeferredGroup;
+            var settle = rewriter.Settle(observedBody, linkGroups);
+            settlerFactory = () => CompileEvaluation<TArgument, object?>(settle, parameter, values, reached, links, held);
+        }
         for (var i = 0; i < shared.Length; ++i)
         {
             shared[i].ValueOffset = fixedSubexpressions.Count;
@@ -1199,7 +1230,7 @@ public class ExpressionObserver :
         }
         for (var i = 0; i < shared.Length; ++i)
             shared[i].Slot = fixedSubexpressions.Count + 2 * i;
-        return new DirectEvaluator(lambdaExpression, CompileEvaluation<TArgument, TResult>(body, parameter, values, reached, links, held), [.. fixedSubexpressions], sites, plan.DeferredGroups.Count, plan.Links.Count, plan.Held, plan.Recaptured.Count, shared, sharing?.ResultType);
+        return new DirectEvaluator(lambdaExpression, CompileEvaluation<TArgument, TResult>(body, parameter, values, reached, links, held), [.. fixedSubexpressions], sites, plan.DeferredGroups.Count, plan.Links.Count, settlerFactory, plan.Held, plan.Recaptured.Count, shared, sharing?.ResultType);
     }
 
     static string Subexpressions(SharedSubexpression.Component[] components) =>
@@ -1212,6 +1243,13 @@ public class ExpressionObserver :
     {
         for (var i = 0; i < shared.Length; ++i)
         {
+            if (shared[i].Body.Type.IsValueType)
+            {
+                if (CompileTypedShared(shared[i]) is not { Sites: not null } typedEvaluator)
+                    return null;
+                shared[i].Evaluator = typedEvaluator;
+                continue;
+            }
             var lambdaExpression = Expression.Lambda<Func<object?, object?>>(shared[i].Body, Expression.Parameter(typeof(object), "unread"));
             if (Compile<object?, object?>(lambdaExpression, lambdaExpression, shared[i]) is not { Sites: not null } evaluator)
                 return null;
@@ -1286,6 +1324,32 @@ public class ExpressionObserver :
     /// <summary>
     /// Builds the one observation of a shared subexpression for the inputs the observation taking it pinned
     /// </summary>
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Reached only where the runtime generates code")]
+    [UnconditionalSuppressMessage("Trimming", "IL2060", Justification = "The generic methods are this type's own and kept by the references below")]
+    DirectEvaluator? CompileTypedShared(SharedSubexpression shared)
+    {
+        var resultType = shared.Body.Type;
+        var evaluator = (DirectEvaluator?)compileTypedSharedMethod.MakeGenericMethod(resultType).Invoke(this, [shared]);
+        shared.TypedBuild = (Func<DirectEvaluator, object?[], ObservableExpression>)buildTypedSharedMethod.MakeGenericMethod(resultType).CreateDelegate(typeof(Func<DirectEvaluator, object?[], ObservableExpression>), this);
+        return evaluator;
+    }
+
+    DirectEvaluator CompileTypedSharedOf<TResult>(SharedSubexpression shared)
+    {
+        var lambdaExpression = Expression.Lambda<Func<object?, TResult>>(shared.Body, Expression.Parameter(typeof(object), "unread"));
+        return Compile<object?, TResult>(lambdaExpression, lambdaExpression, shared);
+    }
+
+    ObservableExpression BuildTypedShared<TResult>(DirectEvaluator evaluator, object?[] values)
+    {
+        var shared = Build<object?, TResult>(evaluator, null, values);
+        shared.Initialize();
+        return shared;
+    }
+
+    static readonly MethodInfo compileTypedSharedMethod = typeof(ExpressionObserver).GetMethod(nameof(CompileTypedSharedOf), BindingFlags.Instance | BindingFlags.NonPublic)!;
+    static readonly MethodInfo buildTypedSharedMethod = typeof(ExpressionObserver).GetMethod(nameof(BuildTypedShared), BindingFlags.Instance | BindingFlags.NonPublic)!;
+
     internal ObservableExpression BuildShared(DirectEvaluator evaluator, object?[] values)
     {
         var shared = Build<object?, object?>(evaluator, null, values);

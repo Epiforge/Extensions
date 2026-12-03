@@ -89,4 +89,44 @@ public class CollectionToLookup
         Assert.AreEqual(0, collectionObserver.CachedObservableQueries);
         Assert.AreEqual(0, collectionObserver.ExpressionObserver.CachedObservableExpressions);
     }
+    [TestMethod]
+    public void EmptyingTheSourceInOneChangeEmptiesEveryGroupAndKeepsEveryGrouping()
+    {
+        var source = new ObservableRangeCollection<int>(Enumerable.Range(0, 20));
+        var collectionObserver = CollectionObserverHelpers.Create();
+        using (var sourceQuery = collectionObserver.ObserveReadOnlyList(source))
+        {
+            using (var lookupQuery = sourceQuery.ObserveToLookup(value => value % 4))
+            {
+                var groupings = ((IEnumerable<IObservableGrouping<int, int>>)lookupQuery).ToList();
+                Assert.AreEqual(4, groupings.Count);
+                var elementsRemovedFromGroupings = 0;
+                foreach (var grouping in groupings)
+                    grouping.CollectionChanged += (_, e) =>
+                    {
+                        if (e.Action is NotifyCollectionChangedAction.Remove)
+                            elementsRemovedFromGroupings += e.OldItems!.Count;
+                        else if (e.Action is NotifyCollectionChangedAction.Reset)
+                            Assert.Fail("a grouping announced a reset");
+                    };
+                var lookupChanges = 0;
+                void groupingsChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+                    ++lookupChanges;
+                ((INotifyCollectionChanged)lookupQuery).CollectionChanged += groupingsChanged;
+                source.RemoveRange(0, source.Count);
+                ((INotifyCollectionChanged)lookupQuery).CollectionChanged -= groupingsChanged;
+                Assert.AreEqual(20, elementsRemovedFromGroupings, "the groupings did not announce every element leaving");
+                Assert.AreEqual(0, lookupChanges, "the lookup changed its groupings when only their elements left");
+                CollectionAssert.AreEquivalent(groupings, ((IEnumerable<IObservableGrouping<int, int>>)lookupQuery).ToList(), "the lookup did not keep its groupings");
+                Assert.IsTrue(groupings.All(grouping => grouping.Count == 0), "a grouping kept an element");
+                Assert.IsTrue(lookupQuery.ContainsKey(0), "the lookup dropped a key its grouping should have kept");
+                source.AddRange(Enumerable.Range(0, 6));
+                CollectionAssert.AreEquivalent(new[] { 0, 4 }, lookupQuery[0].ToList());
+                CollectionAssert.AreEquivalent(new[] { 3 }, lookupQuery[3].ToList());
+            }
+            Assert.AreEqual(0, sourceQuery.CachedObservableQueries);
+        }
+        Assert.AreEqual(0, collectionObserver.CachedObservableQueries);
+        Assert.AreEqual(0, collectionObserver.ExpressionObserver.CachedObservableExpressions);
+    }
 }

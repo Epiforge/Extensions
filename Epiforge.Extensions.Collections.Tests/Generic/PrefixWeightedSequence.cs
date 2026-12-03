@@ -391,4 +391,94 @@ public class PrefixWeightedSequence
         Assert.IsNull(sequence.NodeAtWeightFrom(only, 0, -1));
         Assert.IsNull(sequence.NodeAtWeightFrom(only, 0, 1));
     }
+    [TestMethod]
+    [Timeout(300000)]
+    public void RangeInsertionsAndRemovalsAgreeWithAListOfTheSameContent()
+    {
+        for (var seed = 0; seed < 15; ++seed)
+        {
+            var random = new Random(seed);
+            var sequence = new PrefixWeightedSequence<int>();
+            var reference = new List<(int Item, int Weight)>();
+            var nodes = new List<PrefixWeightedSequenceNode<int>>();
+            var nextItem = 0;
+            for (var operation = 0; operation < 1500; ++operation)
+            {
+                var count = reference.Count;
+                var choice = random.Next(100);
+                string performed;
+                if (count == 0 || choice < 30)
+                {
+                    var index = random.Next(count + 1);
+                    var inserted = new List<(int Item, int Weight)>();
+                    for (int j = 0, jj = random.Next(0, 40); j < jj; ++j)
+                        inserted.Add((nextItem++, random.Next(4)));
+                    var insertedNodes = sequence.InsertRange(index, inserted);
+                    Assert.AreEqual(inserted.Count, insertedNodes.Length, $"seed {seed}, operation {operation}: InsertRange returned the wrong number of nodes");
+                    for (var j = 0; j < inserted.Count; ++j)
+                        Assert.AreEqual(inserted[j].Item, insertedNodes[j].Item, $"seed {seed}, operation {operation}: InsertRange returned its nodes out of order");
+                    reference.InsertRange(index, inserted);
+                    nodes.InsertRange(index, insertedNodes);
+                    performed = $"insert {inserted.Count} at {index}";
+                }
+                else if (choice < 55)
+                {
+                    var removeCount = random.Next(0, Math.Min(40, count) + 1);
+                    var index = random.Next(count - removeCount + 1);
+                    var removedNodes = sequence.RemoveRange(index, removeCount);
+                    Assert.AreEqual(removeCount, removedNodes.Length, $"seed {seed}, operation {operation}: RemoveRange returned the wrong number of nodes");
+                    for (var j = 0; j < removeCount; ++j)
+                    {
+                        Assert.AreSame(nodes[index + j], removedNodes[j], $"seed {seed}, operation {operation}: RemoveRange returned its nodes out of order");
+                        Assert.AreEqual(reference[index + j].Weight, removedNodes[j].Weight, $"seed {seed}, operation {operation}: a removed node lost its weight");
+                    }
+                    reference.RemoveRange(index, removeCount);
+                    nodes.RemoveRange(index, removeCount);
+                    performed = $"remove {removeCount} at {index}";
+                }
+                else if (choice < 75)
+                {
+                    var index = random.Next(count + 1);
+                    var weight = random.Next(4);
+                    var node = sequence.Insert(index, nextItem, weight);
+                    reference.Insert(index, (nextItem++, weight));
+                    nodes.Insert(index, node);
+                    performed = $"insert one at {index}";
+                }
+                else if (choice < 90)
+                {
+                    var index = random.Next(count);
+                    sequence.RemoveAt(index);
+                    reference.RemoveAt(index);
+                    nodes.RemoveAt(index);
+                    performed = $"remove one at {index}";
+                }
+                else
+                {
+                    var index = random.Next(count);
+                    var weight = random.Next(4);
+                    sequence.SetWeight(nodes[index], weight);
+                    reference[index] = (reference[index].Item, weight);
+                    performed = $"set the weight at {index} to {weight}";
+                }
+                CheckAgainstReference(sequence, reference, nodes, random, $"seed {seed}, operation {operation}, after {performed}");
+            }
+        }
+    }
+
+    [TestMethod]
+    public void RangeOperationsValidateTheirArguments()
+    {
+        var sequence = new PrefixWeightedSequence<int>();
+        sequence.InsertRange(0, [(1, 1), (2, 1), (3, 1)]);
+        Assert.ThrowsException<ArgumentOutOfRangeException>(() => sequence.InsertRange(4, [(4, 1)]));
+        Assert.ThrowsException<ArgumentOutOfRangeException>(() => sequence.InsertRange(-1, [(4, 1)]));
+        Assert.ThrowsException<ArgumentOutOfRangeException>(() => sequence.InsertRange(0, [(4, -1)]));
+        Assert.ThrowsException<ArgumentOutOfRangeException>(() => sequence.RemoveRange(2, 2));
+        Assert.ThrowsException<ArgumentOutOfRangeException>(() => sequence.RemoveRange(-1, 1));
+        Assert.ThrowsException<ArgumentOutOfRangeException>(() => sequence.RemoveRange(0, 4));
+        Assert.AreEqual(0, sequence.RemoveRange(3, 0).Length);
+        Assert.AreEqual(0, sequence.InsertRange(3, []).Length);
+        Assert.AreEqual(3, sequence.Count);
+    }
 }

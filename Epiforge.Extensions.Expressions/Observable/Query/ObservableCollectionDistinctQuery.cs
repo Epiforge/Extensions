@@ -1,0 +1,315 @@
+namespace Epiforge.Extensions.Expressions.Observable.Query;
+
+/// <summary>
+/// Keeps one of each distinct element of the query it is built over, in the order each was first seen, counting the occurrences of each and observing nothing per element, since whether two elements are equal is fixed by the elements and the comparer
+/// </summary>
+/// <remarks>
+/// This was a grouping by the element itself and a projection of each grouping's key, which observed every element through a key selector whose value could not change and built a grouping, a collection and a query over it for every distinct element. This keeps what that announced: a distinct element is added at the end when its first occurrence arrives and removed where it stands when its last occurrence leaves, the element kept being the occurrence which arrived first; a reset keeps those which remain where they are and adds the new ones after them in the order they occur
+/// </remarks>
+sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> source, IEqualityComparer<TElement> comparer) :
+    ObservableCollectionQuery<TElement>(collectionObserver),
+    IObservableQueryDependent
+{
+    sealed class ResultsEnumerator :
+        IEnumerator<TElement>
+    {
+        internal ResultsEnumerator(ObservableCollectionDistinctQuery<TElement> query, List<TElement> results)
+        {
+            this.query = query;
+            this.results = results;
+            enumerator = results.GetEnumerator();
+        }
+
+        List<TElement>.Enumerator enumerator;
+        bool isDisposed;
+        readonly ObservableCollectionDistinctQuery<TElement> query;
+        readonly List<TElement> results;
+
+        public TElement Current =>
+            enumerator.Current;
+
+        object? IEnumerator.Current =>
+            enumerator.Current;
+
+        public void Dispose()
+        {
+            if (isDisposed)
+                return;
+            isDisposed = true;
+            enumerator.Dispose();
+            Interlocked.Decrement(ref query.liveEnumerations);
+        }
+
+        public bool MoveNext() =>
+            enumerator.MoveNext();
+
+        public void Reset() =>
+            enumerator = results.GetEnumerator();
+    }
+
+    readonly object access = new();
+    internal readonly IEqualityComparer<TElement> Comparer = comparer;
+    readonly NullableKeyDictionary<TElement, int> occurrencesByElement = new(comparer);
+    int liveEnumerations;
+    int occurrences;
+    bool released;
+    List<TElement> results = [];
+    bool resultsLent;
+    ObservableQuerySubscription? sourceSubscription;
+
+    public override TElement this[int index]
+    {
+        get
+        {
+            lock (access)
+            {
+                if (index < 0 || index >= results.Count)
+                    throw ExceptionHelper.IndexArgumentWasOutOfRange;
+                return results[index];
+            }
+        }
+    }
+
+    private protected override int CountAtInitialization =>
+        results.Count;
+
+    private protected override int CurrentCount
+    {
+        get
+        {
+            lock (access)
+                return results.Count;
+        }
+    }
+
+    internal override bool HasIndexerPenalty =>
+        false;
+
+    /// <summary>
+    /// Counts an occurrence of an element, adding it at the end of the results where it is the first
+    /// </summary>
+    /// <returns><c>true</c> if the element was added to the results; otherwise, <c>false</c></returns>
+    bool AddOccurrenceWithAccess(TElement element)
+    {
+        ++occurrences;
+        if (occurrencesByElement.TryGetValue(element, out var count))
+        {
+            occurrencesByElement[element] = count + 1;
+            return false;
+        }
+        occurrencesByElement.Add(element, 1);
+        results.Add(element);
+        return true;
+    }
+
+    protected override bool Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            var removedFromCache = source.QueryDisposed(this);
+            if (removedFromCache)
+            {
+                lock (access)
+                {
+                    released = true;
+                    source.UnsubscribeDependent(sourceSubscription!);
+                }
+                RemovedFromCache();
+            }
+            return removedFromCache;
+        }
+        return true;
+    }
+
+    public override IEnumerator<TElement> GetEnumerator()
+    {
+        lock (access)
+        {
+            resultsLent = true;
+            Interlocked.Increment(ref liveEnumerations);
+            return new ResultsEnumerator(this, results);
+        }
+    }
+
+    /// <summary>
+    /// Finds a distinct element in the results by searching from both ends at once, since an element is added at the end, so that one which arrived lately is found near the end and one which has been there longest near the front
+    /// </summary>
+    int IndexOfWithAccess(TElement element)
+    {
+        for (int front = 0, back = results.Count - 1; front <= back; ++front, --back)
+        {
+            if (Comparer.Equals(results[front], element))
+                return front;
+            if (Comparer.Equals(results[back], element))
+                return back;
+        }
+        return -1;
+    }
+
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e) =>
+        SourceCollectionChanged(e);
+
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(OperationFault))
+        {
+            using var changeHold = HoldOwnChanges();
+            lock (access)
+                if (!released)
+                    InheritOperationFault(source.OperationFault);
+        }
+    }
+
+    protected override void OnInitialization()
+    {
+        using var changeHold = HoldChangesOf(source);
+        lock (access)
+        {
+            ObserveSourceWithAccess();
+            InheritOperationFault(source.OperationFault);
+            sourceSubscription = source.SubscribeDependent(this);
+        }
+    }
+
+    void ObserveSourceWithAccess()
+    {
+        if (!source.HasIndexerPenalty)
+            for (int i = 0, ii = source.Count; i < ii; ++i)
+                AddOccurrenceWithAccess(source[i]);
+        else
+            foreach (var element in source)
+                AddOccurrenceWithAccess(element);
+    }
+
+    /// <summary>
+    /// Readies the results to be changed, replacing them with a copy where they have been lent to an enumeration which is still under way, so that it goes on reading them as they were
+    /// </summary>
+    void PrepareResultsForChangeWithAccess()
+    {
+        if (!resultsLent)
+            return;
+        if (Volatile.Read(ref liveEnumerations) > 0)
+            results = [.. results];
+        resultsLent = false;
+    }
+
+    /// <summary>
+    /// Forgets an occurrence of an element, removing it from the results where it was the last, and announcing the removal where it stood
+    /// </summary>
+    void RemoveOccurrenceWithAccess(TElement element)
+    {
+        if (!occurrencesByElement.TryGetValue(element, out var count))
+            return;
+        --occurrences;
+        if (count > 1)
+        {
+            occurrencesByElement[element] = count - 1;
+            return;
+        }
+        occurrencesByElement.Remove(element);
+        var index = IndexOfWithAccess(element);
+        var removed = results[index];
+        results.RemoveAt(index);
+        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, (object?)removed, index));
+    }
+
+    void SourceCollectionChanged(NotifyCollectionChangedEventArgs e)
+    {
+        using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
+        lock (access)
+        {
+            if (released)
+                return;
+            PrepareResultsForChangeWithAccess();
+            if (e.Action is NotifyCollectionChangedAction.Reset)
+            {
+                var previous = results;
+                results = [];
+                occurrencesByElement.Clear();
+                occurrences = 0;
+                var current = new List<TElement>();
+                if (!source.HasIndexerPenalty)
+                    for (int i = 0, ii = source.Count; i < ii; ++i)
+                        current.Add(source[i]);
+                else
+                    current.AddRange(source);
+                var counts = new NullableKeyDictionary<TElement, int>(Comparer);
+                foreach (var element in current)
+                    counts[element] = counts.TryGetValue(element, out var count) ? count + 1 : 1;
+                foreach (var element in previous)
+                    if (counts.ContainsKey(element))
+                    {
+                        results.Add(element);
+                        occurrencesByElement.Add(element, 0);
+                    }
+                foreach (var element in current)
+                {
+                    ++occurrences;
+                    if (occurrencesByElement.TryGetValue(element, out var count))
+                        occurrencesByElement[element] = count + 1;
+                    else
+                    {
+                        occurrencesByElement.Add(element, 1);
+                        results.Add(element);
+                    }
+                }
+                OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+                return;
+            }
+            if (e.Action is NotifyCollectionChangedAction.Move)
+                return;
+            if (e.NewItems is null && e.OldItems is { Count: > 0 } removedAll && removedAll.Count == occurrences)
+            {
+                if (results.Count > 0)
+                {
+                    var removed = results;
+                    results = [];
+                    occurrencesByElement.Clear();
+                    occurrences = 0;
+                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, removed, 0));
+                }
+                return;
+            }
+        }
+        if (e.OldItems is { } oldItems)
+            for (int i = 0, ii = oldItems.Count; i < ii; ++i)
+            {
+                lock (access)
+                {
+                    if (released)
+                        return;
+                    PrepareResultsForChangeWithAccess();
+                    RemoveOccurrenceWithAccess((TElement)oldItems[i]!);
+                }
+                RaiseNotificationsDeferredSoFar();
+            }
+        if (e.NewItems is { } newItems)
+            for (int i = 0, ii = newItems.Count; i < ii; ++i)
+            {
+                lock (access)
+                {
+                    if (released)
+                        return;
+                    PrepareResultsForChangeWithAccess();
+                    var element = (TElement)newItems[i]!;
+                    if (AddOccurrenceWithAccess(element))
+                        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, (object?)element, results.Count - 1));
+                }
+                RaiseNotificationsDeferredSoFar();
+            }
+    }
+
+    public override string ToString() =>
+        $"distinct elements of {source}";
+
+    private protected override bool TryCopyTo(TElement[] array, int arrayIndex)
+    {
+        lock (access)
+        {
+            if (array.Length - arrayIndex < results.Count)
+                return false;
+            results.CopyTo(array, arrayIndex);
+            return true;
+        }
+    }
+}

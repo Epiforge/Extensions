@@ -133,6 +133,7 @@ public interface IExpressionObserver
     /// <typeparam name="TResult">The type that <paramref name="lambdaExpression"/> returns</typeparam>
     /// <param name="lambdaExpression">The lambda expression</param>
     /// <param name="arguments">The arguments</param>
+    /// <returns>An observable expression belonging to the caller alone, which the caller disposes of; an implementation must not return one it has given to another caller, since the queries of this library dispose of the observable expressions they are given</returns>
     [return: DisposeWhenDiscarded]
     IObservableExpression<TResult> Observe<TResult>(LambdaExpression lambdaExpression, params object?[] arguments);
 
@@ -142,6 +143,7 @@ public interface IExpressionObserver
     /// <typeparam name="TResult">The type that <paramref name="lambdaExpression"/> returns</typeparam>
     /// <param name="lambdaExpression">The lambda expression</param>
     /// <param name="arguments">The arguments</param>
+    /// <returns>An observable expression belonging to the caller alone, which the caller disposes of; an implementation must not return one it has given to another caller, since the queries of this library dispose of the observable expressions they are given</returns>
     [return: DisposeWhenDiscarded]
     IObservableExpression<TResult> ObserveWithoutOptimization<TResult>(LambdaExpression lambdaExpression, params object?[] arguments);
 
@@ -150,6 +152,7 @@ public interface IExpressionObserver
     /// </summary>
     /// <typeparam name="TResult">The type that <paramref name="expression"/> returns</typeparam>
     /// <param name="expression">The strongly-typed lambda expression</param>
+    /// <returns>An observable expression belonging to the caller alone, which the caller disposes of; an implementation must not return one it has given to another caller, since the queries of this library dispose of the observable expressions they are given</returns>
     [return: DisposeWhenDiscarded]
     IObservableExpression<TResult> Observe<TResult>(Expression<Func<TResult>> expression);
 
@@ -158,6 +161,7 @@ public interface IExpressionObserver
     /// </summary>
     /// <typeparam name="TResult">The type that <paramref name="expression"/> returns</typeparam>
     /// <param name="expression">The strongly-typed lambda expression</param>
+    /// <returns>An observable expression belonging to the caller alone, which the caller disposes of; an implementation must not return one it has given to another caller, since the queries of this library dispose of the observable expressions they are given</returns>
     [return: DisposeWhenDiscarded]
     IObservableExpression<TResult> ObserveWithoutOptimization<TResult>(Expression<Func<TResult>> expression);
 
@@ -168,6 +172,7 @@ public interface IExpressionObserver
     /// <typeparam name="TResult">The type that <paramref name="expression"/> returns</typeparam>
     /// <param name="argument">The argument</param>
     /// <param name="expression">The strongly-typed lambda expression</param>
+    /// <returns>An observable expression belonging to the caller alone, which the caller disposes of; an implementation must not return one it has given to another caller, since the queries of this library dispose of the observable expressions they are given</returns>
     [return: DisposeWhenDiscarded]
     IObservableExpression<TArgument, TResult> Observe<TArgument, TResult>(Expression<Func<TArgument, TResult>> expression, TArgument argument);
 
@@ -178,6 +183,7 @@ public interface IExpressionObserver
     /// <typeparam name="TResult">The type that <paramref name="expression"/> returns</typeparam>
     /// <param name="argument">The argument</param>
     /// <param name="expression">The strongly-typed lambda expression</param>
+    /// <returns>An observable expression belonging to the caller alone, which the caller disposes of; an implementation must not return one it has given to another caller, since the queries of this library dispose of the observable expressions they are given</returns>
     [return: DisposeWhenDiscarded]
     IObservableExpression<TArgument, TResult> ObserveWithoutOptimization<TArgument, TResult>(Expression<Func<TArgument, TResult>> expression, TArgument argument);
 
@@ -190,6 +196,7 @@ public interface IExpressionObserver
     /// <param name="argument1">The first argument</param>
     /// <param name="argument2">The second argument</param>
     /// <param name="expression">The strongly-typed lambda expression</param>
+    /// <returns>An observable expression belonging to the caller alone, which the caller disposes of; an implementation must not return one it has given to another caller, since the queries of this library dispose of the observable expressions they are given</returns>
     [return: DisposeWhenDiscarded]
     IObservableExpression<TArgument1, TArgument2, TResult> Observe<TArgument1, TArgument2, TResult>(Expression<Func<TArgument1, TArgument2, TResult>> expression, TArgument1 argument1, TArgument2 argument2);
 
@@ -202,6 +209,7 @@ public interface IExpressionObserver
     /// <param name="argument1">The first argument</param>
     /// <param name="argument2">The second argument</param>
     /// <param name="expression">The strongly-typed lambda expression</param>
+    /// <returns>An observable expression belonging to the caller alone, which the caller disposes of; an implementation must not return one it has given to another caller, since the queries of this library dispose of the observable expressions they are given</returns>
     [return: DisposeWhenDiscarded]
     IObservableExpression<TArgument1, TArgument2, TResult> ObserveWithoutOptimization<TArgument1, TArgument2, TResult>(Expression<Func<TArgument1, TArgument2, TResult>> expression, TArgument1 argument1, TArgument2 argument2);
 
@@ -216,6 +224,7 @@ public interface IExpressionObserver
     /// <param name="argument2">The second argument</param>
     /// <param name="argument3">The third argument</param>
     /// <param name="expression">The strongly-typed lambda expression</param>
+    /// <returns>An observable expression belonging to the caller alone, which the caller disposes of; an implementation must not return one it has given to another caller, since the queries of this library dispose of the observable expressions they are given</returns>
     [return: DisposeWhenDiscarded]
     IObservableExpression<TArgument1, TArgument2, TArgument3, TResult> Observe<TArgument1, TArgument2, TArgument3, TResult>(Expression<Func<TArgument1, TArgument2, TArgument3, TResult>> expression, TArgument1 argument1, TArgument2 argument2, TArgument3 argument3);
 
@@ -230,6 +239,7 @@ public interface IExpressionObserver
     /// <param name="argument2">The second argument</param>
     /// <param name="argument3">The third argument</param>
     /// <param name="expression">The strongly-typed lambda expression</param>
+    /// <returns>An observable expression belonging to the caller alone, which the caller disposes of; an implementation must not return one it has given to another caller, since the queries of this library dispose of the observable expressions they are given</returns>
     [return: DisposeWhenDiscarded]
     IObservableExpression<TArgument1, TArgument2, TArgument3, TResult> ObserveWithoutOptimization<TArgument1, TArgument2, TArgument3, TResult>(Expression<Func<TArgument1, TArgument2, TArgument3, TResult>> expression, TArgument1 argument1, TArgument2 argument2, TArgument3 argument3);
 }

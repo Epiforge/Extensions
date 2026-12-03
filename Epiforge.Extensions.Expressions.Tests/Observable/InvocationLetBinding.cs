@@ -225,6 +225,54 @@ public class InvocationLetBinding
     }
 
     [TestMethod]
+    public void AnInvokedLambdaReadingTheOuterParameter()
+    {
+        var s = Expression.Parameter(typeof(Recorded), "s");
+        var x = Expression.Parameter(typeof(int), "x");
+        var inner = Expression.Lambda<Func<int, int>>(Expression.Add(x, Property(s, nameof(Recorded.Rank))), x);
+        var lambda = Expression.Lambda<Func<Recorded, int>>(Expression.Invoke(inner, Property(s, nameof(Recorded.Score))), s);
+        AssertAgreement(world => lambda, (world, step) =>
+        {
+            world.Subject.Score = 3;
+            step("argument changed");
+            world.Subject.Rank = 4;
+            step("outer parameter's property changed");
+        });
+    }
+
+    [TestMethod]
+    public void ALetReadingTheOuterParameter()
+    {
+        var s = Expression.Parameter(typeof(Recorded), "s");
+        var x = Expression.Parameter(typeof(int), "x");
+        var inner = Expression.Lambda<Func<int, int>>(Expression.Add(Expression.Multiply(x, x), Property(s, nameof(Recorded.Rank))), x);
+        var lambda = Expression.Lambda<Func<Recorded, int>>(Expression.Invoke(inner, Property(s, nameof(Recorded.Score))), s);
+        AssertAgreement(world => lambda, (world, step) =>
+        {
+            world.Subject.Score = 3;
+            step("argument changed");
+            world.Subject.Rank = 4;
+            step("outer parameter's property changed");
+        }, false);
+    }
+
+    [TestMethod]
+    public void ANestedLetReadingTheOuterLetsVariable()
+    {
+        var a = Expression.Parameter(typeof(int), "a");
+        var b = Expression.Parameter(typeof(int), "b");
+        var inner = Expression.Lambda<Func<int, int>>(Expression.Add(Expression.Multiply(b, b), a), b);
+        var outer = Expression.Lambda<Func<int, int>>(Expression.Add(Expression.Invoke(inner, Expression.Add(a, a)), a), a);
+        AssertAgreement(world => Invoke<int>(outer, s => [Property(s, nameof(Recorded.Rank))]), (world, step) =>
+        {
+            world.Subject.Rank = 2;
+            step("argument changed");
+            world.Subject.Rank = -2;
+            step("argument changed again");
+        });
+    }
+
+    [TestMethod]
     public void ANestedLet()
     {
         Expression<Func<int, int>> square = b => b * b;

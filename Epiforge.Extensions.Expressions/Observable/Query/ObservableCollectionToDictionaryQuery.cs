@@ -345,6 +345,11 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
             var newCount = e.NewItems?.Count ?? 0;
             if (e.Action is NotifyCollectionChangedAction.Reset || oldCount > 0 && (e.OldStartingIndex < 0 || e.OldStartingIndex + oldCount > occurrences.Count) || e.Action is not NotifyCollectionChangedAction.Move && newCount > 0 && e.NewStartingIndex < 0)
                 RebuildWithAccess();
+            else if (e.Action is NotifyCollectionChangedAction.Remove && newCount == 0 && e.OldStartingIndex == 0 && oldCount == occurrences.Count)
+            {
+                ReleaseEntriesWithAccess();
+                dictionary.Clear();
+            }
             else if (e.Action is NotifyCollectionChangedAction.Move)
             {
                 if (oldCount > 0 && e.NewStartingIndex >= 0 && e.OldStartingIndex != e.NewStartingIndex)

@@ -129,4 +129,64 @@ public class CollectionGroupByRandomizedOperations
         Assert.AreEqual(0, collectionObserver.CachedObservableQueries);
         Assert.AreEqual(0, collectionObserver.ExpressionObserver.CachedObservableExpressions);
     }
+    [TestMethod]
+    [Timeout(300000)]
+    public void RandomOperationsLeaveDistinctInTheOrderOfAGroupingOfItsElements()
+    {
+        for (var seed = 0; seed < 20; ++seed)
+        {
+            var random = new Random(seed);
+            var nextValue = 1000;
+            var source = new ObservableRangeCollection<int>(Enumerable.Range(0, 12).Select(index => index % 7));
+            var collectionObserver = CollectionObserverHelpers.Create();
+            using (var sourceQuery = collectionObserver.ObserveReadOnlyList(source))
+            {
+                using (var distinctQuery = sourceQuery.ObserveDistinct())
+                using (var groupByQuery = sourceQuery.ObserveGroupBy(value => value))
+                using (var keysQuery = groupByQuery.ObserveSelect(grouping => grouping.Key))
+                {
+                    var mirror = new List<int>(distinctQuery);
+                    void collectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+                    {
+                        switch (e.Action)
+                        {
+                            case NotifyCollectionChangedAction.Add:
+                                for (var i = 0; i < e.NewItems!.Count; ++i)
+                                    mirror.Insert(e.NewStartingIndex + i, (int)e.NewItems[i]!);
+                                break;
+                            case NotifyCollectionChangedAction.Remove:
+                                mirror.RemoveRange(e.OldStartingIndex, e.OldItems!.Count);
+                                break;
+                            case NotifyCollectionChangedAction.Reset:
+                                mirror.Clear();
+                                mirror.AddRange(distinctQuery);
+                                break;
+                            default:
+                                Assert.Fail($"distinct announced {e.Action}");
+                                break;
+                        }
+                    }
+                    distinctQuery.CollectionChanged += collectionChanged;
+                    for (var step = 0; step < 150; ++step)
+                    {
+                        var operation = random.Next(10) == 0 && source.Count > 0 ? EmptySource(source) : MutateSource(random, source, ref nextValue);
+                        var context = $"seed {seed}, step {step}, after {operation}";
+                        CollectionAssert.AreEqual(keysQuery.ToList(), distinctQuery.ToList(), $"{context}: distinct diverged from the keys of a grouping in order");
+                        CollectionAssert.AreEqual(distinctQuery.ToList(), mirror, $"{context}: the notification mirror diverged");
+                    }
+                    distinctQuery.CollectionChanged -= collectionChanged;
+                }
+                Assert.AreEqual(0, sourceQuery.CachedObservableQueries);
+            }
+            Assert.AreEqual(0, collectionObserver.CachedObservableQueries);
+            Assert.AreEqual(0, collectionObserver.ExpressionObserver.CachedObservableExpressions);
+        }
+    }
+
+    static string EmptySource(ObservableRangeCollection<int> source)
+    {
+        var count = source.Count;
+        source.RemoveRange(0, count);
+        return $"remove all {count}";
+    }
 }

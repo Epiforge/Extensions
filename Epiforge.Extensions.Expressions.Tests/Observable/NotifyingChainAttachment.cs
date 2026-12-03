@@ -184,6 +184,55 @@ public class NotifyingChainAttachment
             subject => subject.Rank = 0);
 
     [TestMethod]
+    public void BothMechanismsMoveAChainInABranchNoLongerTaken() =>
+        AssertMechanismsAgree(log => (new Recorded(log) { Rank = 1, Next = new Recorded(log) { Rank = 1 } }, (Expression<Func<Recorded, int>>)(s => s.Rank > 0 ? s.Next!.Rank : 0)),
+            subject => subject.Rank = 0,
+            subject => subject.Next = new Recorded(subject.Log) { Rank = 4 },
+            subject => subject.Next!.Rank = 5,
+            subject => subject.Next = null,
+            subject => subject.Rank = 1,
+            subject => subject.Next = new Recorded(subject.Log) { Rank = 6 });
+
+    [TestMethod]
+    public void BothMechanismsMoveAChainReadAfterAFaultingOperand() =>
+        AssertMechanismsAgree(log => (new Recorded(log) { Score = 2, Next = new Recorded(log) { Rank = 1 } }, (Expression<Func<Recorded, int>>)(s => 10 / s.Score + s.Next!.Rank)),
+            subject => subject.Score = 0,
+            subject => subject.Next = new Recorded(subject.Log) { Rank = 4 },
+            subject => subject.Next!.Rank = 6,
+            subject => subject.Next = null,
+            subject => subject.Score = 5,
+            subject => subject.Next = new Recorded(subject.Log) { Rank = 3 });
+
+    [TestMethod]
+    public void BothMechanismsFollowAChainReadAfterAnOperandFaultedWhenTheObservationIsBuilt() =>
+        AssertMechanismsAgree(log => (new Recorded(log) { Score = 0, Next = new Recorded(log) { Rank = 1 } }, (Expression<Func<Recorded, int>>)(s => 10 / s.Score + s.Next!.Rank)),
+            subject => subject.Next!.Rank = 5,
+            subject => subject.Next = new Recorded(subject.Log) { Rank = 2 },
+            subject => subject.Score = 1);
+
+    [TestMethod]
+    public void BothMechanismsReleaseALinkWhoseTargetFaults() =>
+        AssertMechanismsAgree(log => (new Recorded(log) { Next = new Recorded(log) { Next = new Recorded(log) { Rank = 1 } } }, (Expression<Func<Recorded, int>>)(s => s.Next!.Next!.Rank)),
+            subject => subject.Next = null,
+            subject => subject.Next = new Recorded(subject.Log) { Next = new Recorded(subject.Log) { Rank = 2 } },
+            subject => subject.Next!.Next!.Rank = 3);
+
+    [TestMethod]
+    public void BothMechanismsMoveWhatALetFollowsWhereAnEarlierOperandFaults() =>
+        AssertMechanismsAgree(log =>
+        {
+            var s = Expression.Parameter(typeof(Recorded), "s");
+            var n = Expression.Parameter(typeof(Recorded), "n");
+            var square = Expression.Lambda<Func<Recorded, int>>(Expression.Multiply(Expression.Property(n, nameof(Recorded.Rank)), Expression.Property(n, nameof(Recorded.Rank))), n);
+            var lambda = Expression.Lambda<Func<Recorded, int>>(Expression.Add(Expression.Divide(Expression.Constant(10), Expression.Property(s, nameof(Recorded.Score))), Expression.Invoke(square, Expression.Property(s, nameof(Recorded.Next)))), s);
+            return (new Recorded(log) { Score = 2, Next = new Recorded(log) { Rank = 1 } }, lambda);
+        },
+            subject => subject.Score = 0,
+            subject => subject.Next = new Recorded(subject.Log) { Rank = 3 },
+            subject => subject.Next!.Rank = 4,
+            subject => subject.Score = 1);
+
+    [TestMethod]
     public void BothMechanismsHoldOneSubscriptionPerObjectOfAChainReadAtTwoProperties()
     {
         var graphLog = new SubscriptionLog();

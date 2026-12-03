@@ -187,6 +187,12 @@ sealed class SharedSubexpression
     internal static Expression StandsFor(MethodCallExpression placeholderCall) =>
         ((Component)((ConstantExpression)placeholderCall.Object!).Value!).Expression;
 
+    /// <summary>
+    /// Whether a lone subexpression of the type is observed as that type, so that an evaluation yielding what it already holds is compared before it is boxed, which needs code generated at run time for a value type
+    /// </summary>
+    static bool IsTyped(Type type) =>
+        RuntimeFeature.IsDynamicCodeSupported && type.IsValueType;
+
     static bool PinnedAlike(object? x, object? y) =>
         ReferenceEquals(x, y) || x is ValueType && x.Equals(y);
 
@@ -198,7 +204,7 @@ sealed class SharedSubexpression
         Eager = eager;
         if (components.Length == 1)
         {
-            Body = components[0].Expression.Type == typeof(object) ? components[0].Expression : Expression.Convert(components[0].Expression, typeof(object));
+            Body = components[0].Expression.Type == typeof(object) || IsTyped(components[0].Expression.Type) ? components[0].Expression : Expression.Convert(components[0].Expression, typeof(object));
             ResultType = components[0].Expression.Type;
             comparers = [];
             return;
@@ -242,6 +248,10 @@ sealed class SharedSubexpression
     /// </summary>
     internal int Slot;
     /// <summary>
+    /// Builds the shared observation as one of the lone subexpression's own type, where it is observed as that type
+    /// </summary>
+    internal Func<DirectEvaluator, object?[], ObservableExpression>? TypedBuild;
+    /// <summary>
     /// Where the inputs the subexpressions pin begin among the values of an observation of the lambda
     /// </summary>
     internal int ValueOffset;
@@ -259,7 +269,7 @@ sealed class SharedSubexpression
                 return taken;
         var pinned = new object?[Evaluator.FixedSubexpressions.Length];
         Array.Copy(values, ValueOffset, pinned, 0, pinned.Length);
-        var built = observer.BuildShared(Evaluator, pinned);
+        var built = TypedBuild is { } typedBuild ? typedBuild(Evaluator, pinned) : observer.BuildShared(Evaluator, pinned);
         lock (access)
         {
             if (Take(values) is not { } taken)

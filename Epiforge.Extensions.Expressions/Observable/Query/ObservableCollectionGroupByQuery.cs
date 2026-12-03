@@ -21,6 +21,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
     IReadOnlyList<IObservableGrouping<TKey, TElement>>? enumerationSnapshot;
     readonly NullableKeyDictionary<TKey, (GroupCollection<TElement> collection, IObservableGrouping<TKey, TElement> grouping)> collectionAndGroupingByKey;
     NullableKeyDictionary<TKey, List<TElement>>? elementsByKeyBeingRebuilt;
+    List<TKey>? keysInOrderBeingRebuilt;
     readonly ObservableRangeCollection<IObservableGrouping<TKey, TElement>> groupings;
     PropertyChangedEventHandler? keyEvaluationChangedHandler;
     readonly ObservedElementKeys<TElement, TKey> keys;
@@ -57,6 +58,25 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
     /// </summary>
     PropertyChangedEventHandler ObservedElementKeys<TElement, TKey>.IOwner.KeyEvaluationChangedHandler =>
         keyEvaluationChangedHandler ??= KeyEvaluationChanged;
+
+    /// <summary>
+    /// Adds the elements of one key at once, filling a new group's collection before its grouping observes it, so that building the group announces nothing per element
+    /// </summary>
+    void AddElements(TKey key, List<TElement> elements)
+    {
+        if (collectionAndGroupingByKey.TryGetValue(key, out var existing))
+        {
+            existing.collection.AddRange(elements);
+            return;
+        }
+        GroupCollection<TElement> collection = collectionObserver.ExpressionObserver.Logger is { } logger ? new(logger) : new();
+        collection.AddRange(elements);
+        var grouping = new ObservableGrouping<TKey, TElement>(collectionObserver, key, collectionObserver.GetObservableCollectionQuery(collection, this), this);
+        grouping.InheritOwnerFault(OperationFault);
+        grouping.Initialize();
+        collectionAndGroupingByKey.Add(key, (collection, grouping));
+        groupings.Add(grouping);
+    }
 
     void AddElement(TElement element, TKey key)
     {
@@ -105,7 +125,10 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
             if (elementsByKey.TryGetValue(key, out var keyElements))
                 keyElements.Add(element);
             else
+            {
                 elementsByKey.Add(key, [element]);
+                keysInOrderBeingRebuilt?.Add(key);
+            }
         }
         else
             AddElement(element, key);
@@ -156,7 +179,21 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
         using var changeHold = HoldChangesOf(source);
         lock (access)
         {
-            ObserveSourceWithAccess();
+            var elementsByKey = new NullableKeyDictionary<TKey, List<TElement>>(KeyEqualityComparer);
+            var keysInOrder = new List<TKey>();
+            elementsByKeyBeingRebuilt = elementsByKey;
+            keysInOrderBeingRebuilt = keysInOrder;
+            try
+            {
+                ObserveSourceWithAccess();
+            }
+            finally
+            {
+                elementsByKeyBeingRebuilt = null;
+                keysInOrderBeingRebuilt = null;
+            }
+            foreach (var key in keysInOrder)
+                AddElements(key, elementsByKey[key]);
             TakeKeyFaultWithAccess();
             InheritOperationFault(source.OperationFault);
             sourceSubscription = source.SubscribeDependent(this);
@@ -172,14 +209,34 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
                 return;
             if (e.Action is NotifyCollectionChangedAction.Reset)
                 RebuildWithAccess();
+            else if (e.NewItems is null && e.OldItems is { Count: > 0 } oldItemsOfAll && oldItemsOfAll.Count == keys.Occurrences)
+                EmptyWithAccess();
             else if (e.Action is not NotifyCollectionChangedAction.Move)
             {
                 if (e.OldItems is { } oldItems)
                     for (int i = 0, ii = oldItems.Count; i < ii; ++i)
                         keys.Remove((TElement)oldItems[i]!);
-                if (e.NewItems is { } newItems)
-                    for (int i = 0, ii = newItems.Count; i < ii; ++i)
-                        keys.Add((TElement)newItems[i]!);
+                if (e.NewItems is { Count: > 1 } manyNewItems)
+                {
+                    var elementsByKey = new NullableKeyDictionary<TKey, List<TElement>>(KeyEqualityComparer);
+                    var keysInOrder = new List<TKey>();
+                    elementsByKeyBeingRebuilt = elementsByKey;
+                    keysInOrderBeingRebuilt = keysInOrder;
+                    try
+                    {
+                        for (int i = 0, ii = manyNewItems.Count; i < ii; ++i)
+                            keys.Add((TElement)manyNewItems[i]!);
+                    }
+                    finally
+                    {
+                        elementsByKeyBeingRebuilt = null;
+                        keysInOrderBeingRebuilt = null;
+                    }
+                    foreach (var key in keysInOrder)
+                        AddElements(key, elementsByKey[key]);
+                }
+                else if (e.NewItems is { Count: 1 } newItems)
+                    keys.Add((TElement)newItems[0]!);
             }
             TakeKeyFaultWithAccess();
         }
@@ -200,6 +257,21 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
     {
         foreach (var grouping in groupings.ToArray())
             ((ObservableGrouping<TKey, TElement>)grouping).InheritOwnerFault(fault);
+    }
+
+    /// <summary>
+    /// Takes every element out at once where the source lost all of them, stopping the observation of every key, emptying each group in one change and then removing every group in one change, rather than taking the elements out one at a time
+    /// </summary>
+    void EmptyWithAccess()
+    {
+        keys.Clear();
+        foreach (var (_, (collection, _)) in collectionAndGroupingByKey)
+            collection.RemoveRange(0, collection.Count);
+        var removed = groupings.ToArray();
+        collectionAndGroupingByKey.Clear();
+        groupings.RemoveRange(0, groupings.Count);
+        foreach (var grouping in removed)
+            ((ObservableGrouping<TKey, TElement>)grouping).InternalDispose();
     }
 
     void RebuildWithAccess()
@@ -226,8 +298,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
             }
         foreach (var (key, keyElements) in elementsByKey)
             if (!collectionAndGroupingByKey.ContainsKey(key))
-                foreach (var element in keyElements)
-                    AddElement(element, key);
+                AddElements(key, keyElements);
     }
 
     void RemoveElement(TElement element, TKey key, bool isOnlyOccurrence)

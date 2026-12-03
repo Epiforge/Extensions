@@ -31,6 +31,11 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     readonly FaultList faults = new();
     bool faultsChanged;
 
+    /// <summary>
+    /// Gets how many occurrences of elements are observed, counting each occurrence of an element which occurs more than once
+    /// </summary>
+    internal int Occurrences { get; private set; }
+
     internal void Add(TElement element)
     {
         if (!entries.TryGetValue(element, out var entry))
@@ -47,6 +52,7 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
             }
         }
         ++entry.Occurrences;
+        ++Occurrences;
         if (entry.Fault is null)
             owner.ElementGainedKey(element, entry.Key);
     }
@@ -57,11 +63,9 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     internal void Clear()
     {
         foreach (var entry in entries.Values)
-        {
-            entry.Observation.PropertyChanged -= owner.KeyEvaluationChangedHandler;
             entry.Observation.Dispose();
-        }
         entries.Clear();
+        Occurrences = 0;
         faults.Clear();
         faultsChanged = true;
     }
@@ -104,12 +108,12 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     {
         if (!entries.TryGetValue(element, out var entry))
             return;
+        --Occurrences;
         if (entry.Fault is null)
             owner.ElementLostKey(element, entry.Key, entry.Occurrences == 1);
         if (--entry.Occurrences > 0)
             return;
         entries.Remove(element);
-        entry.Observation.PropertyChanged -= owner.KeyEvaluationChangedHandler;
         entry.Observation.Dispose();
         if (entry.Fault is not null)
         {

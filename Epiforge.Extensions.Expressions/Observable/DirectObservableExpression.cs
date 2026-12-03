@@ -550,6 +550,20 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
     private protected virtual bool AttachChangedLinks() =>
         false;
 
+    /// <summary>
+    /// Marks every link as one the evaluation about to begin has not reached, of which an observation with no link has none
+    /// </summary>
+    private protected virtual void MarkLinksUnreached()
+    {
+    }
+
+    /// <summary>
+    /// Settles every link the evaluation just made did not reach, of which an observation with no link has none
+    /// </summary>
+    private protected virtual void SettleUnreachedLinks(bool[] reached)
+    {
+    }
+
     bool AttachNewlyReached()
     {
         var attached = false;
@@ -580,7 +594,9 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
         {
             try
             {
+                MarkLinksUnreached();
                 var value = evaluate(argument, values, reached, Links, held);
+                SettleUnreachedLinks(reached);
                 var again = AttachNewlyReached() | SubscribeShared();
                 if (!moved && AttachChangedLinks())
                     again = moved = true;
@@ -593,6 +609,7 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
             }
             catch (Exception ex)
             {
+                SettleUnreachedLinks(reached);
                 var again = AttachNewlyReached() | SubscribeShared();
                 if (!moved && AttachChangedLinks())
                     again = moved = true;
@@ -640,7 +657,7 @@ sealed class LinkingDirectObservableExpression<TArgument, TResult> :
         {
             var current = links[i];
             var attached = attachedLinks[i];
-            if (ReferenceEquals(current, attached) || !ReferenceEquals(Interlocked.CompareExchange(ref attachedLinks[i], current, attached), attached))
+            if (ReferenceEquals(current, attached) || ReferenceEquals(current, Unresolved) || !ReferenceEquals(Interlocked.CompareExchange(ref attachedLinks[i], current, attached), attached))
                 continue;
             var sites = evaluator.Sites!;
             var linkSites = evaluator.LinkSites;
@@ -661,6 +678,25 @@ sealed class LinkingDirectObservableExpression<TArgument, TResult> :
             }
         }
         return moved;
+    }
+
+    private protected override void MarkLinksUnreached() =>
+        Array.Fill(links, Unresolved);
+
+    /// <summary>
+    /// Settles every link the evaluation just made did not reach as the graph's node for its target would have, which evaluates whatever operands beside it do, putting back what a link is attached to where settling it faulted or its deferred group has not been reached
+    /// </summary>
+    private protected override void SettleUnreachedLinks(bool[] reached)
+    {
+        for (var i = 0; i < links.Length; ++i)
+            if (ReferenceEquals(links[i], Unresolved))
+            {
+                ((Func<TArgument, object?[], bool[], object?[], object?[], object?>)evaluator.Settler)(argument, values, reached, links, held);
+                for (var j = i; j < links.Length; ++j)
+                    if (ReferenceEquals(links[j], Unresolved))
+                        links[j] = Volatile.Read(ref attachedLinks[j]);
+                return;
+            }
     }
 
     private protected override void TearDown()

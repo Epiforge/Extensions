@@ -27,6 +27,52 @@ sealed class FixedSubexpressionRewriter :
         }
     }
 
+    /// <summary>
+    /// Finds the argument assigned to each variable of every let in an expression
+    /// </summary>
+    sealed class LetArguments(Dictionary<ParameterExpression, Expression> arguments) :
+        ExpressionVisitor
+    {
+        public override Expression? Visit(Expression? node) =>
+            node is UnaryExpression { NodeType: ExpressionType.Quote } ? node : base.Visit(node);
+
+        protected override Expression VisitBlock(BlockExpression node)
+        {
+            if (DirectSubscriptionAnalyzer.IsLet(node))
+                for (int i = 0, ii = node.Expressions.Count - 1; i < ii; ++i)
+                    if (node.Expressions[i] is BinaryExpression { Left: ParameterExpression variable } assignment)
+                        arguments[variable] = assignment.Right;
+            return base.VisitBlock(node);
+        }
+    }
+
+    /// <summary>
+    /// Replaces each read of a let's variable outside that let with the argument assigned to it, leaving a let it contains whole
+    /// </summary>
+    sealed class LetSubstitution(Dictionary<ParameterExpression, Expression> arguments) :
+        ExpressionVisitor
+    {
+        readonly HashSet<ParameterExpression> bound = [];
+
+        public override Expression? Visit(Expression? node) =>
+            node is UnaryExpression { NodeType: ExpressionType.Quote } ? node : base.Visit(node);
+
+        protected override Expression VisitBlock(BlockExpression node)
+        {
+            var binding = new List<ParameterExpression>();
+            foreach (var variable in node.Variables)
+                if (bound.Add(variable))
+                    binding.Add(variable);
+            var visited = base.VisitBlock(node);
+            foreach (var variable in binding)
+                bound.Remove(variable);
+            return visited;
+        }
+
+        protected override Expression VisitParameter(ParameterExpression node) =>
+            !bound.Contains(node) && arguments.TryGetValue(node, out var argument) ? Visit(argument)! : node;
+    }
+
     static readonly ConstructorInfo slotFaultConstructor = typeof(DirectSlotFault).GetConstructor([typeof(Exception)])!;
     static readonly MethodInfo unwrapMethod = typeof(DirectObservableExpression).GetMethod(nameof(DirectObservableExpression.Unwrap), BindingFlags.NonPublic | BindingFlags.Static)!;
     static readonly ConstantExpression unresolved = Expression.Constant(DirectObservableExpression.Unresolved, typeof(object));
@@ -184,6 +230,35 @@ sealed class FixedSubexpressionRewriter :
     {
         var held = Expression.Variable(target.Type);
         return Expression.Block(target.Type, [held], Expression.Assign(held, target), Expression.Assign(Expression.ArrayAccess(links, Expression.Constant(link)), Expression.Convert(held, typeof(object))), held);
+    }
+
+    /// <summary>
+    /// Yields what settles every link an evaluation did not reach, each evaluated as the graph's node for its target evaluates, by itself, where its deferred group, if it has one, has been reached, so that a link stays on what its target reaches now while an operand evaluated before it faults or while the operand it is in is not taken
+    /// </summary>
+    /// <remarks>
+    /// A link an evaluation did not reach holds <see cref="DirectObservableExpression.Unresolved"/>. A target which reads a let's variable reads the argument assigned to it instead, which is what the graph builds the let's body over. A target which faults leaves its link unresolved, for the observation to put back what it is attached to, since the graph's node keeps the subscription it had when what it reads through faults
+    /// </remarks>
+    internal Expression Settle(Expression body, int[] linkGroups)
+    {
+        var arguments = new Dictionary<ParameterExpression, Expression>();
+        new LetArguments(arguments).Visit(body);
+        var substitution = new LetSubstitution(arguments);
+        var settling = new List<Expression>();
+        for (var i = linkTargets.Count - 1; i >= 0; --i)
+        {
+            var group = linkGroups[i];
+            if (group < 0)
+                continue;
+            var target = linkTargets[i] is BinaryExpression { NodeType: ExpressionType.Assign } assignment ? assignment.Right : linkTargets[i];
+            var isolated = substitution.Visit(target)!;
+            var settle = ReferenceEquals(isolated, linkTargets[i]) ? Visit(isolated)! : Record(i, Visit(isolated)!);
+            Expression unreached = Expression.ReferenceEqual(Expression.ArrayIndex(links, Expression.Constant(i)), unresolved);
+            if (group > 0)
+                unreached = Expression.AndAlso(unreached, Expression.ArrayIndex(reached, Expression.Constant(group - 1)));
+            settling.Add(Expression.IfThen(unreached, Expression.TryCatch(Expression.Block(typeof(void), settle), Expression.Catch(typeof(Exception), Expression.Empty()))));
+        }
+        settling.Add(Expression.Constant(null, typeof(object)));
+        return Expression.Block(typeof(object), settling);
     }
 
     Expression? Share(MethodCallExpression node)

@@ -48,6 +48,10 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
     }
 
     const int maximumEnumerationSnapshotPatches = 128;
+    /// <summary>
+    /// How many observations are placed into the positions at once, which keeps every array made to place them under the size the runtime puts on the large object heap
+    /// </summary>
+    const int placementChunk = 2048;
 
     readonly object access = new();
     int cursorIndex = -1;
@@ -192,16 +196,7 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
     }
 
     /// <summary>
-    /// Observes an element, subscribing to the first observation of it before reading it, so that a change made on another thread in between is taken up once the lock is released rather than lost
-    /// </summary>
-    void ObserveElementWithAccess(TElement element, int index, ref FaultList? faultList)
-    {
-        if (ObserveElementWithAccess(element, index) is { } fault)
-            (faultList ??= new()).Add(new EvaluationFaultException(element, fault));
-    }
-
-    /// <summary>
-    /// Observes an element as <see cref="ObserveElementWithAccess(TElement, int, ref FaultList)"/> does, leaving what to do with its fault to the caller, so that a caller which needs a list of faults only where there is one need not make one beforehand
+    /// Observes an element, subscribing to the first observation of it before reading it, so that a change made on another thread in between is taken up once the lock is released rather than lost, leaving what to do with its fault to the caller, so that a caller which needs a list of faults only where there is one need not make one beforehand
     /// </summary>
     /// <returns>The fault of the element's projection, if it has one; otherwise, <c>null</c></returns>
     Exception? ObserveElementWithAccess(TElement element, int index)
@@ -222,18 +217,79 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
         return fault;
     }
 
+    /// <summary>
+    /// Observes an element as <see cref="ObserveElementWithAccess(TElement, int)"/> does, recording its projection to be placed together with those observed beside it by <see cref="PlaceObservedWithAccess"/> rather than placing it now
+    /// </summary>
+    /// <returns>The fault of the element's projection, if it has one; otherwise, <c>null</c></returns>
+    Exception? ObserveElementForPlacementWithAccess(TElement element, List<(Projection Item, int Weight)> observed)
+    {
+        var observableExpression = collectionObserver.ExpressionObserver.ObserveWithoutOptimization(Selector, element);
+        ref var state = ref StateOfWithAccess(observableExpression);
+        var isObserved = !Unsafe.IsNullRef(ref state);
+        if (!isObserved)
+            observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
+        var (fault, result) = observableExpression.Evaluation;
+        if (isObserved)
+            observed.Add((state.Projection, 1));
+        else
+        {
+            var projection = new Projection(observableExpression, result);
+            (observableExpressionStates ??= []).Add(observableExpression, (projection, default, fault));
+            observed.Add((projection, 1));
+        }
+        return fault;
+    }
+
+    /// <summary>
+    /// Observes every element of the source in order, placing them at the end at once
+    /// </summary>
+    void ObserveSourceWithAccess(ref FaultList? faultList)
+    {
+        var observed = new List<(Projection Item, int Weight)>(source.HasIndexerPenalty ? 0 : Math.Min(source.Count, placementChunk));
+        if (!source.HasIndexerPenalty)
+            for (int i = 0, ii = source.Count; i < ii; ++i)
+            {
+                var element = source[i];
+                if (ObserveElementForPlacementWithAccess(element, observed) is { } fault)
+                    (faultList ??= new()).Add(new EvaluationFaultException(element, fault));
+                if (observed.Count == placementChunk)
+                {
+                    PlaceObservedWithAccess(positions.Count, observed);
+                    observed.Clear();
+                }
+            }
+        else
+            foreach (var element in source)
+            {
+                if (ObserveElementForPlacementWithAccess(element, observed) is { } fault)
+                    (faultList ??= new()).Add(new EvaluationFaultException(element, fault));
+                if (observed.Count == placementChunk)
+                {
+                    PlaceObservedWithAccess(positions.Count, observed);
+                    observed.Clear();
+                }
+            }
+        PlaceObservedWithAccess(positions.Count, observed);
+    }
+
+    /// <summary>
+    /// Places projections recorded by <see cref="ObserveElementForPlacementWithAccess"/> at once, adding each node to what the query keeps of its observation
+    /// </summary>
+    PrefixWeightedSequenceNode<Projection>[] PlaceObservedWithAccess(int index, List<(Projection Item, int Weight)> observed)
+    {
+        var nodes = positions.InsertRange(index, observed);
+        for (var i = 0; i < nodes.Length; ++i)
+            CollectionsMarshal.GetValueRefOrNullRef(observableExpressionStates!, nodes[i].Item.ObservableExpression).Nodes.Add(nodes[i]);
+        return nodes;
+    }
+
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
         lock (access)
         {
             FaultList? faultList = null;
-            if (!source.HasIndexerPenalty)
-                for (int i = 0, ii = source.Count; i < ii; ++i)
-                    ObserveElementWithAccess(source[i], positions.Count, ref faultList);
-            else
-                foreach (var element in source)
-                    ObserveElementWithAccess(element, positions.Count, ref faultList);
+            ObserveSourceWithAccess(ref faultList);
             OperationFault = faultList?.Fault;
             InheritOperationFault(source.OperationFault);
             sourceSubscription = source.SubscribeDependent(this);
@@ -285,12 +341,7 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
         positions.Clear();
         InvalidateEnumerationSnapshotWithAccess();
         FaultList? faultList = null;
-        if (!source.HasIndexerPenalty)
-            for (int i = 0, ii = source.Count; i < ii; ++i)
-                ObserveElementWithAccess(source[i], positions.Count, ref faultList);
-        else
-            foreach (var element in source)
-                ObserveElementWithAccess(element, positions.Count, ref faultList);
+        ObserveSourceWithAccess(ref faultList);
         OperationFault = faultList?.Fault;
         return new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
     }
@@ -333,9 +384,10 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
                             eventArgs = ResetWithAccess();
                             break;
                         }
+                        var removedNodes = e.OldItems.Count == 1 ? null : positions.RemoveRange(e.OldStartingIndex, e.OldItems.Count);
                         for (var i = e.OldItems.Count - 1; i >= 0; --i)
                         {
-                            var node = positions.RemoveAt(e.OldStartingIndex + i);
+                            var node = removedNodes is null ? positions.RemoveAt(e.OldStartingIndex) : removedNodes[i];
                             oldItems.Add(node.Item.CommittedResult);
                             var observableExpression = node.Item.ObservableExpression;
                             var fault = observableExpressionStates![observableExpression].Fault;
@@ -352,12 +404,30 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
                     var newItems = new ChangedElements<TResult>();
                     if (e.NewItems is not null && e.NewStartingIndex >= 0)
                     {
-                        for (var i = 0; i < e.NewItems.Count; ++i)
+                        if (e.NewItems.Count == 1)
                         {
-                            var element = (TElement)e.NewItems[i]!;
-                            if (ObserveElementWithAccess(element, e.NewStartingIndex + i) is { } fault)
+                            var element = (TElement)e.NewItems[0]!;
+                            if (ObserveElementWithAccess(element, e.NewStartingIndex) is { } fault)
                                 (faultList ??= new FaultList(OwnOperationFault)).Add(new EvaluationFaultException(element, fault));
-                            newItems.Add(positions.NodeAt(e.NewStartingIndex + i).Item.CommittedResult);
+                            newItems.Add(positions.NodeAt(e.NewStartingIndex).Item.CommittedResult);
+                        }
+                        else
+                        {
+                            var observed = new List<(Projection Item, int Weight)>(Math.Min(e.NewItems.Count, placementChunk));
+                            var placed = 0;
+                            for (var i = 0; i < e.NewItems.Count; ++i)
+                            {
+                                var element = (TElement)e.NewItems[i]!;
+                                if (ObserveElementForPlacementWithAccess(element, observed) is { } fault)
+                                    (faultList ??= new FaultList(OwnOperationFault)).Add(new EvaluationFaultException(element, fault));
+                                if (observed.Count == placementChunk || i == e.NewItems.Count - 1)
+                                {
+                                    foreach (var node in PlaceObservedWithAccess(e.NewStartingIndex + placed, observed))
+                                        newItems.Add(node.Item.CommittedResult);
+                                    placed += observed.Count;
+                                    observed.Clear();
+                                }
+                            }
                         }
                     }
                     if (faultList is not null)

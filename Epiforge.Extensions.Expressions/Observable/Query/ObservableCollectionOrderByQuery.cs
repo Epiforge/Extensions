@@ -33,12 +33,52 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         comparer = new([..selectorsAndDirections.Select(selectorAndDirection => selectorAndDirection.isDescending)]);
     }
 
+    sealed class SnapshotEnumerator :
+        IEnumerator<TElement>
+    {
+        internal SnapshotEnumerator(ObservableCollectionOrderByQuery<TElement> query, List<TElement> snapshot)
+        {
+            this.query = query;
+            this.snapshot = snapshot;
+            enumerator = snapshot.GetEnumerator();
+        }
+
+        List<TElement>.Enumerator enumerator;
+        bool isDisposed;
+        readonly ObservableCollectionOrderByQuery<TElement> query;
+        readonly List<TElement> snapshot;
+
+        public TElement Current =>
+            enumerator.Current;
+
+        object? IEnumerator.Current =>
+            enumerator.Current;
+
+        public void Dispose()
+        {
+            if (isDisposed)
+                return;
+            isDisposed = true;
+            enumerator.Dispose();
+            Interlocked.Decrement(ref query.liveEnumerations);
+        }
+
+        public bool MoveNext() =>
+            enumerator.MoveNext();
+
+        public void Reset() =>
+            enumerator = snapshot.GetEnumerator();
+    }
+
     const int farthestGallopingStep = 8;
+    const int maximumEnumerationSnapshotPatches = 128;
 
     readonly object access;
     NullableKeyDictionary<TElement, ObservableCollectionRankQuery<TElement>>? cachedRankQueries;
     readonly ObservableCollectionOrderingComparer<TElement> comparer;
     List<TElement>? enumerationSnapshot;
+    int enumerationSnapshotPatches;
+    bool enumerationSnapshotShared;
     readonly NullableKeyDictionary<TElement, ObservableCollectionOrderingComparer<TElement>.Entry> entries;
     readonly FaultList faults = new();
     bool faultsChanged;
@@ -46,6 +86,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     /// Whether this query is following a change of its source, during which it delivers a notification for each step it takes, so that a change its subscribers make to the source in the meantime waits until this one has been followed
     /// </summary>
     bool followingSourceChange;
+    int liveEnumerations;
     PropertyChangedEventHandler? keyEvaluationChangedHandler;
     readonly Expression<Func<TElement, IComparable>>[] keySelectors;
     /// <summary>
@@ -231,8 +272,11 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     {
         lock (access)
         {
-            enumerationSnapshot ??= results.ToList();
-            return enumerationSnapshot.GetEnumerator();
+            var snapshot = enumerationSnapshot ??= results.ToList();
+            enumerationSnapshotPatches = 0;
+            enumerationSnapshotShared = true;
+            Interlocked.Increment(ref liveEnumerations);
+            return new SnapshotEnumerator(this, snapshot);
         }
     }
 
@@ -575,8 +619,19 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         foreach (var entry in firstOccurrences)
             if (entry.FaultedKeys == 0)
                 placeable.Add(entry);
+        var ordered = new List<(ObservableCollectionOrderingComparer<TElement>.Entry Item, int Weight)>(Math.Min(placeable.Count, 2048));
         foreach (var entry in placeable.OrderBy(entry => entry, comparer))
-            entry.Node = positions.Insert(positions.Count, entry, entry.Occurrences);
+        {
+            ordered.Add((entry, entry.Occurrences));
+            if (ordered.Count == 2048)
+            {
+                foreach (var node in positions.InsertRange(positions.Count, ordered))
+                    node.Item.Node = node;
+                ordered.Clear();
+            }
+        }
+        foreach (var node in positions.InsertRange(positions.Count, ordered))
+            node.Item.Node = node;
         withheldOccurrences = 0;
         foreach (var (_, entry) in entries)
             if (entry.Node is null)
@@ -615,7 +670,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     /// Counts the occurrences which sort strictly ahead of an element and those which sort level with it, the element's own included
     /// </summary>
     /// <remarks>
-    /// Two searches over the distinct elements in order, the first for the earliest which does not sort ahead of the element and the second, starting there, for the earliest which sorts after it; the weights before each are the counts. Each search finds its nodes from the one before, as the search for an insertion point does
+    /// The distinct elements level with the element sit together around its own place in the order, so two gallops outward from that place, each followed by a search over the span it found, give the first of them and the first after them; the weights before each are the counts. Where nothing is level with it this compares it with its two neighbors only
     /// </remarks>
     internal (Exception? Fault, (int Ahead, int Tied) Result, bool Unmatched) RankOf(TElement element)
     {
@@ -625,37 +680,59 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                 return (fault, default, false);
             if (!entries.TryGetValue(element, out var entry) || entry.Node is null)
                 return (ExceptionHelper.SequenceContainsNoMatchingElement, default, true);
-            PrefixWeightedSequenceNode<ObservableCollectionOrderingComparer<TElement>.Entry>? finger = null;
-            var fingerIndex = 0;
-            var low = 0;
-            var high = positions.Count;
-            while (low < high)
-            {
-                var middle = low + (high - low) / 2;
-                var node = finger is null ? positions.NodeAt(middle) : positions.NodeAtFrom(finger, fingerIndex, middle);
-                finger = node;
-                fingerIndex = middle;
-                if (comparer.Compare(entry, node.Item) > 0)
-                    low = middle + 1;
-                else
-                    high = middle;
-            }
-            var firstLevel = low;
-            high = positions.Count;
-            while (low < high)
-            {
-                var middle = low + (high - low) / 2;
-                var node = finger is null ? positions.NodeAt(middle) : positions.NodeAtFrom(finger, fingerIndex, middle);
-                finger = node;
-                fingerIndex = middle;
-                if (comparer.Compare(entry, node.Item) >= 0)
-                    low = middle + 1;
-                else
-                    high = middle;
-            }
+            var own = entry.Node;
+            var index = positions.IndexOf(own);
+            var firstLevel = LevelBoundaryWithAccess(entry, own, index, -1);
+            var firstAfter = LevelBoundaryWithAccess(entry, own, index, 1);
             var ahead = positions.PrefixWeightBefore(firstLevel);
-            return (null, (ahead, positions.PrefixWeightBefore(low) - ahead), false);
+            return (null, (ahead, positions.PrefixWeightBefore(firstAfter) - ahead), false);
         }
+    }
+
+    /// <summary>
+    /// Finds, from an element's own place in the order, the first distinct element level with it when searching back, or the first after those level with it when searching forward, by galloping away from its place until something is not level with it and then searching the last step
+    /// </summary>
+    int LevelBoundaryWithAccess(ObservableCollectionOrderingComparer<TElement>.Entry entry, PrefixWeightedSequenceNode<ObservableCollectionOrderingComparer<TElement>.Entry> own, int index, int direction)
+    {
+        var finger = own;
+        var fingerIndex = index;
+        var level = index;
+        var step = 1;
+        var count = positions.Count;
+        int unlevel;
+        while (true)
+        {
+            var probe = index + direction * step;
+            if (probe < 0 || probe >= count)
+            {
+                unlevel = probe < 0 ? -1 : count;
+                break;
+            }
+            var node = positions.NodeAtFrom(finger, fingerIndex, probe);
+            finger = node;
+            fingerIndex = probe;
+            if (comparer.Compare(entry, node.Item) != 0)
+            {
+                unlevel = probe;
+                break;
+            }
+            level = probe;
+            step <<= 1;
+        }
+        var low = direction < 0 ? unlevel + 1 : level + 1;
+        var high = direction < 0 ? level : unlevel;
+        while (low < high)
+        {
+            var middle = low + (high - low) / 2;
+            var node = positions.NodeAtFrom(finger, fingerIndex, middle);
+            finger = node;
+            fingerIndex = middle;
+            if (comparer.Compare(entry, node.Item) == 0 == direction < 0)
+                high = middle;
+            else
+                low = middle + 1;
+        }
+        return low;
     }
 
     /// <summary>
@@ -674,11 +751,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     {
         foreach (var entry in entries.Values)
             for (int i = 0, ii = keySelectors.Length; i < ii; ++i)
-            {
-                var observation = entry.KeyAt(i).Observation;
-                observation.PropertyChanged -= KeyEvaluationChangedHandler;
-                observation.Dispose();
-            }
+                entry.KeyAt(i).Observation.Dispose();
         entries.Clear();
         positions.Clear();
         withheldOccurrences = 0;
@@ -690,11 +763,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     {
         entries.Remove(entry.Element);
         for (int i = 0, ii = keySelectors.Length; i < ii; ++i)
-        {
-            var observation = entry.KeyAt(i).Observation;
-            observation.PropertyChanged -= KeyEvaluationChangedHandler;
-            observation.Dispose();
-        }
+            entry.KeyAt(i).Observation.Dispose();
         if (entry.FaultedKeys > 0)
         {
             faults.RemoveKey(entry.Element, EqualityComparer<TElement>.Default);
@@ -738,9 +807,57 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         results.MoveRange(startingIndex, positions.PrefixWeightBefore(node), node.Weight);
     }
 
+    /// <summary>
+    /// Patches the snapshot kept for enumerations with a change of one element of the results, copying it first where an enumeration still reads it, and lets it go for any other change or once it has been patched more often than it has been read
+    /// </summary>
+    void PatchEnumerationSnapshotWithAccess(NotifyCollectionChangedEventArgs e)
+    {
+        if (enumerationSnapshot is not { } snapshot)
+            return;
+        var single = e.Action switch
+        {
+            NotifyCollectionChangedAction.Add => e.NewItems is { Count: 1 },
+            NotifyCollectionChangedAction.Remove => e.OldItems is { Count: 1 },
+            NotifyCollectionChangedAction.Move => e.OldItems is { Count: 1 },
+            _ => false
+        };
+        if (!single || ++enumerationSnapshotPatches > maximumEnumerationSnapshotPatches)
+        {
+            enumerationSnapshot = null;
+            enumerationSnapshotShared = false;
+            return;
+        }
+        if (enumerationSnapshotShared)
+        {
+            if (Volatile.Read(ref liveEnumerations) > 0)
+                enumerationSnapshot = snapshot = new List<TElement>(snapshot);
+            enumerationSnapshotShared = false;
+        }
+        switch (e.Action)
+        {
+            case NotifyCollectionChangedAction.Add:
+                snapshot.Insert(e.NewStartingIndex, (TElement)e.NewItems![0]!);
+                break;
+            case NotifyCollectionChangedAction.Remove:
+                snapshot.RemoveAt(e.OldStartingIndex);
+                break;
+            default:
+                var items = CollectionsMarshal.AsSpan(snapshot);
+                var oldIndex = e.OldStartingIndex;
+                var newIndex = e.NewStartingIndex;
+                var moved = items[oldIndex];
+                if (oldIndex < newIndex)
+                    items.Slice(oldIndex + 1, newIndex - oldIndex).CopyTo(items[oldIndex..]);
+                else
+                    items.Slice(newIndex, oldIndex - newIndex).CopyTo(items[(newIndex + 1)..]);
+                items[newIndex] = moved;
+                break;
+        }
+    }
+
     void ResultsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        enumerationSnapshot = null;
+        PatchEnumerationSnapshotWithAccess(e);
         OnCollectionChanged(e);
     }
 

@@ -15,7 +15,7 @@ sealed class DirectEvaluator
         Shared = [];
     }
 
-    internal DirectEvaluator(LambdaExpression lambdaExpression, Delegate evaluate, Expression[] fixedSubexpressions, DirectSubscriptionSite[] sites, int deferredGroupCount, int linkCount, IReadOnlyList<(Expression Expression, bool Disposed)> held, int recapturedCount, SharedSubexpression[] shared, Type? sharedType)
+    internal DirectEvaluator(LambdaExpression lambdaExpression, Delegate evaluate, Expression[] fixedSubexpressions, DirectSubscriptionSite[] sites, int deferredGroupCount, int linkCount, Func<Delegate>? settlerFactory, IReadOnlyList<(Expression Expression, bool Disposed)> held, int recapturedCount, SharedSubexpression[] shared, Type? sharedType)
     {
         DeferredGroupCount = deferredGroupCount;
         DefersShared = Array.Exists(shared, subexpressions => !subexpressions.Eager);
@@ -36,10 +36,16 @@ sealed class DirectEvaluator
             if (sites[i].Link >= 0)
                 linkSites.Add(i);
         LinkSites = [.. linkSites];
+        settler = settlerFactory;
         Shared = shared;
         Sites = sites;
         ValueCount = fixedSubexpressions.Length + 2 * shared.Length;
     }
+
+    /// <summary>
+    /// What settles the links an evaluation did not reach, or until it is first needed what compiles it, so that a lambda none of whose evaluations leaves a link behind never compiles it
+    /// </summary>
+    object? settler;
 
     internal readonly int DeferredGroupCount;
     /// <summary>
@@ -67,4 +73,22 @@ sealed class DirectEvaluator
     internal readonly SharedSubexpression[] Shared;
     internal readonly DirectSubscriptionSite[]? Sites;
     internal readonly int ValueCount;
+
+    /// <summary>
+    /// Gets what settles the links an evaluation did not reach, compiling it the first time it is needed
+    /// </summary>
+    internal Delegate Settler
+    {
+        get
+        {
+            var current = Volatile.Read(ref settler);
+            if (current is Func<Delegate> factory)
+            {
+                var compiled = factory();
+                var exchanged = Interlocked.CompareExchange(ref settler, compiled, current);
+                current = ReferenceEquals(exchanged, current) ? compiled : exchanged;
+            }
+            return (Delegate)current!;
+        }
+    }
 }

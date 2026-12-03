@@ -82,6 +82,25 @@ public sealed class PrefixWeightedSequence<T>
         return (node, remainingOnRight);
     }
 
+    static void Collect(PrefixWeightedSequenceNode<T>? node, PrefixWeightedSequenceNode<T>[] nodes, ref int collected)
+    {
+        while (node is not null)
+        {
+            Collect(node.Left, nodes, ref collected);
+            nodes[collected++] = node;
+            node = node.Right;
+        }
+    }
+
+    static void UpdateSubtree(PrefixWeightedSequenceNode<T>? node)
+    {
+        if (node is null)
+            return;
+        UpdateSubtree(node.Left);
+        UpdateSubtree(node.Right);
+        Update(node);
+    }
+
     static void Update(PrefixWeightedSequenceNode<T> node)
     {
         node.SubtreeCount = 1 + CountOf(node.Left) + CountOf(node.Right);
@@ -250,6 +269,47 @@ public sealed class PrefixWeightedSequence<T>
             attachTo.Left = node;
         else
             attachTo.Right = node;
+    }
+
+    /// <summary>
+    /// Inserts items at the specified position, building them into the sequence at once rather than one at a time
+    /// </summary>
+    /// <param name="index">The zero-based position at which to insert the first item</param>
+    /// <param name="items">The items to insert, in order, each with its weight</param>
+    /// <returns>The nodes representing the inserted items, in order</returns>
+    public PrefixWeightedSequenceNode<T>[] InsertRange(int index, IReadOnlyList<(T Item, int Weight)> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        if (index < 0 || index > Count)
+            throw new ArgumentOutOfRangeException(nameof(index));
+        var count = items.Count;
+        if (count == 0)
+            return [];
+        var nodes = new PrefixWeightedSequenceNode<T>[count];
+        var spine = ArrayPool<PrefixWeightedSequenceNode<T>>.Shared.Rent(count);
+        var spineCount = 0;
+        for (var i = 0; i < count; ++i)
+        {
+            var (item, weight) = items[i];
+            if (weight < 0)
+                throw new ArgumentOutOfRangeException(nameof(items));
+            var node = new PrefixWeightedSequenceNode<T>(item, weight, MixPriority(++priorityCounter));
+            nodes[i] = node;
+            PrefixWeightedSequenceNode<T>? last = null;
+            while (spineCount > 0 && spine[spineCount - 1].Priority < node.Priority)
+                last = spine[--spineCount];
+            node.Left = last;
+            if (spineCount > 0)
+                spine[spineCount - 1].Right = node;
+            spine[spineCount++] = node;
+        }
+        var built = spine[0];
+        ArrayPool<PrefixWeightedSequenceNode<T>>.Shared.Return(spine, true);
+        UpdateSubtree(built);
+        built.Parent = null;
+        var (first, remainder) = Split(root, index);
+        root = Merge(Merge(first, built), remainder);
+        return nodes;
     }
 
     /// <summary>
@@ -508,6 +568,37 @@ public sealed class PrefixWeightedSequence<T>
         removed.SubtreeCount = 1;
         removed.SubtreeWeight = removed.Weight;
         return removed;
+    }
+
+    /// <summary>
+    /// Removes a range of items, taking them out of the sequence at once rather than one at a time
+    /// </summary>
+    /// <param name="index">The zero-based position of the first item to remove</param>
+    /// <param name="count">The number of items to remove</param>
+    /// <returns>The nodes which represented the removed items, in order</returns>
+    public PrefixWeightedSequenceNode<T>[] RemoveRange(int index, int count)
+    {
+        if (count < 0 || count > Count)
+            throw new ArgumentOutOfRangeException(nameof(count));
+        if (index < 0 || index > Count - count)
+            throw new ArgumentOutOfRangeException(nameof(index));
+        if (count == 0)
+            return [];
+        var (before, remainder) = Split(root, index);
+        var (removed, after) = Split(remainder, count);
+        root = Merge(before, after);
+        var nodes = new PrefixWeightedSequenceNode<T>[count];
+        var collected = 0;
+        Collect(removed, nodes, ref collected);
+        foreach (var node in nodes)
+        {
+            node.Left = null;
+            node.Parent = null;
+            node.Right = null;
+            node.SubtreeCount = 1;
+            node.SubtreeWeight = node.Weight;
+        }
+        return nodes;
     }
 
     /// <summary>
