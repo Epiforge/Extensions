@@ -541,7 +541,7 @@ Without code generation, an observation costs more, because the observer evaluat
 
 Without code generation, the shortcut costs 3.6x what it does with a JIT, the graph 16.4x, and building a view 2.42x. So the shortcut matters more there: an expression on the graph costs 11.1x what one on the shortcut does, against 2.4x with a JIT. `DirectSubscriptionAnalyzer` tells you which one an expression gets.
 
-With a JIT, an observation takes none of these paths. It allocates what it did in 7.0.4 for each change and 35% less to build a view, and repeated evaluation, the measure the work for ahead-of-time compilation could have slowed, was within 2% of 7.0.4's time on x64 and on Apple Silicon when that work was done, and is within 1% of it on x64 now.
+With a JIT, an observation takes none of these paths. It allocates what it did in 7.0.4 for each change and 35% less to build a view, and repeated evaluation, the measure the work for ahead-of-time compilation could have slowed, was within 2% of 7.0.4's time on x64 and on Apple Silicon when that work was done, and takes 1.05x its time on x64 now.
 
 ---
 
