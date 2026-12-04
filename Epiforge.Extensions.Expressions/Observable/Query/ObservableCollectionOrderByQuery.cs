@@ -491,7 +491,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         {
             if (e.OldItems is { } oldItems && oldItems.Count > 0)
             {
-                var removingByElement = false;
+                List<(int Index, ObservableCollectionOrderingComparer<TElement>.Entry Entry, int Count)>? removals = null;
                 lock (access)
                 {
                     if (released)
@@ -504,24 +504,25 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                     else if (oldItems.Count == 1)
                         RemoveElementOccurrencesWithAccess((TElement)oldItems[0]!, 1);
                     else
-                        removingByElement = true;
+                        removals = TakeRemovalsWithAccess(oldItems);
                 }
                 RaiseNotificationsDeferredSoFar();
-                if (removingByElement)
-                    foreach (var elements in oldItems.Cast<TElement>().GroupBy(element => element))
+                if (removals is not null)
+                    for (var i = 0; i < removals.Count;)
                     {
                         lock (access)
                         {
                             if (released)
                                 return;
-                            RemoveElementOccurrencesWithAccess(elements.Key, elements.Count());
+                            i = RemoveRunWithAccess(removals, i);
                         }
                         RaiseNotificationsDeferredSoFar();
                     }
             }
             if (e.NewItems is { } newItems && newItems.Count > 0)
             {
-                var insertingByElement = false;
+                List<(int Index, ObservableCollectionOrderingComparer<TElement>.Entry Entry, int Count)>? grown = null;
+                List<ObservableCollectionOrderingComparer<TElement>.Entry>? arrivals = null;
                 lock (access)
                 {
                     if (released)
@@ -538,17 +539,28 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                     else if (newItems.Count == 1)
                         InsertElementOccurrencesWithAccess((TElement)newItems[0]!, 1, null);
                     else
-                        insertingByElement = true;
+                        (grown, arrivals) = TakeInsertionsWithAccess(newItems);
                 }
                 RaiseNotificationsDeferredSoFar();
-                if (insertingByElement)
-                    foreach (var elements in newItems.Cast<TElement>().GroupBy(element => element))
+                if (grown is not null)
+                    foreach (var (_, entry, count) in grown)
                     {
                         lock (access)
                         {
                             if (released)
                                 return;
-                            InsertElementOccurrencesWithAccess(elements.Key, elements.Count(), elements);
+                            InsertElementOccurrencesWithAccess(entry.Element, count, count == 1 ? null : Enumerable.Repeat(entry.Element, count).ToArray());
+                        }
+                        RaiseNotificationsDeferredSoFar();
+                    }
+                if (arrivals is not null)
+                    for (var i = 0; i < arrivals.Count;)
+                    {
+                        lock (access)
+                        {
+                            if (released)
+                                return;
+                            i = PlaceRunWithAccess(arrivals, i);
                         }
                         RaiseNotificationsDeferredSoFar();
                     }
@@ -647,6 +659,56 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         var index = FindInsertionIndexWithAccess(entry);
         entry.Node = positions.Insert(index, entry, entry.Occurrences);
         results.InsertRange(positions.PrefixWeightBefore(index), occurrences);
+    }
+
+    /// <summary>
+    /// Places the next of a change's new elements and those after it which belong between the same two elements of the order, as one step, and returns where the next step begins
+    /// </summary>
+    /// <remarks>
+    /// The new elements are sorted and stand held back until placed, so one whose key changes in the meantime has been placed by that change and is passed over here
+    /// </remarks>
+    int PlaceRunWithAccess(List<ObservableCollectionOrderingComparer<TElement>.Entry> arrivals, int start)
+    {
+        var entry = arrivals[start];
+        if (entry.Node is not null || entry.FaultedKeys > 0)
+            return start + 1;
+        var index = FindInsertionIndexWithAccess(entry);
+        ObservableCollectionOrderingComparer<TElement>.Entry? successor = null;
+        var end = start + 1;
+        var weight = entry.Occurrences;
+        while (end < arrivals.Count && arrivals[end] is { Node: null, FaultedKeys: 0 } next && (index == positions.Count || comparer.Compare(next, successor ??= positions.NodeAt(index).Item) < 0))
+        {
+            weight += next.Occurrences;
+            ++end;
+        }
+        withheldOccurrences -= weight;
+        if (end == start + 1)
+        {
+            entry.Node = positions.Insert(index, entry, weight);
+            if (weight == 1)
+            {
+                singleOccurrence[0] = entry.Element;
+                results.InsertRange(positions.PrefixWeightBefore(index), singleOccurrence);
+                singleOccurrence[0] = default!;
+            }
+            else
+                results.InsertRange(positions.PrefixWeightBefore(index), Enumerable.Repeat(entry.Element, weight).ToArray());
+            return end;
+        }
+        var placed = new (ObservableCollectionOrderingComparer<TElement>.Entry Item, int Weight)[end - start];
+        var occurrences = new TElement[weight];
+        var occurrence = 0;
+        for (var i = start; i < end; ++i)
+        {
+            var arrival = arrivals[i];
+            placed[i - start] = (arrival, arrival.Occurrences);
+            for (var j = 0; j < arrival.Occurrences; ++j)
+                occurrences[occurrence++] = arrival.Element;
+        }
+        foreach (var node in positions.InsertRange(index, placed))
+            node.Item.Node = node;
+        results.InsertRange(positions.PrefixWeightBefore(index), occurrences);
+        return end;
     }
 
     internal bool QueryDisposed(ObservableCollectionRankQuery<TElement> rankQuery)
@@ -796,6 +858,47 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             ReleaseEntryWithAccess(entry);
     }
 
+    /// <summary>
+    /// Takes the next of a change's removals and those after it which stand immediately before it in the order and leave it entirely out of the order as one step, and returns where the next step begins
+    /// </summary>
+    /// <remarks>
+    /// The removals run from the last place in the order to the first, so the places they recorded stay true as each step is taken unless a key changes in the meantime; a step of more than one removal is taken only once each of their places is confirmed
+    /// </remarks>
+    int RemoveRunWithAccess(List<(int Index, ObservableCollectionOrderingComparer<TElement>.Entry Entry, int Count)> removals, int start)
+    {
+        var (_, entry, count) = removals[start];
+        var end = start + 1;
+        if (entry.Node is { } node && count == node.Weight)
+            while (end < removals.Count && removals[end].Index == removals[end - 1].Index - 1 && removals[end].Entry.Node is { } nextNode && removals[end].Count == nextNode.Weight)
+                ++end;
+        if (end > start + 1)
+            for (var i = start; i < end; ++i)
+                if (positions.IndexOf(removals[i].Entry.Node!) != removals[i].Index)
+                {
+                    end = start + 1;
+                    break;
+                }
+        if (end == start + 1)
+        {
+            RemoveElementOccurrencesWithAccess(entry.Element, count);
+            return end;
+        }
+        var first = removals[end - 1].Index;
+        var weight = 0;
+        for (var i = start; i < end; ++i)
+            weight += removals[i].Count;
+        results.RemoveRange(positions.PrefixWeightBefore(first), weight);
+        positions.RemoveRange(first, end - start);
+        for (var i = start; i < end; ++i)
+        {
+            var removed = removals[i].Entry;
+            removed.Node = null;
+            removed.Occurrences = 0;
+            ReleaseEntryWithAccess(removed);
+        }
+        return end;
+    }
+
     void RepositionWithAccess(ObservableCollectionOrderingComparer<TElement>.Entry entry, PrefixWeightedSequenceNode<ObservableCollectionOrderingComparer<TElement>.Entry> node)
     {
         var currentIndex = positions.IndexOf(node);
@@ -864,12 +967,103 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     void ResultsPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         OnPropertyChanged(e);
 
+    /// <summary>
+    /// Merges the entries of a list which stand at one place in the order, counting their occurrences together, after sorting it from the last place to the first
+    /// </summary>
+    static void MergeByPlace(List<(int Index, ObservableCollectionOrderingComparer<TElement>.Entry Entry, int Count)> listed)
+    {
+        listed.Sort(static (x, y) => y.Index.CompareTo(x.Index));
+        var distinct = 0;
+        for (int i = 0, ii = listed.Count; i < ii; ++i)
+        {
+            var item = listed[i];
+            if (distinct > 0 && ReferenceEquals(listed[distinct - 1].Entry, item.Entry))
+            {
+                var previous = listed[distinct - 1];
+                listed[distinct - 1] = (previous.Index, previous.Entry, previous.Count + item.Count);
+            }
+            else
+                listed[distinct++] = item;
+        }
+        listed.RemoveRange(distinct, listed.Count - distinct);
+    }
+
     void TakeFaultWithAccess()
     {
         if (!faultsChanged)
             return;
         faultsChanged = false;
         OperationFault = faults.Fault;
+    }
+
+    /// <summary>
+    /// Takes up a change's new elements at once where they need no step of their own: observes each element new to this query and holds its occurrences back until it is placed, and adds occurrences of an element held back to those held back; lists the elements already in the order with how many occurrences each gains, and those new to this query whose keys are known, sorted, with elements whose keys tie in the order they arrived
+    /// </summary>
+    (List<(int Index, ObservableCollectionOrderingComparer<TElement>.Entry Entry, int Count)>? Grown, List<ObservableCollectionOrderingComparer<TElement>.Entry> Arrivals) TakeInsertionsWithAccess(IList newItems)
+    {
+        List<(int Index, ObservableCollectionOrderingComparer<TElement>.Entry Entry, int Count)>? grown = null;
+        var arrivals = new List<ObservableCollectionOrderingComparer<TElement>.Entry>(newItems.Count);
+        for (int i = 0, ii = newItems.Count; i < ii; ++i)
+        {
+            var element = (TElement)newItems[i]!;
+            if (entries.TryGetValue(element, out var entry))
+            {
+                if (entry.Node is { } node)
+                    (grown ??= []).Add((positions.IndexOf(node), entry, 1));
+                else
+                {
+                    ++entry.Occurrences;
+                    ++withheldOccurrences;
+                }
+            }
+            else
+            {
+                entry = ObserveElementWithAccess(element);
+                entry.Occurrences = 1;
+                ++withheldOccurrences;
+                if (entry.FaultedKeys == 0)
+                    arrivals.Add(entry);
+            }
+        }
+        if (grown is not null)
+            MergeByPlace(grown);
+        if (arrivals.Count > 16)
+            return (grown, [..arrivals.OrderBy(entry => entry, comparer)]);
+        for (var i = 1; i < arrivals.Count; ++i)
+        {
+            var arrival = arrivals[i];
+            var j = i;
+            while (j > 0 && comparer.Compare(arrivals[j - 1], arrival) > 0)
+            {
+                arrivals[j] = arrivals[j - 1];
+                --j;
+            }
+            arrivals[j] = arrival;
+        }
+        return (grown, arrivals);
+    }
+
+    /// <summary>
+    /// Takes the occurrences of a change's removed elements which are held back out at once, and lists the elements in the order with how many occurrences of each to remove, from the last place in the order to the first
+    /// </summary>
+    List<(int Index, ObservableCollectionOrderingComparer<TElement>.Entry Entry, int Count)> TakeRemovalsWithAccess(IList oldItems)
+    {
+        var removals = new List<(int Index, ObservableCollectionOrderingComparer<TElement>.Entry Entry, int Count)>(oldItems.Count);
+        for (int i = 0, ii = oldItems.Count; i < ii; ++i)
+        {
+            if (!entries.TryGetValue((TElement)oldItems[i]!, out var entry))
+                continue;
+            if (entry.Node is { } node)
+                removals.Add((positions.IndexOf(node), entry, 1));
+            else
+            {
+                --withheldOccurrences;
+                if (--entry.Occurrences <= 0)
+                    ReleaseEntryWithAccess(entry);
+            }
+        }
+        MergeByPlace(removals);
+        return removals;
     }
 
     public override string ToString() =>

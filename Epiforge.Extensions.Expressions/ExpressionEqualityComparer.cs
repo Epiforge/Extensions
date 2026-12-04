@@ -21,15 +21,221 @@ public sealed class ExpressionEqualityComparer :
         internal readonly int HashCode;
     }
 
-    static readonly ConditionalWeakTable<Expression, Diagram> cachedDiagrams = [];
-
-    static Diagram GetDiagram(Expression expression)
+    /// <summary>
+    /// What is kept of an expression tree: its structural hash, composed from the hashes kept of its subtrees, and its diagram, generated only once the tree is compared with another tree whose hash is the same
+    /// </summary>
+    /// <remarks>
+    /// The hash takes in everything the diagram takes in except where a parameter stands, which the diagram records by its place among the parameters of the tree being diagrammed and so differs between a subtree diagrammed alone and the same subtree within its parent; a parameter contributes only what every node contributes. Trees with equal diagrams therefore have equal hashes, and a hash is the same whether a subtree is hashed alone or within its parent, which is what lets a parent's hash be composed from those already kept of its children
+    /// </remarks>
+    sealed class Shape(int hashCode)
     {
-        if (cachedDiagrams.TryGetValue(expression, out var cachedDiagram))
-            return cachedDiagram;
-        var diagram = new Diagram(ExpressionDiagramGenerator.GenerateDiagram(expression));
-        cachedDiagrams.AddOrUpdate(expression, diagram);
-        return diagram;
+        Diagram? diagram;
+
+        internal readonly int HashCode = hashCode;
+
+        internal Diagram GetDiagram(Expression expression) =>
+            diagram ??= new Diagram(ExpressionDiagramGenerator.GenerateDiagram(expression));
+    }
+
+    static readonly ConditionalWeakTable<Expression, Shape> cachedShapes = [];
+
+    static void AddHash(ref System.HashCode hashCode, Expression? expression) =>
+        hashCode.Add(expression switch
+        {
+            null => 0,
+            ConstantExpression or ParameterExpression => ComposeHash(expression),
+            _ => GetShape(expression).HashCode
+        });
+
+    static void AddHash(ref System.HashCode hashCode, IReadOnlyList<Expression> expressions)
+    {
+        for (int i = 0, ii = expressions.Count; i < ii; ++i)
+            AddHash(ref hashCode, expressions[i]);
+    }
+
+    static void AddHash(ref System.HashCode hashCode, MemberBinding binding)
+    {
+        hashCode.Add(binding.BindingType);
+        hashCode.Add(binding.Member);
+        switch (binding)
+        {
+            case MemberAssignment memberAssignment:
+                AddHash(ref hashCode, memberAssignment.Expression);
+                break;
+            case MemberListBinding memberListBinding:
+                AddHash(ref hashCode, memberListBinding.Initializers);
+                break;
+            case MemberMemberBinding memberMemberBinding:
+                foreach (var nestedBinding in memberMemberBinding.Bindings)
+                    AddHash(ref hashCode, nestedBinding);
+                break;
+        }
+    }
+
+    static void AddHash(ref System.HashCode hashCode, IReadOnlyList<ElementInit> initializers)
+    {
+        foreach (var initializer in initializers)
+        {
+            hashCode.Add(initializer.AddMethod);
+            AddHash(ref hashCode, initializer.Arguments);
+        }
+    }
+
+    /// <summary>
+    /// Composes the structural hash of an expression tree from what it records of its root and the hashes of its subtrees, in the order <see cref="ExpressionDiagramGenerator"/> diagrams them
+    /// </summary>
+    [SuppressMessage("Maintainability", "CA1502: Avoid excessive complexity")]
+    [SuppressMessage("Code Analysis", "CA1506: Avoid excessive class coupling")]
+    static int ComposeHash(Expression node)
+    {
+        var hashCode = new System.HashCode();
+        hashCode.Add(node.CanReduce);
+        hashCode.Add(node.NodeType);
+        hashCode.Add(node.Type);
+        switch (node)
+        {
+            case BinaryExpression binary:
+                hashCode.Add(binary.IsLifted);
+                hashCode.Add(binary.IsLiftedToNull);
+                hashCode.Add(binary.Method);
+                AddHash(ref hashCode, binary.Left);
+                AddHash(ref hashCode, binary.Right);
+                break;
+            case BlockExpression block:
+                AddHash(ref hashCode, block.Expressions);
+                AddHash(ref hashCode, block.Variables);
+                break;
+            case ConditionalExpression conditional:
+                AddHash(ref hashCode, conditional.Test);
+                AddHash(ref hashCode, conditional.IfTrue);
+                AddHash(ref hashCode, conditional.IfFalse);
+                break;
+            case ConstantExpression constant:
+                hashCode.Add(constant.Value is not { } value ? 0 : ExpressionDiagramGenerator.IsConstantSubstitutedForArgument(constant) ? RuntimeHelpers.GetHashCode(value) : value.GetHashCode());
+                break;
+            case DebugInfoExpression debugInfo:
+                hashCode.Add(debugInfo.Document.DocumentType);
+                hashCode.Add(debugInfo.Document.FileName);
+                hashCode.Add(debugInfo.Document.Language);
+                hashCode.Add(debugInfo.Document.LanguageVendor);
+                hashCode.Add(debugInfo.EndColumn);
+                hashCode.Add(debugInfo.EndLine);
+                hashCode.Add(debugInfo.IsClear);
+                hashCode.Add(debugInfo.StartColumn);
+                hashCode.Add(debugInfo.StartLine);
+                break;
+            case DynamicExpression dynamic:
+                hashCode.Add(dynamic.Binder);
+                hashCode.Add(dynamic.DelegateType);
+                AddHash(ref hashCode, dynamic.Arguments);
+                break;
+            case GotoExpression @goto:
+                hashCode.Add(@goto.Kind);
+                hashCode.Add(@goto.Target.Name);
+                hashCode.Add(@goto.Target.Type);
+                AddHash(ref hashCode, @goto.Value);
+                break;
+            case IndexExpression index:
+                AddHash(ref hashCode, index.Object);
+                hashCode.Add(index.Indexer);
+                AddHash(ref hashCode, index.Arguments);
+                break;
+            case InvocationExpression invocation:
+                AddHash(ref hashCode, invocation.Expression);
+                AddHash(ref hashCode, invocation.Arguments);
+                break;
+            case LabelExpression label:
+                hashCode.Add(label.Target.Name);
+                hashCode.Add(label.Target.Type);
+                AddHash(ref hashCode, label.DefaultValue);
+                break;
+            case LambdaExpression lambda:
+                hashCode.Add(lambda.Name);
+                hashCode.Add(lambda.ReturnType);
+                hashCode.Add(lambda.TailCall);
+                AddHash(ref hashCode, lambda.Body);
+                AddHash(ref hashCode, lambda.Parameters);
+                break;
+            case ListInitExpression listInit:
+                AddHash(ref hashCode, listInit.NewExpression);
+                AddHash(ref hashCode, listInit.Initializers);
+                break;
+            case LoopExpression loop:
+                hashCode.Add(loop.BreakLabel?.Name);
+                hashCode.Add(loop.BreakLabel?.Type);
+                hashCode.Add(loop.ContinueLabel?.Name);
+                hashCode.Add(loop.ContinueLabel?.Type);
+                AddHash(ref hashCode, loop.Body);
+                break;
+            case MemberExpression member:
+                AddHash(ref hashCode, member.Expression);
+                hashCode.Add(member.Member);
+                break;
+            case MemberInitExpression memberInit:
+                AddHash(ref hashCode, memberInit.NewExpression);
+                foreach (var binding in memberInit.Bindings)
+                    AddHash(ref hashCode, binding);
+                break;
+            case MethodCallExpression methodCall:
+                AddHash(ref hashCode, methodCall.Object);
+                hashCode.Add(methodCall.Method);
+                AddHash(ref hashCode, methodCall.Arguments);
+                break;
+            case NewArrayExpression newArray:
+                AddHash(ref hashCode, newArray.Expressions);
+                break;
+            case NewExpression @new:
+                hashCode.Add(@new.Constructor);
+                AddHash(ref hashCode, @new.Arguments);
+                if (@new.Members is { } members)
+                    foreach (var newMember in members)
+                        hashCode.Add(newMember);
+                break;
+            case RuntimeVariablesExpression runtimeVariables:
+                AddHash(ref hashCode, runtimeVariables.Variables);
+                break;
+            case SwitchExpression @switch:
+                hashCode.Add(@switch.Comparison);
+                foreach (var switchCase in @switch.Cases)
+                {
+                    AddHash(ref hashCode, switchCase.TestValues);
+                    AddHash(ref hashCode, switchCase.Body);
+                }
+                AddHash(ref hashCode, @switch.DefaultBody);
+                break;
+            case TryExpression @try:
+                AddHash(ref hashCode, @try.Body);
+                foreach (var handler in @try.Handlers)
+                {
+                    hashCode.Add(handler.Test);
+                    AddHash(ref hashCode, handler.Filter);
+                    AddHash(ref hashCode, handler.Variable);
+                    AddHash(ref hashCode, handler.Body);
+                }
+                AddHash(ref hashCode, @try.Fault);
+                AddHash(ref hashCode, @try.Finally);
+                break;
+            case TypeBinaryExpression typeBinary:
+                AddHash(ref hashCode, typeBinary.Expression);
+                hashCode.Add(typeBinary.TypeOperand);
+                break;
+            case UnaryExpression unary:
+                hashCode.Add(unary.IsLifted);
+                hashCode.Add(unary.IsLiftedToNull);
+                hashCode.Add(unary.Method);
+                AddHash(ref hashCode, unary.Operand);
+                break;
+        }
+        return hashCode.ToHashCode();
+    }
+
+    static Shape GetShape(Expression expression)
+    {
+        if (cachedShapes.TryGetValue(expression, out var cachedShape))
+            return cachedShape;
+        var shape = new Shape(ComposeHash(expression));
+        cachedShapes.AddOrUpdate(expression, shape);
+        return shape;
     }
 
     /// <summary>
@@ -49,8 +255,8 @@ public sealed class ExpressionEqualityComparer :
             return true;
         if (x is null || y is null)
             return false;
-        var xDiagram = GetDiagram(x);
-        var yDiagram = GetDiagram(y);
+        var xDiagram = GetShape(x).GetDiagram(x);
+        var yDiagram = GetShape(y).GetDiagram(y);
         if (xDiagram.HashCode != yDiagram.HashCode)
             return false;
         var xElements = xDiagram.Elements;
@@ -69,5 +275,5 @@ public sealed class ExpressionEqualityComparer :
     /// <param name="obj">The expression tree for which a hash code is to be returned</param>
     /// <returns>A hash code for the specified expression tree</returns>
     public int GetHashCode(Expression? obj) =>
-        obj is null ? 0 : GetDiagram(obj).HashCode;
+        obj is null ? 0 : GetShape(obj).HashCode;
 }

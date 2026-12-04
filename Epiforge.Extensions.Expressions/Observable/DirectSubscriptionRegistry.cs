@@ -53,13 +53,10 @@ sealed class DirectSubscriptionAttachment
         };
 
     /// <summary>
-    /// Notifies the observation of a change its source announced, unless the attachment has been detached
+    /// Notifies the observation of a change its source announced, unless the attachment has been detached, which lets go of the observation
     /// </summary>
-    internal void Notify()
-    {
-        if (!IsRemoved && Observation is { } observation)
-            observation.OnSourceChanged(ForcesNotification);
-    }
+    internal void Notify() =>
+        Observation?.OnSourceChanged(ForcesNotification);
 
     void SourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {

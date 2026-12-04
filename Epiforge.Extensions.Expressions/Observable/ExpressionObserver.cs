@@ -44,30 +44,65 @@ public class ExpressionObserver :
         switch (expression)
         {
             case BinaryExpression binaryExpression:
-                return Expression.MakeBinary(binaryExpression.NodeType, ReplaceParameters(parameterTranslation, binaryExpression.Left), ReplaceParameters(parameterTranslation, binaryExpression.Right), binaryExpression.IsLiftedToNull, binaryExpression.Method, binaryExpression.Conversion);
+                var left = ReplaceParameters(parameterTranslation, binaryExpression.Left);
+                var right = ReplaceParameters(parameterTranslation, binaryExpression.Right);
+                return ReferenceEquals(left, binaryExpression.Left) && ReferenceEquals(right, binaryExpression.Right) ? binaryExpression : Expression.MakeBinary(binaryExpression.NodeType, left, right, binaryExpression.IsLiftedToNull, binaryExpression.Method, binaryExpression.Conversion);
             case ConditionalExpression conditionalExpression:
-                return Expression.Condition(ReplaceParameters(parameterTranslation, conditionalExpression.Test), ReplaceParameters(parameterTranslation, conditionalExpression.IfTrue), ReplaceParameters(parameterTranslation, conditionalExpression.IfFalse), conditionalExpression.Type);
+                var test = ReplaceParameters(parameterTranslation, conditionalExpression.Test);
+                var ifTrue = ReplaceParameters(parameterTranslation, conditionalExpression.IfTrue);
+                var ifFalse = ReplaceParameters(parameterTranslation, conditionalExpression.IfFalse);
+                return ReferenceEquals(test, conditionalExpression.Test) && ReferenceEquals(ifTrue, conditionalExpression.IfTrue) && ReferenceEquals(ifFalse, conditionalExpression.IfFalse) ? conditionalExpression : Expression.Condition(test, ifTrue, ifFalse, conditionalExpression.Type);
             case ConstantExpression constantExpression:
                 return constantExpression;
             case DefaultExpression defaultExpression when defaultExpression.Type != typeof(void):
                 return InvocationReducer.Constant(defaultExpression);
             case InvocationExpression invocationExpression:
-                return Expression.Invoke(ReplaceParameters(parameterTranslation, invocationExpression.Expression), [..invocationExpression.Arguments.Select(argument => ReplaceParameters(parameterTranslation, argument))]);
+                var invoked = ReplaceParameters(parameterTranslation, invocationExpression.Expression);
+                var invocationArguments = ReplaceParameters(parameterTranslation, invocationExpression.Arguments);
+                return ReferenceEquals(invoked, invocationExpression.Expression) && invocationArguments is null ? invocationExpression : Expression.Invoke(invoked, invocationArguments ?? (IEnumerable<Expression>)invocationExpression.Arguments);
             case IndexExpression indexExpression:
-                return Expression.MakeIndex(ReplaceParameters(parameterTranslation, indexExpression.Object!), indexExpression.Indexer, indexExpression.Arguments.Select(argument => ReplaceParameters(parameterTranslation, argument)));
+                var indexed = ReplaceParameters(parameterTranslation, indexExpression.Object!);
+                var indexArguments = ReplaceParameters(parameterTranslation, indexExpression.Arguments);
+                return ReferenceEquals(indexed, indexExpression.Object) && indexArguments is null ? indexExpression : Expression.MakeIndex(indexed, indexExpression.Indexer, indexArguments ?? (IEnumerable<Expression>)indexExpression.Arguments);
             case LambdaExpression lambdaExpression:
                 return ReplaceParametersInLambda(parameterTranslation, lambdaExpression);
             case MemberExpression memberExpression:
-                return Expression.MakeMemberAccess(memberExpression.Expression is { } instanceExpression ? ReplaceParameters(parameterTranslation, instanceExpression) : null, memberExpression.Member);
+                var instance = memberExpression.Expression is { } instanceExpression ? ReplaceParameters(parameterTranslation, instanceExpression) : null;
+                return ReferenceEquals(instance, memberExpression.Expression) ? memberExpression : Expression.MakeMemberAccess(instance, memberExpression.Member);
             case MemberInitExpression memberInitExpression:
-                return Expression.MemberInit((NewExpression)ReplaceParameters(parameterTranslation, memberInitExpression.NewExpression)!, [..memberInitExpression.Bindings.Cast<MemberAssignment>().Select(memberAssignment => memberAssignment.Update(ReplaceParameters(parameterTranslation, memberAssignment.Expression)))]);
+                var initialized = (NewExpression)ReplaceParameters(parameterTranslation, memberInitExpression.NewExpression)!;
+                var bindings = memberInitExpression.Bindings;
+                MemberBinding[]? replacedBindings = null;
+                for (int i = 0, ii = bindings.Count; i < ii; ++i)
+                {
+                    var memberAssignment = (MemberAssignment)bindings[i];
+                    var assigned = ReplaceParameters(parameterTranslation, memberAssignment.Expression);
+                    if (replacedBindings is null && !ReferenceEquals(assigned, memberAssignment.Expression))
+                    {
+                        replacedBindings = new MemberBinding[ii];
+                        for (var j = 0; j < i; ++j)
+                            replacedBindings[j] = bindings[j];
+                    }
+                    if (replacedBindings is not null)
+                        replacedBindings[i] = memberAssignment.Update(assigned);
+                }
+                return ReferenceEquals(initialized, memberInitExpression.NewExpression) && replacedBindings is null ? memberInitExpression : Expression.MemberInit(initialized, replacedBindings ?? (IEnumerable<MemberBinding>)bindings);
             case MethodCallExpression methodCallExpression:
-                return methodCallExpression.Object is null ? Expression.Call(methodCallExpression.Method, methodCallExpression.Arguments.Select(argument => ReplaceParameters(parameterTranslation, argument))) : Expression.Call(ReplaceParameters(parameterTranslation, methodCallExpression.Object), methodCallExpression.Method, methodCallExpression.Arguments.Select(argument => ReplaceParameters(parameterTranslation, argument)));
+                var callObject = methodCallExpression.Object is { } objectExpression ? ReplaceParameters(parameterTranslation, objectExpression) : null;
+                var callArguments = ReplaceParameters(parameterTranslation, methodCallExpression.Arguments);
+                if (ReferenceEquals(callObject, methodCallExpression.Object) && callArguments is null)
+                    return methodCallExpression;
+                return callObject is null ? Expression.Call(methodCallExpression.Method, callArguments ?? (IEnumerable<Expression>)methodCallExpression.Arguments) : Expression.Call(callObject, methodCallExpression.Method, callArguments ?? (IEnumerable<Expression>)methodCallExpression.Arguments);
             case NewArrayExpression newArrayInitExpression when newArrayInitExpression.NodeType == ExpressionType.NewArrayInit:
-                return Expression.NewArrayInit(newArrayInitExpression.Type.GetElementType()!, newArrayInitExpression.Expressions.Select(expression => ReplaceParameters(parameterTranslation, expression)));
+                var elements = ReplaceParameters(parameterTranslation, newArrayInitExpression.Expressions);
+                return elements is null ? newArrayInitExpression : Expression.NewArrayInit(newArrayInitExpression.Type.GetElementType()!, elements);
             case NewExpression newExpression:
-                var newArguments = newExpression.Arguments.Select(argument => ReplaceParameters(parameterTranslation, argument));
-                return newExpression.Constructor is null ? newExpression : newExpression.Members is null ? Expression.New(newExpression.Constructor, newArguments) : Expression.New(newExpression.Constructor, newArguments, newExpression.Members);
+                if (newExpression.Constructor is null)
+                    return newExpression;
+                var newArguments = ReplaceParameters(parameterTranslation, newExpression.Arguments);
+                if (newArguments is null)
+                    return newExpression;
+                return newExpression.Members is null ? Expression.New(newExpression.Constructor, newArguments) : Expression.New(newExpression.Constructor, newArguments, newExpression.Members);
             case ParameterExpression parameterExpression:
                 return parameterTranslation.TryGetValue(parameterExpression, out var replacement) ? replacement : parameterExpression;
             case TryExpression tryExpression:
@@ -78,16 +113,40 @@ public class ExpressionObserver :
                     replacedCatchBlocks[i] = catchBlocks[i] is var catchBlock && IsRethrow(catchBlock.Body) ? catchBlock : catchBlock.Update(null, null, ReplaceParameters(parameterTranslation, catchBlock.Body));
                 return tryExpression.Update(ReplaceParameters(parameterTranslation, tryExpression.Body), replacedCatchBlocks, null, null);
             case TypeBinaryExpression typeBinaryExpression:
-                return Expression.TypeIs(ReplaceParameters(parameterTranslation, typeBinaryExpression.Expression), typeBinaryExpression.TypeOperand);
+                var typed = ReplaceParameters(parameterTranslation, typeBinaryExpression.Expression);
+                return ReferenceEquals(typed, typeBinaryExpression.Expression) ? typeBinaryExpression : Expression.TypeIs(typed, typeBinaryExpression.TypeOperand);
             case UnaryExpression { NodeType: ExpressionType.Throw, Operand: null }:
                 throw new NotSupportedException("A rethrow can be observed only as the whole body of a catch block");
             case UnaryExpression { NodeType: ExpressionType.Quote } quoteExpression:
                 return quoteExpression;
             case UnaryExpression unaryExpression:
-                return Expression.MakeUnary(unaryExpression.NodeType, ReplaceParameters(parameterTranslation, unaryExpression.Operand), unaryExpression.Type, unaryExpression.Method);
+                var operand = ReplaceParameters(parameterTranslation, unaryExpression.Operand);
+                return ReferenceEquals(operand, unaryExpression.Operand) ? unaryExpression : Expression.MakeUnary(unaryExpression.NodeType, operand, unaryExpression.Type, unaryExpression.Method);
             default:
                 throw new NotSupportedException($"Cannot replace parameters in {expression?.GetType().Name ?? "null expression"}");
         }
+    }
+
+    /// <summary>
+    /// Replaces parameters in each of a list of expressions, yielding <c>null</c> where none of them changed, so that a node none of whose operands read a replaced parameter is kept rather than rebuilt
+    /// </summary>
+    static Expression[]? ReplaceParameters(Dictionary<ParameterExpression, ConstantExpression> parameterTranslation, IReadOnlyList<Expression> expressions)
+    {
+        Expression[]? replaced = null;
+        for (int i = 0, ii = expressions.Count; i < ii; ++i)
+        {
+            var expression = expressions[i];
+            var replacement = ReplaceParameters(parameterTranslation, expression);
+            if (replaced is null && !ReferenceEquals(replacement, expression))
+            {
+                replaced = new Expression[ii];
+                for (var j = 0; j < i; ++j)
+                    replaced[j] = expressions[j];
+            }
+            if (replaced is not null)
+                replaced[i] = replacement;
+        }
+        return replaced;
     }
 
     /// <summary>
@@ -105,7 +164,8 @@ public class ExpressionObserver :
                     translation = new(parameterTranslation);
                 translation.Remove(parameters[i]);
             }
-        return Expression.Lambda(lambdaExpression.Type, ReplaceParameters(translation, lambdaExpression.Body), lambdaExpression.Name, lambdaExpression.TailCall, parameters);
+        var body = ReplaceParameters(translation, lambdaExpression.Body);
+        return ReferenceEquals(body, lambdaExpression.Body) ? lambdaExpression : Expression.Lambda(lambdaExpression.Type, body, lambdaExpression.Name, lambdaExpression.TailCall, parameters);
     }
 
     internal static bool IsRethrow(Expression expression) =>

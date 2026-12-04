@@ -54,6 +54,9 @@ static class ExpressionDiagramGenerator
     static readonly ConditionalWeakTable<ConstantExpression, object> constantsSubstitutedForArguments = [];
     static readonly object constantSubstitutedForArgument = new();
 
+    internal static bool IsConstantSubstitutedForArgument(ConstantExpression constantExpression) =>
+        constantsSubstitutedForArguments.TryGetValue(constantExpression, out _);
+
     internal static void NoteConstantSubstitutedForArgument(ConstantExpression constantExpression) =>
         constantsSubstitutedForArguments.AddOrUpdate(constantExpression, constantSubstitutedForArgument);
 

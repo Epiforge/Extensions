@@ -59,6 +59,40 @@ public class ExpressionEqualityComparer
         Assert.IsFalse(comparer.Equals(readX, readY));
     }
 
+    static Expression<Func<int, int, Func<int, int>>> BuildNestedLambdas() =>
+        (a, b) => c => a > b ? Math.Max(c, a) : c - b;
+
+    static BlockExpression BuildBlock()
+    {
+        var variable = Expression.Variable(typeof(int), "counted");
+        return Expression.Block([variable], Expression.Assign(variable, Expression.Constant(2)), Expression.Add(variable, Expression.Constant(3)));
+    }
+
+    [TestMethod]
+    public void EqualTreesHashAlikeWhetherTheirSubtreesWereHashedFirstOrNot()
+    {
+        var nestedX = BuildNestedLambdas();
+        var nestedY = BuildNestedLambdas();
+        var innerX = ((LambdaExpression)nestedX.Body).Body;
+        comparer.GetHashCode(innerX);
+        Assert.IsTrue(comparer.Equals(nestedX, nestedY));
+        Assert.AreEqual(comparer.GetHashCode(nestedX), comparer.GetHashCode(nestedY));
+        Assert.AreEqual(comparer.GetHashCode(innerX), comparer.GetHashCode(((LambdaExpression)nestedY.Body).Body));
+        var blockX = BuildBlock();
+        var blockY = BuildBlock();
+        comparer.GetHashCode(blockX.Expressions[1]);
+        Assert.IsTrue(comparer.Equals(blockX, blockY));
+        Assert.AreEqual(comparer.GetHashCode(blockX), comparer.GetHashCode(blockY));
+    }
+
+    [TestMethod]
+    public void TreesDifferingOnlyInWhichParameterTheyReadAreUnequal()
+    {
+        Expression<Func<int, int, int>> forward = (a, b) => a - b;
+        Expression<Func<int, int, int>> backward = (a, b) => b - a;
+        Assert.IsFalse(comparer.Equals(forward, backward));
+    }
+
     [TestMethod]
     public void DebugInfoAreEqual()
     {
