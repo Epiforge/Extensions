@@ -256,4 +256,91 @@ public class ReleaseDuringAttachment
         Assert.AreEqual(0, opener.Opened.HandlersAtDisposal, "the held value was disposed of while the deferred operand's source was still subscribed to");
         Assert.AreEqual(0, subject.Handlers, "the deferred operand's source is still subscribed to");
     }
+
+    /// <summary>
+    /// A source which counts the handlers on its event and adds its name to what it shares with the others as one is removed
+    /// </summary>
+    public sealed class Recorded(string name, List<string> letGo) :
+        INotifyPropertyChanged
+    {
+        PropertyChangedEventHandler? propertyChanged;
+        int rank;
+
+        public int Handlers { get; private set; }
+
+        public int Rank
+        {
+            get => rank;
+            set
+            {
+                rank = value;
+                propertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Rank)));
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add
+            {
+                propertyChanged += value;
+                ++Handlers;
+            }
+            remove
+            {
+                propertyChanged -= value;
+                --Handlers;
+                letGo.Add(name);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Three sources, each read only where the gate beside it allows, all of which as fields are read once, when an observation is built, and so are followed by nothing
+    /// </summary>
+    public sealed class Gated
+    {
+        public Recorded? First;
+        public Link? FirstGate;
+        public Recorded? Second;
+        public Link? SecondGate;
+        public Recorded? Third;
+        public Link? ThirdGate;
+    }
+
+    /// <summary>
+    /// An observation being disposed of lets go of what its deferred operands read in the order of their places in the expression, whatever the order in which they were first reached
+    /// </summary>
+    [TestMethod]
+    public void DeferredOperandsSourcesAreLetGoOfInTheOrderOfTheirPlacesInTheExpression()
+    {
+        var letGo = new List<string>();
+        var subject = new Gated
+        {
+            First = new Recorded("first", letGo) { Rank = 1 },
+            FirstGate = new Link(),
+            Second = new Recorded("second", letGo) { Rank = 2 },
+            SecondGate = new Link(),
+            Third = new Recorded("third", letGo) { Rank = 4 },
+            ThirdGate = new Link()
+        };
+        var observer = ExpressionObserverHelpers.Create(true);
+        var observation = observer.Observe(s => (s.FirstGate!.Rank > 0 ? s.First!.Rank : 0) + (s.SecondGate!.Rank > 0 ? s.Second!.Rank : 0) + (s.ThirdGate!.Rank > 0 ? s.Third!.Rank : 0), subject);
+        Assert.AreEqual(0, observer.CachedObservableExpressions, "the fast path declined the shape this test exists to dispose of");
+        Assert.AreEqual(0, observation.Evaluation.Result);
+        Assert.AreEqual(0, subject.First.Handlers + subject.Second.Handlers + subject.Third.Handlers, "an operand's source was subscribed to before the operand was reached, so the operands are not deferred");
+        subject.ThirdGate.Rank = 1;
+        Assert.AreEqual(4, observation.Evaluation.Result, "the third operand was not the first reached");
+        Assert.AreEqual(1, subject.Third.Handlers, "the third operand's source was not subscribed to as it was reached");
+        Assert.AreEqual(0, subject.First.Handlers + subject.Second.Handlers, "an operand's source was subscribed to before the operand was reached, so the operands are not deferred");
+        subject.FirstGate.Rank = 1;
+        Assert.AreEqual(5, observation.Evaluation.Result, "the first operand was not the second reached");
+        Assert.AreEqual(1, subject.First.Handlers, "the first operand's source was not subscribed to as it was reached");
+        Assert.AreEqual(0, subject.Second.Handlers, "the second operand's source was subscribed to before the operand was reached, so the operands are not deferred");
+        subject.SecondGate.Rank = 1;
+        Assert.AreEqual(7, observation.Evaluation.Result, "the second operand was not the last reached");
+        Assert.AreEqual(1, subject.Second.Handlers, "the second operand's source was not subscribed to as it was reached");
+        Assert.AreEqual(0, letGo.Count, "a deferred operand's source was let go of before the observation was disposed of");
+        observation.Dispose();
+        Assert.AreEqual("first,second,third", string.Join(",", letGo), "the deferred operands' sources were not let go of in the order of their places in the expression");
+    }
 }
