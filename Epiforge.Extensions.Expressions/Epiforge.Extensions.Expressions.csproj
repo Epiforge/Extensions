@@ -5,7 +5,7 @@
     <PropertyGroup>
         <Product>Epiforge.Extensions.Expressions</Product>
         <Version>7.3.2</Version>
-        <PackageValidationBaselineVersion>7.3.1</PackageValidationBaselineVersion>
+        <PackageValidationBaselineVersion>7.3.2</PackageValidationBaselineVersion>
         <Description>This package assists in operating with expressions.</Description>
     </PropertyGroup>
 
