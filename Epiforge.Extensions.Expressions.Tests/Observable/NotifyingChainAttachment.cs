@@ -233,6 +233,25 @@ public class NotifyingChainAttachment
             subject => subject.Score = 1);
 
     [TestMethod]
+    public void BothMechanismsFollowAChainReadBesideAHeldValueAndASharedSubexpressionInABranch() =>
+        AssertMechanismsAgree(log =>
+        {
+            var threshold = new Recorded(log) { Rank = 2 };
+            return (new Recorded(log) { Score = 1, Linked = threshold, Next = new Recorded(log) { Rank = 1 } }, (Expression<Func<Recorded, bool>>)(s => s.Rank > 0 && s.Next!.Rank + s.Held().Score > threshold.Rank));
+        },
+            subject => subject.Rank = 1,
+            subject => subject.Next!.Rank = 5,
+            subject => subject.Linked!.Rank = 9,
+            subject => subject.Next = new Recorded(subject.Log) { Rank = 12 },
+            subject => subject.Score = 3,
+            subject => subject.Rank = 0,
+            subject => subject.Next = new Recorded(subject.Log) { Rank = 1 },
+            subject => subject.Linked!.Rank = 1,
+            subject => subject.Rank = 1,
+            subject => subject.Next = null,
+            subject => subject.Next = new Recorded(subject.Log) { Rank = 7 });
+
+    [TestMethod]
     public void BothMechanismsHoldOneSubscriptionPerObjectOfAChainReadAtTwoProperties()
     {
         var graphLog = new SubscriptionLog();

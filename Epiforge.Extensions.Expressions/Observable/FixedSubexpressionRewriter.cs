@@ -1,10 +1,10 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable;
 
 /// <summary>
-/// Replaces every closure field chain in a lambda with a read from an array of values resolved when an observation is constructed, so that a fast path evaluates the same frozen inputs the graph caches in its nodes rather than dereferencing the closure afresh every time
+/// Replaces every closure field chain in a lambda with a read from the state of an observation of values resolved when it is constructed, so that a fast path evaluates the same frozen inputs the graph caches in its nodes rather than dereferencing the closure afresh every time
 /// </summary>
 /// <remarks>
-/// Each operand whose evaluation the expression defers is also wrapped so that reaching it records the fact in an array the observation reads once the evaluation has returned, which is how the fast path learns to attach the subscriptions it planned for that operand. A property read on a value type other than a primitive, and an operator whose method takes its operands by reference, reads what contains a try from a temporary, whether the try is the expression's own or the one a held subexpression is resolved inside, because the compiler refuses to move such an operand into a temporary itself when one is evaluated after another
+/// Each operand whose evaluation the expression defers is also wrapped so that reaching it records the fact in that state, which the observation reads once the evaluation has returned, which is how the fast path learns to attach the subscriptions it planned for that operand. A property read on a value type other than a primitive, and an operator whose method takes its operands by reference, reads what contains a try from a temporary, whether the try is the expression's own or the one a held subexpression is resolved inside, because the compiler refuses to move such an operand into a temporary itself when one is evaluated after another
 /// </remarks>
 /// <remarks>
 /// A let releases every link its body or its variables follow before it assigns its arguments and restores those of its body once they are assigned, so that an argument which faults leaves them released, which is what the graph's node does when it builds no body
@@ -77,29 +77,32 @@ sealed class FixedSubexpressionRewriter :
     static readonly MethodInfo unwrapMethod = typeof(DirectObservableExpression).GetMethod(nameof(DirectObservableExpression.Unwrap), BindingFlags.NonPublic | BindingFlags.Static)!;
     static readonly ConstantExpression unresolved = Expression.Constant(DirectObservableExpression.Unresolved, typeof(object));
 
-    internal FixedSubexpressionRewriter(ParameterExpression values, ParameterExpression reached, ParameterExpression links, ParameterExpression held, IReadOnlyList<Expression> deferredGroups, IReadOnlyList<Expression> linkTargets, IReadOnlyList<(Expression Expression, bool Disposed)> heldSubexpressions, IReadOnlyList<MemberExpression> recaptured, IReadOnlyList<SharedSubexpression> shared)
+    /// <summary>
+    /// Instantiates a rewriter over the state of an observation, whose held slots begin it and whose links, marks of deferred groups reached and resolved values begin where specified
+    /// </summary>
+    internal FixedSubexpressionRewriter(ParameterExpression state, int linkOffset, int reachedOffset, int valueOffset, IReadOnlyList<Expression> deferredGroups, IReadOnlyList<Expression> linkTargets, IReadOnlyList<(Expression Expression, bool Disposed)> heldSubexpressions, IReadOnlyList<MemberExpression> recaptured, IReadOnlyList<SharedSubexpression> shared)
     {
         this.deferredGroups = deferredGroups;
-        this.held = held;
         this.heldSubexpressions = heldSubexpressions;
-        this.links = links;
+        this.linkOffset = linkOffset;
         this.linkTargets = linkTargets;
-        this.reached = reached;
+        this.reachedOffset = reachedOffset;
         this.recaptured = recaptured;
         this.shared = shared;
-        this.values = values;
+        this.state = state;
+        this.valueOffset = valueOffset;
     }
 
     readonly IReadOnlyList<Expression> deferredGroups;
     readonly List<Expression> fixedSubexpressions = [];
-    readonly ParameterExpression held;
     readonly IReadOnlyList<(Expression Expression, bool Disposed)> heldSubexpressions;
-    readonly ParameterExpression links;
+    readonly int linkOffset;
     readonly IReadOnlyList<Expression> linkTargets;
-    readonly ParameterExpression reached;
+    readonly int reachedOffset;
     readonly IReadOnlyList<MemberExpression> recaptured;
     readonly IReadOnlyList<SharedSubexpression> shared;
-    readonly ParameterExpression values;
+    readonly ParameterExpression state;
+    readonly int valueOffset;
     int tries;
     Expression? wrapping;
 
@@ -143,10 +146,10 @@ sealed class FixedSubexpressionRewriter :
         var fault = Expression.Parameter(typeof(Exception), "fault");
         var resolving = Expression.TryCatch
         (
-            Expression.Assign(Expression.ArrayAccess(held, index), Expression.Convert(resolved, typeof(object))),
-            Expression.Catch(fault, Expression.Block(typeof(object), Expression.Assign(Expression.ArrayAccess(held, index), Expression.New(slotFaultConstructor, fault)), Expression.Rethrow(typeof(object))))
+            Expression.Assign(Expression.ArrayAccess(state, index), Expression.Convert(resolved, typeof(object))),
+            Expression.Catch(fault, Expression.Block(typeof(object), Expression.Assign(Expression.ArrayAccess(state, index), Expression.New(slotFaultConstructor, fault)), Expression.Rethrow(typeof(object))))
         );
-        return Expression.Convert(Expression.Call(unwrapMethod, Expression.Condition(Expression.ReferenceEqual(Expression.ArrayIndex(held, index), unresolved), resolving, Expression.ArrayIndex(held, index), typeof(object))), type);
+        return Expression.Convert(Expression.Call(unwrapMethod, Expression.Condition(Expression.ReferenceEqual(Expression.ArrayIndex(state, index), unresolved), resolving, Expression.ArrayIndex(state, index), typeof(object))), type);
     }
 
     /// <summary>
@@ -165,11 +168,11 @@ sealed class FixedSubexpressionRewriter :
         var reading = Expression.Block
         (
             typeof(void),
-            Expression.Assign(Expression.ArrayAccess(held, targetIndex), Expression.Convert(target, typeof(object))),
+            Expression.Assign(Expression.ArrayAccess(state, targetIndex), Expression.Convert(target, typeof(object))),
             Expression.TryCatch
             (
-                Expression.Block(typeof(void), Expression.Assign(Expression.ArrayAccess(held, valueIndex), Expression.Convert(memberExpression.Update(target), typeof(object)))),
-                Expression.Catch(fault, Expression.Block(typeof(void), Expression.Assign(Expression.ArrayAccess(held, valueIndex), Expression.New(slotFaultConstructor, fault)), Expression.Rethrow()))
+                Expression.Block(typeof(void), Expression.Assign(Expression.ArrayAccess(state, valueIndex), Expression.Convert(memberExpression.Update(target), typeof(object)))),
+                Expression.Catch(fault, Expression.Block(typeof(void), Expression.Assign(Expression.ArrayAccess(state, valueIndex), Expression.New(slotFaultConstructor, fault)), Expression.Rethrow()))
             )
         );
         return Expression.Block
@@ -177,8 +180,8 @@ sealed class FixedSubexpressionRewriter :
             memberExpression.Type,
             [target],
             Expression.Assign(target, Visit(memberExpression.Expression)!),
-            Expression.IfThen(Expression.OrElse(Expression.ReferenceEqual(Expression.ArrayIndex(held, valueIndex), unresolved), Expression.ReferenceNotEqual(Expression.ArrayIndex(held, targetIndex), Expression.Convert(target, typeof(object)))), reading),
-            Expression.Convert(Expression.Call(unwrapMethod, Expression.ArrayIndex(held, valueIndex)), memberExpression.Type)
+            Expression.IfThen(Expression.OrElse(Expression.ReferenceEqual(Expression.ArrayIndex(state, valueIndex), unresolved), Expression.ReferenceNotEqual(Expression.ArrayIndex(state, targetIndex), Expression.Convert(target, typeof(object)))), reading),
+            Expression.Convert(Expression.Call(unwrapMethod, Expression.ArrayIndex(state, valueIndex)), memberExpression.Type)
         );
     }
 
@@ -224,12 +227,27 @@ sealed class FixedSubexpressionRewriter :
     }
 
     /// <summary>
-    /// Yields the value of a target the observation must follow, recording it in an array the observation reads once the evaluation has returned, which is how the fast path learns which object a chain now reaches
+    /// Yields the value of a target the observation must follow, recording it in the state the observation reads once the evaluation has returned, which is how the fast path learns which object a chain now reaches
     /// </summary>
     BlockExpression Record(int link, Expression target)
     {
         var held = Expression.Variable(target.Type);
-        return Expression.Block(target.Type, [held], Expression.Assign(held, target), Expression.Assign(Expression.ArrayAccess(links, Expression.Constant(link)), Expression.Convert(held, typeof(object))), held);
+        return Expression.Block(target.Type, [held], Expression.Assign(held, target), Expression.Assign(LinkAccess(link), Expression.Convert(held, typeof(object))), held);
+    }
+
+    IndexExpression LinkAccess(int link) =>
+        Expression.ArrayAccess(state, Expression.Constant(linkOffset + link));
+
+    BinaryExpression LinkRead(int link) =>
+        Expression.ArrayIndex(state, Expression.Constant(linkOffset + link));
+
+    /// <summary>
+    /// Yields the recording of a deferred group as reached, which is written the first time an evaluation reaches the group and only read from then on, since a group reached is never forgotten
+    /// </summary>
+    ConditionalExpression MarkReached(int group)
+    {
+        var index = Expression.Constant(reachedOffset + group);
+        return Expression.IfThen(Expression.ReferenceEqual(Expression.ArrayIndex(state, index), Expression.Constant(null, typeof(object))), Expression.Assign(Expression.ArrayAccess(state, index), unresolved));
     }
 
     /// <summary>
@@ -252,9 +270,9 @@ sealed class FixedSubexpressionRewriter :
             var target = linkTargets[i] is BinaryExpression { NodeType: ExpressionType.Assign } assignment ? assignment.Right : linkTargets[i];
             var isolated = substitution.Visit(target)!;
             var settle = ReferenceEquals(isolated, linkTargets[i]) ? Visit(isolated)! : Record(i, Visit(isolated)!);
-            Expression unreached = Expression.ReferenceEqual(Expression.ArrayIndex(links, Expression.Constant(i)), unresolved);
+            Expression unreached = Expression.ReferenceEqual(LinkRead(i), unresolved);
             if (group > 0)
-                unreached = Expression.AndAlso(unreached, Expression.ArrayIndex(reached, Expression.Constant(group - 1)));
+                unreached = Expression.AndAlso(unreached, Expression.ReferenceNotEqual(Expression.ArrayIndex(state, Expression.Constant(reachedOffset + group - 1)), Expression.Constant(null, typeof(object))));
             settling.Add(Expression.IfThen(unreached, Expression.TryCatch(Expression.Block(typeof(void), settle), Expression.Catch(typeof(Exception), Expression.Empty()))));
         }
         settling.Add(Expression.Constant(null, typeof(object)));
@@ -264,7 +282,7 @@ sealed class FixedSubexpressionRewriter :
     Expression? Share(MethodCallExpression node)
     {
         for (int i = 0, ii = shared.Count; i < ii; ++i)
-            if (shared[i].ReadFrom(values, node) is { } read)
+            if (shared[i].ReadFrom(state, node) is { } read)
                 return read;
         return null;
     }
@@ -280,7 +298,7 @@ sealed class FixedSubexpressionRewriter :
             }
         if (index == fixedSubexpressions.Count)
             fixedSubexpressions.Add(memberExpression);
-        return Expression.Convert(Expression.ArrayIndex(values, Expression.Constant(index)), memberExpression.Type);
+        return Expression.Convert(Expression.ArrayIndex(state, Expression.Constant(valueOffset + index)), memberExpression.Type);
     }
 
     public override Expression? Visit(Expression? node)
@@ -293,7 +311,7 @@ sealed class FixedSubexpressionRewriter :
             wrapping = node;
             var operand = Visit(node)!;
             wrapping = enclosing;
-            return Expression.Block(operand.Type, Expression.Assign(Expression.ArrayAccess(reached, Expression.Constant(group)), Expression.Constant(true)), operand);
+            return Expression.Block(operand.Type, MarkReached(group), operand);
         }
         var visited = node switch
         {
@@ -338,11 +356,11 @@ sealed class FixedSubexpressionRewriter :
                 var saved = Expression.Variable(typeof(object));
                 variables.Add(saved);
                 restored.Add((i, saved));
-                rewritten.Add(Expression.Assign(saved, Expression.ArrayIndex(links, Expression.Constant(i))));
+                rewritten.Add(Expression.Assign(saved, LinkRead(i)));
             }
         for (int i = 0, ii = linkTargets.Count; i < ii; ++i)
             if (containment.Contained.Contains(i) || IsAssignmentIn(expressions, linkTargets[i]))
-                rewritten.Add(Expression.Assign(Expression.ArrayAccess(links, Expression.Constant(i)), Expression.Constant(null, typeof(object))));
+                rewritten.Add(Expression.Assign(LinkAccess(i), Expression.Constant(null, typeof(object))));
         for (int i = 0, ii = expressions.Count - 1; i < ii; ++i)
         {
             var assignment = (BinaryExpression)expressions[i];
@@ -350,7 +368,7 @@ sealed class FixedSubexpressionRewriter :
             rewritten.Add(LinkOf(assignment) is var link && link >= 0 ? Record(link, assigned) : assigned);
         }
         for (int i = 0, ii = restored.Count; i < ii; ++i)
-            rewritten.Add(Expression.Assign(Expression.ArrayAccess(links, Expression.Constant(restored[i].Link)), restored[i].Saved));
+            rewritten.Add(Expression.Assign(LinkAccess(restored[i].Link), restored[i].Saved));
         rewritten.Add(Visit(body)!);
         return Expression.Block(node.Type, variables, rewritten);
     }

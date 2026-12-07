@@ -19,10 +19,6 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
     ObservableExpression(observer, type, false, hasSoleDependent),
     IObservableExpressionDependent
 {
-    private protected static readonly bool[] noDeferredGroups = [];
-    private protected static readonly object?[] noHeld = [];
-    private protected static readonly object?[] noLinks = [];
-
     internal static readonly object Unresolved = new DirectSlotUnresolved();
 
     /// <summary>
@@ -81,47 +77,29 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
                     observer.DirectSubscriptions.Detach(attached[i]);
                 break;
         }
+        DetachDeferred();
         RemovedFromCache();
     }
 
-    static int CountAttachments(object? attached) =>
-        attached switch
-        {
-            DirectSubscriptionAttachment => 1,
-            DirectSubscriptionAttachment[] array => array.Length,
-            _ => 0
-        };
-
     /// <summary>
-    /// Copies what the observation is attached to into the start of an array, yielding how many there were
+    /// Detaches what the observation attached as deferred operands were first reached, of which an observation deferring nothing has none, and which is let go of with what it attached as it was built, before anything it holds is disposed of
     /// </summary>
-    static int CopyAttachments(object? attached, DirectSubscriptionAttachment[] destination)
+    private protected virtual void DetachDeferred()
     {
-        switch (attached)
-        {
-            case DirectSubscriptionAttachment attachment:
-                destination[0] = attachment;
-                return 1;
-            case DirectSubscriptionAttachment[] array:
-                Array.Copy(array, destination, array.Length);
-                return array.Length;
-            default:
-                return 0;
-        }
     }
 
     /// <summary>
-    /// Counts the sites of a group which resolve to something to attach to, which is done before anything is allocated so that the array of attachments is made once at the size it will keep
+    /// Counts the sites outside every deferred operand which resolve to something to attach to, which is done before anything is allocated so that the array of attachments is made once at the size it will keep
     /// </summary>
-    static int Attaching(DirectSubscriptionSite[] sites, int group, object? argument, object?[] values, object?[] links)
+    static int Attaching(DirectSubscriptionSite[] sites, object? argument, object?[] state, int linkOffset)
     {
         var attaching = 0;
         for (var i = 0; i < sites.Length; ++i)
         {
             var site = sites[i];
-            if (site.DeferredGroup != group || site.Link >= 0)
+            if (site.DeferredGroup != 0 || site.Link >= 0)
                 continue;
-            var source = site.ResolveSource(argument, values, links);
+            var source = site.ResolveSource(argument, state, linkOffset);
             if (source is not null && site.ResolveKind(source) is not DirectSubscriptionKind.None)
                 ++attaching;
         }
@@ -131,15 +109,18 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
     /// <summary>
     /// Attaches one site to whatever its source resolves to now, which is <c>null</c> where that value notifies of nothing the site wants
     /// </summary>
-    private protected DirectSubscriptionAttachment? AttachSite(DirectSubscriptionSite site, object? argument, object?[] values, object?[] links)
+    private protected DirectSubscriptionAttachment? AttachSite(DirectSubscriptionSite site, object? argument, object?[] state, int linkOffset)
     {
-        var source = site.ResolveSource(argument, values, links);
+        var source = site.ResolveSource(argument, state, linkOffset);
         return source is null || site.ResolveKind(source) is var kind && kind is DirectSubscriptionKind.None ? null : observer.DirectSubscriptions.Attach(source, kind, site.PropertyName, this, site.ForcesNotification);
     }
 
-    private protected void Attach(DirectSubscriptionSite[] sites, object? argument, object?[] values, object?[] links)
+    /// <summary>
+    /// Attaches the sites outside every deferred operand, which an observation is attached to for as long as it lives
+    /// </summary>
+    private protected void Attach(DirectSubscriptionSite[] sites, object? argument, object?[] state, int linkOffset)
     {
-        if (Attaching(sites, 0, argument, values, links) is var attaching && attaching == 0)
+        if (Attaching(sites, argument, state, linkOffset) is var attaching && attaching == 0)
             return;
         var attached = attaching == 1 ? null : new DirectSubscriptionAttachment[attaching];
         var index = 0;
@@ -148,7 +129,7 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
             var site = sites[i];
             if (site.DeferredGroup != 0 || site.Link >= 0)
                 continue;
-            if (AttachSite(site, argument, values, links) is not { } attachment)
+            if (AttachSite(site, argument, state, linkOffset) is not { } attachment)
                 continue;
             if (attached is null)
             {
@@ -158,38 +139,6 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
             attached[index++] = attachment;
         }
         attachments = attached;
-    }
-
-    /// <summary>
-    /// Attaches the subscriptions of a deferred group, which is done the first time the operand of that group is evaluated because that is when the graph attaches the nodes of that operand
-    /// </summary>
-    private protected bool AttachDeferred(DirectSubscriptionSite[] sites, int group, object? argument, object?[] values, object?[] links)
-    {
-        if (Attaching(sites, group, argument, values, links) is var attaching && attaching == 0)
-            return false;
-        var current = attachments;
-        var updated = new DirectSubscriptionAttachment[CountAttachments(current) + attaching];
-        var index = CopyAttachments(current, updated);
-        for (var i = 0; i < sites.Length; ++i)
-        {
-            var site = sites[i];
-            if (site.DeferredGroup != group || site.Link >= 0)
-                continue;
-            if (AttachSite(site, argument, values, links) is { } attachment)
-                updated[index++] = attachment;
-        }
-        while (!ReferenceEquals(Interlocked.CompareExchange(ref attachments, updated, current), current))
-        {
-            var latest = attachments;
-            var merged = new DirectSubscriptionAttachment[CountAttachments(latest) + attaching];
-            Array.Copy(updated, updated.Length - attaching, merged, CopyAttachments(latest, merged), attaching);
-            current = latest;
-            updated = merged;
-        }
-        if (Volatile.Read(ref released) != 0)
-            for (var i = updated.Length - attaching; i < updated.Length; ++i)
-                observer.DirectSubscriptions.Detach(updated[i]);
-        return true;
     }
 
     internal void ClearDeferred() =>
@@ -260,17 +209,15 @@ class DirectObservableExpression<TArgument, TResult> :
     /// Instantiates an observation which evaluates by invoking a compiled delegate rather than by building a graph of observable expressions
     /// </summary>
     /// <remarks>
-    /// Everything belonging to the lambda rather than to this observation of it is reached through the evaluator, which every observation of that lambda shares, so that an observation carries a reference to it instead of one to each. What remains here is what differs between two observations of one lambda: the argument, the values resolved for it, and the slots its held subexpressions resolve into
+    /// Everything belonging to the lambda rather than to this observation of it is reached through the evaluator, which every observation of that lambda shares, so that an observation carries a reference to it instead of one to each. What remains here is what differs between two observations of one lambda: the argument and the state, one array the evaluator lays out, which holds the values resolved for the argument, the slots its held subexpressions resolve into and whatever else an observation of that lambda keeps
     /// </remarks>
-    internal DirectObservableExpression(ExpressionObserver observer, DirectEvaluator evaluator, Func<TArgument, object?[], bool[], object?[], object?[], TResult> evaluate, TArgument argument, object?[] values, object?[] held) :
+    internal DirectObservableExpression(ExpressionObserver observer, DirectEvaluator<TArgument, TResult> evaluator, TArgument argument, object?[] state) :
         base(observer, evaluator.ResultType, !evaluator.IsShared)
     {
         this.argument = argument;
         comparesBeforeBoxing = typeof(TResult).IsValueType && evaluator.ResultType == typeof(TResult);
-        this.evaluate = evaluate;
         this.evaluator = evaluator;
-        this.held = held;
-        this.values = values;
+        this.state = state;
     }
 
     /// <summary>
@@ -284,12 +231,10 @@ class DirectObservableExpression<TArgument, TResult> :
     /// Is set as disposal begins, so that the observation reports itself disposed and announces nothing from that moment, as the wrapper it is no longer consumed through did
     /// </summary>
     int disposing;
-    private protected readonly Func<TArgument, object?[], bool[], object?[], object?[], TResult> evaluate;
-    private protected readonly DirectEvaluator evaluator;
-    private protected readonly object?[] held;
+    private protected readonly DirectEvaluator<TArgument, TResult> evaluator;
     bool notificationForced;
     bool notificationPending;
-    private protected readonly object?[] values;
+    private protected readonly object?[] state;
 
     public TArgument Argument =>
         argument;
@@ -338,7 +283,7 @@ class DirectObservableExpression<TArgument, TResult> :
         base.TearDown();
         var disposed = evaluator.DisposedHeldSlots;
         for (var i = 0; i < disposed.Length; ++i)
-            if (held[disposed[i]] is { } value && !ReferenceEquals(value, Unresolved) && value is not DirectSlotFault)
+            if (state[disposed[i]] is { } value && !ReferenceEquals(value, Unresolved) && value is not DirectSlotFault)
                 observer.DisposeIfPossible(value);
         var shared = evaluator.Shared;
         for (var i = 0; i < shared.Length; ++i)
@@ -359,10 +304,10 @@ class DirectObservableExpression<TArgument, TResult> :
             if (!shared[i].Eager)
                 continue;
             var slot = shared[i].Slot;
-            var acquired = shared[i].Acquire(values);
-            values[slot] = acquired;
+            var acquired = shared[i].Acquire(state);
+            state[slot] = acquired;
             if (acquired.CanChange)
-                values[slot + 1] = acquired.SubscribeDependent(this);
+                state[slot + 1] = acquired.SubscribeDependent(this);
         }
     }
 
@@ -382,7 +327,7 @@ class DirectObservableExpression<TArgument, TResult> :
     {
         try
         {
-            var value = evaluate(argument, values, noDeferredGroups, noLinks, held);
+            var value = evaluator.Evaluate(argument, state);
             if (!IsCurrentResult(value))
                 Evaluation = (null, Box(value));
             observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{Expression} evaluated directly: {Value}", Expression, value);
@@ -445,13 +390,13 @@ class DirectObservableExpression<TArgument, TResult> :
     void ReleaseShared(int index)
     {
         var slot = evaluator.Shared[index].Slot;
-        var taken = values[slot];
-        values[slot] = SharedSubexpression.Retired;
+        var taken = state[slot];
+        state[slot] = SharedSubexpression.Retired;
         if (taken is not ObservableExpression shared)
             return;
-        if (values[slot + 1] is ObservableExpressionSubscription subscription)
+        if (state[slot + 1] is ObservableExpressionSubscription subscription)
             shared.UnsubscribeDependent(subscription);
-        values[slot + 1] = SharedSubexpression.Retired;
+        state[slot + 1] = SharedSubexpression.Retired;
         evaluator.Shared[index].Release(shared);
     }
 
@@ -470,9 +415,9 @@ class DirectObservableExpression<TArgument, TResult> :
         for (var i = 0; i < shared.Length; ++i)
         {
             var slot = shared[i].Slot;
-            if (shared[i].Eager || values[slot] is not ObservableExpression { CanChange: true } taken || !ReferenceEquals(values[slot + 1], Unresolved))
+            if (shared[i].Eager || state[slot] is not ObservableExpression { CanChange: true } taken || !ReferenceEquals(state[slot + 1], Unresolved))
                 continue;
-            values[slot + 1] = taken.SubscribeDependent(this);
+            state[slot + 1] = taken.SubscribeDependent(this);
             subscribed = true;
             if (Volatile.Read(ref released) != 0)
                 ReleaseShared(i);
@@ -499,7 +444,7 @@ class DirectObservableExpression<TArgument, TResult> :
         try
         {
             AcquireShared();
-            Attach(evaluator.Sites!, argument, values, noLinks);
+            Attach(evaluator.Sites!, argument, state, evaluator.LinkOffset);
             EvaluateIfNotDeferred();
         }
         catch (Exception ex)
@@ -528,21 +473,15 @@ class DirectObservableExpression<TArgument, TResult> :
 class DeferringDirectObservableExpression<TArgument, TResult> :
     DirectObservableExpression<TArgument, TResult>
 {
-    internal DeferringDirectObservableExpression(ExpressionObserver observer, DirectEvaluator evaluator, Func<TArgument, object?[], bool[], object?[], object?[], TResult> evaluate, TArgument argument, object?[] values, object?[] held, bool[] reached) :
-        base(observer, evaluator, evaluate, argument, values, held) =>
-        this.reached = reached;
+    internal DeferringDirectObservableExpression(ExpressionObserver observer, DirectEvaluator<TArgument, TResult> evaluator, TArgument argument, object?[] state) :
+        base(observer, evaluator, argument, state)
+    {
+    }
 
     long attachedGroups;
-    readonly bool[] reached;
 
     internal override bool CanChange =>
         true;
-
-    /// <summary>
-    /// Gets the values the observation is following, of which an observation with no link has none
-    /// </summary>
-    private protected virtual object?[] Links =>
-        noLinks;
 
     /// <summary>
     /// Moves the subscriptions of every link whose value is not the one they are attached to, of which an observation with no link has none
@@ -560,16 +499,41 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
     /// <summary>
     /// Settles every link the evaluation just made did not reach, of which an observation with no link has none
     /// </summary>
-    private protected virtual void SettleUnreachedLinks(bool[] reached)
+    private protected virtual void SettleUnreachedLinks()
     {
+    }
+
+    /// <summary>
+    /// Attaches the subscriptions of a deferred group, which is done the first time the operand of that group is evaluated because that is when the graph attaches the nodes of that operand
+    /// </summary>
+    /// <remarks>
+    /// Each attachment is kept in a slot of its own, which only the thread attaching the group writes, and is taken back out of it and detached where the observation was released in the meantime, so that whichever of this and the tearing down takes an attachment out of its slot is the one which detaches it
+    /// </remarks>
+    bool AttachDeferred(int group)
+    {
+        var attached = false;
+        var sites = evaluator.Sites!;
+        var deferredSites = evaluator.DeferredSites;
+        for (var s = 0; s < deferredSites.Length; ++s)
+        {
+            var site = sites[deferredSites[s]];
+            if (site.DeferredGroup != group || AttachSite(site, argument, state, evaluator.LinkOffset) is not { } attachment)
+                continue;
+            var slot = evaluator.DeferredAttachmentOffset + s;
+            Interlocked.Exchange(ref state[slot], attachment);
+            if (Volatile.Read(ref released) != 0 && Interlocked.Exchange(ref state[slot], null) is DirectSubscriptionAttachment releasing)
+                observer.DirectSubscriptions.Detach(releasing);
+            attached = true;
+        }
+        return attached;
     }
 
     bool AttachNewlyReached()
     {
         var attached = false;
-        for (var group = 0; group < reached.Length; ++group)
+        for (int group = 0, groups = evaluator.DeferredGroupCount; group < groups; ++group)
         {
-            if (!reached[group])
+            if (state[evaluator.ReachedOffset + group] is null)
                 continue;
             var bit = 1L << group;
             var current = Interlocked.Read(ref attachedGroups);
@@ -578,7 +542,7 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
                 var exchanged = Interlocked.CompareExchange(ref attachedGroups, current | bit, current);
                 if (exchanged == current)
                 {
-                    attached |= AttachDeferred(evaluator.Sites!, group + 1, argument, values, Links);
+                    attached |= AttachDeferred(group + 1);
                     break;
                 }
                 current = exchanged;
@@ -595,8 +559,8 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
             try
             {
                 MarkLinksUnreached();
-                var value = evaluate(argument, values, reached, Links, held);
-                SettleUnreachedLinks(reached);
+                var value = evaluator.Evaluate(argument, state);
+                SettleUnreachedLinks();
                 var again = AttachNewlyReached() | SubscribeShared();
                 if (!moved && AttachChangedLinks())
                     again = moved = true;
@@ -609,7 +573,7 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
             }
             catch (Exception ex)
             {
-                SettleUnreachedLinks(reached);
+                SettleUnreachedLinks();
                 var again = AttachNewlyReached() | SubscribeShared();
                 if (!moved && AttachChangedLinks())
                     again = moved = true;
@@ -621,31 +585,28 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
             }
         }
     }
+
+    private protected override void DetachDeferred()
+    {
+        for (int slot = evaluator.DeferredAttachmentOffset, end = slot + evaluator.DeferredSites.Length; slot < end; ++slot)
+            if (Interlocked.Exchange(ref state[slot], null) is DirectSubscriptionAttachment attachment)
+                observer.DirectSubscriptions.Detach(attachment);
+    }
 }
 
 /// <summary>
 /// An observation of an expression which reads a member through a value which can notify, and which therefore holds the state needed to move that subscription as the value is replaced
 /// </summary>
 /// <remarks>
-/// This state is kept apart from the deferred group state above so that an observation which defers an operand and follows nothing pays nothing for the following
+/// That state is slots of the one the evaluator lays out: for each link what the evaluation last reached through it and what its subscriptions are attached to, and for each site which follows a link its attachment. An observation which defers an operand and follows nothing has none of them
 /// </remarks>
 sealed class LinkingDirectObservableExpression<TArgument, TResult> :
     DeferringDirectObservableExpression<TArgument, TResult>
 {
-    internal LinkingDirectObservableExpression(ExpressionObserver observer, DirectEvaluator evaluator, Func<TArgument, object?[], bool[], object?[], object?[], TResult> evaluate, TArgument argument, object?[] values, object?[] held, bool[] reached, object?[] links) :
-        base(observer, evaluator, evaluate, argument, values, held, reached)
+    internal LinkingDirectObservableExpression(ExpressionObserver observer, DirectEvaluator<TArgument, TResult> evaluator, TArgument argument, object?[] state) :
+        base(observer, evaluator, argument, state)
     {
-        attachedLinks = links.Length == 0 ? links : new object?[links.Length];
-        linkAttachments = evaluator.LinkSites.Length == 0 ? [] : new DirectSubscriptionAttachment?[evaluator.LinkSites.Length];
-        this.links = links;
     }
-
-    readonly object?[] attachedLinks;
-    readonly DirectSubscriptionAttachment?[] linkAttachments;
-    readonly object?[] links;
-
-    private protected override object?[] Links =>
-        links;
 
     /// <summary>
     /// Moves the subscriptions of every link whose value is not the one they are attached to, which is what the graph's node does when the value it read last is not the value it reads now
@@ -653,11 +614,13 @@ sealed class LinkingDirectObservableExpression<TArgument, TResult> :
     private protected override bool AttachChangedLinks()
     {
         var moved = false;
-        for (var i = 0; i < links.Length; ++i)
+        var linkOffset = evaluator.LinkOffset;
+        var attachedLinkOffset = evaluator.AttachedLinkOffset;
+        for (int i = 0, links = evaluator.LinkCount; i < links; ++i)
         {
-            var current = links[i];
-            var attached = attachedLinks[i];
-            if (ReferenceEquals(current, attached) || ReferenceEquals(current, Unresolved) || !ReferenceEquals(Interlocked.CompareExchange(ref attachedLinks[i], current, attached), attached))
+            var current = state[linkOffset + i];
+            var attached = state[attachedLinkOffset + i];
+            if (ReferenceEquals(current, attached) || ReferenceEquals(current, Unresolved) || !ReferenceEquals(Interlocked.CompareExchange(ref state[attachedLinkOffset + i], current, attached), attached))
                 continue;
             var sites = evaluator.Sites!;
             var linkSites = evaluator.LinkSites;
@@ -666,14 +629,7 @@ sealed class LinkingDirectObservableExpression<TArgument, TResult> :
                 var site = sites[linkSites[s]];
                 if (site.Link != i)
                     continue;
-                if (Interlocked.Exchange(ref linkAttachments[s], null) is { } previous)
-                    observer.DirectSubscriptions.Detach(previous);
-                if (current is not null && AttachSite(site, argument, values, links) is { } attachment)
-                {
-                    linkAttachments[s] = attachment;
-                    if (Volatile.Read(ref released) != 0 && Interlocked.Exchange(ref linkAttachments[s], null) is { } releasing)
-                        observer.DirectSubscriptions.Detach(releasing);
-                }
+                MoveSite(site, evaluator.LinkAttachmentOffset + s, current, linkOffset);
                 moved = true;
             }
         }
@@ -681,20 +637,38 @@ sealed class LinkingDirectObservableExpression<TArgument, TResult> :
     }
 
     private protected override void MarkLinksUnreached() =>
-        Array.Fill(links, Unresolved);
+        Array.Fill(state, Unresolved, evaluator.LinkOffset, evaluator.LinkCount);
+
+    /// <summary>
+    /// Moves the subscription of one site to what its link now reaches, kept out of line so that it is compiled apart from the pass over the links
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void MoveSite(DirectSubscriptionSite site, int slot, object? current, int linkOffset)
+    {
+        if (Interlocked.Exchange(ref state[slot], null) is DirectSubscriptionAttachment previous)
+            observer.DirectSubscriptions.Detach(previous);
+        if (current is not null && AttachSite(site, argument, state, linkOffset) is { } attachment)
+        {
+            Volatile.Write(ref state[slot], attachment);
+            if (Volatile.Read(ref released) != 0 && Interlocked.Exchange(ref state[slot], null) is DirectSubscriptionAttachment releasing)
+                observer.DirectSubscriptions.Detach(releasing);
+        }
+    }
 
     /// <summary>
     /// Settles every link the evaluation just made did not reach as the graph's node for its target would have, which evaluates whatever operands beside it do, putting back what a link is attached to where settling it faulted or its deferred group has not been reached
     /// </summary>
-    private protected override void SettleUnreachedLinks(bool[] reached)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private protected override void SettleUnreachedLinks()
     {
-        for (var i = 0; i < links.Length; ++i)
-            if (ReferenceEquals(links[i], Unresolved))
+        var linkOffset = evaluator.LinkOffset;
+        for (int i = 0, links = evaluator.LinkCount; i < links; ++i)
+            if (ReferenceEquals(state[linkOffset + i], Unresolved))
             {
-                ((Func<TArgument, object?[], bool[], object?[], object?[], object?>)evaluator.Settler)(argument, values, reached, links, held);
-                for (var j = i; j < links.Length; ++j)
-                    if (ReferenceEquals(links[j], Unresolved))
-                        links[j] = Volatile.Read(ref attachedLinks[j]);
+                ((Func<TArgument, object?[], object?>)evaluator.Settler)(argument, state);
+                for (var j = i; j < links; ++j)
+                    if (ReferenceEquals(state[linkOffset + j], Unresolved))
+                        state[linkOffset + j] = Volatile.Read(ref state[evaluator.AttachedLinkOffset + j]);
                 return;
             }
     }
@@ -702,8 +676,8 @@ sealed class LinkingDirectObservableExpression<TArgument, TResult> :
     private protected override void TearDown()
     {
         base.TearDown();
-        for (var s = 0; s < linkAttachments.Length; ++s)
-            if (Interlocked.Exchange(ref linkAttachments[s], null) is { } attachment)
+        for (int slot = evaluator.LinkAttachmentOffset, end = slot + evaluator.LinkSites.Length; slot < end; ++slot)
+            if (Interlocked.Exchange(ref state[slot], null) is DirectSubscriptionAttachment attachment)
                 observer.DirectSubscriptions.Detach(attachment);
     }
 }

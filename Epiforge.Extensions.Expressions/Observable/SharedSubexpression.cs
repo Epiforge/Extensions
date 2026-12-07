@@ -244,7 +244,7 @@ sealed class SharedSubexpression
     /// </summary>
     internal readonly Type ResultType;
     /// <summary>
-    /// Where among the values of an observation of the lambda the shared observation is kept, the subscription to it following
+    /// Where in the state of an observation of the lambda the shared observation is kept, the subscription to it following
     /// </summary>
     internal int Slot;
     /// <summary>
@@ -252,7 +252,7 @@ sealed class SharedSubexpression
     /// </summary>
     internal Func<DirectEvaluator, object?[], ObservableExpression>? TypedBuild;
     /// <summary>
-    /// Where the inputs the subexpressions pin begin among the values of an observation of the lambda
+    /// Where the inputs the subexpressions pin begin in the state of an observation of the lambda
     /// </summary>
     internal int ValueOffset;
 

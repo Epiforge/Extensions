@@ -51,18 +51,6 @@ sealed class ClosureLambda(ClosureNode body, int slotCount)
         frame.Slots[1].Value = argument1;
         return Evaluate(frame);
     }
-
-    internal object? Invoke(object? argument0, object? argument1, object? argument2, object? argument3, object? argument4)
-    {
-        var frame = Rent();
-        var slots = frame.Slots;
-        slots[0].Value = argument0;
-        slots[1].Value = argument1;
-        slots[2].Value = argument2;
-        slots[3].Value = argument3;
-        slots[4].Value = argument4;
-        return Evaluate(frame);
-    }
 }
 
 sealed class ClosureFrame(int slotCount)

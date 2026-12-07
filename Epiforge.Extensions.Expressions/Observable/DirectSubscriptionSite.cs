@@ -31,12 +31,12 @@ readonly struct DirectSubscriptionSite
     internal DirectSubscriptionKind ResolveKind(object? value) =>
         subscription.ResolveKind(value);
 
-    internal object? ResolveSource(object? argument, object?[] values, object?[] links) =>
-        Link >= 0 ? links[Link] : valueIndex switch
+    internal object? ResolveSource(object? argument, object?[] state, int linkOffset) =>
+        Link >= 0 ? state[linkOffset + Link] : valueIndex switch
         {
             Argument => argument,
             Constant => constant,
-            _ => values[valueIndex]
+            _ => state[valueIndex]
         };
 
     public override string ToString() =>

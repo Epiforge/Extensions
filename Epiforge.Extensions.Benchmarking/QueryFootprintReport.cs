@@ -32,6 +32,12 @@ static class QueryFootprintReport
         ("SharedChangeableSubexpression", threshold => person => person.Rank > threshold.Rank)
     ];
 
+    static readonly (string Name, Expression<Func<BenchmarkPersonWithPartner, bool>> Predicate)[] followingShapes =
+    [
+        ("FollowedMember", person => person.Partner!.Rank > 0),
+        ("FollowedMemberAndDeferredOperand", person => person.Partner!.Rank > 0 && person.Name.Length > 1)
+    ];
+
     static Reading Measure(int elementCount, Func<BenchmarkPerson, Expression<Func<BenchmarkPerson, bool>>> predicate)
     {
         var observer = new CollectionObserver();
@@ -54,6 +60,32 @@ static class QueryFootprintReport
         var afterObserverReleased = Settle() - baseline;
         GC.KeepAlive(source);
         GC.KeepAlive(threshold);
+        return new(allocated, retained, afterDispose, afterObserverReleased, cachedQueries, cachedExpressions);
+    }
+
+    /// <summary>
+    /// Measures what a filtered view retains where its predicate reads through each element's partner, which each observation follows as the partner is replaced
+    /// </summary>
+    static Reading MeasureFollowing(int elementCount, Expression<Func<BenchmarkPersonWithPartner, bool>> predicate)
+    {
+        var observer = new CollectionObserver();
+        var source = BenchmarkPersonWithPartner.CreateCollection(elementCount);
+        var baseline = Settle();
+        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+        var sourceQuery = observer.ObserveReadOnlyList(source);
+        var where = sourceQuery.ObserveWhere(predicate);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+        var retained = Settle() - baseline;
+        where.Dispose();
+        sourceQuery.Dispose();
+        where = null;
+        sourceQuery = null;
+        var afterDispose = Settle() - baseline;
+        var cachedQueries = observer.CachedObservableQueries;
+        var cachedExpressions = observer.ExpressionObserver.CachedObservableExpressions;
+        observer = null;
+        var afterObserverReleased = Settle() - baseline;
+        GC.KeepAlive(source);
         return new(allocated, retained, afterDispose, afterObserverReleased, cachedQueries, cachedExpressions);
     }
 
@@ -612,6 +644,8 @@ static class QueryFootprintReport
     {
         foreach (var (_, predicate) in shapes)
             Measure(elementCounts[0], predicate);
+        foreach (var (_, predicate) in followingShapes)
+            MeasureFollowing(elementCounts[0], predicate);
         var report = new StringBuilder();
         report.AppendLine("# Query footprint report");
         report.AppendLine();
@@ -626,6 +660,12 @@ static class QueryFootprintReport
             foreach (var (name, predicate) in shapes)
             {
                 var reading = Measure(elementCount, predicate);
+                var perElement = (double)reading.Retained / elementCount;
+                report.AppendLine($"| `{name}` | {elementCount:N0} | {reading.Allocated:N0} B | {reading.Retained:N0} B | {perElement:N1} B | {reading.AfterDispose:N0} B | {reading.AfterObserverReleased:N0} B | {reading.CachedQueries:N0} | {reading.CachedExpressions:N0} |");
+            }
+            foreach (var (name, predicate) in followingShapes)
+            {
+                var reading = MeasureFollowing(elementCount, predicate);
                 var perElement = (double)reading.Retained / elementCount;
                 report.AppendLine($"| `{name}` | {elementCount:N0} | {reading.Allocated:N0} B | {reading.Retained:N0} B | {perElement:N1} B | {reading.AfterDispose:N0} B | {reading.AfterObserverReleased:N0} B | {reading.CachedQueries:N0} | {reading.CachedExpressions:N0} |");
             }
