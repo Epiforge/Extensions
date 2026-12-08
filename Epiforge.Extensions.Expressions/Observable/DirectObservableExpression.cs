@@ -439,6 +439,23 @@ class DirectObservableExpression<TArgument, TResult> :
         return current.Fault is null && current.Result is TResult result && EqualityComparer<TResult>.Default.Equals(result, value);
     }
 
+    /// <summary>
+    /// Takes a result where the consumer decides by a comparer of its own whether it changed: one the comparer holds equal to the result held is left, and any other is taken, whether or not the two are equal by default equality, as is the first, which is compared with nothing
+    /// </summary>
+    private protected void TakeCompared(TResult value, IEqualityComparer<TResult> comparer)
+    {
+        var current = CurrentEvaluation;
+        if (current.Fault is null && (current.Result is TResult held ? value is not null && !ReferenceEquals(current.Result, defaultResult) && comparer.Equals(held, value) : value is null))
+            return;
+        ReplaceResult(Box(value));
+    }
+
+    /// <summary>
+    /// Determines whether a result is the one last announced, by the comparer of a consumer which decides that by one of its own, to which the result an observation holds before it has evaluated equals no other
+    /// </summary>
+    private protected bool ComparedResultEquals(object? x, object? y) =>
+        ReferenceEquals(x, y) || x is TResult announced && y is TResult current && !ReferenceEquals(x, defaultResult) && evaluator.ResultComparer!.Equals(announced, current);
+
     protected override void OnInitialization()
     {
         try
@@ -586,6 +603,43 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
         }
     }
 
+    /// <summary>
+    /// Evaluates as an observation which defers an operand does, taking the result by the comparer of a consumer which decides by one of its own whether it changed
+    /// </summary>
+    private protected void EvaluateComparing()
+    {
+        var moved = false;
+        while (true)
+        {
+            try
+            {
+                MarkLinksUnreached();
+                var value = evaluator.Evaluate(argument, state);
+                SettleUnreachedLinks();
+                var again = AttachNewlyReached() | SubscribeShared();
+                if (!moved && AttachChangedLinks())
+                    again = moved = true;
+                if (again)
+                    continue;
+                TakeCompared(value, evaluator.ResultComparer!);
+                observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{Expression} evaluated directly: {Value}", Expression, value);
+                return;
+            }
+            catch (Exception ex)
+            {
+                SettleUnreachedLinks();
+                var again = AttachNewlyReached() | SubscribeShared();
+                if (!moved && AttachChangedLinks())
+                    again = moved = true;
+                if (again)
+                    continue;
+                Evaluation = (ex, defaultResult);
+                observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, ex, "{Expression} faulted: {Fault}", Expression, ex);
+                return;
+            }
+        }
+    }
+
     private protected override void DetachDeferred()
     {
         for (int slot = evaluator.DeferredAttachmentOffset, end = slot + evaluator.DeferredSites.Length; slot < end; ++slot)
@@ -600,7 +654,7 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
 /// <remarks>
 /// That state is slots of the one the evaluator lays out: for each link what the evaluation last reached through it and what its subscriptions are attached to, and for each site which follows a link its attachment. An observation which defers an operand and follows nothing has none of them
 /// </remarks>
-sealed class LinkingDirectObservableExpression<TArgument, TResult> :
+class LinkingDirectObservableExpression<TArgument, TResult> :
     DeferringDirectObservableExpression<TArgument, TResult>
 {
     internal LinkingDirectObservableExpression(ExpressionObserver observer, DirectEvaluator<TArgument, TResult> evaluator, TArgument argument, object?[] state) :

@@ -1364,6 +1364,16 @@ public class ExpressionObserver :
             : new DirectObservableExpression<TArgument, TResult>(this, typedEvaluator, argument, state);
     }
 
+    DirectObservableExpression<TArgument, TResult> BuildComparing<TArgument, TResult>(DirectEvaluator evaluator, TArgument argument, object?[] state)
+    {
+        var typedEvaluator = (DirectEvaluator<TArgument, TResult>)evaluator;
+        return evaluator.LinkCount > 0
+            ? new ComparingLinkingDirectObservableExpression<TArgument, TResult>(this, typedEvaluator, argument, state)
+            : evaluator.DeferredGroupCount > 0 || evaluator.DefersShared
+            ? new ComparingDeferringDirectObservableExpression<TArgument, TResult>(this, typedEvaluator, argument, state)
+            : new ComparingDirectObservableExpression<TArgument, TResult>(this, typedEvaluator, argument, state);
+    }
+
     /// <summary>
     /// Yields the state of the one observation of a shared subexpression for the inputs pinned, which is those inputs themselves where the observation keeps nothing else
     /// </summary>
@@ -1451,6 +1461,32 @@ public class ExpressionObserver :
             return direct;
         var parameterReplacedExpression = ExpressionObserver.ReplaceParametersWithoutOptimization(expression, argument);
         return new ScopedObservableExpression<TArgument, TResult>(this, parameterReplacedExpression!, GetObservableExpression(parameterReplacedExpression!, false), argument);
+    }
+
+    /// <summary>
+    /// Observes an expression, without optimizing it, for a consumer within the library which decides by a comparer of its own whether a result differs from the one before it, so that the observation announces every result the comparer tells apart from the last and none it holds equal to it. The consumer keeps what the observations of its expression share, which is made the first time it asks. An expression observed by a graph of observable expressions announces as it does for any consumer
+    /// </summary>
+    [return: DisposeWhenDiscarded]
+    internal IObservableExpression<TArgument, TResult> ObserveComparingBy<TArgument, TResult>(Expression<Func<TArgument, TResult>> expression, TArgument argument, IEqualityComparer<TResult> resultComparer, ref DirectEvaluator? comparing)
+    {
+        if (!UseDirectSubscription)
+            return ObserveWithoutOptimization(expression, argument);
+        comparing ??= CompiledLambda(expression, false) is DirectEvaluator<TArgument, TResult> { Sites: not null } compiled ? compiled.ComparingBy(resultComparer) : DirectEvaluator.Ineligible;
+        if (comparing.Sites is null)
+            return ObserveWithoutOptimization(expression, argument);
+        var fixedSubexpressions = comparing.FixedSubexpressions;
+        var state = comparing.CreateState();
+        if (fixedSubexpressions.Length > 0)
+        {
+            var resolutionArgument = (object?)argument;
+            var valueOffset = comparing.ValueOffset;
+            for (var i = 0; i < fixedSubexpressions.Length; ++i)
+                state[valueOffset + i] = DirectObservableExpression.Resolve(fixedSubexpressions[i], resolutionArgument);
+        }
+        var directObservableExpression = BuildComparing<TArgument, TResult>(comparing, argument, state);
+        directObservableExpression.Initialize();
+        directObservableExpression.TakeFirstEvaluation();
+        return directObservableExpression;
     }
 
     ScopedObservableExpression<TArgument1, TArgument2, TResult> Observe<TArgument1, TArgument2, TResult>(TArgument1 argument1, TArgument2 argument2, Expression? parameterReplacedExpression) =>

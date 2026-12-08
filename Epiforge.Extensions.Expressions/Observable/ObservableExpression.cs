@@ -332,6 +332,17 @@ abstract class ObservableExpression :
     }
 
     /// <summary>
+    /// Takes a result without comparing it with the one held, for an observation which has already decided by a rule of its own that the result changed
+    /// </summary>
+    private protected void ReplaceResult(object? result)
+    {
+        var currentResult = CurrentEvaluation.Result;
+        Volatile.Write(ref evaluation, result);
+        NotifyDependentsChanged();
+        DisposeIfNecessaryAndPossible(currentResult);
+    }
+
+    /// <summary>
     /// Tears the node down now that its last observation has been released, unless another thread is evaluating it, in which case that thread tears it down when it lets go, so that nothing the evaluation attaches to or makes outlives the node and nothing is disposed of twice
     /// </summary>
     /// <remarks>

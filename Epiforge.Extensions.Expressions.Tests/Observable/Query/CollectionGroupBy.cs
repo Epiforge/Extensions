@@ -108,4 +108,64 @@ public class CollectionGroupBy
         Assert.AreEqual(0, collectionObserver.CachedObservableQueries);
         Assert.AreEqual(0, collectionObserver.ExpressionObserver.CachedObservableExpressions);
     }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void AKeyChangingToOneItsComparerHoldsEqualLeavesTheElementWhereItIs(bool useDirectSubscription)
+    {
+        var first = new TestPerson("ben");
+        var source = new ObservableRangeCollection<TestPerson>(new TestPerson[] { first, new("Ben") });
+        var collectionObserver = new CollectionObserver(ExpressionObserverHelpers.Create(useDirectSubscription));
+        using (var sourceQuery = collectionObserver.ObserveReadOnlyList(source))
+        {
+            using (var groupByQuery = sourceQuery.ObserveGroupBy(person => person.Name!, StringComparer.OrdinalIgnoreCase))
+            {
+                Assert.AreEqual(1, groupByQuery.Count, "the two elements were not grouped together to begin with");
+                var grouping = groupByQuery[0];
+                Assert.AreSame(first, grouping[0], "the element whose key will change was not the first of its grouping to begin with");
+                var announcements = 0;
+                void collectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+                    ++announcements;
+                grouping.CollectionChanged += collectionChanged;
+                groupByQuery.CollectionChanged += collectionChanged;
+                first.Name = "BEN";
+                groupByQuery.CollectionChanged -= collectionChanged;
+                grouping.CollectionChanged -= collectionChanged;
+                Assert.AreEqual(0, announcements, "the grouping or the query announced a change when an element's key changed to one the query's comparer holds equal");
+                Assert.AreEqual("ben", grouping.Key, "the grouping's key changed when an element's key changed to one the query's comparer holds equal");
+                Assert.AreEqual(2, grouping.Count);
+                Assert.AreSame(first, grouping[0], "the element moved within its grouping when its key changed to one the query's comparer holds equal");
+            }
+            Assert.AreEqual(0, sourceQuery.CachedObservableQueries);
+        }
+        Assert.AreEqual(0, collectionObserver.CachedObservableQueries);
+        Assert.AreEqual(0, collectionObserver.ExpressionObserver.CachedObservableExpressions);
+    }
+
+    [TestMethod]
+    public void AKeyChangingToOneOnlyItsComparerTellsApartMovesTheElement()
+    {
+        var before = new string('a', 2);
+        var after = new string('a', 2);
+        var element = new CollectionToLookup.Tagged(before);
+        var source = new ObservableRangeCollection<CollectionToLookup.Tagged>(new[] { element });
+        var collectionObserver = CollectionObserverHelpers.Create();
+        using (var sourceQuery = collectionObserver.ObserveReadOnlyList(source))
+        {
+            using (var groupByQuery = sourceQuery.ObserveGroupBy(tagged => tagged.Tag, (IEqualityComparer<string>)ReferenceEqualityComparer.Instance))
+            {
+                Assert.AreEqual(1, groupByQuery.Count);
+                Assert.AreSame(before, groupByQuery[0].Key, "the element was not grouped by its key to begin with");
+                element.Tag = after;
+                Assert.AreEqual(1, groupByQuery.Count, "the grouping of a key no element has any longer was kept, or the element was left in no grouping");
+                Assert.AreSame(after, groupByQuery[0].Key, "the element did not move to a grouping of a key the query's comparer tells apart from the one it had");
+                CollectionAssert.AreEqual(new[] { element }, groupByQuery[0].ToList());
+                Assert.IsNull(groupByQuery.OperationFault, "the query reported a fault for two keys its comparer tells apart");
+            }
+            Assert.AreEqual(0, sourceQuery.CachedObservableQueries);
+        }
+        Assert.AreEqual(0, collectionObserver.CachedObservableQueries);
+        Assert.AreEqual(0, collectionObserver.ExpressionObserver.CachedObservableExpressions);
+    }
 }

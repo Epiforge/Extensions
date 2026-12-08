@@ -164,4 +164,19 @@ sealed class DirectEvaluator<TArgument, TResult> :
         Evaluate = evaluate;
 
     internal readonly Func<TArgument, object?[], TResult> Evaluate;
+
+    /// <summary>
+    /// What decides whether a result differs from the one before it where the consumer of the observations decides that by a comparer of its own, which only a copy made for that consumer has; the evaluator a lambda is compiled to has none, and its observations compare results by default equality
+    /// </summary>
+    internal IEqualityComparer<TResult>? ResultComparer;
+
+    /// <summary>
+    /// Makes a copy of the evaluator whose observations decide by a comparer whether a result differs from the one before it
+    /// </summary>
+    internal DirectEvaluator<TArgument, TResult> ComparingBy(IEqualityComparer<TResult> resultComparer)
+    {
+        var comparing = (DirectEvaluator<TArgument, TResult>)MemberwiseClone();
+        comparing.ResultComparer = resultComparer;
+        return comparing;
+    }
 }
