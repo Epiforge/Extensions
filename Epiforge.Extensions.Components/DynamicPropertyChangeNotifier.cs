@@ -91,6 +91,7 @@ public class DynamicPropertyChangeNotifier :
     /// <param name="value">The new value</param>
     /// <param name="propertyName">The name of the property</param>
     /// <returns>true if <paramref name="backingField"/> was unequal to <paramref name="value"/>; otherwise, false</returns>
+    /// <remarks>The new value is made visible to every thread before the <see cref="PropertyChanged"/> event is raised, so that a handler added on another thread while the property is being set is either raised for the change or finds the new value when it reads the property</remarks>
     [SuppressMessage("Code Analysis", "CA1045: Do not pass types by reference", Justification = "To 'correct' this would defeat the purpose of the method")]
     protected bool SetBackedProperty<TValue>(ref TValue backingField, TValue value, [CallerMemberName] string? propertyName = null) =>
         SetBackedProperty(ref backingField, value, EqualityComparer<TValue>.Default, propertyName);
@@ -104,6 +105,7 @@ public class DynamicPropertyChangeNotifier :
     /// <param name="equalityComparer"><see cref="IEqualityComparer{TValue}"/> to use when comparing <paramref name="backingField"/> and <paramref name="value"/></param>
     /// <param name="propertyName">The name of the property</param>
     /// <returns>true if <paramref name="backingField"/> was unequal to <paramref name="value"/>; otherwise, false</returns>
+    /// <remarks>The new value is made visible to every thread before the <see cref="PropertyChanged"/> event is raised, so that a handler added on another thread while the property is being set is either raised for the change or finds the new value when it reads the property</remarks>
     [SuppressMessage("Code Analysis", "CA1045: Do not pass types by reference", Justification = "To 'correct' this would defeat the purpose of the method")]
     protected bool SetBackedProperty<TValue>(ref TValue backingField, TValue value, IEqualityComparer<TValue> equalityComparer, [CallerMemberName] string? propertyName = null)
     {
@@ -113,6 +115,7 @@ public class DynamicPropertyChangeNotifier :
             Logger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Components_SetBackingFieldTriggered, "{PropertyName} property is changing from {OldValue} to {NewValue}", propertyName, backingField, value);
             OnPropertyChanging(propertyName);
             backingField = value;
+            Interlocked.MemoryBarrier();
             OnPropertyChanged(propertyName);
             return true;
         }
@@ -128,6 +131,7 @@ public class DynamicPropertyChangeNotifier :
     /// <param name="propertyChangingEventArgs">Arguments to use when raising the <see cref="PropertyChanging"/> event</param>
     /// <param name="propertyChangedEventArgs">Arguments to use when raising the <see cref="PropertyChanged"/> event</param>
     /// <returns>true if <paramref name="backingField"/> was unequal to <paramref name="value"/>; otherwise, false</returns>
+    /// <remarks>The new value is made visible to every thread before the <see cref="PropertyChanged"/> event is raised, so that a handler added on another thread while the property is being set is either raised for the change or finds the new value when it reads the property</remarks>
     [SuppressMessage("Code Analysis", "CA1045: Do not pass types by reference", Justification = "To 'correct' this would defeat the purpose of the method")]
     protected bool SetBackedProperty<TValue>(ref TValue backingField, TValue value, PropertyChangingEventArgs propertyChangingEventArgs, PropertyChangedEventArgs propertyChangedEventArgs) =>
         SetBackedProperty(ref backingField, value, EqualityComparer<TValue>.Default, propertyChangingEventArgs, propertyChangedEventArgs);
@@ -142,6 +146,7 @@ public class DynamicPropertyChangeNotifier :
     /// <param name="propertyChangingEventArgs">Arguments to use when raising the <see cref="PropertyChanging"/> event</param>
     /// <param name="propertyChangedEventArgs">Arguments to use when raising the <see cref="PropertyChanged"/> event</param>
     /// <returns>true if <paramref name="backingField"/> was unequal to <paramref name="value"/>; otherwise, false</returns>
+    /// <remarks>The new value is made visible to every thread before the <see cref="PropertyChanged"/> event is raised, so that a handler added on another thread while the property is being set is either raised for the change or finds the new value when it reads the property</remarks>
     [SuppressMessage("Code Analysis", "CA1045: Do not pass types by reference", Justification = "To 'correct' this would defeat the purpose of the method")]
     protected bool SetBackedProperty<TValue>(ref TValue backingField, TValue value, IEqualityComparer<TValue> equalityComparer, PropertyChangingEventArgs propertyChangingEventArgs, PropertyChangedEventArgs propertyChangedEventArgs)
     {
@@ -153,6 +158,7 @@ public class DynamicPropertyChangeNotifier :
             Logger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Components_SetBackingFieldTriggered, "{PropertyName} property is changing from {OldValue} to {NewValue}", propertyChangedEventArgs.PropertyName, backingField, value);
             OnPropertyChanging(propertyChangingEventArgs);
             backingField = value;
+            Interlocked.MemoryBarrier();
             OnPropertyChanged(propertyChangedEventArgs);
             return true;
         }
@@ -167,6 +173,7 @@ public class DynamicPropertyChangeNotifier :
     /// <param name="value">The new value</param>
     /// <param name="propertyName">The name of the property</param>
     /// <returns>true if <paramref name="backingField"/> was unequal to <paramref name="value"/>; otherwise, false</returns>
+    /// <remarks>The new value is made visible to every thread before the <see cref="PropertyChanged"/> event is raised, so that a handler added on another thread while the property is being set is either raised for the change or finds the new value when it reads the property</remarks>
     [SuppressMessage("Code Analysis", "CA1045: Do not pass types by reference", Justification = "To 'correct' this would defeat the purpose of the method")]
     protected bool SetBackedProperty<TValue>(ref TValue backingField, in TValue value, [CallerMemberName] string? propertyName = null) =>
         SetBackedProperty(ref backingField, in value, EqualityComparer<TValue>.Default, propertyName);
@@ -180,6 +187,7 @@ public class DynamicPropertyChangeNotifier :
     /// <param name="equalityComparer"><see cref="IEqualityComparer{TValue}"/> to use when comparing <paramref name="backingField"/> and <paramref name="value"/></param>
     /// <param name="propertyName">The name of the property</param>
     /// <returns>true if <paramref name="backingField"/> was unequal to <paramref name="value"/>; otherwise, false</returns>
+    /// <remarks>The new value is made visible to every thread before the <see cref="PropertyChanged"/> event is raised, so that a handler added on another thread while the property is being set is either raised for the change or finds the new value when it reads the property</remarks>
     [SuppressMessage("Code Analysis", "CA1045: Do not pass types by reference", Justification = "To 'correct' this would defeat the purpose of the method")]
     protected bool SetBackedProperty<TValue>(ref TValue backingField, in TValue value, IEqualityComparer<TValue> equalityComparer, [CallerMemberName] string? propertyName = null)
     {
@@ -189,6 +197,7 @@ public class DynamicPropertyChangeNotifier :
             Logger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Components_SetBackingFieldTriggered, "{PropertyName} property is changing from {OldValue} to {NewValue}", propertyName, backingField, value);
             OnPropertyChanging(propertyName);
             backingField = value;
+            Interlocked.MemoryBarrier();
             OnPropertyChanged(propertyName);
             return true;
         }
@@ -204,6 +213,7 @@ public class DynamicPropertyChangeNotifier :
     /// <param name="propertyChangingEventArgs">Arguments to use when raising the <see cref="PropertyChanging"/> event</param>
     /// <param name="propertyChangedEventArgs">Arguments to use when raising the <see cref="PropertyChanged"/> event</param>
     /// <returns>true if <paramref name="backingField"/> was unequal to <paramref name="value"/>; otherwise, false</returns>
+    /// <remarks>The new value is made visible to every thread before the <see cref="PropertyChanged"/> event is raised, so that a handler added on another thread while the property is being set is either raised for the change or finds the new value when it reads the property</remarks>
     [SuppressMessage("Code Analysis", "CA1045: Do not pass types by reference", Justification = "To 'correct' this would defeat the purpose of the method")]
     protected bool SetBackedProperty<TValue>(ref TValue backingField, in TValue value, PropertyChangingEventArgs propertyChangingEventArgs, PropertyChangedEventArgs propertyChangedEventArgs) =>
         SetBackedProperty(ref backingField, in value, EqualityComparer<TValue>.Default, propertyChangingEventArgs, propertyChangedEventArgs);
@@ -218,6 +228,7 @@ public class DynamicPropertyChangeNotifier :
     /// <param name="propertyChangingEventArgs">Arguments to use when raising the <see cref="PropertyChanging"/> event</param>
     /// <param name="propertyChangedEventArgs">Arguments to use when raising the <see cref="PropertyChanged"/> event</param>
     /// <returns>true if <paramref name="backingField"/> was unequal to <paramref name="value"/>; otherwise, false</returns>
+    /// <remarks>The new value is made visible to every thread before the <see cref="PropertyChanged"/> event is raised, so that a handler added on another thread while the property is being set is either raised for the change or finds the new value when it reads the property</remarks>
     [SuppressMessage("Code Analysis", "CA1045: Do not pass types by reference", Justification = "To 'correct' this would defeat the purpose of the method")]
     protected bool SetBackedProperty<TValue>(ref TValue backingField, in TValue value, IEqualityComparer<TValue> equalityComparer, PropertyChangingEventArgs propertyChangingEventArgs, PropertyChangedEventArgs propertyChangedEventArgs)
     {
@@ -229,6 +240,7 @@ public class DynamicPropertyChangeNotifier :
             Logger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Components_SetBackingFieldTriggered, "{PropertyName} property is changing from {OldValue} to {NewValue}", propertyChangedEventArgs.PropertyName, backingField, value);
             OnPropertyChanging(propertyChangingEventArgs);
             backingField = value;
+            Interlocked.MemoryBarrier();
             OnPropertyChanged(propertyChangedEventArgs);
             return true;
         }

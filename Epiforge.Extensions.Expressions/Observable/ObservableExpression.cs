@@ -217,7 +217,7 @@ abstract class ObservableExpression :
     /// </summary>
     /// <remarks>
     /// Reading a deferred observation's evaluation both resolves it and announces that its value changed, and the thing which read it is often a dependent part way through its own evaluation, on the line which reads it. Left alone, that announcement re-enters the dependent's evaluation, which completes against the now resolved dependency, after which the outer evaluation carries on and does the same work a second time. Both produce the same value, which is why nothing has reported it, and for a node producing something the observer disposes of it makes and discards one more of them than the expression requires.
-    /// An evaluation in progress on this thread has not yet finished reading what it depends on, so it will read what the announcement was telling it, which is what makes declining safe rather than a dropped notification; a source announcing during the evaluation which reads it is the exception, and asks to be read again instead. An evaluation in progress on another thread may already have read what changed, so a request from elsewhere is never declined: the thread evaluating evaluates again once it has finished, and before it lets go, so the last evaluation always begins after the last change it was told of. A node being built is treated the same way, so that nothing evaluates a node another thread has not finished building
+    /// An evaluation in progress on this thread has not yet finished reading what it depends on, so it will read what the announcement was telling it, which is what makes declining safe rather than a dropped notification; a source announcing during the evaluation which reads it is the exception, and asks to be read again instead. An evaluation in progress on another thread may already have read what changed, so a request from elsewhere is never declined: the thread evaluating evaluates again once it has finished, and before it lets go, so the last evaluation always begins after the last change it was told of. An evaluation another request has already asked for may be about to begin, having been asked for before this change was made, so where observations are shared between threads a request from another thread which finds one asked for looks again behind a full fence, as the thread evaluating takes the request up behind one of its own before it reads anything; either the request is seen taken up and is made again, or the evaluation it leaves standing reads what this change wrote. A node being built is treated the same way, so that nothing evaluates a node another thread has not finished building
     /// </remarks>
     private protected void EvaluateOnce() =>
         EvaluateOnce(false);
@@ -236,7 +236,16 @@ abstract class ObservableExpression :
             }
             if ((state & retired) != 0 || (state & ~flags) == owner && !rerunOnReentry)
                 return;
-            if ((state & evaluationRequested) != 0 || ExchangeState(state | evaluationRequested, state))
+            if ((state & evaluationRequested) != 0)
+            {
+                if ((state & ~flags) == owner || !observer.IsThreadSafe)
+                    return;
+                Interlocked.MemoryBarrier();
+                if ((Volatile.Read(ref evaluating) & evaluationRequested) != 0)
+                    return;
+                continue;
+            }
+            if (ExchangeState(state | evaluationRequested, state))
                 return;
         }
         EvaluateAndRelinquish(owner);
