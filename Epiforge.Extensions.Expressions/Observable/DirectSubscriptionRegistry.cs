@@ -18,15 +18,20 @@ enum DirectSubscriptionRegistration
 /// </remarks>
 sealed class DirectSubscriptionAttachment
 {
-    internal DirectSubscriptionAttachment(DirectObservableExpression observation, DirectSubscriptionKind kind, string? propertyName, bool forcesNotification)
+    internal DirectSubscriptionAttachment(DirectObservableExpression observation, DirectSubscriptionKind kind, string? propertyName, bool forcesNotification, byte group)
     {
         ForcesNotification = forcesNotification;
+        Group = group;
         Kind = kind;
         Observation = observation;
         PropertyName = propertyName;
     }
 
     internal readonly bool ForcesNotification;
+    /// <summary>
+    /// The operand not always evaluated which the member this attachment names is read within, numbered from one, or zero where it is read outside every such operand
+    /// </summary>
+    internal readonly byte Group;
     internal volatile bool IsRemoved;
     internal readonly DirectSubscriptionKind Kind;
     internal volatile DirectSubscriptionAttachment? Next;
@@ -56,7 +61,33 @@ sealed class DirectSubscriptionAttachment
     /// Notifies the observation of a change its source announced, unless the attachment has been detached, which lets go of the observation
     /// </summary>
     internal void Notify() =>
-        Observation?.OnSourceChanged(ForcesNotification);
+        Observation?.OnSourceChanged(ForcesNotification, Group);
+
+    /// <summary>
+    /// Notifies the observation within a propagation of its own, what the notification throws being thrown before anything the end of the propagation throws
+    /// </summary>
+    void NotifyInPropagation()
+    {
+        var propagation = new PropagationScope();
+        ExceptionDispatchInfo? thrown = null;
+        try
+        {
+            Notify();
+        }
+        catch (Exception ex)
+        {
+            thrown = ExceptionDispatchInfo.Capture(ex);
+        }
+        try
+        {
+            propagation.Dispose();
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        thrown?.Throw();
+    }
 
     void SourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
@@ -67,8 +98,7 @@ sealed class DirectSubscriptionAttachment
         }
         if (IsRemoved)
             return;
-        using var propagation = new PropagationScope();
-        Notify();
+        NotifyInPropagation();
     }
 
     void SourceDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e)
@@ -80,8 +110,7 @@ sealed class DirectSubscriptionAttachment
         }
         if (IsRemoved)
             return;
-        using var propagation = new PropagationScope();
-        Notify();
+        NotifyInPropagation();
     }
 
     /// <remarks>
@@ -96,8 +125,7 @@ sealed class DirectSubscriptionAttachment
         }
         if (IsRemoved || !Wants(e.PropertyName))
             return;
-        using var propagation = new PropagationScope();
-        Notify();
+        NotifyInPropagation();
     }
 
     /// <summary>
@@ -188,28 +216,43 @@ sealed class DirectSubscriptionSource
     internal void Release() =>
         DirectSubscriptionRegistry.Unregister(source, registration, handler);
 
-    void NotifyAttachments()
+    /// <summary>
+    /// Notifies every attachment from the one specified on which wants a change reported under the specified name, or every one where no name is specified, within one propagation; what notifying one throws keeps none of the others from being notified, and the first exception, before anything the end of the propagation throws, is thrown once every one has been
+    /// </summary>
+    static void NotifyAttachments(DirectSubscriptionAttachment? current, string? reportedName, bool byName)
     {
-        var current = Volatile.Read(ref firstAttachment);
+        var propagation = new PropagationScope();
+        ExceptionDispatchInfo? thrown = null;
         while (current is not null)
         {
             var following = current.Next;
-            current.Notify();
+            if (!byName || current.Wants(reportedName))
+                try
+                {
+                    current.Notify();
+                }
+                catch (Exception ex)
+                {
+                    thrown ??= ExceptionDispatchInfo.Capture(ex);
+                }
             current = following;
         }
+        try
+        {
+            propagation.Dispose();
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        thrown?.Throw();
     }
 
-    internal void SourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        using var propagation = new PropagationScope();
-        NotifyAttachments();
-    }
+    internal void SourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        NotifyAttachments(Volatile.Read(ref firstAttachment), null, false);
 
-    internal void SourceDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e)
-    {
-        using var propagation = new PropagationScope();
-        NotifyAttachments();
-    }
+    internal void SourceDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e) =>
+        NotifyAttachments(Volatile.Read(ref firstAttachment), null, false);
 
     /// <remarks>
     /// The list is walked to the first attachment which wants the name before a propagation is entered, so that a change to a property nobody named begins no propagation, which is what a handler registered per property did by returning
@@ -220,16 +263,8 @@ sealed class DirectSubscriptionSource
         var current = Volatile.Read(ref firstAttachment);
         while (current is not null && (current.IsRemoved || !current.Wants(reportedName)))
             current = current.Next;
-        if (current is null)
-            return;
-        using var propagation = new PropagationScope();
-        while (current is not null)
-        {
-            var following = current.Next;
-            if (current.Wants(reportedName))
-                current.Notify();
-            current = following;
-        }
+        if (current is not null)
+            NotifyAttachments(current, reportedName, true);
     }
 }
 
@@ -300,9 +335,9 @@ sealed class DirectSubscriptionRegistry
     readonly object registrationsAccess = new();
 #endif
 
-    internal DirectSubscriptionAttachment Attach(object source, DirectSubscriptionKind kind, string? propertyName, DirectObservableExpression observation, bool forcesNotification)
+    internal DirectSubscriptionAttachment Attach(object source, DirectSubscriptionKind kind, string? propertyName, DirectObservableExpression observation, bool forcesNotification, byte group)
     {
-        var attachment = new DirectSubscriptionAttachment(observation, kind, propertyName, forcesNotification);
+        var attachment = new DirectSubscriptionAttachment(observation, kind, propertyName, forcesNotification, group);
         lock (registrationsAccess)
         {
             var registration = RegistrationOf(kind);

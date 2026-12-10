@@ -29,18 +29,22 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
 
     private protected override void TearDown()
     {
-        DisposeValueIfNecessaryAndPossible();
-        if (getMethod is not null)
-            UnsubscribeFromExpressionValueNotifications();
-        else if (field is not null)
-            UnsubscribeFromValueNotifications();
-        if (observableExpression is not null)
+        ExceptionDispatchInfo? thrown = null;
+        DisposeValueIfNecessaryAndPossible(ref thrown);
+        try
         {
-            if (observableExpressionSubscription is { } observableExpressionDependency)
-                observableExpression.UnsubscribeDependent(observableExpressionDependency);
-            observableExpression.Release();
+            if (getMethod is not null)
+                UnsubscribeFromExpressionValueNotifications();
+            else if (field is not null)
+                UnsubscribeFromValueNotifications();
         }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        ReleaseOperand(observableExpression, observableExpressionSubscription, ref thrown);
         RemovedFromCache();
+        thrown?.Throw();
     }
 
     protected override void Evaluate()

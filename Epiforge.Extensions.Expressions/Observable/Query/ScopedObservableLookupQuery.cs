@@ -11,8 +11,22 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
         this.lookup = lookup;
     }
 
-    EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>>? boxedDictionaryChanged;
-    EventHandler<NotifyDictionaryChangedEventArgs<TKey, IObservableGrouping<TKey, TElement>>>? dictionaryChanged;
+    /// <summary>
+    /// Tells a lookup wrapper of the changes of the query which holds its lookup's groupings by their keys, which the wrapper cannot be told of as itself because it is told of the changes of its lookup so
+    /// </summary>
+    sealed class Groupings(ScopedObservableLookupQuery<TKey, TElement> wrapper) :
+        IObservableQueryDependent
+    {
+        void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e) =>
+            EventHandlers.Raise(Volatile.Read(ref wrapper.dictionaryChanged), wrapper, (NotifyDictionaryChangedEventArgs<TKey, IObservableGrouping<TKey, TElement>>)e);
+
+        void IObservableQueryDependent.OnDependencyDictionaryChangedBoxed(ObservableQuerySubscription subscription, NotifyDictionaryChangedEventArgs<object?, object?> e) =>
+            EventHandlers.Raise(Volatile.Read(ref wrapper.boxedDictionaryChanged), wrapper, e);
+    }
+
+    EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>>[]? boxedDictionaryChanged;
+    EventHandler<NotifyDictionaryChangedEventArgs<TKey, IObservableGrouping<TKey, TElement>>>[]? dictionaryChanged;
+    ObservableQuerySubscription? groupingsSubscription;
     readonly ObservableCollectionLookupQuery<TKey, TElement> lookup;
 
     event EventHandler<NotifyDictionaryChangedEventArgs<TKey, IObservableGrouping<TKey, TElement>>>? INotifyDictionaryChanged<TKey, IObservableGrouping<TKey, TElement>>.DictionaryChanged
@@ -24,8 +38,9 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
                 if (IsDisposed)
                     return;
                 if (dictionaryChanged is null)
-                    ((INotifyDictionaryChanged<TKey, IObservableGrouping<TKey, TElement>>)lookup).DictionaryChanged += LookupDictionaryChanged;
-                dictionaryChanged += value;
+                    lookup.GroupingByKeyQuery.BeginHandleObservation(ObservableDictionaryChangeObservation.Dictionary);
+                groupingsSubscription ??= lookup.GroupingByKeyQuery.SubscribeHandle(new Groupings(this));
+                EventHandlers.Add(ref dictionaryChanged, value);
             }
         }
         remove
@@ -34,9 +49,10 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
             {
                 if (dictionaryChanged is null)
                     return;
-                dictionaryChanged -= value;
+                EventHandlers.Remove(ref dictionaryChanged, value);
                 if (dictionaryChanged is null)
-                    ((INotifyDictionaryChanged<TKey, IObservableGrouping<TKey, TElement>>)lookup).DictionaryChanged -= LookupDictionaryChanged;
+                    lookup.GroupingByKeyQuery.EndHandleObservation(ObservableDictionaryChangeObservation.Dictionary);
+                StopListeningToGroupingsWithAccess();
             }
         }
     }
@@ -50,8 +66,9 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
                 if (IsDisposed)
                     return;
                 if (boxedDictionaryChanged is null)
-                    ((INotifyDictionaryChanged)lookup).DictionaryChanged += LookupDictionaryChangedBoxed;
-                boxedDictionaryChanged += value;
+                    lookup.GroupingByKeyQuery.BeginHandleObservation(ObservableDictionaryChangeObservation.BoxedDictionary);
+                groupingsSubscription ??= lookup.GroupingByKeyQuery.SubscribeHandle(new Groupings(this));
+                EventHandlers.Add(ref boxedDictionaryChanged, value);
             }
         }
         remove
@@ -60,9 +77,10 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
             {
                 if (boxedDictionaryChanged is null)
                     return;
-                boxedDictionaryChanged -= value;
+                EventHandlers.Remove(ref boxedDictionaryChanged, value);
                 if (boxedDictionaryChanged is null)
-                    ((INotifyDictionaryChanged)lookup).DictionaryChanged -= LookupDictionaryChangedBoxed;
+                    lookup.GroupingByKeyQuery.EndHandleObservation(ObservableDictionaryChangeObservation.BoxedDictionary);
+                StopListeningToGroupingsWithAccess();
             }
         }
     }
@@ -72,21 +90,27 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
         base.DetachWithAccess();
         if (dictionaryChanged is not null)
         {
-            ((INotifyDictionaryChanged<TKey, IObservableGrouping<TKey, TElement>>)lookup).DictionaryChanged -= LookupDictionaryChanged;
+            lookup.GroupingByKeyQuery.EndHandleObservation(ObservableDictionaryChangeObservation.Dictionary);
             dictionaryChanged = null;
         }
         if (boxedDictionaryChanged is not null)
         {
-            ((INotifyDictionaryChanged)lookup).DictionaryChanged -= LookupDictionaryChangedBoxed;
+            lookup.GroupingByKeyQuery.EndHandleObservation(ObservableDictionaryChangeObservation.BoxedDictionary);
             boxedDictionaryChanged = null;
         }
+        StopListeningToGroupingsWithAccess();
     }
 
-    void LookupDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, IObservableGrouping<TKey, TElement>> e) =>
-        dictionaryChanged?.Invoke(this, e);
-
-    void LookupDictionaryChangedBoxed(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e) =>
-        boxedDictionaryChanged?.Invoke(this, e);
+    /// <summary>
+    /// Has this wrapper told of the changes of its lookup's groupings by their keys no longer, with its lock held, once no handler is subscribed to them
+    /// </summary>
+    void StopListeningToGroupingsWithAccess()
+    {
+        if (groupingsSubscription is not { } subscription || dictionaryChanged is not null || boxedDictionaryChanged is not null)
+            return;
+        lookup.GroupingByKeyQuery.UnsubscribeDependent(subscription);
+        groupingsSubscription = null;
+    }
 
     public IObservableGrouping<TKey, TElement> this[TKey key] =>
         lookup[key];

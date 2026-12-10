@@ -1,9 +1,12 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableDictionaryCountQuery<TKey, TValue>(CollectionObserver collectionObserver, ObservableDictionaryQuery<TKey, TValue> observableDictionaryQuery) :
-    ObservableDictionaryScalarQuery<TKey, TValue, int>(collectionObserver, observableDictionaryQuery)
+    ObservableDictionaryScalarQuery<TKey, TValue, int>(collectionObserver, observableDictionaryQuery),
+    IObservableQueryDependent
     where TKey : notnull
 {
+    ObservableQuerySubscription? observableDictionaryQuerySubscription;
+
     protected override bool Dispose(bool disposing)
     {
         if (disposing)
@@ -11,8 +14,7 @@ sealed class ObservableDictionaryCountQuery<TKey, TValue>(CollectionObserver col
             var removedFromCache = observableDictionaryQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                observableDictionaryQuery.DictionaryChanged -= ObservableDictionaryQueryDictionaryChanged;
-                observableDictionaryQuery.PropertyChanged -= ObservableDictionaryQueryPropertyChanged;
+                observableDictionaryQuery.UnsubscribeDictionaryDependent(observableDictionaryQuerySubscription!);
             }
             return removedFromCache;
         }
@@ -27,13 +29,16 @@ sealed class ObservableDictionaryCountQuery<TKey, TValue>(CollectionObserver col
             Evaluation = (null, observableDictionaryQuery.Count);
     }
 
-    void ObservableDictionaryQueryDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
+    void ObservableDictionaryQueryDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         using var changeHold = HoldOwnChanges();
         Evaluate();
     }
 
-    void ObservableDictionaryQueryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e) =>
+        ObservableDictionaryQueryDictionaryChanged((NotifyDictionaryChangedEventArgs<TKey, TValue>)e);
+
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(IObservableDictionaryQuery<,>.OperationFault))
         {
@@ -45,8 +50,7 @@ sealed class ObservableDictionaryCountQuery<TKey, TValue>(CollectionObserver col
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(observableDictionaryQuery);
-        observableDictionaryQuery.DictionaryChanged += ObservableDictionaryQueryDictionaryChanged;
-        observableDictionaryQuery.PropertyChanged += ObservableDictionaryQueryPropertyChanged;
+        observableDictionaryQuerySubscription = observableDictionaryQuery.SubscribeDictionaryDependent(this);
         Evaluate();
     }
 

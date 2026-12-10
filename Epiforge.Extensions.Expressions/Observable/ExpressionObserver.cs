@@ -223,6 +223,7 @@ public class ExpressionObserver :
         IsThreadSafe = options.IsThreadSafe;
         MemberExpressionsListenToGeneratedTypesFieldValuesForCollectionChanged = options.MemberExpressionsListenToGeneratedTypesFieldValuesForCollectionChanged;
         MemberExpressionsListenToGeneratedTypesFieldValuesForDictionaryChanged = options.MemberExpressionsListenToGeneratedTypesFieldValuesForDictionaryChanged;
+        ObservesElementsDirectly = options.ObservesElementsDirectly;
         Optimizer = Memoizing(options.Optimizer);
         PreferAsyncDisposal = options.PreferAsyncDisposal;
         UseDirectSubscription = options.UseDirectSubscription;
@@ -357,6 +358,9 @@ public class ExpressionObserver :
 
     /// <inheritdoc/>
     public bool MemberExpressionsListenToGeneratedTypesFieldValuesForDictionaryChanged { get; }
+
+    /// <inheritdoc/>
+    public bool ObservesElementsDirectly { get; }
 
     /// <inheritdoc/>
     /// <remarks>
@@ -1421,6 +1425,68 @@ public class ExpressionObserver :
         shared.Initialize();
         return shared;
     }
+
+    /// <summary>
+    /// Yields what evaluates a lambda where nothing it reads can change but named members of its argument, announced by the argument's own property changes, and subexpressions reading nothing of the argument, which are shared, and where one state serves every argument, so that whoever listens to each argument and to what is shared, and evaluates again, observes the lambda without an observation of each argument; otherwise nothing
+    /// </summary>
+    /// <remarks>
+    /// Whether a query observes its elements itself is its observer's to say, through <see cref="IExpressionObserver.ObservesElementsDirectly"/>, which an observer of any kind answers. What is asked here is something only this library's own observer has: a lambda compiled so that one state can serve every argument. A query asks the first of whatever observer it was given and the second only of this one, and observes its elements itself where both say it may
+    /// </remarks>
+    internal DirectEvaluator<TArgument, TResult>? ElementSourcedEvaluator<TArgument, TResult>(Expression<Func<TArgument, TResult>> lambdaExpression, out string? ineligibility)
+    {
+        ineligibility = null;
+        if (!UseDirectSubscription)
+        {
+            ineligibility = "its observer does not subscribe directly to change sources";
+            return null;
+        }
+        var compiled = CompiledLambda(lambdaExpression, false);
+        if (compiled is not DirectEvaluator<TArgument, TResult> { Sites: { } sites } evaluator)
+        {
+            ineligibility = $"{lambdaExpression} cannot be observed by subscribing directly to its change sources";
+            return null;
+        }
+        if (evaluator.HeldCount != 0 || evaluator.DefersShared)
+        {
+            ineligibility = $"{lambdaExpression} makes values which must be held, or shares a subexpression it does not always evaluate";
+            return null;
+        }
+        var observesApart = !typeof(TArgument).IsValueType;
+        if (!observesApart && (evaluator.LinkCount != 0 || evaluator.FixedSubexpressions.Length != 0 || evaluator.Shared.Length != 0))
+        {
+            ineligibility = $"its elements are of a value type and {lambdaExpression} follows a reference, reads a value nothing announces a change to, or shares a subexpression";
+            return null;
+        }
+        for (var i = 0; i < sites.Length; ++i)
+            if (!sites[i].IsOfArgumentAlone && !(observesApart && (sites[i].Link >= 0 || sites[i].DeferredGroup != 0)))
+            {
+                ineligibility = $"{lambdaExpression} reads something other than members of its element and subexpressions which read nothing of its element";
+                return null;
+            }
+        var fixedSubexpressions = evaluator.FixedSubexpressions;
+        for (var i = 0; i < fixedSubexpressions.Length; ++i)
+            if (fixedSubexpressions[i] is MemberExpression && ReadsParameter(fixedSubexpressions[i]))
+            {
+                ineligibility = $"{lambdaExpression} reads a value nothing announces a change to through its element";
+                return null;
+            }
+        return evaluator;
+    }
+
+    /// <summary>
+    /// Warns that a query built while <see cref="ObservesElementsDirectly"/> is on builds an observation of each element instead, naming the query and why
+    /// </summary>
+    internal void WarnElementsNotObservedDirectly(string query, string ineligibility) =>
+        TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_QueryNotObservingElementsDirectly, "{Query} builds an observation of each element rather than observing its elements itself, as its observer's ObservesElementsDirectly asks, because {Ineligibility}", query, ineligibility);
+
+    static bool ReadsParameter(Expression? expression) =>
+        expression switch
+        {
+            ParameterExpression => true,
+            MemberExpression memberExpression => ReadsParameter(memberExpression.Expression),
+            UnaryExpression unaryExpression => ReadsParameter(unaryExpression.Operand),
+            _ => false
+        };
 
     DirectObservableExpression<TArgument, TResult>? DirectObservation<TArgument, TResult>(Expression<Func<TArgument, TResult>> lambdaExpression, TArgument argument, bool optimize)
     {

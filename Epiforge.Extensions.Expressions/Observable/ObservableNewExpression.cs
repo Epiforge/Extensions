@@ -35,16 +35,13 @@ sealed class ObservableNewExpression(ExpressionObserver observer, NewExpression 
 
     private protected override void TearDown()
     {
-        DisposeValueIfNecessaryAndPossible();
+        ExceptionDispatchInfo? thrown = null;
+        DisposeValueIfNecessaryAndPossible(ref thrown);
         if (arguments is not null)
             for (int i = 0, ii = arguments.Count; i < ii; ++i)
-            {
-                var argument = arguments[i];
-                if (argumentSubscriptions?[i] is { } argumentDependency)
-                    argument.UnsubscribeDependent(argumentDependency);
-                argument.Release();
-            }
+                ReleaseOperand(arguments[i], argumentSubscriptions?[i], ref thrown);
         RemovedFromCache();
+        thrown?.Throw();
     }
 
     protected override void Evaluate()

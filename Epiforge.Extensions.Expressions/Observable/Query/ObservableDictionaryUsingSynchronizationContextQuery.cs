@@ -1,12 +1,14 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(CollectionObserver collectionObserver, ObservableDictionaryQuery<TKey, TValue> source, SynchronizationContext synchronizationContext) :
-    ObservableDictionaryQuery<TKey, TValue>(collectionObserver)
+    ObservableDictionaryQuery<TKey, TValue>(collectionObserver),
+    IObservableQueryDependent
     where TKey : notnull
 {
     Action? applyPendingChangesAction;
     ObservableDictionary<TKey, TValue>? dictionary;
     Action? sendPendingChangesAction;
+    ObservableQuerySubscription? sourceSubscription;
     readonly ConcurrentQueue<(NotifyDictionaryChangedEventArgs<TKey, TValue> change, Dictionary<TKey, TValue>? reset)> pending = new();
     internal readonly SynchronizationContext SynchronizationContext = synchronizationContext;
 
@@ -62,8 +64,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
-                source.DictionaryChanged -= SourceDictionaryChanged;
-                source.PropertyChanged -= SourcePropertyChanged;
+                source.UnsubscribeDictionaryDependent(sourceSubscription!);
                 dictionary!.CollectionChanged -= DictionaryCollectionChanged;
                 ((INotifyDictionaryChanged)dictionary).DictionaryChanged -= DictionaryDictionaryChangedBoxed;
                 dictionary.DictionaryChanged -= DictionaryDictionaryChanged;
@@ -88,8 +89,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
         dictionary = new(source.KeyComparer);
 #pragma warning restore IDE0028 // Simplify collection initialization
         dictionary.AddRange(source);
-        source.DictionaryChanged += SourceDictionaryChanged;
-        source.PropertyChanged += SourcePropertyChanged;
+        sourceSubscription = source.SubscribeDictionaryDependent(this);
         OperationFault = source.OperationFault;
         dictionary.CollectionChanged += DictionaryCollectionChanged;
         ((INotifyDictionaryChanged)dictionary).DictionaryChanged += DictionaryDictionaryChangedBoxed;
@@ -141,7 +141,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
     Action SendPendingChangesAction =>
         sendPendingChangesAction ??= () => SynchronizationContext.Send(ApplyPendingChangesAction);
 
-    void SourceDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
+    void SourceDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         var reset = e.Action is NotifyDictionaryChangedAction.Reset ? source.ToDictionary(kv => kv.Key, kv => kv.Value) : null;
         if (SynchronizationContext == SynchronizationContext.Current && pending.IsEmpty)
@@ -157,7 +157,10 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
             DeferUntilChangeLocksReleased(SendPendingChangesAction);
     }
 
-    void SourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e) =>
+        SourceDictionaryChanged((NotifyDictionaryChangedEventArgs<TKey, TValue>)e);
+
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(OperationFault))
             return;

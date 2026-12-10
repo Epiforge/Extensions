@@ -1,7 +1,8 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ScopedObservableScalarQuery<TResult> :
-    IObservableScalarQuery<TResult>
+    IObservableScalarQuery<TResult>,
+    IObservableQueryDependent
 {
     internal ScopedObservableScalarQuery(ObservableScalarQuery<TResult> query)
     {
@@ -14,10 +15,13 @@ sealed class ScopedObservableScalarQuery<TResult> :
 #else
     object? changeAccess;
 #endif
-    PropertyChangedEventHandler? propertyChanged;
-    PropertyChangingEventHandler? propertyChanging;
+    PropertyChangedEventHandler[]? propertyChanged;
+    PropertyChangingEventHandler[]? propertyChanging;
     readonly ObservableScalarQuery<TResult> query;
+    ObservableQuerySubscription? querySubscription;
     int disposed;
+    EventHandler[]? disposedHandlers;
+    EventHandler[]? disposingHandlers;
 
     /// <summary>
     /// Gets the lock guarding this wrapper's subscriptions to its query, created by whichever subscription first needs it, so that a wrapper nothing subscribes to allocates none
@@ -57,9 +61,8 @@ sealed class ScopedObservableScalarQuery<TResult> :
             {
                 if (IsDisposed)
                     return;
-                if (propertyChanged is null)
-                    query.PropertyChanged += QueryPropertyChanged;
-                propertyChanged += value;
+                ListenWithAccess();
+                EventHandlers.Add(ref propertyChanged, value);
             }
         }
         remove
@@ -68,9 +71,8 @@ sealed class ScopedObservableScalarQuery<TResult> :
             {
                 if (propertyChanged is null)
                     return;
-                propertyChanged -= value;
-                if (propertyChanged is null)
-                    query.PropertyChanged -= QueryPropertyChanged;
+                EventHandlers.Remove(ref propertyChanged, value);
+                StopListeningWithAccess();
             }
         }
     }
@@ -83,9 +85,8 @@ sealed class ScopedObservableScalarQuery<TResult> :
             {
                 if (IsDisposed)
                     return;
-                if (propertyChanging is null)
-                    query.PropertyChanging += QueryPropertyChanging;
-                propertyChanging += value;
+                ListenWithAccess();
+                EventHandlers.Add(ref propertyChanging, value);
             }
         }
         remove
@@ -94,28 +95,65 @@ sealed class ScopedObservableScalarQuery<TResult> :
             {
                 if (propertyChanging is null)
                     return;
-                propertyChanging -= value;
-                if (propertyChanging is null)
-                    query.PropertyChanging -= QueryPropertyChanging;
+                EventHandlers.Remove(ref propertyChanging, value);
+                StopListeningWithAccess();
             }
         }
     }
 
-    public event EventHandler? Disposed;
+    public event EventHandler? Disposed
+    {
+        add => EventHandlers.Add(ref disposedHandlers, value);
+        remove => EventHandlers.Remove(ref disposedHandlers, value);
+    }
 
-    public event EventHandler? Disposing;
+    public event EventHandler? Disposing
+    {
+        add => EventHandlers.Add(ref disposingHandlers, value);
+        remove => EventHandlers.Remove(ref disposingHandlers, value);
+    }
 
     public void Dispose()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0)
             return;
         var e = EventArgs.Empty;
-        Disposing?.Invoke(this, e);
+        ExceptionDispatchInfo? thrown = null;
+        try
+        {
+            EventHandlers.Raise(Volatile.Read(ref disposingHandlers), this, e);
+        }
+        catch (Exception ex)
+        {
+            thrown = ExceptionDispatchInfo.Capture(ex);
+        }
         if (Volatile.Read(ref changeAccess) is { } access)
-            lock (access)
-                DetachWithAccess();
-        query.Release();
-        Disposed?.Invoke(this, e);
+            try
+            {
+                lock (access)
+                    DetachWithAccess();
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
+        try
+        {
+            query.Release();
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        try
+        {
+            EventHandlers.Raise(Volatile.Read(ref disposedHandlers), this, e);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        thrown?.Throw();
     }
 
     /// <summary>
@@ -123,26 +161,36 @@ sealed class ScopedObservableScalarQuery<TResult> :
     /// </summary>
     void DetachWithAccess()
     {
-        if (propertyChanged is not null)
-        {
-            query.PropertyChanged -= QueryPropertyChanged;
-            propertyChanged = null;
-        }
-        if (propertyChanging is not null)
-        {
-            query.PropertyChanging -= QueryPropertyChanging;
-            propertyChanging = null;
-        }
+        propertyChanged = null;
+        propertyChanging = null;
+        StopListeningWithAccess();
     }
+
+    /// <summary>
+    /// Has this wrapper told of its query's changes from here on, with its lock held, which it is for as long as any handler is subscribed to it
+    /// </summary>
+    void ListenWithAccess() =>
+        querySubscription ??= query.SubscribeHandle(this);
 
     public IObservableScalarQuery<TTransform> ObserveTransform<TTransform>(Expression<Func<TResult, TTransform>> transform) =>
         query.ObserveTransform(transform);
 
-    void QueryPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        propertyChanged?.Invoke(this, e);
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e) =>
+        EventHandlers.Raise(Volatile.Read(ref propertyChanged), this, e);
 
-    void QueryPropertyChanging(object? sender, PropertyChangingEventArgs e) =>
-        propertyChanging?.Invoke(this, e);
+    void IObservableQueryDependent.OnDependencyPropertyChanging(ObservableQuerySubscription subscription, PropertyChangingEventArgs e) =>
+        EventHandlers.Raise(Volatile.Read(ref propertyChanging), this, e);
+
+    /// <summary>
+    /// Has this wrapper told of its query's changes no longer, with its lock held, once no handler is subscribed to it
+    /// </summary>
+    void StopListeningWithAccess()
+    {
+        if (querySubscription is not { } subscription || propertyChanged is not null || propertyChanging is not null)
+            return;
+        query.UnsubscribeDependent(subscription);
+        querySubscription = null;
+    }
 
     public override string ToString() =>
         query.ToString() ?? string.Empty;

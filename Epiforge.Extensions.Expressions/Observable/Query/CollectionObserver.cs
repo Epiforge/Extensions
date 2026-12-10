@@ -104,8 +104,7 @@ public class CollectionObserver :
             enumerableObservableCollection = (ObservableCollectionQueryEnumerable)cached!;
             ++enumerableObservableCollection.Observations;
         }
-        built.Release();
-        return enumerableObservableCollection.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, enumerableObservableCollection.AsScoped());
     }
 
     /// <inheritdoc/>
@@ -137,8 +136,7 @@ public class CollectionObserver :
             listObservableCollection = (ObservableCollectionQueryList)cached!;
             ++listObservableCollection.Observations;
         }
-        built.Release();
-        return listObservableCollection.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, listObservableCollection.AsScoped());
     }
 
     /// <inheritdoc/>
@@ -170,8 +168,7 @@ public class CollectionObserver :
             enumerableObservableCollection = (ObservableCollectionQueryGenericEnumerable<TElement>)cached!;
             ++enumerableObservableCollection.Observations;
         }
-        built.Release();
-        return enumerableObservableCollection.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, enumerableObservableCollection.AsScoped());
     }
 
     /// <inheritdoc/>
@@ -203,8 +200,7 @@ public class CollectionObserver :
             listObservableCollection = (ObservableCollectionQueryGenericList<TElement>)cached!;
             ++listObservableCollection.Observations;
         }
-        built.Release();
-        return listObservableCollection.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, listObservableCollection.AsScoped());
     }
 
     internal ObservableCollectionQueryReadOnlyList<TElement> GetObservableCollectionQuery<TElement>(IReadOnlyList<TElement> readOnlyList, ObservableQuery? changeLockHolder = null)
@@ -235,8 +231,7 @@ public class CollectionObserver :
             readOnlyListObservableCollection = (ObservableCollectionQueryReadOnlyList<TElement>)cached!;
             ++readOnlyListObservableCollection.Observations;
         }
-        built.Release();
-        return readOnlyListObservableCollection;
+        return ObservableQuery.ReleaseLosingBuild(built, readOnlyListObservableCollection);
     }
 
     /// <inheritdoc/>
@@ -273,8 +268,7 @@ public class CollectionObserver :
             readOnlyDictionaryObservableDictionary = (ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>)cached!;
             ++readOnlyDictionaryObservableDictionary.Observations;
         }
-        built.Release();
-        return readOnlyDictionaryObservableDictionary.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, readOnlyDictionaryObservableDictionary.AsScoped());
     }
 
     internal bool QueryDisposed(ObservableCollectionQueryEnumerable enumerableObservableCollection)

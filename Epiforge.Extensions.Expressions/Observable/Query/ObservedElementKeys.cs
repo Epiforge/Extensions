@@ -68,10 +68,20 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     /// <summary>
     /// Stops observing every element without telling the owner, which is how the owner starts over or stops altogether
     /// </summary>
-    internal void Clear()
+    /// <summary>
+    /// Stops observing the key of every element; one whose letting go throws does not keep the others from being let go of, and the first exception is kept in the place specified for the caller to throw once it has finished
+    /// </summary>
+    internal void Clear(ref ExceptionDispatchInfo? thrown)
     {
         foreach (var entry in entries.Values)
-            entry.Observation.Dispose();
+            try
+            {
+                entry.Observation.Dispose();
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
         entries.Clear();
         Occurrences = 0;
         faults.Clear();
@@ -123,7 +133,10 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     IObservableExpression<TElement, TKey> ObserveComparing(TElement element) =>
         expressionObserver is ExpressionObserver observer ? observer.ObserveComparingBy(keySelector, element, comparer!, ref comparingEvaluator) : expressionObserver.ObserveWithoutOptimization(keySelector, element);
 
-    internal void Remove(TElement element)
+    /// <summary>
+    /// Forgets an occurrence of an element, stopping the observation of its key where none is left, what letting go throws being kept in the place specified for the caller to throw once it has finished
+    /// </summary>
+    internal void Remove(TElement element, ref ExceptionDispatchInfo? thrown)
     {
         if (!entries.TryGetValue(element, out var entry))
             return;
@@ -133,7 +146,14 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
         if (--entry.Occurrences > 0)
             return;
         entries.Remove(element);
-        entry.Observation.Dispose();
+        try
+        {
+            entry.Observation.Dispose();
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
         if (entry.Fault is not null)
         {
             faults.RemoveElementOccurrence(element, elementComparer);

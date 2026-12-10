@@ -24,22 +24,14 @@ sealed class ObservableMethodCallExpression(ExpressionObserver observer, MethodC
 
     private protected override void TearDown()
     {
-        DisposeValueIfNecessaryAndPossible();
-        if (@object is not null)
-        {
-            if (objectSubscription is { } objectDependency)
-                @object.UnsubscribeDependent(objectDependency);
-            @object.Release();
-        }
+        ExceptionDispatchInfo? thrown = null;
+        DisposeValueIfNecessaryAndPossible(ref thrown);
+        ReleaseOperand(@object, objectSubscription, ref thrown);
         if (arguments is not null)
             for (int i = 0, ii = arguments.Count; i < ii; ++i)
-            {
-                var argument = arguments[i];
-                if (argumentSubscriptions?[i] is { } argumentDependency)
-                    argument.UnsubscribeDependent(argumentDependency);
-                argument.Release();
-            }
+                ReleaseOperand(arguments[i], argumentSubscriptions?[i], ref thrown);
         RemovedFromCache();
+        thrown?.Throw();
     }
 
     protected override void Evaluate()

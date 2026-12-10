@@ -35,6 +35,19 @@ class FaultList
         return false;
     }
 
+    /// <summary>
+    /// Rebuilds the operation fault around a change to one occurrence's fault without comparing elements, for when comparing them threw: the entry wrapping the old fault is removed and one wrapping the new fault is added
+    /// </summary>
+    public static Exception? ExchangeElementFaultByReference(Exception? operationFault, object? element, Exception? oldFault, Exception? newFault)
+    {
+        var faultList = new FaultList(operationFault);
+        if (oldFault is not null)
+            faultList.RemoveElementOccurrenceByReference(element, oldFault);
+        if (newFault is not null)
+            faultList.Add(new EvaluationFaultException(element, newFault));
+        return faultList.Fault;
+    }
+
     public static bool ExchangeKeyFault<TKey>(Exception? operationFault, TKey key, IEqualityComparer<TKey> keyComparer, Exception? oldFault, Exception? newFault, out Exception? newOperationFault)
     {
         var addedFault = oldFault is null && newFault is not null;
@@ -198,6 +211,22 @@ class FaultList
                 return true;
             }
         return false;
+    }
+
+    /// <summary>
+    /// Removes the fault recorded for an occurrence of an element without comparing elements, for when comparing them threw: the entry wrapping the occurrence's fault, or else the first recorded for the element itself
+    /// </summary>
+    public bool RemoveElementOccurrenceByReference(object? element, Exception fault)
+    {
+        if (exceptions is not { } listed)
+            return false;
+        var found = listed.FindIndex(exception => exception is EvaluationFaultException elementFault && ReferenceEquals(elementFault.InnerException, fault));
+        if (found < 0)
+            found = listed.FindIndex(exception => exception is EvaluationFaultException elementFault && ReferenceEquals(elementFault.Element, element));
+        if (found < 0)
+            return false;
+        listed.RemoveAt(found);
+        return true;
     }
 
     public int RemoveKey<TKey>(TKey key, IEqualityComparer<TKey> keyComparer) =>

@@ -31,6 +31,46 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         SelectorsAndDirections = selectorsAndDirections;
         keySelectors = [..selectorsAndDirections.Select(selectorAndDirection => SharedKeySelector(selectorAndDirection.keySelectorExpression))];
         comparer = new([..selectorsAndDirections.Select(selectorAndDirection => selectorAndDirection.isDescending)]);
+        if (collectionObserver.ExpressionObserver.ObservesElementsDirectly && collectionObserver.ExpressionObserver is ExpressionObserver expressionObserver)
+        {
+            if (typeof(TElement).IsValueType)
+            {
+                WhyElementsAreNotObservedDirectly = "its elements are of a value type";
+                return;
+            }
+            if (keySelectors.Length > maximumKeysObservedDirectly)
+            {
+                WhyElementsAreNotObservedDirectly = $"it orders by {keySelectors.Length} keys, more than the {maximumKeysObservedDirectly} an ordering observes its elements itself by";
+                return;
+            }
+            var listeners = new ElementListener<TElement, IComparable>[keySelectors.Length];
+            for (var i = 0; i < listeners.Length; ++i)
+            {
+                if (expressionObserver.ElementSourcedEvaluator(keySelectors[i], out var ineligibility) is not { } evaluator)
+                {
+                    WhyElementsAreNotObservedDirectly = ineligibility;
+                    return;
+                }
+                listeners[i] = new(collectionObserver, expressionObserver, keySelectors[i], evaluator, new KeyOwner(this, i));
+            }
+            keyListeners = listeners;
+        }
+    }
+
+    /// <summary>
+    /// Takes what the listener of one key selector hears for the query, where the query listens to its elements themselves instead of observing each of their keys
+    /// </summary>
+    sealed class KeyOwner(ObservableCollectionOrderByQuery<TElement> query, int keyIndex) :
+        IElementListenerOwner
+    {
+        void IElementListenerOwner.ElementChanged(object element, long wanted) =>
+            query.KeyOfElementChanged(element, keyIndex, wanted);
+
+        void IElementListenerOwner.SharedChanged() =>
+            query.KeyOfEveryElementChanged(keyIndex);
+
+        void IElementListenerOwner.UnitChanged(object unit) =>
+            query.TakeKeyChange((ObservableCollectionOrderingComparer<TElement>.Entry)unit, keyIndex);
     }
 
     sealed class SnapshotEnumerator :
@@ -72,6 +112,10 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
 
     const int farthestGallopingStep = 8;
     const int maximumEnumerationSnapshotPatches = 128;
+    /// <summary>
+    /// The most keys an ordering observes its elements itself by, each key having two bits of an entry's claim word; one by more builds an observation of each key of each element
+    /// </summary>
+    const int maximumKeysObservedDirectly = 32;
 
     readonly object access;
     NullableKeyDictionary<TElement, ObservableCollectionRankQuery<TElement>>? cachedRankQueries;
@@ -88,6 +132,22 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     bool followingSourceChange;
     int liveEnumerations;
     PropertyChangedEventHandler? keyEvaluationChangedHandler;
+        /// <summary>
+    /// Counts the elements whose keys the query has evaluated itself, by which it knows the order they were first evaluated in
+    /// </summary>
+    long arrivals;
+    /// <summary>
+    /// What evaluates each key selector where every one of them reads nothing which can change but members of the element and what reads nothing of it, in which case no key of an element is observed; otherwise nothing
+    /// </summary>
+    readonly ElementListener<TElement, IComparable>[]? keyListeners;
+    /// <summary>
+    /// The first thing a handler threw while what a source change had produced so far was raised, thrown once that source change has been followed to its end
+    /// </summary>
+    ExceptionDispatchInfo? thrownWhileFollowing;
+    /// <summary>
+    /// The elements to which listening by a key threw, which are listened to by none of the keys, listened to again as an occurrence of one next arrives, and not stopped listening to, as nothing is listening
+    /// </summary>
+    HashSet<object>? unheard;
     readonly Expression<Func<TElement, IComparable>>[] keySelectors;
     /// <summary>
     /// The changes the source announced while this query was following another, in the order they were announced, made with the first of them
@@ -102,6 +162,10 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     int withheldOccurrences;
 
     internal readonly IReadOnlyList<(Expression<Func<TElement, IComparable>> keySelectorExpression, bool isDescending)> SelectorsAndDirections;
+    /// <summary>
+    /// Why the ordering builds an observation of each key of each element though its observer observes elements directly, where it does
+    /// </summary>
+    internal readonly string? WhyElementsAreNotObservedDirectly;
 
     public override TElement this[int index]
     {
@@ -141,11 +205,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     PropertyChangedEventHandler KeyEvaluationChangedHandler =>
         keyEvaluationChangedHandler ??= KeyEvaluationChanged;
 
-    /// <summary>
-    /// Occurs when the key of an element in the ordering changes, whether or not the element moves
-    /// </summary>
-    internal event EventHandler? KeysChanged;
-
     protected override bool Dispose(bool disposing)
     {
         if (disposing)
@@ -159,8 +218,20 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                         source.UnsubscribeDependent(sourceSubscription);
                     ((INotifyPropertyChanged)results).PropertyChanged -= ResultsPropertyChanged;
                     results.CollectionChanged -= ResultsCollectionChanged;
-                    ReleaseEntriesWithAccess();
+                    ExceptionDispatchInfo? thrown = null;
+                    ReleaseEntriesWithAccess(ref thrown);
+                    if (keyListeners is { } listeners)
+                        for (var i = 0; i < listeners.Length; ++i)
+                            try
+                            {
+                                listeners[i].Release();
+                            }
+                            catch (Exception ex)
+                            {
+                                thrown ??= ExceptionDispatchInfo.Capture(ex);
+                            }
                     RemovedFromCache();
+                    thrown?.Throw();
                 }
             return removedFromCache;
         }
@@ -298,6 +369,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         }
         if (entries.TryGetValue(element, out var entry))
         {
+            HearAgainWithAccess(element);
             entry.Occurrences += count;
             if (entry.Node is { } node)
             {
@@ -324,22 +396,32 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         if (sender is not IObservableExpression<TElement, IComparable> observation || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
         var keyChanged = false;
-        using (var notificationDeferral = DeferNotificationsUntilMutationCompletes())
-            lock (access)
-                if (!released)
-                {
-                    keyChanged = KeyEvaluationChangedWithAccess(observation);
-                    TakeFaultWithAccess();
-                }
-        if (keyChanged)
-            KeysChanged?.Invoke(this, EventArgs.Empty);
+        ExceptionDispatchInfo? comparingThrew = null;
+        ExceptionDispatchInfo? thrown = null;
+        try
+        {
+            using (var notificationDeferral = DeferNotificationsUntilMutationCompletes())
+                lock (access)
+                    if (!released)
+                    {
+                        keyChanged = KeyEvaluationChangedWithAccess(observation, ref comparingThrew);
+                        TakeFaultWithAccess();
+                    }
+            if (keyChanged)
+                NotifyDependents(KeysChangedNotification);
+        }
+        catch (Exception ex)
+        {
+            thrown = ExceptionDispatchInfo.Capture(ex);
+        }
+        (comparingThrew ?? thrown)?.Throw();
     }
 
     /// <summary>
     /// Takes up a new evaluation of one key of an element, which moves the element where it stays in the order, takes it out where the key began faulting and puts it back where the last of its keys stopped
     /// </summary>
     /// <returns><c>true</c> if the key changed; otherwise, <c>false</c></returns>
-    bool KeyEvaluationChangedWithAccess(IObservableExpression<TElement, IComparable> observation)
+    bool KeyEvaluationChangedWithAccess(IObservableExpression<TElement, IComparable> observation, ref ExceptionDispatchInfo? comparingThrew)
     {
         if (!entries.TryGetValue(observation.Argument, out var entry))
             return false;
@@ -349,8 +431,168 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             ++keyIndex;
         if (keyIndex == keyCount)
             return false;
-        ref var key = ref entry.KeyAt(keyIndex);
         var (fault, comparable) = observation.Evaluation;
+        return KeyChangedWithAccess(entry, keyIndex, fault, comparable, ref comparingThrew);
+    }
+
+    void KeyOfElementChanged(object element, int keyIndex, long wanted)
+    {
+        ObservableCollectionOrderingComparer<TElement>.Entry? entry;
+        lock (access)
+            if (released || element is not TElement typed || !entries.TryGetValue(typed, out entry) || !ReferenceEquals(entry.Element, element) || !keyListeners![keyIndex].Heeds(entry, wanted))
+                return;
+        TakeKeyChange(entry, keyIndex);
+    }
+
+    /// <summary>
+    /// Evaluates one key of every element once the propagation of a change to what its selector shares has ended, in the order the elements' keys were first evaluated, which is the order an observation of each key would announce in
+    /// </summary>
+    void KeyOfEveryElementChanged(int keyIndex)
+    {
+        ObservableCollectionOrderingComparer<TElement>.Entry[] units;
+        long[] order;
+        int unitCount;
+        lock (access)
+        {
+            if (released || entries.Count == 0)
+                return;
+            unitCount = entries.Count;
+            units = ArrayPool<ObservableCollectionOrderingComparer<TElement>.Entry>.Shared.Rent(unitCount);
+            order = ArrayPool<long>.Shared.Rent(unitCount);
+            var i = 0;
+            foreach (var entry in entries.Values)
+            {
+                units[i] = entry;
+                order[i++] = entry.Arrival;
+            }
+        }
+        try
+        {
+            Array.Sort(order, units, 0, unitCount);
+            ExceptionDispatchInfo? thrown = null;
+            for (var i = 0; i < unitCount; ++i)
+                try
+                {
+                    TakeKeyChange(units[i], keyIndex);
+                }
+                catch (Exception ex)
+                {
+                    thrown ??= ExceptionDispatchInfo.Capture(ex);
+                }
+            thrown?.Throw();
+        }
+        finally
+        {
+            Array.Clear(units, 0, unitCount);
+            ArrayPool<ObservableCollectionOrderingComparer<TElement>.Entry>.Shared.Return(units);
+            ArrayPool<long>.Shared.Return(order);
+        }
+    }
+
+    /// <summary>
+    /// Evaluates one key of an element with no lock held, and takes it with the lock held where the element is still the one the query keeps; where another change of the element arrived meanwhile, it is evaluated again before it is let go, and it is let go before what was produced is raised, so that a handler which changes something finds it free. What a handler throws is thrown again once nothing is left to evaluate
+    /// </summary>
+    void TakeKeyChange(ObservableCollectionOrderingComparer<TElement>.Entry entry, int keyIndex)
+    {
+        var listener = keyListeners![keyIndex];
+        if (!listener.Claim(ref entry.Claims, keyIndex, entry, out var taking))
+            return;
+        var held = true;
+        ExceptionDispatchInfo? thrown = null;
+        while (held)
+        {
+            var settled = false;
+            ExceptionDispatchInfo? comparingThrew = null;
+            var change = default(ElementListener<TElement, IComparable>.Change);
+            try
+            {
+                lock (access)
+                {
+                    if (released || !entries.TryGetValue(entry.Element, out var current) || !ReferenceEquals(current, entry))
+                    {
+                        held = false;
+                        settled = true;
+                        listener.Abandon(ref entry.Claims, keyIndex, taking);
+                        break;
+                    }
+                    change = listener.Begin(entry);
+                }
+                var comparable = listener.EvaluateChange(entry.Element, entry, taking, ref change, out var fault);
+                if (listener.NeverSettles(taking, change))
+                {
+                    fault = listener.NeverSettled(entry.Element);
+                    comparable = default!;
+                }
+                var keyChanged = false;
+                using (var notificationDeferral = DeferNotificationsUntilMutationCompletes())
+                {
+                    lock (access)
+                    {
+                        if (released || !entries.TryGetValue(entry.Element, out var kept) || !ReferenceEquals(kept, entry))
+                        {
+                            held = false;
+                            settled = true;
+                            try
+                            {
+                                listener.Abandon(ref entry.Claims, keyIndex, taking);
+                            }
+                            finally
+                            {
+                                ElementListener<TElement, IComparable>.Discard(ref change);
+                            }
+                        }
+                        else
+                        {
+                            listener.End(entry, taking, ref change, ref comparable, ref fault);
+                            if (fault is not null && entry.KeyAt(keyIndex).Fault is { } oldFault && oldFault.GetType() == fault.GetType() && oldFault.Message == fault.Message)
+                                fault = oldFault;
+                            keyChanged = KeyChangedWithAccess(entry, keyIndex, fault, comparable, ref comparingThrew);
+                            TakeFaultWithAccess();
+                        }
+                    }
+                    if (!settled)
+                    {
+                        held = false;
+                        settled = true;
+                        held = listener.Relinquish(ref entry.Claims, keyIndex, taking);
+                    }
+                }
+                if (keyChanged)
+                    NotifyDependents(KeysChangedNotification);
+                comparingThrew?.Throw();
+            }
+            catch (Exception ex)
+            {
+                thrown ??= comparingThrew ?? ExceptionDispatchInfo.Capture(ex);
+                try
+                {
+                    ElementListener<TElement, IComparable>.Discard(ref change);
+                }
+                catch (Exception discarding)
+                {
+                    thrown ??= ExceptionDispatchInfo.Capture(discarding);
+                }
+                if (!settled)
+                {
+                    held = false;
+                    settled = true;
+                    try
+                    {
+                        held = listener.Relinquish(ref entry.Claims, keyIndex, taking);
+                    }
+                    catch (Exception relinquishing)
+                    {
+                        thrown ??= ExceptionDispatchInfo.Capture(relinquishing);
+                    }
+                }
+            }
+        }
+        thrown?.Throw();
+    }
+
+    bool KeyChangedWithAccess(ObservableCollectionOrderingComparer<TElement>.Entry entry, int keyIndex, Exception? fault, IComparable? comparable, ref ExceptionDispatchInfo? comparingThrew)
+    {
+        ref var key = ref entry.KeyAt(keyIndex);
         var oldFault = key.Fault;
         if (ReferenceEquals(oldFault, fault) && (fault is not null || Equals(key.Comparable, comparable)))
             return false;
@@ -361,24 +603,106 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             entry.FaultedKeys += (fault is null ? 0 : 1) - (oldFault is null ? 0 : 1);
             RecordFaultsWithAccess(entry);
         }
-        if (entry.Node is { } node)
+        var keeping = comparer.KeepsWhatComparingThrows;
+        comparer.KeepsWhatComparingThrows = true;
+        try
         {
-            if (entry.FaultedKeys > 0)
+            if (entry.Node is { } node)
             {
-                results.RemoveRange(positions.PrefixWeightBefore(node), node.Weight);
-                positions.RemoveAt(positions.IndexOf(node));
-                entry.Node = null;
-                withheldOccurrences += entry.Occurrences;
+                if (entry.FaultedKeys > 0)
+                {
+                    results.RemoveRange(positions.PrefixWeightBefore(node), node.Weight);
+                    positions.RemoveAt(positions.IndexOf(node));
+                    entry.Node = null;
+                    withheldOccurrences += entry.Occurrences;
+                }
+                else
+                    RepositionWithAccess(entry, node);
             }
-            else
-                RepositionWithAccess(entry, node);
+            else if (entry.FaultedKeys == 0)
+            {
+                withheldOccurrences -= entry.Occurrences;
+                PlaceWithAccess(entry, Enumerable.Repeat(entry.Element, entry.Occurrences));
+            }
         }
-        else if (entry.FaultedKeys == 0)
+        finally
         {
-            withheldOccurrences -= entry.Occurrences;
-            PlaceWithAccess(entry, Enumerable.Repeat(entry.Element, entry.Occurrences));
+            comparer.KeepsWhatComparingThrows = keeping;
+            if (!keeping)
+            {
+                comparingThrew ??= comparer.Thrown;
+                comparer.Thrown = null;
+            }
         }
         return true;
+    }
+
+    /// <summary>
+    /// Listens to an element by every key; where listening by one throws, the keys already listening stop, the element is recorded as unheard so that its next arrival listens to it again, and the exception is kept until the source change being followed has been followed to its end, or thrown at once where none is
+    /// </summary>
+    void HearWithAccess(TElement element)
+    {
+        var listeners = keyListeners!;
+        var listened = 0;
+        try
+        {
+            for (; listened < listeners.Length; ++listened)
+                listeners[listened].Listen(element);
+            unheard?.Remove(element!);
+        }
+        catch (Exception ex)
+        {
+            var thrown = ExceptionDispatchInfo.Capture(ex);
+            for (var i = 0; i < listened; ++i)
+                try
+                {
+                    listeners[i].StopListening(element);
+                }
+                catch (Exception)
+                {
+                }
+            (unheard ??= new(ReferenceEqualityComparer.Instance)).Add(element!);
+            KeepWhileFollowingWithAccess(thrown);
+        }
+    }
+
+    /// <summary>
+    /// Listens again to an element to which listening threw, as another occurrence of it arrives, and once that succeeds has every key of the element evaluated again, since a change made meanwhile was announced to no one
+    /// </summary>
+    void HearAgainWithAccess(TElement element)
+    {
+        if (unheard is not { } refused || !refused.Contains(element!))
+            return;
+        HearWithAccess(element);
+        if (!refused.Contains(element!))
+        {
+            var reheard = element;
+            var listeners = keyListeners!;
+            DeferUntilChangeLocksReleased(() =>
+            {
+                ExceptionDispatchInfo? thrown = null;
+                foreach (var listener in listeners)
+                    try
+                    {
+                        listener.Reheard(reheard);
+                    }
+                    catch (Exception ex)
+                    {
+                        thrown ??= ExceptionDispatchInfo.Capture(ex);
+                    }
+                thrown?.Throw();
+            });
+        }
+    }
+
+    /// <summary>
+    /// Keeps what was thrown until the source change being followed has been followed to its end, or throws it at once where none is, as when the query is being built
+    /// </summary>
+    void KeepWhileFollowingWithAccess(ExceptionDispatchInfo thrown)
+    {
+        if (!followingSourceChange)
+            thrown.Throw();
+        thrownWhileFollowing ??= thrown;
     }
 
     /// <summary>
@@ -387,6 +711,36 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     ObservableCollectionOrderingComparer<TElement>.Entry ObserveElementWithAccess(TElement element)
     {
         var keyCount = keySelectors.Length;
+        if (keyListeners is { } listeners)
+        {
+            var arriving = ObservableCollectionOrderingComparer<TElement>.Entry.CreateArriving(element, keyCount, ++arrivals);
+            HearWithAccess(element);
+            entries.Add(element, arriving);
+            for (var i = 0; i < keyCount; ++i)
+            {
+                ref var key = ref arriving.KeyAt(i);
+                ExceptionDispatchInfo? evaluationThrew = null;
+                try
+                {
+                    key.Comparable = listeners[i].EvaluateArriving(element, arriving, out key.Fault);
+                }
+                catch (Exception ex)
+                {
+                    evaluationThrew = ExceptionDispatchInfo.Capture(ex);
+                    key.Fault = ex;
+                }
+                if (key.Fault is { } fault)
+                {
+                    key.Comparable = null;
+                    ++arriving.FaultedKeys;
+                    faults.Add(new EvaluationFaultException(element, fault));
+                    faultsChanged = true;
+                }
+                if (evaluationThrew is not null)
+                    KeepWhileFollowingWithAccess(evaluationThrew);
+            }
+            return arriving;
+        }
         var entry = ObservableCollectionOrderingComparer<TElement>.Entry.Create(element, keyCount);
         for (var i = 0; i < keyCount; ++i)
         {
@@ -428,7 +782,10 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     void ObserveOccurrenceWithAccess(TElement element, List<ObservableCollectionOrderingComparer<TElement>.Entry> firstOccurrences)
     {
         if (entries.TryGetValue(element, out var entry))
+        {
+            HearAgainWithAccess(element);
             ++entry.Occurrences;
+        }
         else
         {
             entry = ObserveElementWithAccess(element);
@@ -464,8 +821,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             }
             ++rankQuery.Observations;
         }
-        built.Release();
-        return rankQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, rankQuery.AsScoped());
     }
 
     /// <summary>
@@ -479,7 +835,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             {
                 if (released)
                     return;
-                ReleaseEntriesWithAccess();
+                ReleaseEntriesWithAccess(ref thrownWhileFollowing);
                 var ordered = new List<TElement>();
                 PlaceAllWithAccess(ObserveSourceWithAccess(), ordered);
                 results.Reset(ordered);
@@ -498,7 +854,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                         return;
                     if (oldItems.Count == results.Count + withheldOccurrences)
                     {
-                        ReleaseEntriesWithAccess();
+                        ReleaseEntriesWithAccess(ref thrownWhileFollowing);
                         results.RemoveRange(0, results.Count);
                     }
                     else if (oldItems.Count == 1)
@@ -506,7 +862,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                     else
                         removals = TakeRemovalsWithAccess(oldItems);
                 }
-                RaiseNotificationsDeferredSoFar();
+                RaiseSoFarWhileFollowing();
                 if (removals is not null)
                     for (var i = 0; i < removals.Count;)
                     {
@@ -516,7 +872,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                                 return;
                             i = RemoveRunWithAccess(removals, i);
                         }
-                        RaiseNotificationsDeferredSoFar();
+                        RaiseSoFarWhileFollowing();
                     }
             }
             if (e.NewItems is { } newItems && newItems.Count > 0)
@@ -541,7 +897,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                     else
                         (grown, arrivals) = TakeInsertionsWithAccess(newItems);
                 }
-                RaiseNotificationsDeferredSoFar();
+                RaiseSoFarWhileFollowing();
                 if (grown is not null)
                     foreach (var (_, entry, count) in grown)
                     {
@@ -551,7 +907,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                                 return;
                             InsertElementOccurrencesWithAccess(entry.Element, count, count == 1 ? null : Enumerable.Repeat(entry.Element, count).ToArray());
                         }
-                        RaiseNotificationsDeferredSoFar();
+                        RaiseSoFarWhileFollowing();
                     }
                 if (arrivals is not null)
                     for (var i = 0; i < arrivals.Count;)
@@ -562,7 +918,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                                 return;
                             i = PlaceRunWithAccess(arrivals, i);
                         }
-                        RaiseNotificationsDeferredSoFar();
+                        RaiseSoFarWhileFollowing();
                     }
             }
         }
@@ -573,23 +929,112 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
-        using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        if (followingSourceChange)
-        {
-            (pendingSourceChanges ??= new()).Enqueue(e);
-            return;
-        }
-        followingSourceChange = true;
+        object?[]? raised = null;
+        ExceptionDispatchInfo? thrown = null;
         try
         {
-            FollowSourceChange(e);
-            while (pendingSourceChanges is { Count: > 0 } pending)
-                FollowSourceChange(pending.Dequeue());
+            using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
+            if (followingSourceChange)
+            {
+                (pendingSourceChanges ??= new()).Enqueue(e);
+                return;
+            }
+            followingSourceChange = true;
+            comparer.KeepsWhatComparingThrows = true;
+            BeginArrivals();
+            try
+            {
+                FollowSourceChange(e);
+                while (pendingSourceChanges is { Count: > 0 } pending)
+                    FollowSourceChange(pending.Dequeue());
+            }
+            finally
+            {
+                followingSourceChange = false;
+                comparer.KeepsWhatComparingThrows = false;
+                raised = EndArrivals();
+                thrown = thrownWhileFollowing ?? comparer.Thrown;
+                thrownWhileFollowing = null;
+                comparer.Thrown = null;
+            }
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        try
+        {
+            TakeRaised(raised);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        thrown?.Throw();
+    }
+
+    /// <summary>
+    /// Raises what the source change being followed has produced so far, as <see cref="ObservableQuery.RaiseNotificationsDeferredSoFar"/> does, with the taking of arrivals set aside meanwhile, so that a change a handler makes is taken there and then and not once the whole source change has been followed; what a handler throws is kept until the source change has been followed to its end, so that the order goes on holding what its source does
+    /// </summary>
+    void RaiseSoFarWhileFollowing()
+    {
+        var raised = EndArrivals();
+        try
+        {
+            try
+            {
+                RaiseNotificationsDeferredSoFar();
+            }
+            finally
+            {
+                TakeRaised(raised);
+            }
+        }
+        catch (Exception ex)
+        {
+            thrownWhileFollowing ??= ExceptionDispatchInfo.Capture(ex);
         }
         finally
         {
-            followingSourceChange = false;
+            BeginArrivals();
         }
+    }
+
+    /// <summary>
+    /// Has the listener of each key leave the changes this thread raises itself until the arrivals it is about to take have been taken
+    /// </summary>
+    void BeginArrivals()
+    {
+        if (keyListeners is { } listeners)
+            for (var i = 0; i < listeners.Length; ++i)
+                listeners[i].BeginArrival();
+    }
+
+    object?[]? EndArrivals()
+    {
+        if (keyListeners is not { } listeners)
+            return null;
+        var raised = new object?[listeners.Length];
+        for (var i = 0; i < listeners.Length; ++i)
+            raised[i] = listeners[i].EndArrival();
+        return raised;
+    }
+
+    void TakeRaised(object?[]? raised)
+    {
+        if (raised is null)
+            return;
+        ExceptionDispatchInfo? thrown = null;
+        for (var i = 0; i < raised.Length; ++i)
+            try
+            {
+                keyListeners![i].Take(raised[i]);
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
+        thrown?.Throw();
     }
 
     void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
@@ -606,10 +1051,34 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
+        object?[]? raised;
         lock (access)
         {
             var ordered = new List<TElement>();
-            PlaceAllWithAccess(ObserveSourceWithAccess(), ordered);
+            BeginArrivals();
+            try
+            {
+                PlaceAllWithAccess(ObserveSourceWithAccess(), ordered);
+            }
+            catch
+            {
+                EndArrivals();
+                released = true;
+                ExceptionDispatchInfo? alsoThrown = null;
+                ReleaseEntriesWithAccess(ref alsoThrown);
+                if (keyListeners is { } listeners)
+                    for (var i = 0; i < listeners.Length; ++i)
+                        try
+                        {
+                            listeners[i].Release();
+                        }
+                        catch (Exception ex)
+                        {
+                            alsoThrown ??= ExceptionDispatchInfo.Capture(ex);
+                        }
+                throw;
+            }
+            raised = EndArrivals();
             results.Reset(ordered);
             results.CollectionChanged += ResultsCollectionChanged;
             ((INotifyPropertyChanged)results).PropertyChanged += ResultsPropertyChanged;
@@ -617,6 +1086,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             InheritOperationFault(source.OperationFault);
             sourceSubscription = source.SubscribeDependent(this);
         }
+        TakeRaised(raised);
     }
 
     /// <summary>
@@ -809,11 +1279,15 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         faultsChanged = true;
     }
 
-    void ReleaseEntriesWithAccess()
+    /// <summary>
+    /// Lets go of every key of every element; one whose letting go throws does not keep the others from being let go of, nor the order from being emptied, and the first exception is kept in the place specified for the caller to throw once it has finished
+    /// </summary>
+    void ReleaseEntriesWithAccess(ref ExceptionDispatchInfo? thrown)
     {
         foreach (var entry in entries.Values)
             for (int i = 0, ii = keySelectors.Length; i < ii; ++i)
-                entry.KeyAt(i).Observation.Dispose();
+                ReleaseKeyWithAccess(entry, i, ref thrown);
+        unheard?.Clear();
         entries.Clear();
         positions.Clear();
         withheldOccurrences = 0;
@@ -821,11 +1295,41 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         faultsChanged = true;
     }
 
+    /// <summary>
+    /// Lets go of one key of an element, keeping what that throws in the place specified rather than throwing it
+    /// </summary>
+    void ReleaseKeyWithAccess(ObservableCollectionOrderingComparer<TElement>.Entry entry, int keyIndex, ref ExceptionDispatchInfo? thrown)
+    {
+        try
+        {
+            if (keyListeners is not { } listeners)
+                entry.KeyAt(keyIndex).Observation.Dispose();
+            else
+                try
+                {
+                    if (unheard is not { } refused || !refused.Contains(entry.Element!))
+                        listeners[keyIndex].StopListening(entry.Element);
+                }
+                finally
+                {
+                    listeners[keyIndex].Forget(entry);
+                }
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+    }
+
+    /// <summary>
+    /// Lets go of an element no longer in the source, which is done only while a source change is followed, so that what letting go of a key throws is kept until the change has been followed to its end
+    /// </summary>
     void ReleaseEntryWithAccess(ObservableCollectionOrderingComparer<TElement>.Entry entry)
     {
         entries.Remove(entry.Element);
         for (int i = 0, ii = keySelectors.Length; i < ii; ++i)
-            entry.KeyAt(i).Observation.Dispose();
+            ReleaseKeyWithAccess(entry, i, ref thrownWhileFollowing);
+        unheard?.Remove(entry.Element!);
         if (entry.FaultedKeys > 0)
         {
             faults.RemoveKey(entry.Element, EqualityComparer<TElement>.Default);
@@ -1008,6 +1512,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             var element = (TElement)newItems[i]!;
             if (entries.TryGetValue(element, out var entry))
             {
+                HearAgainWithAccess(element);
                 if (entry.Node is { } node)
                     (grown ??= []).Add((positions.IndexOf(node), entry, 1));
                 else

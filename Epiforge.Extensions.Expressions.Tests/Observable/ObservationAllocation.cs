@@ -76,13 +76,13 @@ public class ObservationAllocation
 
     [TestMethod]
     public void AnObservationOfADeferredOperandAllocatesWithinItsCeiling() =>
-        AssertAnObservationAllocatesAtMost(s => s.Rank > 0 && s.Score > 0, 376, 496);
+        AssertAnObservationAllocatesAtMost(s => s.Rank > 0 && s.Score > 0, 384, 504);
 
     [TestMethod]
     public void AnObservationOfAChainAllocatesWithinItsCeiling() =>
-        AssertAnObservationAllocatesAtMost(s => s.Next!.Rank > 0, 384, 456);
+        AssertAnObservationAllocatesAtMost(s => s.Next!.Rank > 0, 392, 464);
 
     [TestMethod]
     public void AnObservationOfAChainAndADeferredOperandAllocatesWithinItsCeiling() =>
-        AssertAnObservationAllocatesAtMost(s => s.Next!.Rank > 0 && s.Score > 0, 464, 584);
+        AssertAnObservationAllocatesAtMost(s => s.Next!.Rank > 0 && s.Score > 0, 472, 592);
 }

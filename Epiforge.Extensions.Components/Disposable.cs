@@ -27,6 +27,8 @@ public abstract class Disposable :
     }
 
     int disposalClaim;
+    EventHandler[]? disposedHandlers;
+    EventHandler[]? disposingHandlers;
     bool isDisposed;
     string? loggerSetStackTrace;
 
@@ -36,7 +38,6 @@ public abstract class Disposable :
 	public bool IsDisposed
     {
         get => Volatile.Read(ref isDisposed);
-        private set => SetBackedProperty(ref isDisposed, in value, IsDisposedPropertyChanging, IsDisposedPropertyChanged);
     }
 
     /// <summary>
@@ -45,14 +46,22 @@ public abstract class Disposable :
     public event EventHandler? DisposalOverridden;
 
     /// <summary>
-    /// Occurs when this object has been disposed
+    /// Occurs when this object has been disposed; a handler is called though one subscribed before it throws, and the first exception is thrown once every handler has been called
     /// </summary>
-    public event EventHandler? Disposed;
+    public event EventHandler? Disposed
+    {
+        add => EventHandlers.Add(ref disposedHandlers, value);
+        remove => EventHandlers.Remove(ref disposedHandlers, value);
+    }
 
     /// <summary>
-    /// Occurs when this object is being disposed
+    /// Occurs when this object is being disposed; a handler is called though one subscribed before it throws, and the first exception is thrown once every handler has been called
     /// </summary>
-    public event EventHandler? Disposing;
+    public event EventHandler? Disposing
+    {
+        add => EventHandlers.Add(ref disposingHandlers, value);
+        remove => EventHandlers.Remove(ref disposingHandlers, value);
+    }
 
     /// <summary>
     /// Performs application-defined tasks associated with freeing, releasing, or resetting unmanaged resources
@@ -63,25 +72,53 @@ public abstract class Disposable :
         if (Interlocked.CompareExchange(ref disposalClaim, 1, 0) != 0)
             return;
         var e = EventArgs.Empty;
-        var disposed = false;
+        ExceptionDispatchInfo? thrown = null;
         try
         {
             OnDisposing(e);
+        }
+        catch (Exception ex)
+        {
+            thrown = ExceptionDispatchInfo.Capture(ex);
+        }
+        bool disposed;
+        try
+        {
             disposed = Dispose(true);
         }
-        finally
+        catch (Exception ex)
         {
-            if (!disposed)
-                Interlocked.Exchange(ref disposalClaim, 0);
+            Interlocked.Exchange(ref disposalClaim, 0);
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            thrown.Throw();
+            throw;
         }
         if (disposed)
         {
             GC.SuppressFinalize(this);
-            IsDisposed = true;
-            OnDisposed(e);
+            MarkDisposed(ref thrown);
+            try
+            {
+                OnDisposed(e);
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
         }
         else
-            OnDisposalOverridden(e);
+        {
+            Interlocked.Exchange(ref disposalClaim, 0);
+            try
+            {
+                OnDisposalOverridden(e);
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
+        }
+        thrown?.Throw();
     }
 
     /// <summary>
@@ -100,25 +137,53 @@ public abstract class Disposable :
         if (Interlocked.CompareExchange(ref disposalClaim, 1, 0) != 0)
             return;
         var e = EventArgs.Empty;
-        var disposed = false;
+        ExceptionDispatchInfo? thrown = null;
         try
         {
             OnDisposing(e);
+        }
+        catch (Exception ex)
+        {
+            thrown = ExceptionDispatchInfo.Capture(ex);
+        }
+        bool disposed;
+        try
+        {
             disposed = await DisposeAsyncCore().ConfigureAwait(false);
         }
-        finally
+        catch (Exception ex)
         {
-            if (!disposed)
-                Interlocked.Exchange(ref disposalClaim, 0);
+            Interlocked.Exchange(ref disposalClaim, 0);
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            thrown.Throw();
+            throw;
         }
         if (disposed)
         {
             GC.SuppressFinalize(this);
-            IsDisposed = true;
-            OnDisposed(e);
+            MarkDisposed(ref thrown);
+            try
+            {
+                OnDisposed(e);
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
         }
         else
-            OnDisposalOverridden(e);
+        {
+            Interlocked.Exchange(ref disposalClaim, 0);
+            try
+            {
+                OnDisposalOverridden(e);
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
+        }
+        thrown?.Throw();
     }
 
     /// <summary>
@@ -135,6 +200,32 @@ public abstract class Disposable :
             loggerSetStackTrace = Environment.StackTrace;
     }
 
+    /// <summary>
+    /// Marks this object disposed, going past what a handler of the property's changing or changed throws, so that the object is marked disposed whatever its handlers do; the first exception is kept in the place specified
+    /// </summary>
+    void MarkDisposed(ref ExceptionDispatchInfo? thrown)
+    {
+        Logger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Components_SetBackingFieldTriggered, "{PropertyName} property is changing from {OldValue} to {NewValue}", nameof(IsDisposed), false, true);
+        try
+        {
+            OnPropertyChanging(IsDisposedPropertyChanging);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        Volatile.Write(ref isDisposed, true);
+        Interlocked.MemoryBarrier();
+        try
+        {
+            OnPropertyChanged(IsDisposedPropertyChanged);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+    }
+
     void OnDisposalOverridden(EventArgs e)
     {
         Logger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Components_RaisingDisposalOverridden, "Raising DisposalOverridden event");
@@ -145,14 +236,14 @@ public abstract class Disposable :
     void OnDisposed(EventArgs e)
     {
         Logger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Components_RaisingDisposed, "Raising Disposed event");
-        Disposed?.Invoke(this, e);
+        EventHandlers.Raise(Volatile.Read(ref disposedHandlers), this, e);
         Logger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Components_RaisedDisposed, "Raised Disposed event");
     }
 
     void OnDisposing(EventArgs e)
     {
         Logger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Components_RaisingDisposing, "Raising Disposing event");
-        Disposing?.Invoke(this, e);
+        EventHandlers.Raise(Volatile.Read(ref disposingHandlers), this, e);
         Logger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Components_RaisedDisposing, "Raised Disposing event");
     }
 

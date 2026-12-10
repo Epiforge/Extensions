@@ -7,8 +7,11 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 /// The counts are re-read whenever the ordering gains, loses or resets elements, and whenever a key changes. A move is ignored because the ordering moves an element only when its key changed, which the key change already reports; and a key change must be heard even when nothing moves, because a key which comes to equal a neighbor's changes how many are level with it without changing where anything sits
 /// </remarks>
 sealed class ObservableCollectionRankQuery<TElement>(CollectionObserver collectionObserver, ObservableCollectionOrderByQuery<TElement> orderByQuery, TElement element) :
-    ObservableScalarQuery<(int Ahead, int Tied)>(collectionObserver)
+    ObservableScalarQuery<(int Ahead, int Tied)>(collectionObserver),
+    IObservableQueryDependent
 {
+    ObservableQuerySubscription? orderByQuerySubscription;
+
     internal readonly TElement Element = element;
 
     protected override bool Dispose(bool disposing)
@@ -18,9 +21,7 @@ sealed class ObservableCollectionRankQuery<TElement>(CollectionObserver collecti
             var removedFromCache = orderByQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                orderByQuery.CollectionChanged -= OrderByQueryCollectionChanged;
-                orderByQuery.KeysChanged -= OrderByQueryKeysChanged;
-                orderByQuery.PropertyChanged -= OrderByQueryPropertyChanged;
+                orderByQuery.UnsubscribeDependent(orderByQuerySubscription!);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -37,26 +38,24 @@ sealed class ObservableCollectionRankQuery<TElement>(CollectionObserver collecti
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(orderByQuery);
-        orderByQuery.CollectionChanged += OrderByQueryCollectionChanged;
-        orderByQuery.KeysChanged += OrderByQueryKeysChanged;
-        orderByQuery.PropertyChanged += OrderByQueryPropertyChanged;
+        orderByQuerySubscription = orderByQuery.SubscribeDependent(this);
         Evaluate();
     }
 
-    void OrderByQueryCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         if (e.Action is not NotifyCollectionChangedAction.Move)
             Evaluate();
     }
 
-    void OrderByQueryKeysChanged(object? sender, EventArgs e)
+    void IObservableQueryDependent.OnDependencyKeysChanged(ObservableQuerySubscription subscription)
     {
         using var changeHold = HoldOwnChanges();
         Evaluate();
     }
 
-    void OrderByQueryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         if (e.PropertyName == nameof(IObservableCollectionQuery<>.OperationFault))

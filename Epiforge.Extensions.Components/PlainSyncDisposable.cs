@@ -14,6 +14,8 @@ public abstract class PlainSyncDisposable :
     INotifyDisposing
 {
     int disposalClaim;
+    EventHandler[]? disposedHandlers;
+    EventHandler[]? disposingHandlers;
 
     /// <summary>
     /// Gets whether this object has been disposed
@@ -26,14 +28,22 @@ public abstract class PlainSyncDisposable :
     public event EventHandler? DisposalOverridden;
 
     /// <summary>
-    /// Occurs when this object has been disposed
+    /// Occurs when this object has been disposed; a handler is called though one subscribed before it throws, and the first exception is thrown once every handler has been called
     /// </summary>
-    public event EventHandler? Disposed;
+    public event EventHandler? Disposed
+    {
+        add => EventHandlers.Add(ref disposedHandlers, value);
+        remove => EventHandlers.Remove(ref disposedHandlers, value);
+    }
 
     /// <summary>
-    /// Occurs when this object is being disposed
+    /// Occurs when this object is being disposed; a handler is called though one subscribed before it throws, and the first exception is thrown once every handler has been called
     /// </summary>
-    public event EventHandler? Disposing;
+    public event EventHandler? Disposing
+    {
+        add => EventHandlers.Add(ref disposingHandlers, value);
+        remove => EventHandlers.Remove(ref disposingHandlers, value);
+    }
 
     /// <summary>
     /// Performs application-defined tasks associated with freeing, releasing, or resetting unmanaged resources
@@ -43,25 +53,60 @@ public abstract class PlainSyncDisposable :
         if (Interlocked.CompareExchange(ref disposalClaim, 1, 0) != 0)
             return;
         var e = EventArgs.Empty;
-        var disposed = false;
+        ExceptionDispatchInfo? thrown = null;
         try
         {
-            Disposing?.Invoke(this, e);
+            EventHandlers.Raise(Volatile.Read(ref disposingHandlers), this, e);
+        }
+        catch (Exception ex)
+        {
+            thrown = ExceptionDispatchInfo.Capture(ex);
+        }
+        bool disposed;
+        try
+        {
             disposed = DisposeCore();
         }
-        finally
+        catch (Exception ex)
         {
-            if (!disposed)
-                Interlocked.Exchange(ref disposalClaim, 0);
+            Interlocked.Exchange(ref disposalClaim, 0);
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            thrown.Throw();
+            throw;
         }
         if (disposed)
         {
             GC.SuppressFinalize(this);
-            IsDisposed = true;
-            Disposed?.Invoke(this, e);
+            try
+            {
+                IsDisposed = true;
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
+            try
+            {
+                EventHandlers.Raise(Volatile.Read(ref disposedHandlers), this, e);
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
         }
         else
-            DisposalOverridden?.Invoke(this, e);
+        {
+            Interlocked.Exchange(ref disposalClaim, 0);
+            try
+            {
+                DisposalOverridden?.Invoke(this, e);
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
+        }
+        thrown?.Throw();
     }
 
     /// <summary>

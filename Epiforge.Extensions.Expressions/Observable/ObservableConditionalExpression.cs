@@ -26,25 +26,12 @@ sealed class ObservableConditionalExpression(ExpressionObserver observer, Condit
 
     private protected override void TearDown()
     {
-        if (test is not null)
-        {
-            if (testSubscription is { } testDependency)
-                test.UnsubscribeDependent(testDependency);
-            test.Release();
-        }
-        if (ifTrue is not null)
-        {
-            if (ifTrueSubscription is { } ifTrueDependency)
-                ifTrue.UnsubscribeDependent(ifTrueDependency);
-            ifTrue.Release();
-        }
-        if (ifFalse is not null)
-        {
-            if (ifFalseSubscription is { } ifFalseDependency)
-                ifFalse.UnsubscribeDependent(ifFalseDependency);
-            ifFalse.Release();
-        }
+        ExceptionDispatchInfo? thrown = null;
+        ReleaseOperand(test, testSubscription, ref thrown);
+        ReleaseOperand(ifTrue, ifTrueSubscription, ref thrown);
+        ReleaseOperand(ifFalse, ifFalseSubscription, ref thrown);
         RemovedFromCache();
+        thrown?.Throw();
     }
 
     protected override void Evaluate()

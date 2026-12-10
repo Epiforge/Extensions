@@ -1,10 +1,12 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserver collectionObserver, ObservableDictionaryQuery<TKey, TValue> source) :
-    ObservableDictionaryQuery<TKey, TValue>(collectionObserver)
+    ObservableDictionaryQuery<TKey, TValue>(collectionObserver),
+    IObservableQueryDependent
     where TKey : notnull
 {
     ObservableConcurrentDictionary<TKey, TValue>? observableConcurrentDictionary;
+    ObservableQuerySubscription? sourceSubscription;
 
     public override TValue this[TKey key] =>
         observableConcurrentDictionary![key];
@@ -37,11 +39,10 @@ sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserve
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
-                source.DictionaryChanged -= SourceDictionaryChanged;
+                source.UnsubscribeDictionaryDependent(sourceSubscription!);
                 observableConcurrentDictionary!.CollectionChanged -= ObservableConcurrentDictionaryCollectionChanged;
                 observableConcurrentDictionary.DictionaryChanged -= ObservableConcurrentDictionaryDictionaryChanged;
                 ((INotifyDictionaryChanged)observableConcurrentDictionary).DictionaryChanged -= ObservableDictionaryConcurrentQueryDictionaryChangedBoxed;
-                source.PropertyChanged -= SourcePropertyChanged;
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -64,7 +65,10 @@ sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserve
     void ObservableDictionaryConcurrentQueryDictionaryChangedBoxed(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e) =>
         OnDictionaryChangedBoxed(e);
 
-    void SourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e) =>
+        SourceDictionaryChanged((NotifyDictionaryChangedEventArgs<TKey, TValue>)e);
+
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(OperationFault))
         {
@@ -78,14 +82,13 @@ sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserve
         using var changeHold = HoldChangesOf(source);
         observableConcurrentDictionary = new ObservableConcurrentDictionary<TKey, TValue>(source, source.KeyComparer);
         OperationFault = source.OperationFault;
-        source.DictionaryChanged += SourceDictionaryChanged;
+        sourceSubscription = source.SubscribeDictionaryDependent(this);
         observableConcurrentDictionary.CollectionChanged += ObservableConcurrentDictionaryCollectionChanged;
         ((INotifyDictionaryChanged)observableConcurrentDictionary).DictionaryChanged += ObservableDictionaryConcurrentQueryDictionaryChangedBoxed;
         observableConcurrentDictionary.DictionaryChanged += ObservableConcurrentDictionaryDictionaryChanged;
-        source.PropertyChanged += SourcePropertyChanged;
     }
 
-    void SourceDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
+    void SourceDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         using var changeHold = HoldOwnChanges();
         if (e.Action is NotifyDictionaryChangedAction.Reset)

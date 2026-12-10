@@ -49,20 +49,12 @@ class ObservableBinaryExpression(ExpressionObserver observer, BinaryExpression b
 
     private protected override void TearDown()
     {
-        DisposeValueIfNecessaryAndPossible();
-        if (left is not null)
-        {
-            if (leftSubscription is { } leftDependency)
-                left.UnsubscribeDependent(leftDependency);
-            left.Release();
-        }
-        if (right is not null)
-        {
-            if (rightSubscription is { } rightDependency)
-                right.UnsubscribeDependent(rightDependency);
-            right.Release();
-        }
+        ExceptionDispatchInfo? thrown = null;
+        DisposeValueIfNecessaryAndPossible(ref thrown);
+        ReleaseOperand(left, leftSubscription, ref thrown);
+        ReleaseOperand(right, rightSubscription, ref thrown);
         RemovedFromCache();
+        thrown?.Throw();
     }
 
     protected override void Evaluate()

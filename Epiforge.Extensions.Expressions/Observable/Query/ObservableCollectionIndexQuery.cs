@@ -1,8 +1,11 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableCollectionIndexQuery<TElement>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> observableCollectionQuery, Index? index, bool outOfRangeIsDefault) :
-    ObservableCollectionScalarQuery<TElement, TElement>(collectionObserver, observableCollectionQuery)
+    ObservableCollectionScalarQuery<TElement, TElement>(collectionObserver, observableCollectionQuery),
+    IObservableQueryDependent
 {
+    ObservableQuerySubscription? observableCollectionQuerySubscription;
+
     internal readonly Index? Index = index;
     internal readonly bool OutOfRangeIsDefault = outOfRangeIsDefault;
 
@@ -13,8 +16,7 @@ sealed class ObservableCollectionIndexQuery<TElement>(CollectionObserver collect
             var removedFromCache = observableCollectionQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                observableCollectionQuery.CollectionChanged -= ObservableCollectionQueryCollectionChanged;
-                observableCollectionQuery.PropertyChanged -= ObservableCollectionQueryPropertyChanged;
+                observableCollectionQuery.UnsubscribeDependent(observableCollectionQuerySubscription!);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -66,13 +68,13 @@ sealed class ObservableCollectionIndexQuery<TElement>(CollectionObserver collect
         }
     }
 
-    void ObservableCollectionQueryCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         Evaluate();
     }
 
-    void ObservableCollectionQueryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(IObservableCollectionQuery<>.OperationFault))
         {
@@ -84,8 +86,7 @@ sealed class ObservableCollectionIndexQuery<TElement>(CollectionObserver collect
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(observableCollectionQuery);
-        observableCollectionQuery.CollectionChanged += ObservableCollectionQueryCollectionChanged;
-        observableCollectionQuery.PropertyChanged += ObservableCollectionQueryPropertyChanged;
+        observableCollectionQuerySubscription = observableCollectionQuery.SubscribeDependent(this);
         Evaluate();
     }
 

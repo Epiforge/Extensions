@@ -176,6 +176,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     Dictionary<IObservableCollectionQuery<TElement>, ObservableCollectionConcatQuery<TElement>>? cachedConcatQueries;
     Dictionary<Expression, ObservableQuery>? cachedSelectQueries;
     Dictionary<Expression, ObservableQuery>? cachedSelectManyQueries;
+    Dictionary<Expression<Func<TElement, bool>>, ObservableCollectionElementWhereQuery<TElement>>? cachedElementWhereQueries;
     Dictionary<Expression<Func<TElement, bool>>, ObservableCollectionWhereQuery<TElement>>? cachedWhereQueries;
     ChildQueryCaches? childQueryCaches;
     Exception? inheritedOperationFault;
@@ -208,6 +209,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
                 count += cachedConcatQueries?.Values.Sum(concatQuery => 1 + concatQuery.CachedObservableQueries) ?? 0;
                 count += cachedSelectQueries?.Values.Sum(selectQuery => 1 + selectQuery.CachedObservableQueries) ?? 0;
                 count += cachedSelectManyQueries?.Values.Sum(selectManyQuery => 1 + selectManyQuery.CachedObservableQueries) ?? 0;
+                count += cachedElementWhereQueries?.Values.Sum(elementWhereQuery => 1 + elementWhereQuery.CachedObservableQueries) ?? 0;
                 count += cachedWhereQueries?.Values.Sum(whereQuery => 1 + whereQuery.CachedObservableQueries) ?? 0;
                 if (childQueryCaches is { } caches)
                 {
@@ -499,7 +501,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         true;
 
     private protected bool IsChangeObserved =>
-        CollectionChanged is not null || HasDependents;
+        CollectionChanged is not null || HasChangeObservers;
 
     /// <summary>
     /// Announces the count a change leaves where no notification describing the change will be delivered, because nothing is listening for one, so that a subscriber listening only for the count is still told
@@ -562,24 +564,60 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         if (count == announced)
             return;
         Volatile.Write(ref announcedCount, -2 - announced);
+        ExceptionDispatchInfo? thrown = null;
         try
         {
             RaisePropertyChanging(countPropertyChangingEventArgs);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
         }
         finally
         {
             Volatile.Write(ref announcedCount, count);
         }
-        RaisePropertyChanged(countPropertyChangedEventArgs);
+        try
+        {
+            RaisePropertyChanged(countPropertyChangedEventArgs);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        thrown?.Throw();
     }
 
     void RaiseCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
-        AnnounceCount();
+        ExceptionDispatchInfo? thrown = null;
+        try
+        {
+            AnnounceCount();
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
         var eventArgs = Logger?.IsEnabled(LogLevel.Trace) ?? false ? e.ToStringForLogging() : null;
         Logger.WhenTracing()?.LogTrace(Collections.EventIds.Epiforge_Extensions_Collections_RaisingCollectionChanged, "Raising CollectionChanged: {EventArgs}", eventArgs);
-        NotifyDependents(e);
-        CollectionChanged?.Invoke(this, e);
+        try
+        {
+            NotifyDependents(e);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        try
+        {
+            CollectionChanged?.Invoke(this, e);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        thrown?.Throw();
         Logger.WhenTracing()?.LogTrace(Collections.EventIds.Epiforge_Extensions_Collections_RaisedCollectionChanged, "Raised CollectionChanged: {EventArgs}", eventArgs);
     }
 
@@ -664,8 +702,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             aggregateQuery = (ObservableCollectionAggregateQuery<TElement, TAccumulate, TResult>)cached!;
             ++aggregateQuery.Observations;
         }
-        built.Release();
-        return aggregateQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, aggregateQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -701,8 +738,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             allQuery = cached!;
             ++allQuery.Observations;
         }
-        built.Release();
-        return allQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, allQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -732,8 +768,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             }
             ++anyQuery.Observations;
         }
-        built.Release();
-        return anyQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, anyQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -767,8 +802,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             }
             ++anyQuery.Observations;
         }
-        built.Release();
-        return anyQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, anyQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -802,8 +836,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             }
             ++appendQuery.Observations;
         }
-        built.Release();
-        return appendQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, appendQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -839,8 +872,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             averageQuery = cached!;
             ++averageQuery.Observations;
         }
-        built.Release();
-        return ((ObservableCollectionAverageQuery<TElement, TResult>)averageQuery).AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, ((ObservableCollectionAverageQuery<TElement, TResult>)averageQuery).AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -870,8 +902,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             }
             ++castQuery.Observations;
         }
-        built.Release();
-        return ((ObservableCollectionCastQuery<TElement, TResult>)castQuery).AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, ((ObservableCollectionCastQuery<TElement, TResult>)castQuery).AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -904,8 +935,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             comparisonQuery = cached!;
             ++comparisonQuery.Observations;
         }
-        built.Release();
-        return comparisonQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, comparisonQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -979,8 +1009,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             concatQuery = cached!;
             ++concatQuery.Observations;
         }
-        built.Release();
-        return concatQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, concatQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1011,8 +1040,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             }
             ++countQuery.Observations;
         }
-        built.Release();
-        return countQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, countQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1065,8 +1093,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             }
             ++distinctQuery.Observations;
         }
-        built.Release();
-        return distinctQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, distinctQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1105,8 +1132,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             indexForCountQuery = cached!;
             ++indexForCountQuery.Observations;
         }
-        built.Release();
-        return indexForCountQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, indexForCountQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1186,8 +1212,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             indexQuery = (ObservableCollectionIndexQuery<TElement>)cached!;
             ++indexQuery.Observations;
         }
-        built.Release();
-        return indexQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, indexQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1218,8 +1243,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             }
             ++individualChangesQuery.Observations;
         }
-        built.Release();
-        return individualChangesQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, individualChangesQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1261,8 +1285,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             groupByQuery = cached!;
             ++groupByQuery.Observations;
         }
-        built.Release();
-        return ((ObservableCollectionGroupByQuery<TKey, TElement>)groupByQuery).AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, ((ObservableCollectionGroupByQuery<TKey, TElement>)groupByQuery).AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1384,8 +1407,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             }
             ++ofTypeQuery.Observations;
         }
-        built.Release();
-        return ((ObservableCollectionOfTypeQuery<TElement, TResult>)ofTypeQuery).AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, ((ObservableCollectionOfTypeQuery<TElement, TResult>)ofTypeQuery).AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1416,6 +1438,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionOrderByQuery<TElement>(collectionObserver, this, key);
         built.Observations = 1;
         built.Initialize();
+        var isBuiltCached = false;
         lock (ChildrenAccess)
         {
             var caches = childQueryCaches ??= new();
@@ -1424,13 +1447,21 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             {
                 cached = built;
                 built.IsCached = true;
-                return built.AsScoped();
+                isBuiltCached = true;
             }
-            orderByQuery = cached!;
-            ++orderByQuery.Observations;
+            else
+            {
+                orderByQuery = cached!;
+                ++orderByQuery.Observations;
+            }
         }
-        built.Release();
-        return orderByQuery.AsScoped();
+        if (isBuiltCached)
+        {
+            if (built.WhyElementsAreNotObservedDirectly is { } ineligibility)
+                ((ExpressionObserver)collectionObserver.ExpressionObserver).WarnElementsNotObservedDirectly($"ObserveOrderBy({string.Join(", ", key.Select(selectorAndDirection => selectorAndDirection.selector))})", ineligibility);
+            return built.AsScoped();
+        }
+        return ObservableQuery.ReleaseLosingBuild(built, orderByQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1460,8 +1491,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             }
             ++prependQuery.Observations;
         }
-        built.Release();
-        return prependQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, prependQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1498,12 +1528,23 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             if ((cachedSelectQueries ??= new(ExpressionEqualityComparer.Default)).TryGetValue(key, out selectQuery!))
             {
                 ++selectQuery.Observations;
-                return ((ObservableCollectionSelectQuery<TElement, TResult>)selectQuery).AsScoped();
+                return ((ObservableCollectionQuery<TResult>)selectQuery).AsScoped();
             }
         }
-        var built = new ObservableCollectionSelectQuery<TElement, TResult>(collectionObserver, this, key);
+        ObservableCollectionQuery<TResult> built;
+        var directObserver = collectionObserver.ExpressionObserver.ObservesElementsDirectly ? collectionObserver.ExpressionObserver as ExpressionObserver : null;
+        string? ineligibility = null;
+        if (directObserver is not null && typeof(TElement).IsValueType)
+            ineligibility = "its elements are of a value type";
+        if (directObserver is not null && ineligibility is null && directObserver.ElementSourcedEvaluator(key, out ineligibility) is { } elementEvaluator)
+        {
+            built = new ObservableCollectionElementSelectQuery<TElement, TResult>(collectionObserver, directObserver, this, key, elementEvaluator);
+        }
+        else
+            built = new ObservableCollectionSelectQuery<TElement, TResult>(collectionObserver, this, key);
         built.Observations = 1;
         built.Initialize();
+        var isBuiltCached = false;
         lock (ChildrenAccess)
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedSelectQueries ??= new(ExpressionEqualityComparer.Default), key, out var exists);
@@ -1511,13 +1552,21 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             {
                 cached = built;
                 built.IsCached = true;
-                return ((ObservableCollectionSelectQuery<TElement, TResult>)built).AsScoped();
+                isBuiltCached = true;
             }
-            selectQuery = cached!;
-            ++selectQuery.Observations;
+            else
+            {
+                selectQuery = cached!;
+                ++selectQuery.Observations;
+            }
         }
-        built.Release();
-        return ((ObservableCollectionSelectQuery<TElement, TResult>)selectQuery).AsScoped();
+        if (isBuiltCached)
+        {
+            if (directObserver is not null && ineligibility is not null)
+                directObserver.WarnElementsNotObservedDirectly($"ObserveSelect({key})", ineligibility);
+            return built.AsScoped();
+        }
+        return ObservableQuery.ReleaseLosingBuild(built, ((ObservableCollectionQuery<TResult>)selectQuery).AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1551,8 +1600,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             selectManyQuery = cached!;
             ++selectManyQuery.Observations;
         }
-        built.Release();
-        return ((ObservableCollectionSelectManyQuery<TElement, TResult>)selectManyQuery).AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, ((ObservableCollectionSelectManyQuery<TElement, TResult>)selectManyQuery).AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1632,8 +1680,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             sliceQuery = cached!;
             ++sliceQuery.Observations;
         }
-        built.Release();
-        return sliceQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, sliceQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1673,8 +1720,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             sumQuery = cached!;
             ++sumQuery.Observations;
         }
-        built.Release();
-        return ((ObservableCollectionSumQuery<TElement, TResult>)sumQuery).AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, ((ObservableCollectionSumQuery<TElement, TResult>)sumQuery).AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1732,8 +1778,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             toDictionaryQuery = cached!;
             ++toDictionaryQuery.Observations;
         }
-        built.Release();
-        return ((ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>)toDictionaryQuery).AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, ((ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>)toDictionaryQuery).AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1777,8 +1822,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             lookupQuery = cached!;
             ++lookupQuery.Observations;
         }
-        built.Release();
-        return ((ObservableCollectionLookupQuery<TKey, TElement>)lookupQuery).AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, ((ObservableCollectionLookupQuery<TKey, TElement>)lookupQuery).AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1813,8 +1857,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             usingSynchronizationCallbackQuery = cached!;
             ++usingSynchronizationCallbackQuery.Observations;
         }
-        built.Release();
-        return usingSynchronizationCallbackQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, usingSynchronizationCallbackQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1849,8 +1892,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             usingSynchronizationCallbackEventuallyQuery = cached!;
             ++usingSynchronizationCallbackEventuallyQuery.Observations;
         }
-        built.Release();
-        return usingSynchronizationCallbackEventuallyQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, usingSynchronizationCallbackEventuallyQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1883,8 +1925,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             usingSynchronizationContextQuery = cached!;
             ++usingSynchronizationContextQuery.Observations;
         }
-        built.Release();
-        return usingSynchronizationContextQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, usingSynchronizationContextQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1917,8 +1958,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             usingSynchronizationContextEventuallyQuery = cached!;
             ++usingSynchronizationContextEventuallyQuery.Observations;
         }
-        built.Release();
-        return usingSynchronizationContextEventuallyQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, usingSynchronizationContextEventuallyQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1951,8 +1991,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             usingSyncRootQuery = cached!;
             ++usingSyncRootQuery.Observations;
         }
-        built.Release();
-        return usingSyncRootQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, usingSyncRootQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1985,8 +2024,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             usingSyncRootEventuallyQuery = cached!;
             ++usingSyncRootEventuallyQuery.Observations;
         }
-        built.Release();
-        return usingSyncRootEventuallyQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, usingSyncRootEventuallyQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1997,6 +2035,36 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var key = predicate;
         if (collectionObserver.ExpressionObserver.Optimizer is { } optimizer)
             key = (Expression<Func<TElement, bool>>)optimizer(key);
+        var directObserver = collectionObserver.ExpressionObserver.ObservesElementsDirectly ? collectionObserver.ExpressionObserver as ExpressionObserver : null;
+        string? ineligibility = null;
+        if (directObserver is not null && directObserver.ElementSourcedEvaluator(key, out ineligibility) is { } elementEvaluator)
+        {
+            ObservableCollectionElementWhereQuery<TElement> elementWhereQuery;
+            lock (ChildrenAccess)
+            {
+                if ((cachedElementWhereQueries ??= new(ExpressionEqualityComparer.Default)).TryGetValue(key, out elementWhereQuery!))
+                {
+                    ++elementWhereQuery.Observations;
+                    return elementWhereQuery.AsScoped();
+                }
+            }
+            var listening = new ObservableCollectionElementWhereQuery<TElement>(collectionObserver, directObserver, this, key, elementEvaluator);
+            listening.Observations = 1;
+            listening.Initialize();
+            lock (ChildrenAccess)
+            {
+                ref var cachedListening = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedElementWhereQueries ??= new(ExpressionEqualityComparer.Default), key, out var listeningExists);
+                if (!listeningExists)
+                {
+                    cachedListening = listening;
+                    listening.IsCached = true;
+                    return listening.AsScoped();
+                }
+                elementWhereQuery = cachedListening!;
+                ++elementWhereQuery.Observations;
+            }
+            return ObservableQuery.ReleaseLosingBuild(listening, elementWhereQuery.AsScoped());
+        }
         lock (ChildrenAccess)
         {
             if ((cachedWhereQueries ??= new(ExpressionEqualityComparer.Default)).TryGetValue(key, out whereQuery!))
@@ -2008,6 +2076,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionWhereQuery<TElement>(collectionObserver, this, key);
         built.Observations = 1;
         built.Initialize();
+        var isBuiltCached = false;
         lock (ChildrenAccess)
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedWhereQueries ??= new(ExpressionEqualityComparer.Default), key, out var exists);
@@ -2015,13 +2084,21 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             {
                 cached = built;
                 built.IsCached = true;
-                return built.AsScoped();
+                isBuiltCached = true;
             }
-            whereQuery = cached!;
-            ++whereQuery.Observations;
+            else
+            {
+                whereQuery = cached!;
+                ++whereQuery.Observations;
+            }
         }
-        built.Release();
-        return whereQuery.AsScoped();
+        if (isBuiltCached)
+        {
+            if (directObserver is not null && ineligibility is not null)
+                directObserver.WarnElementsNotObservedDirectly($"ObserveWhere({key})", ineligibility);
+            return built.AsScoped();
+        }
+        return ObservableQuery.ReleaseLosingBuild(built, whereQuery.AsScoped());
     }
 
     #endregion Observation Methods
@@ -2335,6 +2412,23 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         return false;
     }
 
+    internal bool QueryDisposed<TResult>(ObservableCollectionElementSelectQuery<TElement, TResult> selectQuery)
+    {
+        lock (ChildrenAccess)
+        {
+            var remaining = --selectQuery.Observations;
+            if (remaining < 0)
+                throw new InvalidOperationException("an observation was released more times than it was acquired");
+            if (remaining == 0)
+            {
+                if (selectQuery.IsCached)
+                    cachedSelectQueries!.Remove(selectQuery.Selector);
+                return true;
+            }
+        }
+        return false;
+    }
+
     internal bool QueryDisposed<TResult>(ObservableCollectionSelectQuery<TElement, TResult> selectQuery)
     {
         lock (ChildrenAccess)
@@ -2517,6 +2611,23 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             {
                 if (usingSyncRootQuery.IsCached)
                     childQueryCaches!.UsingSyncRootQueries!.Remove(usingSyncRootQuery.SyncRoot);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    internal bool QueryDisposed(ObservableCollectionElementWhereQuery<TElement> elementWhereQuery)
+    {
+        lock (ChildrenAccess)
+        {
+            var remaining = --elementWhereQuery.Observations;
+            if (remaining < 0)
+                throw new InvalidOperationException("an observation was released more times than it was acquired");
+            if (remaining == 0)
+            {
+                if (elementWhereQuery.IsCached)
+                    cachedElementWhereQueries!.Remove(elementWhereQuery.Predicate);
                 return true;
             }
         }

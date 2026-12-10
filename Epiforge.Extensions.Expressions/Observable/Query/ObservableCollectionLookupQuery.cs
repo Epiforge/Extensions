@@ -130,6 +130,12 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     IEnumerable<IObservableGrouping<TKey, TElement>> IReadOnlyDictionary<TKey, IObservableGrouping<TKey, TElement>>.Values =>
         Values;
 
+    /// <summary>
+    /// Gets the query which holds the groupings by their keys, which a reference to this lookup through which a consumer listens to it is told of the changes of
+    /// </summary>
+    internal ObservableDictionaryQuery<TKey, IObservableGrouping<TKey, TElement>> GroupingByKeyQuery =>
+        (ObservableDictionaryQuery<TKey, IObservableGrouping<TKey, TElement>>)Unscoped(groupingByKey);
+
     event EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>>? INotifyDictionaryChanged.DictionaryChanged
     {
         add => ((INotifyDictionaryChanged)groupingByKey).DictionaryChanged += value;
@@ -212,19 +218,23 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         {
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
+            {
+                ExceptionDispatchInfo? thrown = null;
                 lock (access)
                 {
                     released = true;
-                    groupingByKey.Dispose();
-                    groupingsQuery.Dispose();
+                    DisposePastAThrow(groupingByKey, ref thrown);
+                    DisposePastAThrow(groupingsQuery, ref thrown);
                     foreach (var (_, grouping) in collectionAndGroupingByKey.Values)
                         ((ObservableGrouping<TKey, TElement>)grouping).InternalDispose();
                     groupings.CollectionChanged -= GroupingsCollectionChanged;
-                    keys.Clear();
+                    keys.Clear(ref thrown);
                     if (sourceSubscription is not null)
                         source.UnsubscribeDependent(sourceSubscription);
                     RemovedFromCache();
                 }
+                thrown?.Throw();
+            }
             return removedFromCache;
         }
         return true;
@@ -339,7 +349,11 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
             {
                 if (e.OldItems is { } oldItems)
                     for (int i = 0, ii = oldItems.Count; i < ii; ++i)
-                        keys.Remove((TElement)oldItems[i]!);
+                    {
+                        ExceptionDispatchInfo? thrown = null;
+                        keys.Remove((TElement)oldItems[i]!, ref thrown);
+                        KeepWhileMutating(thrown);
+                    }
                 if (e.NewItems is { Count: > 1 } manyNewItems)
                 {
                     var elementsByKey = new Dictionary<TKey, List<TElement>>(KeyEqualityComparer);
@@ -388,14 +402,18 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     /// </summary>
     void EmptyWithAccess()
     {
-        keys.Clear();
+        ExceptionDispatchInfo? thrown = null;
+        keys.Clear(ref thrown);
+        KeepWhileMutating(thrown);
         foreach (var (_, (collection, _)) in collectionAndGroupingByKey)
             collection.RemoveRange(0, collection.Count);
     }
 
     void RebuildWithAccess()
     {
-        keys.Clear();
+        ExceptionDispatchInfo? thrown = null;
+        keys.Clear(ref thrown);
+        KeepWhileMutating(thrown);
         var elementsByKey = new Dictionary<TKey, List<TElement>>(KeyEqualityComparer);
         elementsByKeyBeingRebuilt = elementsByKey;
         try

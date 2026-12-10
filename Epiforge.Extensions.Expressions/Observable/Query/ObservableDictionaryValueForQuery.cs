@@ -1,9 +1,12 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableDictionaryValueForQuery<TKey, TValue>(CollectionObserver collectionObserver, ObservableDictionaryQuery<TKey, TValue> observableDictionaryQuery, TKey key, bool notFoundIsDefault) :
-    ObservableDictionaryScalarQuery<TKey, TValue, TValue>(collectionObserver, observableDictionaryQuery)
+    ObservableDictionaryScalarQuery<TKey, TValue, TValue>(collectionObserver, observableDictionaryQuery),
+    IObservableQueryDependent
     where TKey : notnull
 {
+    ObservableQuerySubscription? observableDictionaryQuerySubscription;
+
     internal readonly TKey Key = key;
     internal readonly bool NotFoundIsDefault = notFoundIsDefault;
 
@@ -14,8 +17,7 @@ sealed class ObservableDictionaryValueForQuery<TKey, TValue>(CollectionObserver 
             var removedFromCache = observableDictionaryQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                observableDictionaryQuery.DictionaryChanged -= ObservableDictionaryQueryDictionaryChanged;
-                observableDictionaryQuery.PropertyChanged -= ObservableDictionaryQueryPropertyChanged;
+                observableDictionaryQuery.UnsubscribeDictionaryDependent(observableDictionaryQuerySubscription!);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -26,7 +28,7 @@ sealed class ObservableDictionaryValueForQuery<TKey, TValue>(CollectionObserver 
     void Evaluate() =>
         Evaluation = observableDictionaryQuery.OperationFault is { } fault ? (fault, default!) : observableDictionaryQuery.TryGetValue(Key, out var value) ? (null, value) : NotFoundIsDefault ? (null, default!) : (OwnFault(ExceptionHelper.KeyNotFound), default!);
 
-    void ObservableDictionaryQueryDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
+    void ObservableDictionaryQueryDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         using var changeHold = HoldOwnChanges();
         if (e.Action is NotifyDictionaryChangedAction.Reset || Names(e.OldItems) || Names(e.NewItems))
@@ -47,7 +49,10 @@ sealed class ObservableDictionaryValueForQuery<TKey, TValue>(CollectionObserver 
         return false;
     }
 
-    void ObservableDictionaryQueryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e) =>
+        ObservableDictionaryQueryDictionaryChanged((NotifyDictionaryChangedEventArgs<TKey, TValue>)e);
+
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(IObservableDictionaryQuery<,>.OperationFault))
         {
@@ -59,8 +64,7 @@ sealed class ObservableDictionaryValueForQuery<TKey, TValue>(CollectionObserver 
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(observableDictionaryQuery);
-        observableDictionaryQuery.DictionaryChanged += ObservableDictionaryQueryDictionaryChanged;
-        observableDictionaryQuery.PropertyChanged += ObservableDictionaryQueryPropertyChanged;
+        observableDictionaryQuerySubscription = observableDictionaryQuery.SubscribeDictionaryDependent(this);
         Evaluate();
     }
 

@@ -1,7 +1,8 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> observableCollectionQuery, Expression<Func<TElement, TResult>> selector) :
-    ObservableCollectionScalarQuery<TElement, TResult>(collectionObserver, observableCollectionQuery)
+    ObservableCollectionScalarQuery<TElement, TResult>(collectionObserver, observableCollectionQuery),
+    IObservableQueryDependent
 {
 #if IS_NET_9_0_OR_GREATER
     readonly Lock access = new();
@@ -12,6 +13,7 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
     Func<TResult, TResult, TResult>? add;
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     IObservableCollectionQuery<TResult>? select;
+    ObservableQuerySubscription? selectSubscription;
     Func<TResult, TResult, TResult>? subtract;
 
     internal readonly Expression<Func<TElement, TResult>> Selector = selector;
@@ -25,8 +27,7 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
             {
                 if (select is not null)
                 {
-                    select.CollectionChanged -= SelectCollectionChanged;
-                    select.PropertyChanged -= SelectPropertyChanged;
+                    Unscoped(select).UnsubscribeDependent(selectSubscription!);
                     select.Dispose();
                 }
                 RemovedFromCache();
@@ -50,11 +51,10 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
         select = observableCollectionQuery.ObserveSelect(Selector);
         using var changeHold = HoldChangesOf(Unscoped(select));
         Evaluate();
-        select.CollectionChanged += SelectCollectionChanged;
-        select.PropertyChanged += SelectPropertyChanged;
+        selectSubscription = Unscoped(select).SubscribeDependent(this);
     }
 
-    void SelectCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         switch (e.Action)
@@ -78,7 +78,7 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
         }
     }
 
-    void SelectPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         if (e.PropertyName == nameof(IObservableCollectionQuery<>.OperationFault))

@@ -45,14 +45,14 @@ sealed class ObservableUnaryExpression(ExpressionObserver observer, UnaryExpress
 
     private protected override void TearDown()
     {
+        ExceptionDispatchInfo? thrown = null;
         if (operand is not null)
         {
-            if (operandSubscription is { } operandDependency)
-                operand.UnsubscribeDependent(operandDependency);
-            operand.Release();
-            DisposeValueIfNecessaryAndPossible();
+            ReleaseOperand(operand, operandSubscription, ref thrown);
+            DisposeValueIfNecessaryAndPossible(ref thrown);
         }
         RemovedFromCache();
+        thrown?.Throw();
     }
 
     protected override void Evaluate()

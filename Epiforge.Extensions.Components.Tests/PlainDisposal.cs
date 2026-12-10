@@ -115,18 +115,20 @@ public class PlainDisposal
 
     [TestMethod]
     [Timeout(5000)]
-    public void DisposalIsRetriedAfterADisposingHandlerThrows()
+    public void DisposalFinishesAfterADisposingHandlerThrows()
     {
         var derivation = new SyncDerivation();
-        void thrower(object? sender, EventArgs e) =>
+        var disposedRaised = 0;
+        derivation.Disposing += (sender, e) =>
             throw new InvalidOperationException();
-        derivation.Disposing += thrower;
+        derivation.Disposed += (sender, e) => ++disposedRaised;
         Assert.ThrowsException<InvalidOperationException>(derivation.Dispose);
-        Assert.IsFalse(derivation.IsDisposed);
-        derivation.Disposing -= thrower;
+        Assert.IsTrue(derivation.IsDisposed);
+        Assert.AreEqual(1, derivation.disposals);
+        Assert.AreEqual(1, disposedRaised);
         derivation.Dispose();
         Assert.AreEqual(1, derivation.disposals);
-        Assert.IsTrue(derivation.IsDisposed);
+        Assert.AreEqual(1, disposedRaised);
     }
 
     [TestMethod]

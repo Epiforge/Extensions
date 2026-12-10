@@ -1,7 +1,8 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 class ScopedObservableDictionaryQuery<TKey, TValue> :
-    IObservableDictionaryQuery<TKey, TValue>
+    IObservableDictionaryQuery<TKey, TValue>,
+    IObservableQueryDependent
     where TKey : notnull
 {
     internal ScopedObservableDictionaryQuery(ObservableDictionaryQuery<TKey, TValue> query)
@@ -10,18 +11,21 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         this.query = query;
     }
 
-    EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>>? boxedDictionaryChanged;
+    EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>>[]? boxedDictionaryChanged;
 #if IS_NET_9_0_OR_GREATER
     Lock? changeAccess;
 #else
     object? changeAccess;
 #endif
-    NotifyCollectionChangedEventHandler? collectionChanged;
-    EventHandler<NotifyDictionaryChangedEventArgs<TKey, TValue>>? dictionaryChanged;
-    PropertyChangedEventHandler? propertyChanged;
-    PropertyChangingEventHandler? propertyChanging;
+    NotifyCollectionChangedEventHandler[]? collectionChanged;
+    EventHandler<NotifyDictionaryChangedEventArgs<TKey, TValue>>[]? dictionaryChanged;
+    PropertyChangedEventHandler[]? propertyChanged;
+    PropertyChangingEventHandler[]? propertyChanging;
     internal readonly ObservableDictionaryQuery<TKey, TValue> query;
+    ObservableQuerySubscription? querySubscription;
     int disposed;
+    EventHandler[]? disposedHandlers;
+    EventHandler[]? disposingHandlers;
 
     /// <summary>
     /// Gets the lock guarding this wrapper's subscriptions to its query, created by whichever subscription first needs it, so that a wrapper nothing subscribes to allocates none
@@ -58,9 +62,8 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
             {
                 if (IsDisposed)
                     return;
-                if (propertyChanged is null)
-                    query.PropertyChanged += QueryPropertyChanged;
-                propertyChanged += value;
+                ListenWithAccess();
+                EventHandlers.Add(ref propertyChanged, value);
             }
         }
         remove
@@ -69,9 +72,8 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
             {
                 if (propertyChanged is null)
                     return;
-                propertyChanged -= value;
-                if (propertyChanged is null)
-                    query.PropertyChanged -= QueryPropertyChanged;
+                EventHandlers.Remove(ref propertyChanged, value);
+                StopListeningWithAccess();
             }
         }
     }
@@ -84,9 +86,8 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
             {
                 if (IsDisposed)
                     return;
-                if (propertyChanging is null)
-                    query.PropertyChanging += QueryPropertyChanging;
-                propertyChanging += value;
+                ListenWithAccess();
+                EventHandlers.Add(ref propertyChanging, value);
             }
         }
         remove
@@ -95,9 +96,8 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
             {
                 if (propertyChanging is null)
                     return;
-                propertyChanging -= value;
-                if (propertyChanging is null)
-                    query.PropertyChanging -= QueryPropertyChanging;
+                EventHandlers.Remove(ref propertyChanging, value);
+                StopListeningWithAccess();
             }
         }
     }
@@ -111,8 +111,9 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
                 if (IsDisposed)
                     return;
                 if (collectionChanged is null)
-                    query.CollectionChanged += QueryCollectionChanged;
-                collectionChanged += value;
+                    query.BeginHandleObservation(ObservableDictionaryChangeObservation.Collection);
+                ListenWithAccess();
+                EventHandlers.Add(ref collectionChanged, value);
             }
         }
         remove
@@ -121,9 +122,10 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
             {
                 if (collectionChanged is null)
                     return;
-                collectionChanged -= value;
+                EventHandlers.Remove(ref collectionChanged, value);
                 if (collectionChanged is null)
-                    query.CollectionChanged -= QueryCollectionChanged;
+                    query.EndHandleObservation(ObservableDictionaryChangeObservation.Collection);
+                StopListeningWithAccess();
             }
         }
     }
@@ -137,8 +139,9 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
                 if (IsDisposed)
                     return;
                 if (dictionaryChanged is null)
-                    query.DictionaryChanged += QueryDictionaryChanged;
-                dictionaryChanged += value;
+                    query.BeginHandleObservation(ObservableDictionaryChangeObservation.Dictionary);
+                ListenWithAccess();
+                EventHandlers.Add(ref dictionaryChanged, value);
             }
         }
         remove
@@ -147,9 +150,10 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
             {
                 if (dictionaryChanged is null)
                     return;
-                dictionaryChanged -= value;
+                EventHandlers.Remove(ref dictionaryChanged, value);
                 if (dictionaryChanged is null)
-                    query.DictionaryChanged -= QueryDictionaryChanged;
+                    query.EndHandleObservation(ObservableDictionaryChangeObservation.Dictionary);
+                StopListeningWithAccess();
             }
         }
     }
@@ -163,8 +167,9 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
                 if (IsDisposed)
                     return;
                 if (boxedDictionaryChanged is null)
-                    ((INotifyDictionaryChanged)query).DictionaryChanged += QueryDictionaryChangedBoxed;
-                boxedDictionaryChanged += value;
+                    query.BeginHandleObservation(ObservableDictionaryChangeObservation.BoxedDictionary);
+                ListenWithAccess();
+                EventHandlers.Add(ref boxedDictionaryChanged, value);
             }
         }
         remove
@@ -173,28 +178,67 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
             {
                 if (boxedDictionaryChanged is null)
                     return;
-                boxedDictionaryChanged -= value;
+                EventHandlers.Remove(ref boxedDictionaryChanged, value);
                 if (boxedDictionaryChanged is null)
-                    ((INotifyDictionaryChanged)query).DictionaryChanged -= QueryDictionaryChangedBoxed;
+                    query.EndHandleObservation(ObservableDictionaryChangeObservation.BoxedDictionary);
+                StopListeningWithAccess();
             }
         }
     }
 
-    public event EventHandler? Disposed;
+    public event EventHandler? Disposed
+    {
+        add => EventHandlers.Add(ref disposedHandlers, value);
+        remove => EventHandlers.Remove(ref disposedHandlers, value);
+    }
 
-    public event EventHandler? Disposing;
+    public event EventHandler? Disposing
+    {
+        add => EventHandlers.Add(ref disposingHandlers, value);
+        remove => EventHandlers.Remove(ref disposingHandlers, value);
+    }
 
     public void Dispose()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0)
             return;
         var e = EventArgs.Empty;
-        Disposing?.Invoke(this, e);
+        ExceptionDispatchInfo? thrown = null;
+        try
+        {
+            EventHandlers.Raise(Volatile.Read(ref disposingHandlers), this, e);
+        }
+        catch (Exception ex)
+        {
+            thrown = ExceptionDispatchInfo.Capture(ex);
+        }
         if (Volatile.Read(ref changeAccess) is { } access)
-            lock (access)
-                DetachWithAccess();
-        query.Release();
-        Disposed?.Invoke(this, e);
+            try
+            {
+                lock (access)
+                    DetachWithAccess();
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
+        try
+        {
+            query.Release();
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        try
+        {
+            EventHandlers.Raise(Volatile.Read(ref disposedHandlers), this, e);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        thrown?.Throw();
     }
 
     /// <summary>
@@ -204,45 +248,55 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     {
         if (collectionChanged is not null)
         {
-            query.CollectionChanged -= QueryCollectionChanged;
+            query.EndHandleObservation(ObservableDictionaryChangeObservation.Collection);
             collectionChanged = null;
         }
         if (dictionaryChanged is not null)
         {
-            query.DictionaryChanged -= QueryDictionaryChanged;
+            query.EndHandleObservation(ObservableDictionaryChangeObservation.Dictionary);
             dictionaryChanged = null;
         }
         if (boxedDictionaryChanged is not null)
         {
-            ((INotifyDictionaryChanged)query).DictionaryChanged -= QueryDictionaryChangedBoxed;
+            query.EndHandleObservation(ObservableDictionaryChangeObservation.BoxedDictionary);
             boxedDictionaryChanged = null;
         }
-        if (propertyChanged is not null)
-        {
-            query.PropertyChanged -= QueryPropertyChanged;
-            propertyChanged = null;
-        }
-        if (propertyChanging is not null)
-        {
-            query.PropertyChanging -= QueryPropertyChanging;
-            propertyChanging = null;
-        }
+        propertyChanged = null;
+        propertyChanging = null;
+        StopListeningWithAccess();
     }
 
-    void QueryCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
-        collectionChanged?.Invoke(this, e);
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e) =>
+        EventHandlers.Raise(Volatile.Read(ref collectionChanged), this, e);
 
-    void QueryDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e) =>
-        dictionaryChanged?.Invoke(this, e);
+    void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e) =>
+        EventHandlers.Raise(Volatile.Read(ref dictionaryChanged), this, (NotifyDictionaryChangedEventArgs<TKey, TValue>)e);
 
-    void QueryDictionaryChangedBoxed(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e) =>
-        boxedDictionaryChanged?.Invoke(this, e);
+    void IObservableQueryDependent.OnDependencyDictionaryChangedBoxed(ObservableQuerySubscription subscription, NotifyDictionaryChangedEventArgs<object?, object?> e) =>
+        EventHandlers.Raise(Volatile.Read(ref boxedDictionaryChanged), this, e);
 
-    void QueryPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        propertyChanged?.Invoke(this, e);
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e) =>
+        EventHandlers.Raise(Volatile.Read(ref propertyChanged), this, e);
 
-    void QueryPropertyChanging(object? sender, PropertyChangingEventArgs e) =>
-        propertyChanging?.Invoke(this, e);
+    void IObservableQueryDependent.OnDependencyPropertyChanging(ObservableQuerySubscription subscription, PropertyChangingEventArgs e) =>
+        EventHandlers.Raise(Volatile.Read(ref propertyChanging), this, e);
+
+    /// <summary>
+    /// Has this wrapper told of its query's changes from here on, with its lock held, which it is for as long as any handler is subscribed to it
+    /// </summary>
+    void ListenWithAccess() =>
+        querySubscription ??= query.SubscribeHandle(this);
+
+    /// <summary>
+    /// Has this wrapper told of its query's changes no longer, with its lock held, once no handler is subscribed to it
+    /// </summary>
+    void StopListeningWithAccess()
+    {
+        if (querySubscription is not { } subscription || collectionChanged is not null || dictionaryChanged is not null || boxedDictionaryChanged is not null || propertyChanged is not null || propertyChanging is not null)
+            return;
+        query.UnsubscribeDependent(subscription);
+        querySubscription = null;
+    }
 
     public override string ToString() =>
         query.ToString() ?? string.Empty;

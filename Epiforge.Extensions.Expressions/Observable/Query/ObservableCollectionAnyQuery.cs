@@ -1,11 +1,14 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableCollectionAnyQuery<TElement>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> observableCollectionQuery, Expression<Func<TElement, bool>>? predicate = null) :
-    ObservableCollectionScalarQuery<TElement, bool>(collectionObserver, observableCollectionQuery)
+    ObservableCollectionScalarQuery<TElement, bool>(collectionObserver, observableCollectionQuery),
+    IObservableQueryDependent
 {
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     IObservableCollectionQuery<TElement>? where;
     int observableCollectionQueryCount;
+    ObservableQuerySubscription? observableCollectionQuerySubscription;
+    ObservableQuerySubscription? whereSubscription;
 
     internal readonly Expression<Func<TElement, bool>>? Predicate = predicate;
 
@@ -18,15 +21,11 @@ sealed class ObservableCollectionAnyQuery<TElement>(CollectionObserver collectio
             {
                 if (where is not null)
                 {
-                    where.CollectionChanged -= WhereCollectionChanged;
-                    where.PropertyChanged -= WherePropertyChanged;
+                    Unscoped(where).UnsubscribeDependent(whereSubscription!);
                     where.Dispose();
                 }
                 else
-                {
-                    observableCollectionQuery.CollectionChanged -= ObservableCollectionQueryCollectionChanged;
-                    observableCollectionQuery.PropertyChanged -= ObservableCollectionQueryPropertyChanged;
-                }
+                    observableCollectionQuery.UnsubscribeDependent(observableCollectionQuerySubscription!);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -37,18 +36,34 @@ sealed class ObservableCollectionAnyQuery<TElement>(CollectionObserver collectio
     void Evaluate() =>
         Evaluation = where is null ? observableCollectionQuery.OperationFault is { } observableCollectionQueryFault ? (observableCollectionQueryFault, default) : (null, observableCollectionQueryCount > 0) : where.OperationFault is { } whereFault ? (whereFault, default) : (null, where.Count > 0);
 
-    void ObservableCollectionQueryCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    void ObservableCollectionQueryCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         observableCollectionQueryCount = e.Action is NotifyCollectionChangedAction.Reset ? observableCollectionQuery.Count : observableCollectionQueryCount + (e.NewItems?.Count ?? 0) - (e.OldItems?.Count ?? 0);
         Evaluate();
     }
 
-    void ObservableCollectionQueryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void ObservableCollectionQueryPropertyChanged(PropertyChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         if (e.PropertyName == nameof(ObservableCollectionQuery<>.OperationFault))
             Evaluate();
+    }
+
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
+    {
+        if (ReferenceEquals(subscription, observableCollectionQuerySubscription))
+            ObservableCollectionQueryCollectionChanged(e);
+        else if (ReferenceEquals(subscription, whereSubscription))
+            WhereCollectionChanged(e);
+    }
+
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
+    {
+        if (ReferenceEquals(subscription, observableCollectionQuerySubscription))
+            ObservableCollectionQueryPropertyChanged(e);
+        else if (ReferenceEquals(subscription, whereSubscription))
+            WherePropertyChanged(e);
     }
 
     protected override void OnInitialization()
@@ -59,13 +74,11 @@ sealed class ObservableCollectionAnyQuery<TElement>(CollectionObserver collectio
         if (Predicate is null)
         {
             observableCollectionQueryCount = observableCollectionQuery.Count;
-            observableCollectionQuery.CollectionChanged += ObservableCollectionQueryCollectionChanged;
-            observableCollectionQuery.PropertyChanged += ObservableCollectionQueryPropertyChanged;
+            observableCollectionQuerySubscription = observableCollectionQuery.SubscribeDependent(this);
         }
         else
         {
-            where!.CollectionChanged += WhereCollectionChanged;
-            where.PropertyChanged += WherePropertyChanged;
+            whereSubscription = Unscoped(where!).SubscribeDependent(this);
         }
         Evaluate();
     }
@@ -73,13 +86,13 @@ sealed class ObservableCollectionAnyQuery<TElement>(CollectionObserver collectio
     public override string ToString() =>
         Predicate is null ? $"any of {observableCollectionQuery}" : $"any of {observableCollectionQuery} matching {Predicate}";
 
-    void WhereCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    void WhereCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         Evaluate();
     }
 
-    void WherePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void WherePropertyChanged(PropertyChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         if (e.PropertyName == nameof(IObservableCollectionQuery<>.OperationFault))

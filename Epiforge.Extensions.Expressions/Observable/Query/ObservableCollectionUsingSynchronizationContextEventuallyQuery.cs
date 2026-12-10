@@ -1,9 +1,11 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableCollectionUsingSynchronizationContextEventuallyQuery<TElement>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> source, SynchronizationContext synchronizationContext) :
-    ObservableCollectionQuery<TElement>(collectionObserver)
+    ObservableCollectionQuery<TElement>(collectionObserver),
+    IObservableQueryDependent
 {
     ObservableRangeCollection<TElement>? elements;
+    ObservableQuerySubscription? sourceSubscription;
     internal readonly SynchronizationContext SynchronizationContext = synchronizationContext;
 
     public override TElement this[int index] =>
@@ -31,8 +33,7 @@ sealed class ObservableCollectionUsingSynchronizationContextEventuallyQuery<TEle
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
-                source.CollectionChanged -= SourceCollectionChanged;
-                source.PropertyChanged -= SourcePropertyChanged;
+                source.UnsubscribeDependent(sourceSubscription!);
                 elements!.CollectionChanged -= ElementsCollectionChanged;
                 ((INotifyPropertyChanged)elements!).PropertyChanged -= ElementsPropertyChanged;
                 RemovedFromCache();
@@ -49,8 +50,7 @@ sealed class ObservableCollectionUsingSynchronizationContextEventuallyQuery<TEle
     {
         using var changeHold = HoldChangesOf(source);
         elements = new(source);
-        source.CollectionChanged += SourceCollectionChanged;
-        source.PropertyChanged += SourcePropertyChanged;
+        sourceSubscription = source.SubscribeDependent(this);
         OperationFault = source.OperationFault;
         elements.CollectionChanged += ElementsCollectionChanged;
         ((INotifyPropertyChanged)elements).PropertyChanged += ElementsPropertyChanged;
@@ -62,7 +62,7 @@ sealed class ObservableCollectionUsingSynchronizationContextEventuallyQuery<TEle
     void ElementsPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         OnPropertyChanged(e);
 
-    void SourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         var resetElements = e.Action is NotifyCollectionChangedAction.Reset ? source.ToList() : null;
         SynchronizationContext.Post(_ =>
@@ -89,7 +89,7 @@ sealed class ObservableCollectionUsingSynchronizationContextEventuallyQuery<TEle
         }, null);
     }
 
-    void SourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(OperationFault))
             SynchronizationContext.Post(_ =>

@@ -11,7 +11,7 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="DynamicData" Version="9.4.33" />
+        <PackageReference Include="DynamicData" Version="9.5.0" />
         <PackageReference Include="NMF-Expressions" Version="2.3.0" />
         <PackageReference Include="ObservableComputations" Version="2.3.0" />
     </ItemGroup>

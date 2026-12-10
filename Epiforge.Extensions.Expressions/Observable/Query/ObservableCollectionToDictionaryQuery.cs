@@ -279,12 +279,13 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
+                ExceptionDispatchInfo? thrown = null;
                 lock (access)
                 {
                     released = true;
                     if (sourceSubscription is not null)
                         source.UnsubscribeDependent(sourceSubscription);
-                    ReleaseEntriesWithAccess();
+                    ReleaseEntriesWithAccess(ref thrown);
                 }
                 dictionary.CollectionChanged -= DictionaryCollectionChanged;
                 ((INotifyDictionaryChanged)dictionary).DictionaryChanged -= DictionaryDictionaryChangedBoxed;
@@ -292,6 +293,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
                 dictionary.PropertyChanging -= DictionaryPropertyChanging;
                 dictionary.PropertyChanged -= DictionaryPropertyChanged;
                 RemovedFromCache();
+                thrown?.Throw();
             }
             return removedFromCache;
         }
@@ -347,7 +349,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
                 RebuildWithAccess();
             else if (e.Action is NotifyCollectionChangedAction.Remove && newCount == 0 && e.OldStartingIndex == 0 && oldCount == occurrences.Count)
             {
-                ReleaseEntriesWithAccess();
+                ReleaseEntriesWhileMutatingWithAccess();
                 dictionary.Clear();
             }
             else if (e.Action is NotifyCollectionChangedAction.Move)
@@ -430,7 +432,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
 
     void RebuildWithAccess()
     {
-        ReleaseEntriesWithAccess();
+        ReleaseEntriesWhileMutatingWithAccess();
         BuildWithAccess();
         var replacement = new ObservableDictionary<TKey, TValue>(EqualityComparer);
         foreach (var (key, claimants) in claimantsByKey)
@@ -485,12 +487,25 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
         }
     }
 
-    void ReleaseEntriesWithAccess()
+    /// <summary>
+    /// Lets go of every element as a change of the source empties or rebuilds the query, what letting go throws being kept until the change has been followed to its end
+    /// </summary>
+    void ReleaseEntriesWhileMutatingWithAccess()
+    {
+        ExceptionDispatchInfo? thrown = null;
+        ReleaseEntriesWithAccess(ref thrown);
+        KeepWhileMutating(thrown);
+    }
+
+    /// <summary>
+    /// Lets go of every element; one whose letting go throws does not keep the others from being let go of, and the first exception is kept in the place specified for the caller to throw once it has finished
+    /// </summary>
+    void ReleaseEntriesWithAccess(ref ExceptionDispatchInfo? thrown)
     {
         foreach (var (_, entry) in entries)
         {
             entry.Observation.PropertyChanged -= ClaimEvaluationChangedHandler;
-            entry.Observation.Dispose();
+            DisposePastAThrow(entry.Observation, ref thrown);
         }
         entries.Clear();
         occurrences.Clear();
@@ -535,12 +550,12 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
             return;
         entries.Remove(entry.Element);
         entry.Observation.PropertyChanged -= ClaimEvaluationChangedHandler;
-        entry.Observation.Dispose();
         if (entry.Fault is not null)
         {
             evaluationFaults.RemoveElementOccurrence(entry.Element, elementComparer);
             faultsChanged = true;
         }
+        DisposeWhileMutating(entry.Observation);
     }
 
     /// <summary>

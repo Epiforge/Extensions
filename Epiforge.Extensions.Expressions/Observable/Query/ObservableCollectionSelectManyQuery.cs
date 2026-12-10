@@ -84,16 +84,27 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
         {
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
+            {
+                ExceptionDispatchInfo? thrown = null;
                 lock (access)
                 {
                     if (enumerableNodes is { } observedEnumerables)
                         foreach (var (enumerable, _) in observedEnumerables)
                             if (enumerable is INotifyCollectionChanged collectionChangedNotifier)
-                                collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
+                                try
+                                {
+                                    collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
+                                }
+                                catch (Exception ex)
+                                {
+                                    thrown ??= ExceptionDispatchInfo.Capture(ex);
+                                }
                     ((ScopedObservableCollectionQuery<IEnumerable<TResult>>)select!).query.UnsubscribeDependent(selectSubscription!);
-                    select.Dispose();
+                    DisposePastAThrow(select, ref thrown);
                     RemovedFromCache();
                 }
+                thrown?.Throw();
+            }
             return removedFromCache;
         }
         return true;
@@ -205,7 +216,14 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
             enumerableNodes!.Remove(enumerable);
             copies?.Remove(enumerable);
             if (enumerable is INotifyCollectionChanged collectionChangedNotifier)
-                collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
+                try
+                {
+                    collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
+                }
+                catch (Exception ex)
+                {
+                    KeepWhileMutating(ExceptionDispatchInfo.Capture(ex));
+                }
         }
     }
 
@@ -296,10 +314,19 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                 case NotifyCollectionChangedAction.Reset:
                     if (enumerableNodes is { } resetEnumerables)
                     {
+                        ExceptionDispatchInfo? thrown = null;
                         foreach (var (enumerable, _) in resetEnumerables)
                             if (enumerable is INotifyCollectionChanged collectionChangedNotifier)
-                                collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
+                                try
+                                {
+                                    collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
+                                }
+                                catch (Exception ex)
+                                {
+                                    thrown ??= ExceptionDispatchInfo.Capture(ex);
+                                }
                         resetEnumerables.Clear();
+                        KeepWhileMutating(thrown);
                     }
                     copies?.Clear();
                     positions.Clear();

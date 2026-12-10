@@ -1,9 +1,12 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableDictionaryAggregateQuery<TKey, TValue, TAccumulate, TResult>(CollectionObserver collectionObserver, ObservableDictionaryQuery<TKey, TValue> observableDictionaryQuery, Func<TAccumulate> seedFactory, Func<TAccumulate, TKey, TValue, TAccumulate> func, Func<TAccumulate, TResult> resultSelector) :
-    ObservableDictionaryScalarQuery<TKey, TValue, TResult>(collectionObserver, observableDictionaryQuery)
+    ObservableDictionaryScalarQuery<TKey, TValue, TResult>(collectionObserver, observableDictionaryQuery),
+    IObservableQueryDependent
     where TKey : notnull
 {
+    ObservableQuerySubscription? observableDictionaryQuerySubscription;
+
     internal readonly Func<TAccumulate, TKey, TValue, TAccumulate> Func = func;
     internal readonly Func<TAccumulate, TResult> ResultSelector = resultSelector;
     internal readonly Func<TAccumulate> SeedFactory = seedFactory;
@@ -15,8 +18,7 @@ sealed class ObservableDictionaryAggregateQuery<TKey, TValue, TAccumulate, TResu
             var removedFromCache = observableDictionaryQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                observableDictionaryQuery.DictionaryChanged -= ObservableDictionaryQueryDictionaryChanged;
-                observableDictionaryQuery.PropertyChanged -= ObservableDictionaryQueryPropertyChanged;
+                observableDictionaryQuery.UnsubscribeDictionaryDependent(observableDictionaryQuerySubscription!);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -44,13 +46,16 @@ sealed class ObservableDictionaryAggregateQuery<TKey, TValue, TAccumulate, TResu
         }
     }
 
-    void ObservableDictionaryQueryDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
+    void ObservableDictionaryQueryDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         using var changeHold = HoldOwnChanges();
         Evaluate();
     }
 
-    void ObservableDictionaryQueryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e) =>
+        ObservableDictionaryQueryDictionaryChanged((NotifyDictionaryChangedEventArgs<TKey, TValue>)e);
+
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         if (e.PropertyName == nameof(ObservableDictionaryQuery<,>.OperationFault))
@@ -60,8 +65,7 @@ sealed class ObservableDictionaryAggregateQuery<TKey, TValue, TAccumulate, TResu
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(observableDictionaryQuery);
-        observableDictionaryQuery.DictionaryChanged += ObservableDictionaryQueryDictionaryChanged;
-        observableDictionaryQuery.PropertyChanged += ObservableDictionaryQueryPropertyChanged;
+        observableDictionaryQuerySubscription = observableDictionaryQuery.SubscribeDictionaryDependent(this);
         Evaluate();
     }
 

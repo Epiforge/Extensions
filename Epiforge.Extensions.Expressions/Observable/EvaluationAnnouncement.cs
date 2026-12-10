@@ -29,15 +29,35 @@ static class EvaluationAnnouncement
     /// <summary>
     /// Announces an evaluation, a write which is a full fence where observations are shared between threads so that the node read after it is read no earlier than the write
     /// </summary>
+    /// <remarks>
+    /// What a handler of either notice throws keeps neither the evaluation from being recorded as announced nor the other notice from being raised; the first thing thrown is thrown once both have been. Where observations are shared between threads the evaluation is always recorded, as the thread writing last reads the node again and announces what it finds; where they are not, the evaluation is recorded only where nothing announced another since the changing notice began, as a handler of that notice may have changed the node and had the newer evaluation announced already, and the announcer then reads the node again
+    /// </remarks>
     static void Announce(IEvaluationAnnouncer announcer, ref object? announcedState, ref bool notificationForced, object? state, bool isFenced)
     {
         notificationForced = false;
-        announcer.RaiseEvaluationChanging();
+        var before = Volatile.Read(ref announcedState);
+        ExceptionDispatchInfo? thrown = null;
+        try
+        {
+            announcer.RaiseEvaluationChanging();
+        }
+        catch (Exception ex)
+        {
+            thrown = ExceptionDispatchInfo.Capture(ex);
+        }
         if (isFenced)
             Interlocked.Exchange(ref announcedState, state);
-        else
+        else if (ReferenceEquals(announcedState, before))
             Volatile.Write(ref announcedState, state);
-        announcer.RaiseEvaluationChanged();
+        try
+        {
+            announcer.RaiseEvaluationChanged();
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        thrown?.Throw();
     }
 
     /// <summary>
@@ -82,18 +102,35 @@ static class EvaluationAnnouncement
     /// Announces the node's evaluation if it differs from the one last announced
     /// </summary>
     /// <remarks>
-    /// Where observations are shared between threads, two threads can announce at once having read the node at different moments, and the one writing last may write the older evaluation. So after announcing, or finding nothing to announce, a thread reads the node again behind a full fence and goes around again if it has moved, which leaves the last to write holding what the node holds
+    /// Where observations are shared between threads, two threads can announce at once having read the node at different moments, and the one writing last may write the older evaluation. So after announcing, or finding nothing to announce, a thread reads the node again behind a full fence and goes around again if it has moved, which leaves the last to write holding what the node holds. Where they are not, a handler of the changing notice may move the node, even away and back to the same evaluation, so the announcer reads the node again after announcing too
     /// </remarks>
     internal static void RaiseIfEvaluationChanged(IEvaluationAnnouncer announcer, ExpressionObserver observer, ObservableExpression node, ref object? announcedState, ref bool notificationForced)
     {
         var currentState = node.CurrentState;
+        ExceptionDispatchInfo? thrown = null;
         if (!observer.IsThreadSafe)
         {
-            var announced = announcedState;
-            if (ReferenceEquals(announced, Unread))
+            if (ReferenceEquals(announcedState, Unread))
+            {
                 announcedState = currentState;
-            else if (IsAnnounceable(announcer, node, announced, currentState, notificationForced))
-                Announce(announcer, ref announcedState, ref notificationForced, currentState, false);
+                return;
+            }
+            while (IsAnnounceable(announcer, node, announcedState, currentState, notificationForced))
+            {
+                try
+                {
+                    Announce(announcer, ref announcedState, ref notificationForced, currentState, false);
+                }
+                catch (Exception ex)
+                {
+                    thrown ??= ExceptionDispatchInfo.Capture(ex);
+                }
+                var latestState = node.CurrentState;
+                if (ReferenceEquals(latestState, currentState))
+                    break;
+                currentState = latestState;
+            }
+            thrown?.Throw();
             return;
         }
         while (true)
@@ -105,14 +142,22 @@ static class EvaluationAnnouncement
                     continue;
             }
             else if (IsAnnounceable(announcer, node, announced, currentState, notificationForced))
-                Announce(announcer, ref announcedState, ref notificationForced, currentState, true);
+                try
+                {
+                    Announce(announcer, ref announcedState, ref notificationForced, currentState, true);
+                }
+                catch (Exception ex)
+                {
+                    thrown ??= ExceptionDispatchInfo.Capture(ex);
+                }
             else
                 Interlocked.MemoryBarrier();
             var latestState = node.CurrentState;
             if (ReferenceEquals(latestState, currentState))
-                return;
+                break;
             currentState = latestState;
         }
+        thrown?.Throw();
     }
 
     /// <summary>

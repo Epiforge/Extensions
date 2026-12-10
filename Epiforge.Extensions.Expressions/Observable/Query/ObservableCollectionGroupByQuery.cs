@@ -102,17 +102,21 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
         {
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
+            {
+                ExceptionDispatchInfo? thrown = null;
                 lock (access)
                 {
                     released = true;
                     foreach (var (_, grouping) in collectionAndGroupingByKey.Values)
                         ((ObservableGrouping<TKey, TElement>)grouping).InternalDispose();
                     groupings.CollectionChanged -= GroupingsCollectionChanged;
-                    keys.Clear();
+                    keys.Clear(ref thrown);
                     if (sourceSubscription is not null)
                         source.UnsubscribeDependent(sourceSubscription);
                     RemovedFromCache();
                 }
+                thrown?.Throw();
+            }
             return removedFromCache;
         }
         return true;
@@ -215,7 +219,11 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
             {
                 if (e.OldItems is { } oldItems)
                     for (int i = 0, ii = oldItems.Count; i < ii; ++i)
-                        keys.Remove((TElement)oldItems[i]!);
+                    {
+                        ExceptionDispatchInfo? thrown = null;
+                        keys.Remove((TElement)oldItems[i]!, ref thrown);
+                        KeepWhileMutating(thrown);
+                    }
                 if (e.NewItems is { Count: > 1 } manyNewItems)
                 {
                     var elementsByKey = new NullableKeyDictionary<TKey, List<TElement>>(KeyEqualityComparer);
@@ -264,7 +272,9 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
     /// </summary>
     void EmptyWithAccess()
     {
-        keys.Clear();
+        ExceptionDispatchInfo? thrown = null;
+        keys.Clear(ref thrown);
+        KeepWhileMutating(thrown);
         foreach (var (_, (collection, _)) in collectionAndGroupingByKey)
             collection.RemoveRange(0, collection.Count);
         var removed = groupings.ToArray();
@@ -276,7 +286,9 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
 
     void RebuildWithAccess()
     {
-        keys.Clear();
+        ExceptionDispatchInfo? thrown = null;
+        keys.Clear(ref thrown);
+        KeepWhileMutating(thrown);
         var elementsByKey = new NullableKeyDictionary<TKey, List<TElement>>(KeyEqualityComparer);
         elementsByKeyBeingRebuilt = elementsByKey;
         try

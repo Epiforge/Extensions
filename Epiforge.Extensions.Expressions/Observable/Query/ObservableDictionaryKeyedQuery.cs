@@ -1,9 +1,11 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver collectionObserver, ObservableDictionaryQuery<TKey, TValue> observableDictionaryQuery, IComparer<TKey>? keyComparer, bool notFoundIsDefault) :
-    ObservableDictionaryScalarQuery<TKey, TValue, KeyValuePair<TKey, TValue>>(collectionObserver, observableDictionaryQuery)
+    ObservableDictionaryScalarQuery<TKey, TValue, KeyValuePair<TKey, TValue>>(collectionObserver, observableDictionaryQuery),
+    IObservableQueryDependent
     where TKey : notnull
 {
+    ObservableQuerySubscription? observableDictionaryQuerySubscription;
     SortedDictionary<TKey, TValue>? sortedDictionary;
 
     internal readonly IComparer<TKey>? KeyComparer = keyComparer;
@@ -16,8 +18,7 @@ sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver col
             var removedFromCache = observableDictionaryQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                observableDictionaryQuery.DictionaryChanged -= ObservableDictionaryQueryDictionaryChanged;
-                observableDictionaryQuery.PropertyChanged -= ObservableDictionaryQueryPropertyChanged;
+                observableDictionaryQuery.UnsubscribeDictionaryDependent(observableDictionaryQuerySubscription!);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -43,7 +44,7 @@ sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver col
         Evaluation = (faultList.Fault, result);
     }
 
-    void ObservableDictionaryQueryDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
+    void ObservableDictionaryQueryDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         using var changeHold = HoldOwnChanges();
         if (e.Action is NotifyDictionaryChangedAction.Reset)
@@ -81,7 +82,10 @@ sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver col
             Evaluate();
     }
 
-    void ObservableDictionaryQueryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e) =>
+        ObservableDictionaryQueryDictionaryChanged((NotifyDictionaryChangedEventArgs<TKey, TValue>)e);
+
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         if (e.PropertyName == nameof(IObservableDictionaryQuery<,>.OperationFault))
@@ -97,8 +101,7 @@ sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver col
             foreach (var keyValuePair in observableDictionaryQuery)
                 sortedDictionary.Add(keyValuePair.Key, keyValuePair.Value);
         }
-        observableDictionaryQuery.DictionaryChanged += ObservableDictionaryQueryDictionaryChanged;
-        observableDictionaryQuery.PropertyChanged += ObservableDictionaryQueryPropertyChanged;
+        observableDictionaryQuerySubscription = observableDictionaryQuery.SubscribeDictionaryDependent(this);
         Evaluate();
     }
 

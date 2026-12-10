@@ -1,11 +1,13 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableCollectionUsingSyncRootQuery<TElement>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> source, object syncRoot) :
-    ObservableCollectionQuery<TElement>(collectionObserver)
+    ObservableCollectionQuery<TElement>(collectionObserver),
+    IObservableQueryDependent
 {
     Action? applyPendingChangesAction;
     ObservableRangeCollection<TElement>? elements;
     readonly ConcurrentQueue<(NotifyCollectionChangedEventArgs change, List<TElement>? reset)> pending = new();
+    ObservableQuerySubscription? sourceSubscription;
 
     public override TElement this[int index] =>
         elements![index];
@@ -22,8 +24,7 @@ sealed class ObservableCollectionUsingSyncRootQuery<TElement>(CollectionObserver
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
-                source.CollectionChanged -= SourceCollectionChanged;
-                source.PropertyChanged -= SourcePropertyChanged;
+                source.UnsubscribeDependent(sourceSubscription!);
                 elements!.CollectionChanged -= ElementsCollectionChanged;
                 ((INotifyPropertyChanged)elements!).PropertyChanged -= ElementsPropertyChanged;
                 RemovedFromCache();
@@ -40,8 +41,7 @@ sealed class ObservableCollectionUsingSyncRootQuery<TElement>(CollectionObserver
     {
         using var changeHold = HoldChangesOf(source);
         elements = new(source);
-        source.CollectionChanged += SourceCollectionChanged;
-        source.PropertyChanged += SourcePropertyChanged;
+        sourceSubscription = source.SubscribeDependent(this);
         OperationFault = source.OperationFault;
         elements.CollectionChanged += ElementsCollectionChanged;
         ((INotifyPropertyChanged)elements).PropertyChanged += ElementsPropertyChanged;
@@ -100,7 +100,7 @@ sealed class ObservableCollectionUsingSyncRootQuery<TElement>(CollectionObserver
     /// <remarks>
     /// Where the only change lock this thread holds is the source's, and the lock can be taken without waiting, the change is applied at once, after any still pending, since nothing waited and nothing the thread is handling is left to finish first; otherwise it waits in the queue until this thread holds no change lock
     /// </remarks>
-    void SourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         var reset = e.Action is NotifyCollectionChangedAction.Reset ? [.. source] : (List<TElement>?)null;
         if (HoldsOneChangeLock && Monitor.TryEnter(SyncRoot!))
@@ -122,7 +122,7 @@ sealed class ObservableCollectionUsingSyncRootQuery<TElement>(CollectionObserver
         DeferUntilChangeLocksReleased(ApplyPendingChangesAction);
     }
 
-    void SourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(OperationFault))
             DeferUntilChangeLocksReleased(() =>

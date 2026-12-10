@@ -25,6 +25,27 @@ readonly struct DirectSubscriptionSite
     internal int DeferredGroup =>
         subscription.DeferredGroup;
 
+    /// <summary>
+    /// Gets whether the site is a named member of the argument itself, announced by the argument's own property changes
+    /// </summary>
+    internal bool IsMemberOfArgument =>
+        Link < 0 && subscription.Kind is DirectSubscriptionKind.MemberPropertyChanged && IsArgumentItself(subscription.Source);
+
+    /// <summary>
+    /// Gets whether the site is the argument itself taken as a dictionary or a collection, which only an argument that is one announces
+    /// </summary>
+    internal bool IsArgumentAsCollection =>
+        Link < 0 && subscription.Kind is DirectSubscriptionKind.DictionaryOrCollectionChanged && IsArgumentItself(subscription.Source);
+
+    static bool IsArgumentItself(Expression? expression) =>
+        expression is ParameterExpression parameterExpression ? !InvocationReducer.IsLetVariable(parameterExpression) : expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } unaryExpression && IsArgumentItself(unaryExpression.Operand);
+
+    /// <summary>
+    /// Gets whether the site is one a query listening to its elements themselves serves without an observation of the element: a named member of the argument, or the argument taken as a dictionary or a collection, neither forcing a notification
+    /// </summary>
+    internal bool IsOfArgumentAlone =>
+        (IsMemberOfArgument || IsArgumentAsCollection) && !ForcesNotification;
+
     internal string? PropertyName =>
         subscription.PropertyName;
 

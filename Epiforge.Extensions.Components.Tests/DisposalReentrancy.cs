@@ -80,18 +80,20 @@ public class DisposalReentrancy
 
     [TestMethod]
     [Timeout(5000)]
-    public void DisposalIsRetriedAfterAHandlerThrows()
+    public void DisposalFinishesAfterAHandlerThrows()
     {
         var derivation = new MonitoredDerivation();
-        void thrower(object? sender, EventArgs e) =>
+        var disposedRaised = 0;
+        derivation.Disposing += (sender, e) =>
             throw new InvalidOperationException();
-        derivation.Disposing += thrower;
+        derivation.Disposed += (sender, e) => ++disposedRaised;
         Assert.ThrowsException<InvalidOperationException>(derivation.Dispose);
-        Assert.IsFalse(derivation.IsDisposed);
-        derivation.Disposing -= thrower;
+        Assert.IsTrue(derivation.IsDisposed);
+        Assert.AreEqual(1, derivation.disposals);
+        Assert.AreEqual(1, disposedRaised);
         derivation.Dispose();
         Assert.AreEqual(1, derivation.disposals);
-        Assert.IsTrue(derivation.IsDisposed);
+        Assert.AreEqual(1, disposedRaised);
     }
 
     [TestMethod]

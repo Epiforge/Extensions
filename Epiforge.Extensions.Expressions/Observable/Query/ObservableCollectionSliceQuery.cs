@@ -1,7 +1,8 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> source, Range range) :
-    ObservableCollectionQuery<TElement>(collectionObserver)
+    ObservableCollectionQuery<TElement>(collectionObserver),
+    IObservableQueryDependent
 {
     /// <summary>
     /// One notification this query delivers while following a change of its source, with where its elements begin in the source and how many there are once that notification has been delivered
@@ -28,6 +29,7 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
     /// </summary>
     bool sourceChangedMeanwhile;
     int sourceCount;
+    ObservableQuerySubscription? sourceSubscription;
 
     public override TElement this[int index]
     {
@@ -69,8 +71,7 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
-                source.CollectionChanged -= SourceCollectionChanged;
-                source.PropertyChanged -= SourcePropertyChanged;
+                source.UnsubscribeDependent(sourceSubscription!);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -171,8 +172,7 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
             sourceCount = source.Count;
             (offset, count) = GetWindow(sourceCount);
             InheritOperationFault(source.OperationFault);
-            source.CollectionChanged += SourceCollectionChanged;
-            source.PropertyChanged += SourcePropertyChanged;
+            sourceSubscription = source.SubscribeDependent(this);
         }
     }
 
@@ -349,7 +349,7 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
         }
     }
 
-    void SourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (followingSourceChange)
@@ -368,7 +368,7 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
         }
     }
 
-    void SourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(OperationFault))
         {

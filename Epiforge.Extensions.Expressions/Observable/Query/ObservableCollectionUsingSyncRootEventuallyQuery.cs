@@ -1,7 +1,8 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableCollectionUsingSyncRootEventuallyQuery<TElement>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> source, object syncRoot) :
-    ObservableCollectionQuery<TElement>(collectionObserver)
+    ObservableCollectionQuery<TElement>(collectionObserver),
+    IObservableQueryDependent
 {
     AsyncProducerConsumerQueue<NotifyCollectionChangedEventArgs>? currentPendingCollectionChangedEvents;
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
@@ -12,6 +13,7 @@ sealed class ObservableCollectionUsingSyncRootEventuallyQuery<TElement>(Collecti
     readonly ConcurrentQueue<AsyncProducerConsumerQueue<NotifyCollectionChangedEventArgs>> pendingCollectionChangedEventsQueue = new();
     readonly ConcurrentQueue<CancellationTokenSource> resetCancellationTokenSources = new();
     readonly ConcurrentQueue<List<TElement>> resetElementsQueue = new();
+    ObservableQuerySubscription? sourceSubscription;
 
     public override TElement this[int index] =>
         elements![index];
@@ -32,8 +34,7 @@ sealed class ObservableCollectionUsingSyncRootEventuallyQuery<TElement>(Collecti
                 disposedCancellationTokenSource.Dispose();
                 while (resetCancellationTokenSources.TryDequeue(out var resetCancellationTokenSource))
                     resetCancellationTokenSource.Dispose();
-                source.CollectionChanged -= SourceCollectionChanged;
-                source.PropertyChanged -= SourcePropertyChanged;
+                source.UnsubscribeDependent(sourceSubscription!);
                 elements!.CollectionChanged -= ElementsCollectionChanged;
                 ((INotifyPropertyChanged)elements!).PropertyChanged -= ElementsPropertyChanged;
                 RemovedFromCache();
@@ -54,8 +55,7 @@ sealed class ObservableCollectionUsingSyncRootEventuallyQuery<TElement>(Collecti
         currentResetCancellationTokenSource = new();
         resetCancellationTokenSources.Enqueue(currentResetCancellationTokenSource);
         elements = new(source);
-        source.CollectionChanged += SourceCollectionChanged;
-        source.PropertyChanged += SourcePropertyChanged;
+        sourceSubscription = source.SubscribeDependent(this);
         OperationFault = source.OperationFault;
         elements.CollectionChanged += ElementsCollectionChanged;
         ((INotifyPropertyChanged)elements).PropertyChanged += ElementsPropertyChanged;
@@ -68,7 +68,7 @@ sealed class ObservableCollectionUsingSyncRootEventuallyQuery<TElement>(Collecti
     void ElementsPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         OnPropertyChanged(e);
 
-    void SourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         if (e.Action is NotifyCollectionChangedAction.Reset)
         {
@@ -84,7 +84,7 @@ sealed class ObservableCollectionUsingSyncRootEventuallyQuery<TElement>(Collecti
             currentPendingCollectionChangedEvents!.Enqueue(e);
     }
 
-    void SourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(OperationFault))
         {

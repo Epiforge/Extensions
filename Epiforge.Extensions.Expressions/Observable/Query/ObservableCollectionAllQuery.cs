@@ -1,12 +1,14 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableCollectionAllQuery<TElement>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> observableCollectionQuery, Expression<Func<TElement, bool>> predicate) :
-    ObservableCollectionScalarQuery<TElement, bool>(collectionObserver, observableCollectionQuery)
+    ObservableCollectionScalarQuery<TElement, bool>(collectionObserver, observableCollectionQuery),
+    IObservableQueryDependent
 {
     static readonly ConditionalWeakTable<Expression<Func<TElement, bool>>, Expression<Func<TElement, bool>>> negatedPredicates = [];
 
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     IObservableCollectionQuery<TElement>? unmatched;
+    ObservableQuerySubscription? unmatchedSubscription;
 
     internal readonly Expression<Func<TElement, bool>> Predicate = predicate;
 
@@ -17,9 +19,8 @@ sealed class ObservableCollectionAllQuery<TElement>(CollectionObserver collectio
             var removedFromCache = observableCollectionQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                unmatched!.CollectionChanged -= UnmatchedCollectionChanged;
-                unmatched.PropertyChanged -= UnmatchedPropertyChanged;
-                unmatched.Dispose();
+                Unscoped(unmatched!).UnsubscribeDependent(unmatchedSubscription!);
+                unmatched!.Dispose();
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -34,21 +35,20 @@ sealed class ObservableCollectionAllQuery<TElement>(CollectionObserver collectio
     {
         unmatched = observableCollectionQuery.ObserveWhere(negatedPredicates.GetValue(Predicate, static source => Expression.Lambda<Func<TElement, bool>>(Expression.Not(source.Body), source.Parameters)));
         using var changeHold = HoldChangesOf(Unscoped(unmatched));
-        unmatched.CollectionChanged += UnmatchedCollectionChanged;
-        unmatched.PropertyChanged += UnmatchedPropertyChanged;
+        unmatchedSubscription = Unscoped(unmatched).SubscribeDependent(this);
         Evaluate();
     }
 
     public override string ToString() =>
         $"all {observableCollectionQuery} matching {Predicate}";
 
-    void UnmatchedCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         Evaluate();
     }
 
-    void UnmatchedPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         if (e.PropertyName == nameof(IObservableCollectionQuery<>.OperationFault))

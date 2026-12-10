@@ -155,6 +155,18 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 #else
     readonly object changeAccess = new();
 #endif
+    /// <summary>
+    /// How many references to this query, through which a consumer listens to it, are told of its changes as changes of a dictionary of any key and value types
+    /// </summary>
+    int boxedDictionaryHandles;
+    /// <summary>
+    /// How many references to this query, through which a consumer listens to it, are told of its changes as changes of a collection
+    /// </summary>
+    int collectionHandles;
+    /// <summary>
+    /// How many queries derived from this one, and references to it through which a consumer listens to it, are told of its changes as changes of a dictionary
+    /// </summary>
+    int dictionaryDependents;
     Exception? inheritedOperationFault;
     Exception? operationFault;
     Exception? ownOperationFault;
@@ -298,7 +310,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         {
             lock (changeAccess)
             {
-                if (dictionaryChanged is null)
+                if (dictionaryChanged is null && dictionaryDependents == 0)
                     OnChangeObservationBegan(ObservableDictionaryChangeObservation.Dictionary);
                 dictionaryChanged += value;
             }
@@ -308,7 +320,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             lock (changeAccess)
             {
                 dictionaryChanged -= value;
-                if (dictionaryChanged is null)
+                if (dictionaryChanged is null && dictionaryDependents == 0)
                     OnChangeObservationEnded(ObservableDictionaryChangeObservation.Dictionary);
             }
         }
@@ -320,7 +332,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         {
             lock (changeAccess)
             {
-                if (dictionaryChangedBoxed is null)
+                if (dictionaryChangedBoxed is null && boxedDictionaryHandles == 0)
                     OnChangeObservationBegan(ObservableDictionaryChangeObservation.BoxedDictionary);
                 dictionaryChangedBoxed += value;
             }
@@ -330,7 +342,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             lock (changeAccess)
             {
                 dictionaryChangedBoxed -= value;
-                if (dictionaryChangedBoxed is null)
+                if (dictionaryChangedBoxed is null && boxedDictionaryHandles == 0)
                     OnChangeObservationEnded(ObservableDictionaryChangeObservation.BoxedDictionary);
             }
         }
@@ -342,7 +354,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         {
             lock (changeAccess)
             {
-                if (collectionChanged is null)
+                if (collectionChanged is null && collectionHandles == 0)
                     OnChangeObservationBegan(ObservableDictionaryChangeObservation.Collection);
                 collectionChanged += value;
             }
@@ -352,7 +364,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             lock (changeAccess)
             {
                 collectionChanged -= value;
-                if (collectionChanged is null)
+                if (collectionChanged is null && collectionHandles == 0)
                     OnChangeObservationEnded(ObservableDictionaryChangeObservation.Collection);
             }
         }
@@ -380,39 +392,62 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     protected virtual void OnChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        if (collectionChanged is not null)
-            switch (e.Action)
-            {
-                case NotifyDictionaryChangedAction.Add:
-                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, (IList)e.NewItems));
-                    break;
-                case NotifyDictionaryChangedAction.Remove:
-                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, (IList)e.OldItems));
-                    break;
-                case NotifyDictionaryChangedAction.Replace:
-                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Replace, (IList)e.NewItems, (IList)e.OldItems));
-                    break;
-                case NotifyDictionaryChangedAction.Reset:
-                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
-                    break;
-            }
-        if (dictionaryChangedBoxed is not null)
-            switch (e.Action)
-            {
-                case NotifyDictionaryChangedAction.Add:
-                    OnDictionaryChangedBoxed(new NotifyDictionaryChangedEventArgs<object?, object?>(NotifyDictionaryChangedAction.Add, e.NewItems.Select(kv => new KeyValuePair<object?, object?>(kv.Key, kv.Value))));
-                    break;
-                case NotifyDictionaryChangedAction.Remove:
-                    OnDictionaryChangedBoxed(new NotifyDictionaryChangedEventArgs<object?, object?>(NotifyDictionaryChangedAction.Remove, e.OldItems.Select(kv => new KeyValuePair<object?, object?>(kv.Key, kv.Value))));
-                    break;
-                case NotifyDictionaryChangedAction.Replace:
-                    OnDictionaryChangedBoxed(new NotifyDictionaryChangedEventArgs<object?, object?>(NotifyDictionaryChangedAction.Replace, e.NewItems.Select(kv => new KeyValuePair<object?, object?>(kv.Key, kv.Value)), e.OldItems.Select(kv => new KeyValuePair<object?, object?>(kv.Key, kv.Value))));
-                    break;
-                case NotifyDictionaryChangedAction.Reset:
-                    OnDictionaryChangedBoxed(new NotifyDictionaryChangedEventArgs<object?, object?>(NotifyDictionaryChangedAction.Reset));
-                    break;
-            }
-        OnDictionaryChanged(e);
+        ExceptionDispatchInfo? thrown = null;
+        try
+        {
+            if (collectionChanged is not null || Volatile.Read(ref collectionHandles) != 0)
+                switch (e.Action)
+                {
+                    case NotifyDictionaryChangedAction.Add:
+                        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, (IList)e.NewItems));
+                        break;
+                    case NotifyDictionaryChangedAction.Remove:
+                        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, (IList)e.OldItems));
+                        break;
+                    case NotifyDictionaryChangedAction.Replace:
+                        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Replace, (IList)e.NewItems, (IList)e.OldItems));
+                        break;
+                    case NotifyDictionaryChangedAction.Reset:
+                        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+                        break;
+                }
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        try
+        {
+            if (dictionaryChangedBoxed is not null || Volatile.Read(ref boxedDictionaryHandles) != 0)
+                switch (e.Action)
+                {
+                    case NotifyDictionaryChangedAction.Add:
+                        OnDictionaryChangedBoxed(new NotifyDictionaryChangedEventArgs<object?, object?>(NotifyDictionaryChangedAction.Add, e.NewItems.Select(kv => new KeyValuePair<object?, object?>(kv.Key, kv.Value))));
+                        break;
+                    case NotifyDictionaryChangedAction.Remove:
+                        OnDictionaryChangedBoxed(new NotifyDictionaryChangedEventArgs<object?, object?>(NotifyDictionaryChangedAction.Remove, e.OldItems.Select(kv => new KeyValuePair<object?, object?>(kv.Key, kv.Value))));
+                        break;
+                    case NotifyDictionaryChangedAction.Replace:
+                        OnDictionaryChangedBoxed(new NotifyDictionaryChangedEventArgs<object?, object?>(NotifyDictionaryChangedAction.Replace, e.NewItems.Select(kv => new KeyValuePair<object?, object?>(kv.Key, kv.Value)), e.OldItems.Select(kv => new KeyValuePair<object?, object?>(kv.Key, kv.Value))));
+                        break;
+                    case NotifyDictionaryChangedAction.Reset:
+                        OnDictionaryChangedBoxed(new NotifyDictionaryChangedEventArgs<object?, object?>(NotifyDictionaryChangedAction.Reset));
+                        break;
+                }
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        try
+        {
+            OnDictionaryChanged(e);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        thrown?.Throw();
     }
 
     /// <summary>
@@ -434,7 +469,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     /// </summary>
     private protected void AnnounceCountOfUnobservedChange()
     {
-        if (collectionChanged is null && dictionaryChanged is null && dictionaryChangedBoxed is null && !DeferNotification(countAnnouncement))
+        if (collectionChanged is null && dictionaryChanged is null && dictionaryChangedBoxed is null && Volatile.Read(ref collectionHandles) == 0 && Volatile.Read(ref dictionaryDependents) == 0 && Volatile.Read(ref boxedDictionaryHandles) == 0 && !DeferNotification(countAnnouncement))
             AnnounceCount();
     }
 
@@ -496,38 +531,123 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         if (count == announced)
             return;
         Volatile.Write(ref announcedCount, -2 - announced);
+        ExceptionDispatchInfo? thrown = null;
         try
         {
             RaisePropertyChanging(countPropertyChangingEventArgs);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
         }
         finally
         {
             Volatile.Write(ref announcedCount, count);
         }
-        RaisePropertyChanged(countPropertyChangedEventArgs);
+        try
+        {
+            RaisePropertyChanged(countPropertyChangedEventArgs);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        thrown?.Throw();
     }
 
     void RaiseCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
-        AnnounceCount();
+        ExceptionDispatchInfo? thrown = null;
+        try
+        {
+            AnnounceCount();
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
         var eventArgs = Logger?.IsEnabled(LogLevel.Trace) ?? false ? e.ToStringForLogging() : null;
         Logger.WhenTracing()?.LogTrace(Collections.EventIds.Epiforge_Extensions_Collections_RaisingCollectionChanged, "Raising CollectionChanged: {EventArgs}", eventArgs);
-        collectionChanged?.Invoke(this, e);
+        try
+        {
+            NotifyHandles(e, false);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        try
+        {
+            collectionChanged?.Invoke(this, e);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        thrown?.Throw();
         Logger.WhenTracing()?.LogTrace(Collections.EventIds.Epiforge_Extensions_Collections_RaisedCollectionChanged, "Raised CollectionChanged: {EventArgs}", eventArgs);
     }
 
     void RaiseDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
-        AnnounceCount();
+        ExceptionDispatchInfo? thrown = null;
+        try
+        {
+            AnnounceCount();
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
         Logger.WhenTracing()?.LogTrace(Collections.EventIds.Epiforge_Extensions_Collections_RaisingDictionaryChanged, "Raising DictionaryChanged: {EventArgs}", e);
-        dictionaryChanged?.Invoke(this, e);
+        try
+        {
+            NotifyDependents(e);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        try
+        {
+            dictionaryChanged?.Invoke(this, e);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        thrown?.Throw();
         Logger.WhenTracing()?.LogTrace(Collections.EventIds.Epiforge_Extensions_Collections_RaisedDictionaryChanged, "Raised DictionaryChanged: {EventArgs}", e);
     }
 
     void RaiseDictionaryChangedBoxed(NotifyDictionaryChangedEventArgs<object?, object?> e)
     {
-        AnnounceCount();
-        dictionaryChangedBoxed?.Invoke(this, e);
+        ExceptionDispatchInfo? thrown = null;
+        try
+        {
+            AnnounceCount();
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        try
+        {
+            NotifyHandles(e, true);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        try
+        {
+            dictionaryChangedBoxed?.Invoke(this, e);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        thrown?.Throw();
     }
 
     private protected override void RaiseNotification(object eventArguments)
@@ -544,7 +664,89 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             base.RaiseNotification(eventArguments);
     }
 
+    /// <summary>
+    /// Has this query describe its changes in the specified way for a reference to it through which a consumer listens to it, whether or not anything else listens for them described so, until <see cref="EndHandleObservation"/> is called for it
+    /// </summary>
+    internal void BeginHandleObservation(ObservableDictionaryChangeObservation observation)
+    {
+        lock (changeAccess)
+            switch (observation)
+            {
+                case ObservableDictionaryChangeObservation.BoxedDictionary:
+                    if (dictionaryChangedBoxed is null && boxedDictionaryHandles == 0)
+                        OnChangeObservationBegan(observation);
+                    Volatile.Write(ref boxedDictionaryHandles, boxedDictionaryHandles + 1);
+                    break;
+                case ObservableDictionaryChangeObservation.Collection:
+                    if (collectionChanged is null && collectionHandles == 0)
+                        OnChangeObservationBegan(observation);
+                    Volatile.Write(ref collectionHandles, collectionHandles + 1);
+                    break;
+                default:
+                    if (dictionaryChanged is null && dictionaryDependents == 0)
+                        OnChangeObservationBegan(observation);
+                    Volatile.Write(ref dictionaryDependents, dictionaryDependents + 1);
+                    break;
+            }
+    }
+
+    /// <summary>
+    /// Ends what <see cref="BeginHandleObservation"/> began
+    /// </summary>
+    internal void EndHandleObservation(ObservableDictionaryChangeObservation observation)
+    {
+        lock (changeAccess)
+            switch (observation)
+            {
+                case ObservableDictionaryChangeObservation.BoxedDictionary:
+                    Volatile.Write(ref boxedDictionaryHandles, boxedDictionaryHandles - 1);
+                    if (dictionaryChangedBoxed is null && boxedDictionaryHandles == 0)
+                        OnChangeObservationEnded(observation);
+                    break;
+                case ObservableDictionaryChangeObservation.Collection:
+                    Volatile.Write(ref collectionHandles, collectionHandles - 1);
+                    if (collectionChanged is null && collectionHandles == 0)
+                        OnChangeObservationEnded(observation);
+                    break;
+                default:
+                    Volatile.Write(ref dictionaryDependents, dictionaryDependents - 1);
+                    if (dictionaryChanged is null && dictionaryDependents == 0)
+                        OnChangeObservationEnded(observation);
+                    break;
+            }
+    }
+
+    /// <summary>
+    /// Subscribes a query derived from this one to its changes, described as changes of a dictionary, which it will receive before any handler subscribed to this query's events; while it is subscribed this query describes its changes so whether or not anything else listens for them
+    /// </summary>
+    internal ObservableQuerySubscription SubscribeDictionaryDependent(IObservableQueryDependent dependent)
+    {
+        lock (changeAccess)
+        {
+            if (dictionaryChanged is null && dictionaryDependents == 0)
+                OnChangeObservationBegan(ObservableDictionaryChangeObservation.Dictionary);
+            Volatile.Write(ref dictionaryDependents, dictionaryDependents + 1);
+        }
+        return SubscribeDependent(dependent);
+    }
+
     public abstract bool TryGetValue(TKey key, out TValue value);
+
+    /// <summary>
+    /// Ends what <see cref="SubscribeDictionaryDependent"/> began
+    /// </summary>
+    internal void UnsubscribeDictionaryDependent(ObservableQuerySubscription subscription)
+    {
+        lock (changeAccess)
+        {
+            if (subscription.IsRemoved)
+                return;
+            UnsubscribeDependent(subscription);
+            Volatile.Write(ref dictionaryDependents, dictionaryDependents - 1);
+            if (dictionaryDependents == 0 && dictionaryChanged is null)
+                OnChangeObservationEnded(ObservableDictionaryChangeObservation.Dictionary);
+        }
+    }
 
     #region Unsupported Operations
 
@@ -600,8 +802,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             aggregateQuery = (ObservableDictionaryAggregateQuery<TKey, TValue, TAccumulate, TResult>)cached!;
             ++aggregateQuery.Observations;
         }
-        built.Release();
-        return aggregateQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, aggregateQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -635,8 +836,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             allQuery = cached!;
             ++allQuery.Observations;
         }
-        built.Release();
-        return allQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, allQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -664,8 +864,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             }
             ++anyQuery.Observations;
         }
-        built.Release();
-        return anyQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, anyQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -697,8 +896,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             }
             ++anyQuery.Observations;
         }
-        built.Release();
-        return anyQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, anyQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -753,8 +951,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             }
             ++concurrentQuery.Observations;
         }
-        built.Release();
-        return concurrentQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, concurrentQuery.AsScoped());
     }
 
     IObservableDictionaryQuery<TKey, TResult> ObserveConversion<TResult>(bool isFilter)
@@ -782,8 +979,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             }
             ++conversionQuery.Observations;
         }
-        built.Release();
-        return ((ObservableDictionaryConversionQuery<TKey, TValue, TResult>)conversionQuery).AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, ((ObservableDictionaryConversionQuery<TKey, TValue, TResult>)conversionQuery).AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -813,8 +1009,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             }
             ++countQuery.Observations;
         }
-        built.Release();
-        return countQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, countQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -922,8 +1117,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             keyedQuery = cached!;
             ++keyedQuery.Observations;
         }
-        built.Release();
-        return keyedQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, keyedQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1070,8 +1264,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             selectQuery = cached!;
             ++selectQuery.Observations;
         }
-        built.Release();
-        return ((ObservableDictionarySelectQuery<TResultKey, TResultValue, TKey, TValue>)selectQuery).AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, ((ObservableDictionarySelectQuery<TResultKey, TResultValue, TKey, TValue>)selectQuery).AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1172,8 +1365,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             toCollectionQuery = cached!;
             ++toCollectionQuery.Observations;
         }
-        built.Release();
-        return ((ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>)toCollectionQuery).AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, ((ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>)toCollectionQuery).AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1204,8 +1396,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             usingSynchronizationContextQuery = cached!;
             ++usingSynchronizationContextQuery.Observations;
         }
-        built.Release();
-        return usingSynchronizationContextQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, usingSynchronizationContextQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1236,8 +1427,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             usingSynchronizationContextEventuallyQuery = cached!;
             ++usingSynchronizationContextEventuallyQuery.Observations;
         }
-        built.Release();
-        return usingSynchronizationContextEventuallyQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, usingSynchronizationContextEventuallyQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1277,8 +1467,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             valueForQuery = cached!;
             ++valueForQuery.Observations;
         }
-        built.Release();
-        return valueForQuery.AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, valueForQuery.AsScoped());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1312,8 +1501,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             whereQuery = cached!;
             ++whereQuery.Observations;
         }
-        built.Release();
-        return ((ObservableDictionaryWhereQuery<TKey, TValue>)whereQuery).AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, ((ObservableDictionaryWhereQuery<TKey, TValue>)whereQuery).AsScoped());
     }
 
     #endregion Observation Methods

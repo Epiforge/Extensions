@@ -8,12 +8,20 @@ abstract class ObservableExpression :
         internal readonly Exception Fault = fault;
     }
 
+    /// <summary>
+    /// Set where the thread evaluating asked for another evaluation from within its own, as a source it reads announces while it is read; an evaluation asked for by another thread is <see cref="evaluationRequested"/>
+    /// </summary>
+    const int askedByOwner = 16;
     const int evaluationRequested = 1;
-    const int flags = evaluationRequested | initializing | retired | tearDownPending;
+    const int flags = askedByOwner | evaluationRequested | initializing | retired | tearDownPending;
     const int initializing = 2;
-    const int ownerShift = 4;
+    const int ownerShift = 5;
     const int retired = 4;
     const int tearDownPending = 8;
+    /// <summary>
+    /// How many evaluations in a row, each asked for again from within itself on the thread evaluating, are made before the node is held as faulted instead: a source which announces on each of its first seven reads settles within them, which leaves room for a source announcing on its first few reads as it makes itself ready, while one which announces on every read is held as faulted after eight
+    /// </summary>
+    internal const int UnsettledEvaluationLimit = 8;
 
     internal static readonly PropertyChangedEventArgs EvaluationPropertyChangedEventArgs = new(nameof(Evaluation));
     internal static readonly PropertyChangingEventArgs EvaluationPropertyChangingEventArgs = new(nameof(Evaluation));
@@ -129,6 +137,11 @@ abstract class ObservableExpression :
     object? evaluation;
     protected readonly ExpressionObserver observer;
     readonly FastEqualityComparer resultEqualityComparer;
+    /// <summary>
+    /// What taking a value threw, by telling a dependent or disposing of the value replaced, for each node this thread is evaluating or building, kept for it to throw once the evaluation has ended; made only once something throws, so that a node costs nothing for it
+    /// </summary>
+    [ThreadStatic]
+    static List<(ObservableExpression Node, ExceptionDispatchInfo Thrown)>? thrownTaking;
 
     /// <summary>
     /// Is set once the observer has cached this node, which it does only once the node is built, so that a node built while another thread cached one for the same expression, and released for it, leaves that one in the cache
@@ -158,8 +171,7 @@ abstract class ObservableExpression :
             if (!ReferenceEquals(currentFault, value.Fault) || !resultEqualityComparer.Equals(currentResult, value.Result))
             {
                 Volatile.Write(ref evaluation, value.Fault is { } fault ? new FaultedEvaluation(fault) : value.Result);
-                NotifyDependentsChanged();
-                DisposeIfNecessaryAndPossible(currentResult);
+                Took(currentResult);
             }
         }
     }
@@ -236,6 +248,12 @@ abstract class ObservableExpression :
             }
             if ((state & retired) != 0 || (state & ~flags) == owner && !rerunOnReentry)
                 return;
+            if ((state & ~flags) == owner)
+            {
+                if ((state & askedByOwner) != 0 || ExchangeState(state | askedByOwner, state))
+                    return;
+                continue;
+            }
             if ((state & evaluationRequested) != 0)
             {
                 if ((state & ~flags) == owner || !observer.IsThreadSafe)
@@ -249,6 +267,34 @@ abstract class ObservableExpression :
                 return;
         }
         EvaluateAndRelinquish(owner);
+    }
+
+    /// <summary>
+    /// Does what a derived observation has to do which must not be done beside an evaluation, which is nothing unless it says otherwise
+    /// </summary>
+    private protected virtual void BetweenEvaluations()
+    {
+    }
+
+    /// <summary>
+    /// Has <see cref="BetweenEvaluations"/> done where no evaluation is under way, holding evaluations off meanwhile as an evaluation does and evaluating before letting go if one was asked for meanwhile, whatever it throws; yields <c>false</c>, having done nothing, where an evaluation is under way or the observation is retired
+    /// </summary>
+    private protected bool TryDoBetweenEvaluations()
+    {
+        var owner = Environment.CurrentManagedThreadId << ownerShift;
+        if (!ExchangeState(owner, 0))
+            return false;
+        ExceptionDispatchInfo? thrown = null;
+        try
+        {
+            BetweenEvaluations();
+        }
+        catch (Exception ex)
+        {
+            thrown = ExceptionDispatchInfo.Capture(ex);
+        }
+        Relinquish(owner, thrown);
+        return true;
     }
 
     /// <summary>
@@ -266,20 +312,13 @@ abstract class ObservableExpression :
 
     void EvaluateAndRelinquish(int owner)
     {
-        try
-        {
-            Evaluate();
-        }
-        catch
-        {
-            Abandon();
-            throw;
-        }
-        Relinquish(owner);
+        ExceptionDispatchInfo? thrown = null;
+        EvaluateKeeping(ref thrown);
+        Relinquish(owner, thrown);
     }
 
     /// <summary>
-    /// Lets go of evaluating because an evaluation threw, keeping the node retired if it was and tearing it down if that was left to this thread
+    /// Lets go of building because building threw, keeping the node retired if it was and tearing it down if that was left to this thread; an evaluation asked for meanwhile is dropped, as there is no node built to evaluate
     /// </summary>
     void Abandon()
     {
@@ -298,17 +337,24 @@ abstract class ObservableExpression :
     /// </summary>
     void EvaluateAsOwner()
     {
-        if ((Volatile.Read(ref evaluating) & ~evaluationRequested) == (Environment.CurrentManagedThreadId << ownerShift | initializing))
+        if ((Volatile.Read(ref evaluating) & ~(evaluationRequested | askedByOwner)) == (Environment.CurrentManagedThreadId << ownerShift | initializing))
             Evaluate();
         else
             EvaluateOnce();
     }
 
+    void Relinquish(int owner) =>
+        Relinquish(owner, null);
+
     /// <summary>
-    /// Lets go of evaluating, first evaluating again for as long as something asked for an evaluation while this thread held it
+    /// Lets go of evaluating, first evaluating again for as long as something asked for an evaluation while this thread held it; where each of <see cref="UnsettledEvaluationLimit"/> evaluations in a row was asked for again from within itself and by nothing else, the node is held as faulted instead of being evaluated again, since what it reads announces a change every time it is read
     /// </summary>
-    void Relinquish(int owner)
+    /// <remarks>
+    /// What an evaluation, holding the node as faulted or tearing it down throws keeps no evaluation asked for from being made and nothing from being let go of; the first exception, including one thrown before letting go began, is thrown once the node is let go of
+    /// </remarks>
+    void Relinquish(int owner, ExceptionDispatchInfo? thrown)
     {
+        var roundsAskedByItself = 0;
         while (true)
         {
             var state = Volatile.Read(ref evaluating);
@@ -317,27 +363,54 @@ abstract class ObservableExpression :
                 if (!ExchangeState(retired, state))
                     continue;
                 if ((state & tearDownPending) != 0)
-                    TearDown();
+                    try
+                    {
+                        TearDown();
+                    }
+                    catch (Exception ex)
+                    {
+                        thrown ??= ExceptionDispatchInfo.Capture(ex);
+                    }
+                thrown?.Throw();
                 return;
             }
-            if ((state & evaluationRequested) == 0)
+            if ((state & (evaluationRequested | askedByOwner)) == 0)
             {
-                if (ExchangeState(0, state))
-                    return;
-                continue;
+                if (!ExchangeState(0, state))
+                    continue;
+                thrown?.Throw();
+                return;
             }
             if (!ExchangeState(owner, state))
                 continue;
-            try
+            if ((state & evaluationRequested) != 0)
+                roundsAskedByItself = 0;
+            else if (++roundsAskedByItself >= UnsettledEvaluationLimit)
             {
-                Evaluate();
+                HoldAsNeverSettledKeeping(ref thrown);
+                continue;
             }
-            catch
-            {
-                Abandon();
-                throw;
-            }
+            EvaluateKeeping(ref thrown);
         }
+    }
+
+    /// <summary>
+    /// Holds the node as faulted because what it reads announced a change every time it was read, so that its evaluation never settled, and warns the observer's logger
+    /// </summary>
+    void HoldAsNeverSettled()
+    {
+        string described;
+        try
+        {
+            described = Expression.ToString();
+        }
+        catch (NotSupportedException)
+        {
+            described = GetType().Name;
+        }
+        var fault = new InvalidOperationException($"Something {described} reads announced a change to a member it read during every evaluation, so its evaluation never settled");
+        Evaluation = (fault, defaultResult);
+        observer.TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_EvaluationNeverSettled, fault, "{Expression} is held as faulted because something it reads announced a change to a member it read during each of {Evaluations} evaluations in a row on the thread evaluating it, so its evaluation never settled", described, UnsettledEvaluationLimit);
     }
 
     /// <summary>
@@ -347,8 +420,94 @@ abstract class ObservableExpression :
     {
         var currentResult = CurrentEvaluation.Result;
         Volatile.Write(ref evaluation, result);
-        NotifyDependentsChanged();
-        DisposeIfNecessaryAndPossible(currentResult);
+        Took(currentResult);
+    }
+
+    /// <summary>
+    /// Tells the dependents the node took a new value and disposes of the value it replaced, going past what either throws; where this thread is evaluating or building the node, the first exception is kept for it to throw once the evaluation has ended, so that the node never takes it for its own fault and the new value stays, and otherwise it is thrown at once
+    /// </summary>
+    void Took(object? replaced)
+    {
+        ExceptionDispatchInfo? thrown = null;
+        try
+        {
+            NotifyDependentsChanged();
+        }
+        catch (Exception ex)
+        {
+            thrown = ExceptionDispatchInfo.Capture(ex);
+        }
+        try
+        {
+            DisposeIfNecessaryAndPossible(replaced);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        if (thrown is null)
+            return;
+        if (!IsEvaluatingOnThisThread)
+            thrown.Throw();
+        var kept = thrownTaking ??= [];
+        for (var i = 0; i < kept.Count; ++i)
+            if (ReferenceEquals(kept[i].Node, this))
+                return;
+        kept.Add((this, thrown));
+    }
+
+    /// <summary>
+    /// Evaluates, keeping what the evaluation throws and what taking its value throws in the place specified, the first of them where none is there already, rather than throwing either
+    /// </summary>
+    void EvaluateKeeping(ref ExceptionDispatchInfo? thrown)
+    {
+        ExceptionDispatchInfo? evaluationThrew = null;
+        try
+        {
+            Evaluate();
+        }
+        catch (Exception ex)
+        {
+            evaluationThrew = ExceptionDispatchInfo.Capture(ex);
+        }
+        TakeKept(ref thrown);
+        if (evaluationThrew is not null)
+            thrown ??= evaluationThrew;
+    }
+
+    /// <summary>
+    /// Holds the node as faulted as <see cref="HoldAsNeverSettled"/> does, keeping what that throws in the place specified rather than throwing it
+    /// </summary>
+    void HoldAsNeverSettledKeeping(ref ExceptionDispatchInfo? thrown)
+    {
+        ExceptionDispatchInfo? holdingThrew = null;
+        try
+        {
+            HoldAsNeverSettled();
+        }
+        catch (Exception ex)
+        {
+            holdingThrew = ExceptionDispatchInfo.Capture(ex);
+        }
+        TakeKept(ref thrown);
+        if (holdingThrew is not null)
+            thrown ??= holdingThrew;
+    }
+
+    /// <summary>
+    /// Moves what taking a value threw for this node into the place specified, where none is there already, and forgets it
+    /// </summary>
+    void TakeKept(ref ExceptionDispatchInfo? thrown)
+    {
+        if (thrownTaking is not { Count: > 0 } kept)
+            return;
+        for (var i = 0; i < kept.Count; ++i)
+            if (ReferenceEquals(kept[i].Node, this))
+            {
+                thrown ??= kept[i].Thrown;
+                kept.RemoveAt(i);
+                return;
+            }
     }
 
     /// <summary>
@@ -396,35 +555,63 @@ abstract class ObservableExpression :
         }
         catch
         {
+            ExceptionDispatchInfo? discarded = null;
+            TakeKept(ref discarded);
             Abandon();
             throw;
         }
+        ExceptionDispatchInfo? thrown = null;
+        TakeKept(ref thrown);
         observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionInitialized, "Initialized observation of {Expression}", Expression);
-        Relinquish(owner);
+        Relinquish(owner, thrown);
     }
 
+    /// <summary>
+    /// Tells every dependent the evaluation changed, going past what telling one throws and throwing the first exception once every one has been told
+    /// </summary>
     private protected virtual void NotifyDependentsChanged()
     {
         var current = Volatile.Read(ref firstDependent);
+        ExceptionDispatchInfo? thrown = null;
         while (current is not null)
         {
             var following = current.Next;
             if (!current.IsRemoved)
-                current.Dependent.OnDependencyEvaluationChanged(this);
+                try
+                {
+                    current.Dependent.OnDependencyEvaluationChanged(this);
+                }
+                catch (Exception ex)
+                {
+                    thrown ??= ExceptionDispatchInfo.Capture(ex);
+                }
             current = following;
         }
+        thrown?.Throw();
     }
 
+    /// <summary>
+    /// Tells every dependent the contents of the value changed, going past what telling one throws and throwing the first exception once every one has been told
+    /// </summary>
     private protected virtual void NotifyDependentsOfValueContentsChanged()
     {
         var current = Volatile.Read(ref firstDependent);
+        ExceptionDispatchInfo? thrown = null;
         while (current is not null)
         {
             var following = current.Next;
             if (!current.IsRemoved)
-                current.Dependent.OnDependencyValueContentsChanged(this);
+                try
+                {
+                    current.Dependent.OnDependencyValueContentsChanged(this);
+                }
+                catch (Exception ex)
+                {
+                    thrown ??= ExceptionDispatchInfo.Capture(ex);
+                }
             current = following;
         }
+        thrown?.Throw();
     }
 
     internal (Exception? Fault, object? Result) CurrentEvaluation =>
@@ -437,6 +624,47 @@ abstract class ObservableExpression :
         state is FaultedEvaluation faulted ? (faulted.Fault, defaultResult) : (null, state);
 
     protected abstract void OnInitialization();
+
+    /// <summary>
+    /// Lets go of an operand and of this node's subscription to it as the node is torn down, going past what either throws, the first exception being kept to be thrown once every step of tearing down has run
+    /// </summary>
+    private protected static void ReleaseOperand(ObservableExpression? operand, ObservableExpressionSubscription? subscription, ref ExceptionDispatchInfo? thrown)
+    {
+        if (operand is null)
+            return;
+        if (subscription is not null)
+            try
+            {
+                operand.UnsubscribeDependent(subscription);
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
+        try
+        {
+            operand.Release();
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+    }
+
+    /// <summary>
+    /// Disposes of the value this node holds as it is torn down, where it ought to be, going past what that throws, the first exception being kept to be thrown once every step of tearing down has run
+    /// </summary>
+    private protected void DisposeValueIfNecessaryAndPossible(ref ExceptionDispatchInfo? thrown)
+    {
+        try
+        {
+            DisposeValueIfNecessaryAndPossible();
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void RemovedFromCache() =>
@@ -539,11 +767,15 @@ abstract class ScopedObservableExpression :
     private protected readonly ObservableExpression observableExpression;
     readonly ExpressionObserver observer;
     IReadOnlyList<object?>? arguments;
+    EventHandler[]? disposedHandlers;
+    EventHandler[]? disposingHandlers;
     int disposed;
     Expression? expression;
     object? evaluationState = EvaluationAnnouncement.Unread;
     bool notificationForced;
     bool notificationPending;
+    PropertyChangedEventHandler[]? propertyChanged;
+    PropertyChangingEventHandler[]? propertyChanging;
     readonly ObservableExpressionSubscription? subscription;
 
     private protected (Exception? Fault, object? Result) evaluation =>
@@ -572,24 +804,63 @@ abstract class ScopedObservableExpression :
     public IExpressionObserver Observer =>
         observer;
 
-    public event PropertyChangedEventHandler? PropertyChanged;
+    public event PropertyChangedEventHandler? PropertyChanged
+    {
+        add => EventHandlers.Add(ref propertyChanged, value);
+        remove => EventHandlers.Remove(ref propertyChanged, value);
+    }
 
-    public event PropertyChangingEventHandler? PropertyChanging;
+    public event PropertyChangingEventHandler? PropertyChanging
+    {
+        add => EventHandlers.Add(ref propertyChanging, value);
+        remove => EventHandlers.Remove(ref propertyChanging, value);
+    }
 
-    public event EventHandler? Disposed;
+    public event EventHandler? Disposed
+    {
+        add => EventHandlers.Add(ref disposedHandlers, value);
+        remove => EventHandlers.Remove(ref disposedHandlers, value);
+    }
 
-    public event EventHandler? Disposing;
+    public event EventHandler? Disposing
+    {
+        add => EventHandlers.Add(ref disposingHandlers, value);
+        remove => EventHandlers.Remove(ref disposingHandlers, value);
+    }
 
     public void Dispose()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0)
             return;
         var e = EventArgs.Empty;
-        Disposing?.Invoke(this, e);
+        ExceptionDispatchInfo? thrown = null;
+        try
+        {
+            EventHandlers.Raise(Volatile.Read(ref disposingHandlers), this, e);
+        }
+        catch (Exception ex)
+        {
+            thrown = ExceptionDispatchInfo.Capture(ex);
+        }
         if (subscription is { } dependency)
             observableExpression.UnsubscribeDependent(dependency);
-        observableExpression.Release();
-        Disposed?.Invoke(this, e);
+        try
+        {
+            observableExpression.Release();
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        try
+        {
+            EventHandlers.Raise(Volatile.Read(ref disposedHandlers), this, e);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        thrown?.Throw();
     }
 
     void IEvaluationAnnouncer.ClearPendingNotification() =>
@@ -611,10 +882,10 @@ abstract class ScopedObservableExpression :
     }
 
     void IEvaluationAnnouncer.RaiseEvaluationChanged() =>
-        PropertyChanged?.Invoke(this, ObservableExpression.EvaluationPropertyChangedEventArgs);
+        EventHandlers.Raise(Volatile.Read(ref propertyChanged), this, ObservableExpression.EvaluationPropertyChangedEventArgs);
 
     void IEvaluationAnnouncer.RaiseEvaluationChanging() =>
-        PropertyChanging?.Invoke(this, ObservableExpression.EvaluationPropertyChangingEventArgs);
+        EventHandlers.Raise(Volatile.Read(ref propertyChanging), this, ObservableExpression.EvaluationPropertyChangingEventArgs);
 
     void RaiseIfEvaluationChanged() =>
         EvaluationAnnouncement.RaiseIfEvaluationChanged(this, observer, observableExpression, ref evaluationState, ref notificationForced);

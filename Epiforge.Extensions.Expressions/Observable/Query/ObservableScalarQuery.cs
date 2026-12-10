@@ -26,7 +26,7 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
         {
             if (value.Fault is AggregateException && FaultList.DescribeTheSame(evaluation.Fault, value.Fault))
                 value = (evaluation.Fault, value.Result);
-            if (SetBackedProperty(ref evaluation, in value, ObservableExpression.EvaluationPropertyChangingEventArgs, ObservableExpression.EvaluationPropertyChangedEventArgs) && Logger is { } logger && logger.IsEnabled(LogLevel.Trace))
+            if (SetBackedPropertyPastAThrow(ref evaluation, in value, ObservableExpression.EvaluationPropertyChangingEventArgs, ObservableExpression.EvaluationPropertyChangedEventArgs) && Logger is { } logger && logger.IsEnabled(LogLevel.Trace))
             {
                 if (value.Fault is { } fault)
                     logger.LogTrace(EventIds.Epiforge_Extensions_Expressions_QueryFaulted, fault, "{ScalarQuery} faulted: {Fault}", this, fault);
@@ -66,8 +66,7 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
             transformQuery = cached!;
             ++transformQuery.Observations;
         }
-        built.Release();
-        return ((ObservableScalarQuery<TTransform>)transformQuery).AsScoped();
+        return ObservableQuery.ReleaseLosingBuild(built, ((ObservableScalarQuery<TTransform>)transformQuery).AsScoped());
     }
 
     /// <summary>

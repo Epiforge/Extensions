@@ -56,27 +56,14 @@ sealed class ObservableInvocationExpression(ExpressionObserver observer, Invocat
 
     private protected override void TearDown()
     {
-        if (observableExpression is not null)
-        {
-            if (observableExpressionSubscription is { } observableExpressionDependency)
-                observableExpression.UnsubscribeDependent(observableExpressionDependency);
-            observableExpression.Release();
-        }
-        if (observableDelegateExpression is not null)
-        {
-            if (observableDelegateExpressionSubscription is { } observableDelegateExpressionDependency)
-                observableDelegateExpression.UnsubscribeDependent(observableDelegateExpressionDependency);
-            observableDelegateExpression.Release();
-        }
+        ExceptionDispatchInfo? thrown = null;
+        ReleaseOperand(observableExpression, observableExpressionSubscription, ref thrown);
+        ReleaseOperand(observableDelegateExpression, observableDelegateExpressionSubscription, ref thrown);
         if (observableArguments is not null)
             for (int i = 0, ii = observableArguments.Count; i < ii; i++)
-            {
-                var obserableArgument = observableArguments[i];
-                if (observableArgumentSubscriptions?[i] is { } obserableArgumentDependency)
-                    obserableArgument.UnsubscribeDependent(obserableArgumentDependency);
-                obserableArgument.Release();
-            }
+                ReleaseOperand(observableArguments[i], observableArgumentSubscriptions?[i], ref thrown);
         RemovedFromCache();
+        thrown?.Throw();
     }
 
     protected override void Evaluate()

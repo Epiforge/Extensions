@@ -10,6 +10,16 @@ sealed class ObservableCollectionOrderingComparer<TElement>(bool[] directions) :
     IComparer<ObservableCollectionOrderingComparer<TElement>.Entry>
 {
     /// <summary>
+    /// What a key's comparison threw while <see cref="KeepsWhatComparingThrows"/>, the first of it, kept for the owning ordering to throw once the source change it is following has been followed to its end, or taken by the key change during which it was kept before that change lets go of the ordering's lock
+    /// </summary>
+    internal ExceptionDispatchInfo? Thrown;
+
+    /// <summary>
+    /// Whether a key's comparison which throws is taken as finding the keys equal, its exception kept in <see cref="Thrown"/>, so that a sort or a search of the order finishes; set only while the owning ordering follows a source change or places a key change, with its lock held
+    /// </summary>
+    internal bool KeepsWhatComparingThrows;
+
+    /// <summary>
     /// The keys an ordering keeps for one distinct element, the observations yielding them and where the element stands
     /// </summary>
     /// <remarks>
@@ -23,8 +33,28 @@ sealed class ObservableCollectionOrderingComparer<TElement>(bool[] directions) :
         internal PrefixWeightedSequenceNode<Entry>? Node;
         internal int Occurrences;
 
+        /// <summary>
+        /// Gets/sets when the entry's keys were first evaluated, which only an entry made to remember it keeps, and only an ordering which listens to its elements itself asks to have remembered
+        /// </summary>
+        internal virtual long Arrival
+        {
+            get => 0;
+            set
+            {
+            }
+        }
+
+        /// <summary>
+        /// Gets the word by which a thread claims the entry to evaluate one of its keys for a change, two bits of it to a key, which only an entry made to remember when its keys were first evaluated keeps, and which is only ever changed by exchange
+        /// </summary>
+        internal virtual ref long Claims =>
+            throw new NotSupportedException();
+
         internal static Entry Create(TElement element, int keyCount) =>
             keyCount > 1 ? new EntryWithLaterKeys(element, keyCount - 1) : new Entry(element);
+
+        internal static Entry CreateArriving(TElement element, int keyCount, long arrival) =>
+            keyCount > 1 ? new ArrivingEntryWithLaterKeys(element, keyCount - 1) { Arrival = arrival } : new ArrivingEntry(element) { Arrival = arrival };
 
         internal ref Key KeyAt(int index)
         {
@@ -37,10 +67,38 @@ sealed class ObservableCollectionOrderingComparer<TElement>(bool[] directions) :
     /// <summary>
     /// An entry of an ordering by more than one key, holding the keys after the first
     /// </summary>
-    internal sealed class EntryWithLaterKeys(TElement element, int laterKeyCount) :
+    internal class EntryWithLaterKeys(TElement element, int laterKeyCount) :
         Entry(element)
     {
         internal readonly Key[] LaterKeys = new Key[laterKeyCount];
+    }
+
+    /// <summary>
+    /// An entry which remembers when its keys were first evaluated
+    /// </summary>
+    internal sealed class ArrivingEntry(TElement element) :
+        Entry(element)
+    {
+        long claims;
+
+        internal override long Arrival { get; set; }
+
+        internal override ref long Claims =>
+            ref claims;
+    }
+
+    /// <summary>
+    /// An entry of an ordering by more than one key which remembers when its keys were first evaluated
+    /// </summary>
+    internal sealed class ArrivingEntryWithLaterKeys(TElement element, int laterKeyCount) :
+        EntryWithLaterKeys(element, laterKeyCount)
+    {
+        long claims;
+
+        internal override long Arrival { get; set; }
+
+        internal override ref long Claims =>
+            ref claims;
     }
 
     internal struct Key
@@ -65,7 +123,19 @@ sealed class ObservableCollectionOrderingComparer<TElement>(bool[] directions) :
             }
             if (yComparable is null)
                 return isDescending ? -1 : 1;
-            var comparison = xComparable.CompareTo(yComparable);
+            int comparison;
+            if (!KeepsWhatComparingThrows)
+                comparison = xComparable.CompareTo(yComparable);
+            else
+                try
+                {
+                    comparison = xComparable.CompareTo(yComparable);
+                }
+                catch (Exception ex)
+                {
+                    Thrown ??= ExceptionDispatchInfo.Capture(ex);
+                    comparison = 0;
+                }
             if (comparison != 0)
                 return isDescending ? comparison > 0 ? -1 : 1 : comparison;
         }

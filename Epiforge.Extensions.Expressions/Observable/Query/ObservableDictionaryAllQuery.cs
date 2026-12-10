@@ -1,12 +1,15 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableDictionaryAllQuery<TKey, TValue>(CollectionObserver collectionObserver, ObservableDictionaryQuery<TKey, TValue> observableDictionaryQuery, Expression<Func<TKey, TValue, bool>> predicate) :
-    ObservableDictionaryScalarQuery<TKey, TValue, bool>(collectionObserver, observableDictionaryQuery)
+    ObservableDictionaryScalarQuery<TKey, TValue, bool>(collectionObserver, observableDictionaryQuery),
+    IObservableQueryDependent
     where TKey : notnull
 {
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     IObservableDictionaryQuery<TKey, TValue>? where;
     int observableDictionaryQueryCount;
+    ObservableQuerySubscription? observableDictionaryQuerySubscription;
+    ObservableQuerySubscription? whereSubscription;
 
     internal readonly Expression<Func<TKey, TValue, bool>> Predicate = predicate;
 
@@ -17,10 +20,9 @@ sealed class ObservableDictionaryAllQuery<TKey, TValue>(CollectionObserver colle
             var removeFromCache = observableDictionaryQuery.QueryDisposed(this);
             if (removeFromCache)
             {
-                observableDictionaryQuery.DictionaryChanged -= ObservableDictionaryQueryDictionaryChanged;
-                observableDictionaryQuery.PropertyChanged -= ObservableDictionaryQueryPropertyChanged;
-                ((INotifyDictionaryChanged<TKey, TValue>)where!).DictionaryChanged -= WhereDictionaryChanged;
-                where.Dispose();
+                observableDictionaryQuery.UnsubscribeDictionaryDependent(observableDictionaryQuerySubscription!);
+                ((ObservableDictionaryQuery<TKey, TValue>)Unscoped(where!)).UnsubscribeDictionaryDependent(whereSubscription!);
+                where!.Dispose();
                 RemovedFromCache();
             }
             return removeFromCache;
@@ -31,18 +33,32 @@ sealed class ObservableDictionaryAllQuery<TKey, TValue>(CollectionObserver colle
     void Evaluate() =>
         Evaluation = where!.OperationFault is { } whereFault ? (whereFault, default) : (null, observableDictionaryQueryCount == where.Count);
 
-    void ObservableDictionaryQueryDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
+    void ObservableDictionaryQueryDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         using var changeHold = HoldOwnChanges();
         observableDictionaryQueryCount = e.Action is NotifyDictionaryChangedAction.Reset ? observableDictionaryQuery.Count : observableDictionaryQueryCount + (e.NewItems?.Count ?? 0) - (e.OldItems?.Count ?? 0);
         Evaluate();
     }
 
-    void ObservableDictionaryQueryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void ObservableDictionaryQueryPropertyChanged(PropertyChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         if (e.PropertyName == nameof(ObservableDictionaryQuery<,>.OperationFault))
             Evaluate();
+    }
+
+    void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e)
+    {
+        if (ReferenceEquals(subscription, observableDictionaryQuerySubscription))
+            ObservableDictionaryQueryDictionaryChanged((NotifyDictionaryChangedEventArgs<TKey, TValue>)e);
+        else if (ReferenceEquals(subscription, whereSubscription))
+            WhereDictionaryChanged((NotifyDictionaryChangedEventArgs<TKey, TValue>)e);
+    }
+
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
+    {
+        if (ReferenceEquals(subscription, observableDictionaryQuerySubscription))
+            ObservableDictionaryQueryPropertyChanged(e);
     }
 
     protected override void OnInitialization()
@@ -50,16 +66,15 @@ sealed class ObservableDictionaryAllQuery<TKey, TValue>(CollectionObserver colle
         where = observableDictionaryQuery.ObserveWhere(Predicate);
         using var changeHold = HoldChangesOf(observableDictionaryQuery, Unscoped(where));
         observableDictionaryQueryCount = observableDictionaryQuery.Count;
-        ((INotifyDictionaryChanged<TKey, TValue>)where).DictionaryChanged += WhereDictionaryChanged;
-        observableDictionaryQuery.DictionaryChanged += ObservableDictionaryQueryDictionaryChanged;
-        observableDictionaryQuery.PropertyChanged += ObservableDictionaryQueryPropertyChanged;
+        whereSubscription = ((ObservableDictionaryQuery<TKey, TValue>)Unscoped(where)).SubscribeDictionaryDependent(this);
+        observableDictionaryQuerySubscription = observableDictionaryQuery.SubscribeDictionaryDependent(this);
         Evaluate();
     }
 
     public override string ToString() =>
         $"all {observableDictionaryQuery} matching {Predicate}";
 
-    void WhereDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
+    void WhereDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         using var changeHold = HoldOwnChanges();
         Evaluate();

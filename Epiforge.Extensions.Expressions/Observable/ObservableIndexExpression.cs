@@ -32,23 +32,22 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
 
     private protected override void TearDown()
     {
-        DisposeValueIfNecessaryAndPossible();
-        UnsubscribeFromObjectValueNotifications();
-        if (@object is not null)
+        ExceptionDispatchInfo? thrown = null;
+        DisposeValueIfNecessaryAndPossible(ref thrown);
+        try
         {
-            if (objectSubscription is { } objectDependency)
-                @object.UnsubscribeDependent(objectDependency);
-            @object.Release();
+            UnsubscribeFromObjectValueNotifications();
         }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        ReleaseOperand(@object, objectSubscription, ref thrown);
         if (arguments is { } nonNullArguments)
             for (int i = 0, ii = nonNullArguments.Count; i < ii; ++i)
-            {
-                var argument = nonNullArguments[i];
-                if (argumentSubscriptions?[i] is { } argumentDependency)
-                    argument.UnsubscribeDependent(argumentDependency);
-                argument.Release();
-            }
+                ReleaseOperand(nonNullArguments[i], argumentSubscriptions?[i], ref thrown);
         RemovedFromCache();
+        thrown?.Throw();
     }
 
     protected override void Evaluate()
@@ -233,9 +232,17 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
 
     void UnsubscribeFromObjectValueNotifications()
     {
-        observer.SourceNotifications.Detach(contentsAttachment);
+        var contents = contentsAttachment;
         contentsAttachment = null;
-        observer.SourceNotifications.Detach(propertyAttachment);
+        var property = propertyAttachment;
         propertyAttachment = null;
+        try
+        {
+            observer.SourceNotifications.Detach(contents);
+        }
+        finally
+        {
+            observer.SourceNotifications.Detach(property);
+        }
     }
 }

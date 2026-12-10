@@ -1,7 +1,8 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> observableCollectionQuery, Expression<Func<TElement, TResult>> selector) :
-    ObservableCollectionScalarQuery<TElement, TResult>(collectionObserver, observableCollectionQuery)
+    ObservableCollectionScalarQuery<TElement, TResult>(collectionObserver, observableCollectionQuery),
+    IObservableQueryDependent
 {
 #if IS_NET_9_0_OR_GREATER
     readonly Lock access = new();
@@ -13,6 +14,7 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
     Func<TResult, TResult, TResult>? divide;
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     IObservableCollectionQuery<TResult>? select;
+    ObservableQuerySubscription? selectSubscription;
     TResult sum = default!;
     Func<TResult, TResult, TResult>? subtract;
 
@@ -27,8 +29,7 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
             {
                 if (select is not null)
                 {
-                    select.CollectionChanged -= SelectCollectionChanged;
-                    select.PropertyChanged -= SelectPropertyChanged;
+                    Unscoped(select).UnsubscribeDependent(selectSubscription!);
                     select.Dispose();
                 }
                 RemovedFromCache();
@@ -47,8 +48,7 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
         using var changeHold = HoldChangesOf(Unscoped(select));
         lock (access)
             Recompute();
-        select.CollectionChanged += SelectCollectionChanged;
-        select.PropertyChanged += SelectPropertyChanged;
+        selectSubscription = Unscoped(select).SubscribeDependent(this);
     }
 
     void Publish()
@@ -90,7 +90,7 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
         Publish();
     }
 
-    void SelectCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         lock (access)
@@ -111,7 +111,7 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
         }
     }
 
-    void SelectPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (e.PropertyName == nameof(IObservableCollectionQuery<>.OperationFault))

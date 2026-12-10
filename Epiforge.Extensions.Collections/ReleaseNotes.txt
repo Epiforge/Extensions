@@ -1,0 +1,1 @@
+`PrefixWeightedSequenceNode<T>` gains `ItemReference`, a reference to the item at its position, through which a member of an item of a value type can be changed where it is held, as a query keeping a word of state in each item does; the sequence reads nothing of its items, so such a change does not affect it.

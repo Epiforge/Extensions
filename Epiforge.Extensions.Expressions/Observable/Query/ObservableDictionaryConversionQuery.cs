@@ -7,7 +7,8 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 /// A cast was a projection by lambdas doing the cast, and a type filter was a filter by a lambda testing the type followed by that projection, each observing every value as a projection or a filter must, though nothing those observations could hear would change what they yielded. This keeps their results, faults and announcements: a value which cannot be cast is left out and is a fault of its own, named by its key; a value which is not of the type is left out of a type filter without a fault; and the results look keys up by the source's comparer
 /// </remarks>
 sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(CollectionObserver collectionObserver, ObservableDictionaryQuery<TKey, TValue> source, bool isFilter) :
-    ObservableDictionaryQuery<TKey, TResult>(collectionObserver)
+    ObservableDictionaryQuery<TKey, TResult>(collectionObserver),
+    IObservableQueryDependent
     where TKey : notnull
 {
     readonly object access = new();
@@ -27,6 +28,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
     /// The results, made when the query is initialized so that they can be sized for the source
     /// </summary>
     ObservableDictionary<TKey, TResult> result = null!;
+    ObservableQuerySubscription? sourceSubscription;
     IReadOnlyList<TResult>? valuesSnapshot;
 
     public override TResult this[TKey key]
@@ -117,8 +119,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
                 lock (access)
                 {
                     released = true;
-                    source.DictionaryChanged -= SourceDictionaryChanged;
-                    source.PropertyChanged -= SourcePropertyChanged;
+                    source.UnsubscribeDictionaryDependent(sourceSubscription!);
                     result.CollectionChanged -= ResultCollectionChanged;
                     ((INotifyDictionaryChanged)result).DictionaryChanged -= ResultDictionaryChangedBoxed;
                     result.DictionaryChanged -= ResultDictionaryChanged;
@@ -187,8 +188,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
                 ConvertInto(keyValuePair, result, ref faultList, null);
             OperationFault = faultList?.Fault;
             InheritOperationFault(source.OperationFault);
-            source.DictionaryChanged += SourceDictionaryChanged;
-            source.PropertyChanged += SourcePropertyChanged;
+            sourceSubscription = source.SubscribeDictionaryDependent(this);
             result.PropertyChanging += ResultPropertyChanging;
             result.PropertyChanged += ResultPropertyChanged;
         }
@@ -271,7 +271,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
                     OperationFault = faultList.Fault;
     }
 
-    void SourceDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
+    void SourceDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (followingSourceChange)
@@ -292,7 +292,10 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
         }
     }
 
-    void SourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e) =>
+        SourceDictionaryChanged((NotifyDictionaryChangedEventArgs<TKey, TValue>)e);
+
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(OperationFault))
         {

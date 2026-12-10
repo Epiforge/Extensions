@@ -1,12 +1,14 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableCollectionUsingSynchronizationCallbackQuery<TElement>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> source, object context, CollectionSynchronizationCallback synchronizationCallback) :
-    ObservableCollectionQuery<TElement>(collectionObserver)
+    ObservableCollectionQuery<TElement>(collectionObserver),
+    IObservableQueryDependent
 {
     Action? applyPendingChangesAction;
     Action? applyPendingChangesInCallbackAction;
     ObservableRangeCollection<TElement>? elements;
     readonly ConcurrentQueue<(NotifyCollectionChangedEventArgs change, List<TElement>? reset)> pending = new();
+    ObservableQuerySubscription? sourceSubscription;
     internal readonly object Context = context;
     internal readonly CollectionSynchronizationCallback SynchronizationCallback = synchronizationCallback;
 
@@ -23,8 +25,7 @@ sealed class ObservableCollectionUsingSynchronizationCallbackQuery<TElement>(Col
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
-                source.CollectionChanged -= SourceCollectionChanged;
-                source.PropertyChanged -= SourcePropertyChanged;
+                source.UnsubscribeDependent(sourceSubscription!);
                 elements!.CollectionChanged -= ElementsCollectionChanged;
                 ((INotifyPropertyChanged)elements!).PropertyChanged -= ElementsPropertyChanged;
                 RemovedFromCache();
@@ -41,8 +42,7 @@ sealed class ObservableCollectionUsingSynchronizationCallbackQuery<TElement>(Col
     {
         using var changeHold = HoldChangesOf(source);
         elements = new(source);
-        source.CollectionChanged += SourceCollectionChanged;
-        source.PropertyChanged += SourcePropertyChanged;
+        sourceSubscription = source.SubscribeDependent(this);
         OperationFault = source.OperationFault;
         elements.CollectionChanged += ElementsCollectionChanged;
         ((INotifyPropertyChanged)elements).PropertyChanged += ElementsPropertyChanged;
@@ -101,13 +101,13 @@ sealed class ObservableCollectionUsingSynchronizationCallbackQuery<TElement>(Col
     Action ApplyPendingChangesInCallbackAction =>
         applyPendingChangesInCallbackAction ??= () => SynchronizationCallback(this, Context, ApplyPendingChangesAction, true);
 
-    void SourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         pending.Enqueue((e, e.Action is NotifyCollectionChangedAction.Reset ? [.. source] : null));
         DeferUntilChangeLocksReleased(ApplyPendingChangesInCallbackAction);
     }
 
-    void SourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(OperationFault))
             DeferUntilChangeLocksReleased(() => SynchronizationCallback(this, Context, () =>

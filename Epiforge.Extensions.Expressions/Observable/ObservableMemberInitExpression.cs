@@ -21,22 +21,14 @@ sealed class ObservableMemberInitExpression(ExpressionObserver observer, MemberI
 
     private protected override void TearDown()
     {
-        DisposeValueIfNecessaryAndPossible();
-        if (newObservableExpression is not null)
-        {
-            if (newObservableExpressionSubscription is { } newObservableExpressionDependency)
-                newObservableExpression.UnsubscribeDependent(newObservableExpressionDependency);
-            newObservableExpression.Release();
-        }
+        ExceptionDispatchInfo? thrown = null;
+        DisposeValueIfNecessaryAndPossible(ref thrown);
+        ReleaseOperand(newObservableExpression, newObservableExpressionSubscription, ref thrown);
         if (memberAssignments is { } disposingMemberAssignments)
             for (int i = 0, ii = disposingMemberAssignments.Length; i < ii; ++i)
-            {
-                var memberAssignment = disposingMemberAssignments[i];
-                if (memberAssignment.Subscription is { } memberAssignmentDependency)
-                    memberAssignment.Expression.UnsubscribeDependent(memberAssignmentDependency);
-                memberAssignment.Expression.Release();
-            }
+                ReleaseOperand(disposingMemberAssignments[i].Expression, disposingMemberAssignments[i].Subscription, ref thrown);
         RemovedFromCache();
+        thrown?.Throw();
     }
 
     protected override void Evaluate()

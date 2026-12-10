@@ -8,7 +8,8 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 /// The set merges values the comparer cannot tell apart even when they are not equal, as two elements with one key are when the values are elements paired with keys. An entry therefore reports one of them and keeps the others, and promotes one of the others when the one it reports leaves, so that the query never reports a value the collection no longer holds
 /// </remarks>
 sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver collectionObserver, ObservableCollectionQuery<TResult> observableCollectionQuery, int soughtComparison, IComparer<TResult> comparer) :
-    ObservableScalarQuery<TResult>(collectionObserver)
+    ObservableScalarQuery<TResult>(collectionObserver),
+    IObservableQueryDependent
 {
     /// <summary>
     /// A value the comparer distinguishes, the number of times it occurs, and the occurrences of any other values the comparer cannot tell from it
@@ -32,6 +33,7 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
 #else
     readonly object access = new();
 #endif
+    ObservableQuerySubscription? observableCollectionQuerySubscription;
     SortedSet<Occurrences>? occurrences;
     readonly Occurrences probe = new(default!);
 
@@ -63,8 +65,7 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
             var removedFromCache = observableCollectionQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                observableCollectionQuery.CollectionChanged -= ObservableCollectionQueryCollectionChanged;
-                observableCollectionQuery.PropertyChanged -= ObservableCollectionQueryPropertyChanged;
+                observableCollectionQuery.UnsubscribeDependent(observableCollectionQuerySubscription!);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -95,7 +96,7 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
         }
     }
 
-    void ObservableCollectionQueryCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         if (e.Action is NotifyCollectionChangedAction.Move)
             return;
@@ -119,7 +120,7 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
         }
     }
 
-    void ObservableCollectionQueryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         if (e.PropertyName == nameof(ObservableCollectionQuery<>.OperationFault))
@@ -130,8 +131,7 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
     {
         using var changeHold = HoldChangesOf(observableCollectionQuery);
         Evaluate();
-        observableCollectionQuery.CollectionChanged += ObservableCollectionQueryCollectionChanged;
-        observableCollectionQuery.PropertyChanged += ObservableCollectionQueryPropertyChanged;
+        observableCollectionQuerySubscription = observableCollectionQuery.SubscribeDependent(this);
     }
 
     void RemoveWithAccess(SortedSet<Occurrences> set, TResult value)

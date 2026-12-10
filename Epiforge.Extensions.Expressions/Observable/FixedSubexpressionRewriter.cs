@@ -242,7 +242,7 @@ sealed class FixedSubexpressionRewriter :
         Expression.ArrayIndex(state, Expression.Constant(linkOffset + link));
 
     /// <summary>
-    /// Yields the recording of a deferred group as reached, which is written the first time an evaluation reaches the group and only read from then on, since a group reached is never forgotten
+    /// Yields the recording of a deferred group as reached by the evaluation being made, which whoever evaluates clears before each evaluation where it tells by it what the evaluation read
     /// </summary>
     ConditionalExpression MarkReached(int group)
     {

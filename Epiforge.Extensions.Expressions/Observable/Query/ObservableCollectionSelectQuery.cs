@@ -112,21 +112,17 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
+                ExceptionDispatchInfo? thrown = null;
                 lock (access)
                 {
                     released = true;
-                    if (observableExpressionStates is { } states)
-                        foreach (var (observableExpression, state) in states)
-                        {
-                            observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
-                            for (int i = 0, ii = state.Nodes.Count; i < ii; ++i)
-                                observableExpression.Dispose();
-                        }
+                    ReleaseObservationsWithAccess(ref thrown);
                     source.UnsubscribeDependent(sourceSubscription!);
                     enumerationSnapshot = null;
                     enumerationSnapshotShared = false;
                 }
                 RemovedFromCache();
+                thrown?.Throw();
             }
             return removedFromCache;
         }
@@ -241,11 +237,30 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
     }
 
     /// <summary>
-    /// Observes every element of the source in order, placing them at the end at once
+    /// Observes every element of the source in order, placing them at the end at once; where observing one throws, the observations of the run not yet placed are let go of before the exception is thrown again, so that the caller need let go only of those placed
     /// </summary>
     void ObserveSourceWithAccess(ref FaultList? faultList)
     {
         var observed = new List<(Projection Item, int Weight)>(source.HasIndexerPenalty ? 0 : Math.Min(source.Count, placementChunk));
+        try
+        {
+            ObserveSourceWithAccess(observed, ref faultList);
+        }
+        catch
+        {
+            ExceptionDispatchInfo? alsoThrown = null;
+            for (int i = 0, ii = observed.Count; i < ii; ++i)
+            {
+                var observableExpression = observed[i].Item.ObservableExpression;
+                observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
+                DisposePastAThrow(observableExpression, ref alsoThrown);
+            }
+            throw;
+        }
+    }
+
+    void ObserveSourceWithAccess(List<(Projection Item, int Weight)> observed, ref FaultList? faultList)
+    {
         if (!source.HasIndexerPenalty)
             for (int i = 0, ii = source.Count; i < ii; ++i)
             {
@@ -289,11 +304,37 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
         lock (access)
         {
             FaultList? faultList = null;
-            ObserveSourceWithAccess(ref faultList);
+            try
+            {
+                ObserveSourceWithAccess(ref faultList);
+            }
+            catch
+            {
+                released = true;
+                ExceptionDispatchInfo? alsoThrown = null;
+                ReleaseObservationsWithAccess(ref alsoThrown);
+                throw;
+            }
             OperationFault = faultList?.Fault;
             InheritOperationFault(source.OperationFault);
             sourceSubscription = source.SubscribeDependent(this);
         }
+    }
+
+    /// <summary>
+    /// Lets go of every observation of an element as many times as it is placed; one whose letting go throws does not keep the others from being let go of, and the first exception is kept in the place specified for the caller to throw once it has finished
+    /// </summary>
+    void ReleaseObservationsWithAccess(ref ExceptionDispatchInfo? thrown)
+    {
+        if (observableExpressionStates is not { } states)
+            return;
+        foreach (var (observableExpression, state) in states)
+        {
+            observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
+            for (int i = 0, ii = state.Nodes.Count; i < ii; ++i)
+                DisposePastAThrow(observableExpression, ref thrown);
+        }
+        states.Clear();
     }
 
     /// <summary>
@@ -316,7 +357,7 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
             observableExpressionStates!.Remove(observableExpression);
             observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
         }
-        observableExpression.Dispose();
+        DisposeWhileMutating(observableExpression);
     }
 
     void ReplaceAtWithAccess(int index, TResult oldResult, TResult newResult)
@@ -334,7 +375,7 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
             {
                 observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
                 for (int i = 0, ii = state.Nodes.Count; i < ii; ++i)
-                    observableExpression.Dispose();
+                    DisposeWhileMutating(observableExpression);
             }
             states.Clear();
         }

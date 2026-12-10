@@ -34,33 +34,28 @@ readonly ref struct PropagationScope
     }
 
     /// <summary>
-    /// Evaluates every observation recorded to be evaluated, and every one recorded while doing so, as the outermost scope ends, leaving none of them marked as recorded where an evaluation throws
+    /// Evaluates every observation recorded to be evaluated, and every one recorded while doing so, as the outermost scope ends, going past what an evaluation throws so that no observation is left unevaluated or marked as recorded, and throwing the first exception once every one has been evaluated
     /// </summary>
     [SuppressMessage("Code Analysis", "CA1508: Avoid dead conditional code", Justification = "evaluating an observation can record another, which assigns the field, and the analyzer cannot see that")]
     static void EvaluateDeferred()
     {
+        ExceptionDispatchInfo? thrown = null;
         while (deferred is { Count: > 0 } evaluating)
         {
             deferred = null;
-            var i = 0;
-            try
-            {
-                for (var ii = evaluating.Count; i < ii; ++i)
+            for (int i = 0, ii = evaluating.Count; i < ii; ++i)
+                try
+                {
                     evaluating[i].EvaluateDeferred();
-            }
-            catch
-            {
-                for (++i; i < evaluating.Count; ++i)
-                    evaluating[i].ClearDeferred();
-                if (deferred is { } recorded)
-                    for (int j = 0, jj = recorded.Count; j < jj; ++j)
-                        recorded[j].ClearDeferred();
-                deferred = null;
-                throw;
-            }
+                }
+                catch (Exception ex)
+                {
+                    thrown ??= ExceptionDispatchInfo.Capture(ex);
+                }
             evaluating.Clear();
             deferred ??= evaluating;
         }
+        thrown?.Throw();
     }
 
     /// <summary>
@@ -76,26 +71,35 @@ readonly ref struct PropagationScope
     [SuppressMessage("Code Analysis", "CA1822: Mark members as static", Justification = "the using statement binds to an instance method, so a scope whose whole state is thread-static still cannot be static")]
     public void Dispose()
     {
+        ExceptionDispatchInfo? thrown = null;
         if (depth == 1 && deferred is { Count: > 0 })
-        {
             try
             {
                 EvaluateDeferred();
             }
-            catch
+            catch (Exception ex)
             {
-                --depth;
-                throw;
+                thrown = ExceptionDispatchInfo.Capture(ex);
             }
-        }
         if (--depth != 0 || pending is not { Count: > 0 } flushing)
+        {
+            thrown?.Throw();
             return;
+        }
         pending = null;
         for (int i = 0, ii = flushing.Count; i < ii; ++i)
             flushing[i].ClearPendingNotification();
         for (int i = 0, ii = flushing.Count; i < ii; ++i)
-            flushing[i].RaisePendingNotification();
+            try
+            {
+                flushing[i].RaisePendingNotification();
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
         flushing.Clear();
         pending ??= flushing;
+        thrown?.Throw();
     }
 }

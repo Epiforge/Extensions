@@ -20,15 +20,12 @@ sealed class ObservableNewArrayInitExpression(ExpressionObserver observer, NewAr
 
     private protected override void TearDown()
     {
+        ExceptionDispatchInfo? thrown = null;
         if (initializers is not null)
             for (int i = 0, ii = initializers.Count; i < ii; ++i)
-            {
-                var initializer = initializers[i];
-                if (initializerSubscriptions?[i] is { } initializerDependency)
-                    initializer.UnsubscribeDependent(initializerDependency);
-                initializer.Release();
-            }
+                ReleaseOperand(initializers[i], initializerSubscriptions?[i], ref thrown);
         RemovedFromCache();
+        thrown?.Throw();
     }
 
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The array is of the type the caller's expression already created with Expression.NewArrayInit, so whatever this needs the caller's own expression needed first")]

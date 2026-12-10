@@ -1,7 +1,8 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(CollectionObserver collectionObserver, ObservableDictionaryQuery<TKey, TValue> source, Expression<Func<KeyValuePair<TKey, TValue>, TElement>> selector) :
-    ObservableCollectionQuery<TElement>(collectionObserver)
+    ObservableCollectionQuery<TElement>(collectionObserver),
+    IObservableQueryDependent
     where TKey : notnull
 {
     readonly object access = new();
@@ -13,6 +14,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
     readonly Dictionary<TKey, int> positionsByKey = new(source.KeyComparer);
     internal readonly Expression<Func<KeyValuePair<TKey, TValue>, TElement>> Selector = selector;
     bool released;
+    ObservableQuerySubscription? sourceSubscription;
 
     public override TElement this[int index]
     {
@@ -49,19 +51,20 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
+                ExceptionDispatchInfo? thrown = null;
                 lock (access)
                 {
                     released = true;
                     foreach (var (observableExpression, _, _) in observableExpressions.Values)
                     {
                         observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
-                        observableExpression.Dispose();
+                        DisposePastAThrow(observableExpression, ref thrown);
                     }
-                    source.DictionaryChanged -= SourceDictionaryChanged;
-                    source.PropertyChanged -= SourcePropertyChanged;
+                    source.UnsubscribeDictionaryDependent(sourceSubscription!);
                     elements.CollectionChanged -= ElementsCollectionChanged;
                     ((INotifyPropertyChanged)elements).PropertyChanged -= ElementsPropertyChanged;
                 }
+                thrown?.Throw();
             }
             return removedFromCache;
         }
@@ -134,8 +137,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
             }
             OperationFault = faultList.Fault;
             InheritOperationFault(source.OperationFault);
-            source.DictionaryChanged += SourceDictionaryChanged;
-            source.PropertyChanged += SourcePropertyChanged;
+            sourceSubscription = source.SubscribeDictionaryDependent(this);
             elements.CollectionChanged += ElementsCollectionChanged;
             ((INotifyPropertyChanged)elements).PropertyChanged += ElementsPropertyChanged;
         }
@@ -158,7 +160,10 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
             elements[position] = element;
     }
 
-    void SourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e) =>
+        SourceDictionaryChanged((NotifyDictionaryChangedEventArgs<TKey, TValue>)e);
+
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(OperationFault))
         {
@@ -168,7 +173,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
         }
     }
 
-    void SourceDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
+    void SourceDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         lock (access)
@@ -181,7 +186,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
                 foreach (var (observableExpression, _, _) in observableExpressions.Values)
                 {
                     observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
-                    observableExpression.Dispose();
+                    DisposeWhileMutating(observableExpression);
                 }
                 observableExpressions.Clear();
                 keysByPosition.Clear();
@@ -215,8 +220,8 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
                     else
                         RemoveElementWithAccess(keyValuePair.Key);
                     committed.ObservableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
-                    committed.ObservableExpression.Dispose();
                     observableExpressions.Remove(keyValuePair.Key);
+                    DisposeWhileMutating(committed.ObservableExpression);
                 }
                 foreach (var keyValuePair in e.NewItems)
                 {

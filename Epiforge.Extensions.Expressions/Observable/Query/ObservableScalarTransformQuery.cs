@@ -1,7 +1,8 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableScalarTransformQuery<TResult, TTransform>(CollectionObserver collectionObserver, ObservableScalarQuery<TResult> sourceQuery, Expression<Func<TResult, TTransform>> transform) :
-    ObservableScalarQuery<TTransform>(collectionObserver)
+    ObservableScalarQuery<TTransform>(collectionObserver),
+    IObservableQueryDependent
 {
     static readonly ConcurrentDictionary<Expression<Func<TResult, TTransform>>, Func<TResult, TTransform>> compiledTransformCache = new(ExpressionEqualityComparer.Default);
 
@@ -14,6 +15,7 @@ sealed class ObservableScalarTransformQuery<TResult, TTransform>(CollectionObser
         return transform.Compile();
     }
 
+    ObservableQuerySubscription? sourceQuerySubscription;
     Func<TResult, TTransform>? transformDelegate;
 
     internal readonly Expression<Func<TResult, TTransform>> Transform = transform;
@@ -25,8 +27,7 @@ sealed class ObservableScalarTransformQuery<TResult, TTransform>(CollectionObser
             var removedFromCache = sourceQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                sourceQuery.PropertyChanged -= SourceQueryPropertyChanged;
-                sourceQuery.PropertyChanging -= SourceQueryPropertyChanging;
+                sourceQuery.UnsubscribeDependent(sourceQuerySubscription!);
             }
             return removedFromCache;
         }
@@ -55,19 +56,18 @@ sealed class ObservableScalarTransformQuery<TResult, TTransform>(CollectionObser
     {
         transformDelegate = ExpressionKeyStability.IsStable(Transform) ? compiledTransformCache.GetOrAdd(Transform, CompileTransform) : CompileTransform(Transform);
         using var changeHold = HoldChangesOf(sourceQuery);
-        sourceQuery.PropertyChanged += SourceQueryPropertyChanged;
-        sourceQuery.PropertyChanging += SourceQueryPropertyChanging;
+        sourceQuerySubscription = sourceQuery.SubscribeDependent(this);
         Evaluate();
     }
 
-    void SourceQueryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         if (e.PropertyName == nameof(Evaluation))
             Evaluate();
     }
 
-    void SourceQueryPropertyChanging(object? sender, PropertyChangingEventArgs e)
+    void IObservableQueryDependent.OnDependencyPropertyChanging(ObservableQuerySubscription subscription, PropertyChangingEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         if (e.PropertyName == nameof(Evaluation))

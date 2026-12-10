@@ -1,7 +1,8 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableCollectionIndividualChangesQuery<TElement> :
-    ObservableCollectionQuery<TElement>
+    ObservableCollectionQuery<TElement>,
+    IObservableQueryDependent
 {
     public ObservableCollectionIndividualChangesQuery(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> source) :
         base(collectionObserver)
@@ -23,6 +24,7 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
     /// </summary>
     Queue<NotifyCollectionChangedEventArgs>? pendingSourceChanges;
     readonly ObservableCollectionQuery<TElement> source;
+    ObservableQuerySubscription? sourceSubscription;
 
     public override TElement this[int index]
     {
@@ -54,8 +56,7 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
             {
                 elements.CollectionChanged -= ElementsCollectionChanged;
                 ((INotifyPropertyChanged)elements).PropertyChanged -= ElementsPropertyChanged;
-                source.CollectionChanged -= SourceCollectionChanged;
-                source.PropertyChanged -= SourcePropertyChanged;
+                source.UnsubscribeDependent(sourceSubscription!);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -76,8 +77,7 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
         elements.CollectionChanged += ElementsCollectionChanged;
         ((INotifyPropertyChanged)elements).PropertyChanged += ElementsPropertyChanged;
         InheritOperationFault(source.OperationFault);
-        source.CollectionChanged += SourceCollectionChanged;
-        source.PropertyChanged += SourcePropertyChanged;
+        sourceSubscription = source.SubscribeDependent(this);
     }
 
     void ElementsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -89,7 +89,7 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
     void ElementsPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         OnPropertyChanged(e);
 
-    void SourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(OperationFault))
         {
@@ -169,7 +169,7 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
         }
     }
 
-    void SourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (followingSourceChange)

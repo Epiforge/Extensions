@@ -118,7 +118,13 @@ public class NotifyingChainAttachment
     /// <summary>
     /// Runs one expression under both mechanisms over identical worlds, comparing after every step what each has evaluated to, which objects each is attached to, and how often each has announced; the number of handlers is not compared, the fast path keying a subscription by property name where the graph keys by event
     /// </summary>
-    static void AssertMechanismsAgree<TResult>(Func<SubscriptionLog, (Recorded Subject, Expression<Func<Recorded, TResult>> Lambda)> build, params Action<Recorded>[] steps)
+    static void AssertMechanismsAgree<TResult>(Func<SubscriptionLog, (Recorded Subject, Expression<Func<Recorded, TResult>> Lambda)> build, params Action<Recorded>[] steps) =>
+        AssertMechanismsAgree(build, [], [], steps);
+
+    /// <summary>
+    /// Runs one expression under both mechanisms as <see cref="AssertMechanismsAgree{TResult}(Func{SubscriptionLog, ValueTuple{Recorded, Expression{Func{Recorded, TResult}}}}, Action{Recorded}[])"/> does, except at the steps named, each of which replaces a reference read only inside a branch the last evaluation did not take: there the graph attaches to the object the reference now holds and the fast path, which heeds a change only of what its last evaluation read, attaches to nothing, and what the graph alone attached to is left out of the comparison of attachments until a step named as one at which the branch is taken again with the reference still holding that object, where the fast path attaches to it as well
+    /// </summary>
+    static void AssertMechanismsAgree<TResult>(Func<SubscriptionLog, (Recorded Subject, Expression<Func<Recorded, TResult>> Lambda)> build, int[] stepsReplacingAReferenceInABranchNotTaken, int[] stepsTakingTheBranchAgain, params Action<Recorded>[] steps)
     {
         var graphLog = new SubscriptionLog();
         var (graphSubject, graphLambda) = build(graphLog);
@@ -132,23 +138,49 @@ public class NotifyingChainAttachment
             Assert.AreEqual(0, fastObserver.CachedObservableExpressions, $"the fast path declined {fastLambda} and fell back to the graph, which makes this comparison vacuous");
             var graphNotifications = 0;
             var fastNotifications = 0;
+            var attachedByTheGraphAlone = new HashSet<string>();
             graphExpression.PropertyChanged += (sender, e) => ++graphNotifications;
             fastExpression.PropertyChanged += (sender, e) => ++fastNotifications;
             for (var step = 0; step <= steps.Length; ++step)
             {
+                var graphAttachedBefore = graphLog.Attachments().Distinct().ToArray();
+                var fastAttachedBefore = fastLog.Attachments().Distinct().ToArray();
                 if (step > 0)
                 {
                     steps[step - 1](graphSubject);
                     steps[step - 1](fastSubject);
                 }
                 Assert.AreEqual(Describe(graphExpression), Describe(fastExpression), $"step {step}: evaluation diverged");
-                CollectionAssert.AreEqual(graphLog.Attachments().Distinct().ToArray(), fastLog.Attachments().Distinct().ToArray(), $"step {step}: graph: [{string.Join(", ", graphLog.Attachments())}]; fast: [{string.Join(", ", fastLog.Attachments())}]");
+                if (stepsReplacingAReferenceInABranchNotTaken.Contains(step))
+                {
+                    var attachedByTheGraph = graphLog.Attachments().Distinct().Except(graphAttachedBefore).ToArray();
+                    Assert.AreEqual(1, attachedByTheGraph.Length, $"step {step}: the graph did not attach to the one object a reference replaced inside a branch not taken now holds; graph: [{string.Join(", ", graphLog.Attachments())}]");
+                    CollectionAssert.AreEqual(fastAttachedBefore, fastLog.Attachments().Distinct().ToArray(), $"step {step}: the fast path attached to something for a change of a reference its last evaluation did not read; fast: [{string.Join(", ", fastLog.Attachments())}]");
+                    attachedByTheGraphAlone.UnionWith(attachedByTheGraph);
+                }
+                if (stepsTakingTheBranchAgain.Contains(step))
+                {
+                    Assert.AreEqual(attachedByTheGraphAlone.Count, fastLog.Attachments().Distinct().Except(fastAttachedBefore).Count(), $"step {step}: the fast path did not attach to what the reference holds once the branch was taken again; fast: [{string.Join(", ", fastLog.Attachments())}]");
+                    attachedByTheGraphAlone.Clear();
+                }
+                CollectionAssert.AreEqual(WithoutWhatTheGraphAloneAttachedTo(graphLog.Attachments().Distinct(), attachedByTheGraphAlone), fastLog.Attachments().Distinct().ToArray(), $"step {step}: graph: [{string.Join(", ", graphLog.Attachments())}]; fast: [{string.Join(", ", fastLog.Attachments())}]");
                 Assert.AreEqual(graphNotifications, fastNotifications, $"step {step}: notification count diverged");
             }
         }
         Assert.AreEqual(0, graphLog.Outstanding, "the graph did not detach everything it attached");
         Assert.AreEqual(0, fastLog.Outstanding, "the fast path did not detach everything it attached");
         Assert.AreEqual(0, graphObserver.CachedObservableExpressions);
+    }
+
+    /// <summary>
+    /// Yields the graph's attachments with those it alone made left out and the objects it met after them numbered as the fast path, which never met those, numbers them
+    /// </summary>
+    static string[] WithoutWhatTheGraphAloneAttachedTo(IEnumerable<string> attachments, HashSet<string> attachedByTheGraphAlone)
+    {
+        static int identity(string attachment) =>
+            attachment[(attachment.LastIndexOf('#') + 1)..].Aggregate(0, (number, digit) => number * 10 + (digit - '0'));
+        var alone = attachedByTheGraphAlone.Select(identity).Distinct().ToArray();
+        return [.. attachments.Where(attachment => !attachedByTheGraphAlone.Contains(attachment)).Select(attachment => $"{attachment[..attachment.LastIndexOf('#')]}#{identity(attachment) - alone.Count(met => met < identity(attachment))}").OrderBy(attachment => attachment, StringComparer.Ordinal)];
     }
 
     [TestMethod]
@@ -186,12 +218,29 @@ public class NotifyingChainAttachment
     [TestMethod]
     public void BothMechanismsMoveAChainInABranchNoLongerTaken() =>
         AssertMechanismsAgree(log => (new Recorded(log) { Rank = 1, Next = new Recorded(log) { Rank = 1 } }, (Expression<Func<Recorded, int>>)(s => s.Rank > 0 ? s.Next!.Rank : 0)),
+            [2],
+            [],
             subject => subject.Rank = 0,
             subject => subject.Next = new Recorded(subject.Log) { Rank = 4 },
             subject => subject.Next!.Rank = 5,
             subject => subject.Next = null,
             subject => subject.Rank = 1,
             subject => subject.Next = new Recorded(subject.Log) { Rank = 6 });
+
+    /// <summary>
+    /// After a branch no longer taken has its reference replaced, the branch is taken again, and from then on the two mechanisms agree fully at every step, what the graph alone attached while the branch was not taken included
+    /// </summary>
+    [TestMethod]
+    public void BothMechanismsAgreeFullyOnceABranchNoLongerTakenIsTakenAgain() =>
+        AssertMechanismsAgree(log => (new Recorded(log) { Rank = 1, Next = new Recorded(log) { Rank = 1 } }, (Expression<Func<Recorded, int>>)(s => s.Rank > 0 ? s.Next!.Rank : 0)),
+            [2],
+            [3],
+            subject => subject.Rank = 0,
+            subject => subject.Next = new Recorded(subject.Log) { Rank = 4 },
+            subject => subject.Rank = 1,
+            subject => subject.Next!.Rank = 5,
+            subject => subject.Next = new Recorded(subject.Log) { Rank = 6 },
+            subject => subject.Next!.Rank = 7);
 
     [TestMethod]
     public void BothMechanismsMoveAChainReadAfterAFaultingOperand() =>
@@ -239,6 +288,8 @@ public class NotifyingChainAttachment
             var threshold = new Recorded(log) { Rank = 2 };
             return (new Recorded(log) { Score = 1, Linked = threshold, Next = new Recorded(log) { Rank = 1 } }, (Expression<Func<Recorded, bool>>)(s => s.Rank > 0 && s.Next!.Rank + s.Held().Score > threshold.Rank));
         },
+            [7],
+            [9],
             subject => subject.Rank = 1,
             subject => subject.Next!.Rank = 5,
             subject => subject.Linked!.Rank = 9,

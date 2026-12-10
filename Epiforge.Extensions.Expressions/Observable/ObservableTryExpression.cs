@@ -14,20 +14,12 @@ sealed class ObservableTryExpression(ExpressionObserver observer, TryExpression 
 
     void DisposeOperands()
     {
-        if (body is not null)
-        {
-            if (bodySubscription is { } bodyDependency)
-                body.UnsubscribeDependent(bodyDependency);
-            body.Release();
-        }
+        ExceptionDispatchInfo? thrown = null;
+        ReleaseOperand(body, bodySubscription, ref thrown);
         if (handlers is not null)
             for (int i = 0, ii = handlers.Length; i < ii; ++i)
-                if (handlers[i] is { } handler)
-                {
-                    if (handlerSubscriptions?[i] is { } handlerDependency)
-                        handler.UnsubscribeDependent(handlerDependency);
-                    handler.Release();
-                }
+                ReleaseOperand(handlers[i], handlerSubscriptions?[i], ref thrown);
+        thrown?.Throw();
     }
 
     protected override bool DisposeCore()
@@ -40,8 +32,14 @@ sealed class ObservableTryExpression(ExpressionObserver observer, TryExpression 
 
     private protected override void TearDown()
     {
-        DisposeOperands();
-        RemovedFromCache();
+        try
+        {
+            DisposeOperands();
+        }
+        finally
+        {
+            RemovedFromCache();
+        }
     }
 
     protected override void Evaluate()

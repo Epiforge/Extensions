@@ -99,21 +99,17 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
+                ExceptionDispatchInfo? thrown = null;
                 lock (access)
                 {
                     released = true;
-                    if (observableExpressionStates is { } states)
-                        foreach (var (observableExpression, state) in states)
-                        {
-                            observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
-                            for (int i = 0, ii = state.Nodes.Count; i < ii; ++i)
-                                observableExpression.Dispose();
-                        }
+                    ReleaseObservationsWithAccess(ref thrown);
                     source.UnsubscribeDependent(sourceSubscription!);
                     enumerationSnapshot = null;
                     enumerationSnapshotShared = false;
                 }
                 RemovedFromCache();
+                thrown?.Throw();
             }
             return removedFromCache;
         }
@@ -273,9 +269,31 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     /// <summary>
     /// Observes every element of the source in order, placing them at the end in runs short enough that no array made to place them is large enough for the large object heap
     /// </summary>
+    /// <summary>
+    /// Observes every element of the source; where observing one throws, the observations of the run not yet placed are let go of before the exception is thrown again, so that the caller need let go only of those placed
+    /// </summary>
     void ObserveSourceWithAccess(ref FaultList? faultList, ref int runningCount)
     {
         var observed = new Observed(source.HasIndexerPenalty ? 0 : Math.Min(source.Count, placementChunk));
+        try
+        {
+            ObserveSourceWithAccess(observed, ref faultList, ref runningCount);
+        }
+        catch
+        {
+            ExceptionDispatchInfo? alsoThrown = null;
+            for (int i = 0, ii = observed.Count; i < ii; ++i)
+            {
+                var observableExpression = observed[i].Item;
+                observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
+                DisposePastAThrow(observableExpression, ref alsoThrown);
+            }
+            throw;
+        }
+    }
+
+    void ObserveSourceWithAccess(Observed observed, ref FaultList? faultList, ref int runningCount)
+    {
         if (!source.HasIndexerPenalty)
             for (int i = 0, ii = source.Count; i < ii; ++i)
             {
@@ -326,7 +344,17 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         {
             FaultList? faultList = null;
             var runningCount = 0;
-            ObserveSourceWithAccess(ref faultList, ref runningCount);
+            try
+            {
+                ObserveSourceWithAccess(ref faultList, ref runningCount);
+            }
+            catch
+            {
+                released = true;
+                ExceptionDispatchInfo? alsoThrown = null;
+                ReleaseObservationsWithAccess(ref alsoThrown);
+                throw;
+            }
             count = runningCount;
             OperationFault = faultList?.Fault;
             InheritOperationFault(source.OperationFault);
@@ -342,6 +370,22 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         if (observableExpressionStates is { } states)
             return ref CollectionsMarshal.GetValueRefOrNullRef(states, observableExpression);
         return ref Unsafe.NullRef<(NodeSet<IObservableExpression<TElement, bool>> Nodes, Exception? Fault)>();
+    }
+
+    /// <summary>
+    /// Lets go of every observation of an element; one whose letting go throws does not keep the others from being let go of, and the first exception is kept in the place specified for the caller to throw once it has finished
+    /// </summary>
+    void ReleaseObservationsWithAccess(ref ExceptionDispatchInfo? thrown)
+    {
+        if (observableExpressionStates is not { } states)
+            return;
+        foreach (var (observableExpression, state) in states)
+        {
+            observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
+            for (int i = 0, ii = state.Nodes.Count; i < ii; ++i)
+                DisposePastAThrow(observableExpression, ref thrown);
+        }
+        states.Clear();
     }
 
     void ReleaseMembershipWithAccess(PrefixWeightedSequenceNode<IObservableExpression<TElement, bool>> node)
@@ -419,7 +463,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                                 faultList ??= new FaultList();
                             observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
                             for (int i = 0, ii = state.Nodes.Count; i < ii; ++i)
-                                observableExpression.Dispose();
+                                DisposeWhileMutating(observableExpression);
                         }
                         removedStates.Clear();
                     }
@@ -450,7 +494,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                             }
                             if (node.Weight == 1)
                                 oldItems.Add(element);
-                            observableExpression.Dispose();
+                            DisposeWhileMutating(observableExpression);
                         }
                     }
                     oldItems.Reverse();
@@ -557,7 +601,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                         {
                             observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
                             for (int i = 0, ii = state.Nodes.Count; i < ii; ++i)
-                                observableExpression.Dispose();
+                                DisposeWhileMutating(observableExpression);
                         }
                         resetStates.Clear();
                     }

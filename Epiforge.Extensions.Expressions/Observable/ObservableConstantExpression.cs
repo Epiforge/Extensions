@@ -21,11 +21,17 @@ sealed class ObservableConstantExpression(ExpressionObserver observer, ConstantE
     private protected override void TearDown()
     {
         var value = Evaluation.Result;
-        if (observer.ConstantExpressionsListenForDictionaryChanged && value is INotifyDictionaryChanged dictionaryChanged)
-            dictionaryChanged.DictionaryChanged -= ValueChanged;
-        else if (observer.ConstantExpressionsListenForCollectionChanged && value is INotifyCollectionChanged collectionChanged)
-            collectionChanged.CollectionChanged -= ValueChanged;
-        RemovedFromCache();
+        try
+        {
+            if (observer.ConstantExpressionsListenForDictionaryChanged && value is INotifyDictionaryChanged dictionaryChanged)
+                dictionaryChanged.DictionaryChanged -= ValueChanged;
+            else if (observer.ConstantExpressionsListenForCollectionChanged && value is INotifyCollectionChanged collectionChanged)
+                collectionChanged.CollectionChanged -= ValueChanged;
+        }
+        finally
+        {
+            RemovedFromCache();
+        }
     }
 
     protected override void OnInitialization()

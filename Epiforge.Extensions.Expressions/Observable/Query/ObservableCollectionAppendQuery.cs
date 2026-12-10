@@ -1,9 +1,11 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableCollectionAppendQuery<TElement>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> sequence, TElement append) :
-    ObservableCollectionQuery<TElement>(collectionObserver)
+    ObservableCollectionQuery<TElement>(collectionObserver),
+    IObservableQueryDependent
 {
     int sequenceCount;
+    ObservableQuerySubscription? sequenceSubscription;
 
     internal readonly TElement Appended = append;
 
@@ -32,8 +34,7 @@ sealed class ObservableCollectionAppendQuery<TElement>(CollectionObserver collec
             var removedFromCache = sequence.QueryDisposed(this);
             if (removedFromCache)
             {
-                sequence.CollectionChanged -= SequenceCollectionChanged;
-                sequence.PropertyChanged -= SequencePropertyChanged;
+                sequence.UnsubscribeDependent(sequenceSubscription!);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -48,8 +49,7 @@ sealed class ObservableCollectionAppendQuery<TElement>(CollectionObserver collec
     {
         using var changeHold = HoldChangesOf(sequence);
         sequenceCount = sequence.Count;
-        sequence.CollectionChanged += SequenceCollectionChanged;
-        sequence.PropertyChanged += SequencePropertyChanged;
+        sequenceSubscription = sequence.SubscribeDependent(this);
     }
 
     void SetOperationFault()
@@ -59,7 +59,7 @@ sealed class ObservableCollectionAppendQuery<TElement>(CollectionObserver collec
         OperationFault = faultList.Fault;
     }
 
-    void SequenceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
         if (e.Action == NotifyCollectionChangedAction.Reset)
@@ -69,7 +69,7 @@ sealed class ObservableCollectionAppendQuery<TElement>(CollectionObserver collec
         OnCollectionChanged(e);
     }
 
-    void SequencePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(IObservableCollectionQuery<>.OperationFault))
         {

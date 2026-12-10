@@ -41,13 +41,10 @@ sealed class ObservableTypeBinaryExpression(ExpressionObserver observer, TypeBin
 
     private protected override void TearDown()
     {
-        if (expression is not null)
-        {
-            if (expressionSubscription is { } expressionDependency)
-                expression.UnsubscribeDependent(expressionDependency);
-            expression.Release();
-        }
+        ExceptionDispatchInfo? thrown = null;
+        ReleaseOperand(expression, expressionSubscription, ref thrown);
         RemovedFromCache();
+        thrown?.Throw();
     }
 
     protected override void Evaluate()

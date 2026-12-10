@@ -81,6 +81,14 @@ public class ExpressionObserverOptions
     public bool MemberExpressionsListenToGeneratedTypesFieldValuesForDictionaryChanged { get; set; } = true;
 
     /// <summary>
+    /// Gets/sets whether a query which filters, projects or orders a collection observes its elements itself, without building an observation for each of them; the default is <c>false</c>
+    /// </summary>
+    /// <remarks>
+    /// When this is <c>true</c>, such a query evaluates its expression for each element and listens to that element's own change notifications, where the expression reads nothing but members of the element and constants, which takes considerably less memory for each element than an observation does. A query whose expression reads anything else builds an observation for each element, as it does when this is <c>false</c>, and so does the query for any one element whose evaluation follows a reference to another object. The query's contents, the changes it announces, the order in which it announces them and its faults are the same either way. Measured against an observation for each element, observing elements directly retains 0.22x to 0.40x the memory for each element, builds a query in 0.38x to 0.50x the time and adds and removes an element in 0.70x to 0.87x the time, but a filter answers a change to an element which leaves the filter's result as it was in 5.65x the time
+    /// </remarks>
+    public bool ObservesElementsDirectly { get; set; }
+
+    /// <summary>
     /// Gets/sets the method that will be invoked during the observable expression creation process to optimize expressions (default is <c>null</c>)
     /// </summary>
     public Func<Expression, Expression>? Optimizer { get; set; }

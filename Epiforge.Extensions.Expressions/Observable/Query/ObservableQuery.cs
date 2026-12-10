@@ -127,6 +127,10 @@ abstract class ObservableQuery :
         internal List<object>? Many;
         internal object? Second;
         internal object? Third;
+        /// <summary>
+        /// The first thing a handler threw while notifications were raised part way through a mutation, thrown once the outermost deferral scope has ended
+        /// </summary>
+        internal ExceptionDispatchInfo? Thrown;
     }
 
     /// <summary>
@@ -187,8 +191,29 @@ abstract class ObservableQuery :
 #endif
     protected readonly CollectionObserver collectionObserver;
     NotificationDeferralState? deferralState;
+    /// <summary>
+    /// Whether <see cref="SetBackedPropertyPastAThrow{T}"/> is storing a property, for <see cref="OnPropertyChanging(PropertyChangingEventArgs)"/> to keep what a handler throws until it has
+    /// </summary>
+    bool keepsWhatChangingThrows;
+    /// <summary>
+    /// What a handler of a property's changing threw while <see cref="SetBackedPropertyPastAThrow{T}"/> stored it
+    /// </summary>
+    ExceptionDispatchInfo? thrownWhileChanging;
+    /// <summary>
+    /// How many of the dependents are told of this query's changes in order to follow them
+    /// </summary>
+    int changeObservers;
+    /// <summary>
+    /// What an ordering gives <see cref="NotifyDependents(object)"/> to tell the queries derived from it that a key of one of its elements changed
+    /// </summary>
+    private protected static readonly object KeysChangedNotification = new();
+
     int dependentSequence;
     ObservableQuerySubscription? firstDependent;
+    /// <summary>
+    /// How many of the dependents are references to this query through which a consumer listens to it
+    /// </summary>
+    int handles;
     bool isInitialized;
     ObservableQuerySubscription? lastDependent;
 
@@ -262,8 +287,11 @@ abstract class ObservableQuery :
         Volatile.Read(ref changeAccess) is { } access && Monitor.IsEntered(access);
 #endif
 
-    private protected bool HasDependents =>
-        Volatile.Read(ref firstDependent) is not null;
+    /// <summary>
+    /// Gets whether any query derived from this one, or any reference to it through which a consumer listens for its changes, is subscribed to it
+    /// </summary>
+    private protected bool HasChangeObservers =>
+        Volatile.Read(ref changeObservers) != 0;
 
     /// <summary>
     /// Gets the lock under which this query changes and announces its changes, created by whichever first needs it, so that a query which never changes and is never built over allocates none
@@ -336,7 +364,7 @@ abstract class ObservableQuery :
     }
 
     /// <summary>
-    /// Raises the notifications deferred so far by the outermost deferral scope, which a mutation producing more than one notification calls without holding the lock guarding its state between the steps that produce them, so that each notification is delivered while the query is as that notification leaves it rather than as the whole mutation leaves it
+    /// Raises the notifications deferred so far by the outermost deferral scope, which a mutation producing more than one notification calls without holding the lock guarding its state between the steps that produce them, so that each notification is delivered while the query is as that notification leaves it rather than as the whole mutation leaves it; what a handler throws is kept until the outermost deferral scope ends, so that the mutation goes on to its end and the query goes on holding what its source does
     /// </summary>
     private protected void RaiseNotificationsDeferredSoFar()
     {
@@ -349,7 +377,57 @@ abstract class ObservableQuery :
         state.Second = null;
         state.Third = null;
         state.Many = null;
-        RaiseDeferredNotifications(first, second, third, many);
+        try
+        {
+            RaiseDeferredNotifications(first, second, third, many);
+        }
+        catch (Exception ex)
+        {
+            state.Thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+    }
+
+    /// <summary>
+    /// Disposes of something a mutation let go of, going past what that throws, which is kept until the outermost deferral scope ends so that the mutation goes on to its end and the query goes on holding what its source does
+    /// </summary>
+    private protected void DisposeWhileMutating(IDisposable disposable)
+    {
+        try
+        {
+            disposable.Dispose();
+        }
+        catch (Exception ex)
+        {
+            KeepWhileMutating(ExceptionDispatchInfo.Capture(ex));
+        }
+    }
+
+    /// <summary>
+    /// Keeps what letting go of something threw during a mutation until the outermost deferral scope ends, so that the mutation goes on to its end and the query goes on holding what its source does; outside a mutation it is thrown at once
+    /// </summary>
+    private protected void KeepWhileMutating(ExceptionDispatchInfo? thrown)
+    {
+        if (thrown is null)
+            return;
+        if (Volatile.Read(ref deferralState) is { Depth: > 0 } state)
+            state.Thrown ??= thrown;
+        else
+            thrown.Throw();
+    }
+
+    /// <summary>
+    /// Disposes of something the query let go of, going past what that throws, the first exception being kept to be thrown once the query has let go of everything
+    /// </summary>
+    private protected static void DisposePastAThrow(IDisposable disposable, ref ExceptionDispatchInfo? thrown)
+    {
+        try
+        {
+            disposable.Dispose();
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
     }
 
     void EndNotificationDeferral()
@@ -357,20 +435,27 @@ abstract class ObservableQuery :
         var state = deferralState!;
         object? first = null, second = null, third = null;
         List<object>? many = null;
+        ExceptionDispatchInfo? thrown = null;
         if (--state.Depth == 0)
         {
             first = state.First;
             second = state.Second;
             third = state.Third;
             many = state.Many;
+            thrown = state.Thrown;
             state.First = null;
             state.Second = null;
             state.Third = null;
             state.Many = null;
+            state.Thrown = null;
         }
         try
         {
             RaiseDeferredNotifications(first, second, third, many);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
         }
         finally
         {
@@ -379,24 +464,38 @@ abstract class ObservableQuery :
 #else
             Monitor.Exit(changeAccess!);
 #endif
-            ChangeLockReleased();
+            var deferredThrew = ChangeLockReleased();
+            thrown ??= deferredThrew;
         }
+        thrown?.Throw();
     }
 
-    static void ChangeLockReleased()
+    /// <summary>
+    /// Runs the actions deferred until this thread holds no query's change lock, once it holds none, going past what each throws so that none is left queued, and yields the first exception for the caller to throw behind any it already holds
+    /// </summary>
+    static ExceptionDispatchInfo? ChangeLockReleased()
     {
         if (--heldChangeLocks != 0 || runningDeferredUntilChangeLocksReleased || deferredUntilChangeLocksReleased is not { Count: > 0 } actions)
-            return;
+            return null;
         runningDeferredUntilChangeLocksReleased = true;
+        ExceptionDispatchInfo? thrown = null;
         try
         {
             while (actions.TryDequeue(out var action))
-                action();
+                try
+                {
+                    action();
+                }
+                catch (Exception ex)
+                {
+                    thrown ??= ExceptionDispatchInfo.Capture(ex);
+                }
         }
         finally
         {
             runningDeferredUntilChangeLocksReleased = false;
         }
+        return thrown;
     }
 
     /// <summary>
@@ -456,7 +555,7 @@ abstract class ObservableQuery :
 #else
         Monitor.Exit(changeAccess!);
 #endif
-        ChangeLockReleased();
+        ChangeLockReleased()?.Throw();
     }
 
     /// <summary>
@@ -505,19 +604,51 @@ abstract class ObservableQuery :
     private protected void NotifyDependents(object eventArguments)
     {
         var bound = Volatile.Read(ref dependentSequence);
+        ExceptionDispatchInfo? thrown = null;
+        NotifyDependents(eventArguments, bound, false, false, ref thrown);
+        if (Volatile.Read(ref handles) != 0)
+            NotifyDependents(eventArguments, bound, true, false, ref thrown);
+        thrown?.Throw();
+    }
+
+    /// <summary>
+    /// Delivers a notification to the references to this query through which a consumer listens to it, and to no query derived from it, which a query does with a description of a change no query derived from it reads
+    /// </summary>
+    private protected void NotifyHandles(object eventArguments, bool isBoxedDictionaryChange)
+    {
+        if (Volatile.Read(ref handles) == 0)
+            return;
+        ExceptionDispatchInfo? thrown = null;
+        NotifyDependents(eventArguments, Volatile.Read(ref dependentSequence), true, isBoxedDictionaryChange, ref thrown);
+        thrown?.Throw();
+    }
+
+    void NotifyDependents(object eventArguments, int bound, bool handle, bool isBoxedDictionaryChange, ref ExceptionDispatchInfo? thrown)
+    {
         var current = Volatile.Read(ref firstDependent);
         while (current is not null && unchecked(current.Sequence - bound) <= 0)
         {
             var following = current.Next;
-            if (!current.IsRemoved)
-            {
-                if (eventArguments is NotifyCollectionChangedEventArgs collectionChangedEventArgs)
-                    current.Dependent.OnDependencyCollectionChanged(current, collectionChangedEventArgs);
-                else if (eventArguments is PropertyChangedEventArgs propertyChangedEventArgs)
-                    current.Dependent.OnDependencyPropertyChanged(current, propertyChangedEventArgs);
-                else if (eventArguments is PropertyChangingEventArgs propertyChangingEventArgs)
-                    current.Dependent.OnDependencyPropertyChanging(current, propertyChangingEventArgs);
-            }
+            if (!current.IsRemoved && current.IsHandle == handle)
+                try
+                {
+                    if (eventArguments is NotifyCollectionChangedEventArgs collectionChangedEventArgs)
+                        current.Dependent.OnDependencyCollectionChanged(current, collectionChangedEventArgs);
+                    else if (eventArguments is PropertyChangedEventArgs propertyChangedEventArgs)
+                        current.Dependent.OnDependencyPropertyChanged(current, propertyChangedEventArgs);
+                    else if (eventArguments is PropertyChangingEventArgs propertyChangingEventArgs)
+                        current.Dependent.OnDependencyPropertyChanging(current, propertyChangingEventArgs);
+                    else if (ReferenceEquals(eventArguments, KeysChangedNotification))
+                        current.Dependent.OnDependencyKeysChanged(current);
+                    else if (isBoxedDictionaryChange)
+                        current.Dependent.OnDependencyDictionaryChangedBoxed(current, (NotifyDictionaryChangedEventArgs<object?, object?>)eventArguments);
+                    else
+                        current.Dependent.OnDependencyDictionaryChanged(current, eventArguments);
+                }
+                catch (Exception ex)
+                {
+                    thrown ??= ExceptionDispatchInfo.Capture(ex);
+                }
             current = following;
         }
     }
@@ -544,26 +675,82 @@ abstract class ObservableQuery :
             RaisePropertyChanged(e);
     }
 
+    /// <remarks>
+    /// Within <see cref="SetBackedPropertyPastAThrow{T}"/>, what a handler throws is kept and thrown once the property has been stored and its change announced
+    /// </remarks>
     protected override void OnPropertyChanging(PropertyChangingEventArgs e)
     {
-        if (!DeferNotification(e))
+        if (DeferNotification(e))
+            return;
+        if (!keepsWhatChangingThrows)
+        {
             RaisePropertyChanging(e);
+            return;
+        }
+        try
+        {
+            RaisePropertyChanging(e);
+        }
+        catch (Exception ex)
+        {
+            thrownWhileChanging ??= ExceptionDispatchInfo.Capture(ex);
+        }
+    }
+
+    /// <summary>
+    /// Stores a property and announces its change as <c>SetBackedProperty</c> does, except that what a handler of its changing throws keeps the value from neither being stored nor announced, and is thrown once it has been
+    /// </summary>
+    private protected bool SetBackedPropertyPastAThrow<T>(ref T field, in T value, PropertyChangingEventArgs changingEventArgs, PropertyChangedEventArgs changedEventArgs)
+    {
+        keepsWhatChangingThrows = true;
+        bool changed;
+        try
+        {
+            changed = SetBackedProperty(ref field, in value, changingEventArgs, changedEventArgs);
+        }
+        finally
+        {
+            keepsWhatChangingThrows = false;
+        }
+        var thrown = thrownWhileChanging;
+        thrownWhileChanging = null;
+        thrown?.Throw();
+        return changed;
     }
 
     void RaiseDeferredNotifications(object? first, object? second, object? third, List<object>? many)
     {
         if (first is null)
             return;
-        RaiseNotification(first);
-        if (second is null)
-            return;
-        RaiseNotification(second);
-        if (third is null)
-            return;
-        RaiseNotification(third);
-        if (many is not null)
-            for (int i = 0, ii = many.Count; i < ii; ++i)
-                RaiseNotification(many[i]);
+        ExceptionDispatchInfo? thrown = null;
+        RaiseNotification(first, ref thrown);
+        if (second is not null)
+        {
+            RaiseNotification(second, ref thrown);
+            if (third is not null)
+            {
+                RaiseNotification(third, ref thrown);
+                if (many is not null)
+                    for (int i = 0, ii = many.Count; i < ii; ++i)
+                        RaiseNotification(many[i], ref thrown);
+            }
+        }
+        thrown?.Throw();
+    }
+
+    /// <summary>
+    /// Raises one deferred notification, keeping the first thing a handler throws so that the notifications deferred with it are raised as well
+    /// </summary>
+    void RaiseNotification(object eventArguments, ref ExceptionDispatchInfo? thrown)
+    {
+        try
+        {
+            RaiseNotification(eventArguments);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
     }
 
     /// <summary>
@@ -577,17 +764,62 @@ abstract class ObservableQuery :
             RaisePropertyChanging(propertyChangingEventArgs);
     }
 
+    /// <remarks>
+    /// What a handler or a query derived from this one throws keeps nothing after it from being told: the first thing thrown is thrown once everything has been
+    /// </remarks>
     private protected void RaisePropertyChanged(PropertyChangedEventArgs e)
     {
-        OnRaisingPropertyChanged(e);
-        NotifyDependents(e);
-        base.OnPropertyChanged(e);
+        ExceptionDispatchInfo? thrown = null;
+        try
+        {
+            OnRaisingPropertyChanged(e);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        try
+        {
+            NotifyDependents(e);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        try
+        {
+            base.OnPropertyChanged(e);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        thrown?.Throw();
     }
 
+    /// <remarks>
+    /// What a handler or a query derived from this one throws keeps nothing after it from being told: the first thing thrown is thrown once everything has been
+    /// </remarks>
     private protected void RaisePropertyChanging(PropertyChangingEventArgs e)
     {
-        NotifyDependents(e);
-        base.OnPropertyChanging(e);
+        ExceptionDispatchInfo? thrown = null;
+        try
+        {
+            NotifyDependents(e);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        try
+        {
+            base.OnPropertyChanging(e);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        thrown?.Throw();
     }
 
     /// <summary>
@@ -599,6 +831,25 @@ abstract class ObservableQuery :
             Dispose();
     }
 
+    /// <summary>
+    /// Releases a query a thread built only to find the same query built and cached by another meanwhile, yielding the handle to the cached query the thread took instead; where releasing the one built throws, the handle taken is let go of before the exception is thrown, so that no observation of the cached query is left held by a handle nobody was given
+    /// </summary>
+    internal static THandle ReleaseLosingBuild<THandle>(ObservableQuery losing, THandle handle)
+        where THandle : IDisposable
+    {
+        try
+        {
+            losing.Release();
+        }
+        catch
+        {
+            ExceptionDispatchInfo? alsoThrown = null;
+            DisposePastAThrow(handle, ref alsoThrown);
+            throw;
+        }
+        return handle;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void RemovedFromCache() =>
         collectionObserver.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_QueryDisposed, "Disposed observation of {Query}", this);
@@ -606,13 +857,40 @@ abstract class ObservableQuery :
     /// <summary>
     /// Subscribes a query derived from this one to its notifications, which it will receive before any handler subscribed to this query's events
     /// </summary>
-    internal ObservableQuerySubscription SubscribeDependent(IObservableQueryDependent dependent)
+    internal ObservableQuerySubscription SubscribeDependent(IObservableQueryDependent dependent) =>
+        Subscribe(dependent, false, true);
+
+    /// <summary>
+    /// Subscribes a reference to this query, through which a consumer listens to it, to its notifications, which it will receive once every query derived from this one has and before any handler subscribed to this query's own events, so that what a consumer's handler finds has been brought up to date, and what one consumer's handler throws keeps no other reference from being told
+    /// </summary>
+    internal ObservableQuerySubscription SubscribeHandle(IObservableQueryDependent handle, bool observesChanges = true) =>
+        Subscribe(handle, true, observesChanges);
+
+    /// <summary>
+    /// Sets whether a reference to this query through which a consumer listens is told of its changes in order to follow them, which it is while a handler of those changes is subscribed to it
+    /// </summary>
+    internal void SetObservesChanges(ObservableQuerySubscription subscription, bool observesChanges)
+    {
+        lock (ChildrenAccess)
+        {
+            if (subscription.IsRemoved || subscription.ObservesChanges == observesChanges)
+                return;
+            subscription.ObservesChanges = observesChanges;
+            Volatile.Write(ref changeObservers, changeObservers + (observesChanges ? 1 : -1));
+        }
+    }
+
+    ObservableQuerySubscription Subscribe(IObservableQueryDependent dependent, bool isHandle, bool observesChanges)
     {
         ArgumentNullException.ThrowIfNull(dependent);
         lock (ChildrenAccess)
         {
+            if (isHandle)
+                Volatile.Write(ref handles, handles + 1);
+            if (observesChanges)
+                Volatile.Write(ref changeObservers, changeObservers + 1);
             var sequence = unchecked(dependentSequence + 1);
-            var subscription = new ObservableQuerySubscription(dependent, sequence);
+            var subscription = new ObservableQuerySubscription(dependent, sequence, isHandle) { ObservesChanges = observesChanges };
             subscription.Previous = lastDependent;
             if (lastDependent is null)
                 Volatile.Write(ref firstDependent, subscription);
@@ -645,6 +923,10 @@ abstract class ObservableQuery :
             if (subscription.IsRemoved)
                 return;
             subscription.IsRemoved = true;
+            if (subscription.IsHandle)
+                Volatile.Write(ref handles, handles - 1);
+            if (subscription.ObservesChanges)
+                Volatile.Write(ref changeObservers, changeObservers - 1);
             if (subscription.Previous is null)
                 Volatile.Write(ref firstDependent, subscription.Next);
             else
