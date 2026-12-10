@@ -22,6 +22,7 @@ But all of the base classes feature:
 * proper implementation of the finalizer and use of `GC.SuppressFinalize`, save for the plain classes, which declare no finalizer
 * monitored access to disposal to ensure it can't happen twice
 * the ability to override or "cancel" disposal by returning false from the abstract methods (e.g. you're reference counting and only want to dispose when your counter reaches zero)
+* handlers of `Disposing` and `Disposed` which all run even where one throws, and a disposal which finishes even where a `Disposing` handler throws, with the first exception thrown once it has
 * a protected `ThrowIfDisposed` method you can call to before doing anything that requires you haven't been disposed
 * an `IsDisposed` property the value of which is handled for you, along with its change notifications on all but the plain classes
 

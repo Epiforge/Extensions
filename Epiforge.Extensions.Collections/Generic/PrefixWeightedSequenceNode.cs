@@ -29,8 +29,9 @@ public sealed class PrefixWeightedSequenceNode<T>
         item;
 
     /// <summary>
-    /// Gets a reference to the item at this position, through which a member of an item of a value type can be changed where it is held; the sequence reads nothing of its items, so such a change does not affect it
+    /// Gets a writable reference to the item at this position, through which a member of an item of a value type can be changed where it is held
     /// </summary>
+    /// <remarks>The reference can also replace the whole item, of any type, and stays writable after the node is removed. The sequence keeps its own structure apart from its items, so no write through it can disturb that structure, but the sequence's <c>CountWhile</c> reads items and requires that its test hold for every item before any item for which it does not, so a write must not break that for a test it is given. The sequence does not synchronize writes through the reference</remarks>
     public ref T ItemReference =>
         ref item;
 
