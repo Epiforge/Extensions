@@ -364,6 +364,20 @@ sealed class DirectSubscriptionRegistry
         return attachment;
     }
 
+    /// <summary>
+    /// Raises a change of a property of a source again to whatever this registry registered with the source's <see cref="INotifyPropertyChanged.PropertyChanged"/>, outside the registry's lock, as the source did when the exception a handler registered before it threw kept it from being called
+    /// </summary>
+    internal void HearAgain(object source, PropertyChangedEventArgs e)
+    {
+        object? existing;
+        lock (registrationsAccess)
+            registrations.TryGetValue((source, DirectSubscriptionRegistration.PropertyChanged), out existing);
+        if (existing is DirectSubscriptionSource shared)
+            shared.SourcePropertyChanged(source, e);
+        else if (existing is PropertyChangedEventHandler handler)
+            handler(source, e);
+    }
+
     internal void Detach(DirectSubscriptionAttachment attachment)
     {
         if (attachment.Source is null)

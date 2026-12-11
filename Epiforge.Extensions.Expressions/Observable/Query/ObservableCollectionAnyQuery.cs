@@ -45,9 +45,11 @@ sealed class ObservableCollectionAnyQuery<TElement>(CollectionObserver collectio
 
     void ObservableCollectionQueryPropertyChanged(PropertyChangedEventArgs e)
     {
-        using var changeHold = HoldOwnChanges();
         if (e.PropertyName == nameof(ObservableCollectionQuery<>.OperationFault))
+        {
+            using var changeHold = HoldOwnChanges();
             Evaluate();
+        }
     }
 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
@@ -94,8 +96,10 @@ sealed class ObservableCollectionAnyQuery<TElement>(CollectionObserver collectio
 
     void WherePropertyChanged(PropertyChangedEventArgs e)
     {
-        using var changeHold = HoldOwnChanges();
         if (e.PropertyName == nameof(IObservableCollectionQuery<>.OperationFault))
+        {
+            using var changeHold = HoldOwnChanges();
             Evaluate();
+        }
     }
 }

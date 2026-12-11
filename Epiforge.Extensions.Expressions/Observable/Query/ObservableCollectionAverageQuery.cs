@@ -113,10 +113,12 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
 
     void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
-        using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (e.PropertyName == nameof(IObservableCollectionQuery<>.OperationFault))
+        {
+            using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
             lock (access)
                 Recompute();
+        }
     }
 
     public override string ToString() =>

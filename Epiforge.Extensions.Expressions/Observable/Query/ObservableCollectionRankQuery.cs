@@ -57,9 +57,11 @@ sealed class ObservableCollectionRankQuery<TElement>(CollectionObserver collecti
 
     void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
-        using var changeHold = HoldOwnChanges();
         if (e.PropertyName == nameof(IObservableCollectionQuery<>.OperationFault))
+        {
+            using var changeHold = HoldOwnChanges();
             Evaluate();
+        }
     }
 
     public override string ToString() =>

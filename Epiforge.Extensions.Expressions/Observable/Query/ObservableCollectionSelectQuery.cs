@@ -67,7 +67,21 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
     /// </summary>
     Dictionary<IObservableExpression<TElement, TResult>, (Projection Projection, NodeSet<Projection> Nodes, Exception? Fault)>? observableExpressionStates;
     readonly PrefixWeightedSequence<Projection> positions = new();
+    /// <summary>
+    /// The observations which announced a change on the thread taking a change of the source or observing the source as the query is built, from within that, as a getter read for an arriving element may for another element, left to be taken once the source is as the change left it, with the lock held, and how deep that thread is within such work
+    /// </summary>
+    List<IObservableExpression<TElement, TResult>>? raisedWhileTakingSource;
     bool released;
+    int takingSource;
+    /// <summary>
+    /// What is held for each element whose observation could not be built, until an occurrence of it arrives whose observation can be, made with the first of them; an element of a reference type is told apart by identity, as the elements are listened to where the query observes them itself, so that an element equal to another but distinct from it is never taken for it, and one of a value type by equality, as each lookup boxes it anew
+    /// </summary>
+    Dictionary<object, List<UnheardObservation<TElement, TResult>>>? unheard;
+    /// <summary>
+    /// The observations built during the change of the source being taken for the occurrences of elements held by an <see cref="UnheardObservation{TArgument, TResult}"/>, in the order they arrived, the occurrences held so being given observations of their own once it has been
+    /// </summary>
+    List<IObservableExpression<TElement, TResult>>? heardAgain;
+    UnheardLambda<TElement, TResult>? unheardLambda;
     readonly EqualityComparer<TResult> resultComparer = EqualityComparer<TResult>.Default;
     internal readonly Expression<Func<TElement, TResult>> Selector = selector;
     ObservableQuerySubscription? sourceSubscription;
@@ -164,29 +178,96 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
         {
             if (released)
                 return;
-            if (observableExpressionStates is not { } states || !states.TryGetValue(observableExpression, out var state))
-                return;
-            var (newFault, newResult) = observableExpression.Evaluation;
-            if (FaultList.ExchangeElementFault(OwnOperationFault, observableExpression.Argument, elementComparer, state.Fault, newFault, out var newOperationFault))
+            if (takingSource > 0)
             {
-                states[observableExpression] = (state.Projection, state.Nodes, newFault);
-                OperationFault = newOperationFault;
+                (raisedWhileTakingSource ??= []).Add(observableExpression);
+                return;
             }
-            var committedResult = state.Projection.CommittedResult;
-            if (resultComparer.Equals(committedResult, newResult))
+            TakeEvaluationWithAccess(observableExpression);
+        }
+    }
+
+    /// <summary>
+    /// Takes what an observation of an element evaluates to now, for each position of the element, with the lock held
+    /// </summary>
+    void TakeEvaluationWithAccess(IObservableExpression<TElement, TResult> observableExpression)
+    {
+        if (observableExpressionStates is not { } states || !states.TryGetValue(observableExpression, out var state))
+            return;
+        var (newFault, newResult) = observableExpression.Evaluation;
+        var nodes = state.Nodes;
+        if (!ReferenceEquals(state.Fault, newFault))
+        {
+            states[observableExpression] = (state.Projection, nodes, newFault);
+            OperationFault = ExchangeOccurrenceFaults(observableExpression.Argument, state.Fault, newFault, nodes.Count);
+        }
+        var committedResult = state.Projection.CommittedResult;
+        if (resultComparer.Equals(committedResult, newResult))
+            return;
+        state.Projection.CommittedResult = newResult;
+        if (nodes.Count == 1)
+            ReplaceAtWithAccess(positions.IndexOf(nodes[0]), committedResult, newResult);
+        else
+        {
+            var indicies = new List<int>(nodes.Count);
+            for (int i = 0, ii = nodes.Count; i < ii; ++i)
+                indicies.Add(positions.IndexOf(nodes[i]));
+            indicies.Sort();
+            for (int i = 0, ii = indicies.Count; i < ii; ++i)
+                ReplaceAtWithAccess(indicies[i], committedResult, newResult);
+        }
+    }
+
+    /// <summary>
+    /// Rebuilds the operation fault around a change of the fault of the occurrences an observation holds, an entry for each: as many entries for the element are taken out as the observation holds occurrences and as many wrapping its new fault put in, so that the element keeps an entry for each of its other occurrences, held by other observations
+    /// </summary>
+    Exception? ExchangeOccurrenceFaults(TElement element, Exception? oldFault, Exception? newFault, int occurrences)
+    {
+        var faultList = new FaultList(OwnOperationFault);
+        for (var i = 0; i < occurrences; ++i)
+        {
+            if (oldFault is not null)
+                faultList.RemoveElementOccurrence(element, elementComparer);
+            if (newFault is not null)
+                faultList.Add(new EvaluationFaultException(element, newFault));
+        }
+        return faultList.Fault;
+    }
+
+    /// <summary>
+    /// What a thread holds while it takes a change of the source or observes the source as the query is built, with the lock held: an observation which announces a change on that thread from within it is left to be taken once the source is as the change left it, which is when this is disposed of, still with the lock held
+    /// </summary>
+    readonly struct SourceTaking :
+        IDisposable
+    {
+        public SourceTaking(ObservableCollectionSelectQuery<TElement, TResult> query)
+        {
+            this.query = query;
+            ++query.takingSource;
+        }
+
+        readonly ObservableCollectionSelectQuery<TElement, TResult> query;
+
+        /// <summary>
+        /// Takes, once the outermost such work has ended, what each observation which announced a change from within it evaluates to now; an observation let go of since is passed over, and what taking one throws is kept until the change being followed has been followed to its end
+        /// </summary>
+        public void Dispose()
+        {
+            if (--query.takingSource != 0)
                 return;
-            state.Projection.CommittedResult = newResult;
-            var nodes = state.Nodes;
-            if (nodes.Count == 1)
-                ReplaceAtWithAccess(positions.IndexOf(nodes[0]), committedResult, newResult);
-            else
+            query.MoveHeardAgainWithAccess();
+            while (query.raisedWhileTakingSource is { } raised)
             {
-                var indicies = new List<int>(nodes.Count);
-                for (int i = 0, ii = nodes.Count; i < ii; ++i)
-                    indicies.Add(positions.IndexOf(nodes[i]));
-                indicies.Sort();
-                for (int i = 0, ii = indicies.Count; i < ii; ++i)
-                    ReplaceAtWithAccess(indicies[i], committedResult, newResult);
+                query.raisedWhileTakingSource = null;
+                for (var i = 0; i < raised.Count && !query.released; ++i)
+                    try
+                    {
+                        query.TakeEvaluationWithAccess(raised[i]);
+                    }
+                    catch (Exception ex)
+                    {
+                        query.KeepWhileMutating(ExceptionDispatchInfo.Capture(ex));
+                    }
             }
         }
     }
@@ -197,7 +278,7 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
     /// <returns>The fault of the element's projection, if it has one; otherwise, <c>null</c></returns>
     Exception? ObserveElementWithAccess(TElement element, int index)
     {
-        var observableExpression = collectionObserver.ExpressionObserver.ObserveWithoutOptimization(Selector, element);
+        var observableExpression = ObserveWithAccess(element);
         ref var state = ref StateOfWithAccess(observableExpression);
         var isObserved = !Unsafe.IsNullRef(ref state);
         if (!isObserved)
@@ -214,12 +295,123 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
     }
 
     /// <summary>
+    /// Observes an element for one of its occurrences; where the observation cannot be built, as where the element refuses a handler, what was thrown is kept until the change being followed has been followed to its end, or thrown at once where no change is, and the occurrence is held by an <see cref="UnheardObservation{TArgument, TResult}"/> of the element, evaluated as it arrives, so that the query keeps a position for it and holds what its source does; where it can be built for an element held so, the occurrences held so are held by it from then on and taken as it evaluates once the change has been taken
+    /// </summary>
+    IObservableExpression<TElement, TResult> ObserveWithAccess(TElement element)
+    {
+        IObservableExpression<TElement, TResult> observableExpression;
+        try
+        {
+            observableExpression = collectionObserver.ExpressionObserver.ObserveWithoutOptimization(Selector, element);
+        }
+        catch (Exception ex) when (element is not null)
+        {
+            KeepWhileMutating(ExceptionDispatchInfo.Capture(ex));
+            var lambda = unheardLambda ??= UnheardLambda<TElement, TResult>.Of(Selector);
+            var held = new UnheardObservation<TElement, TResult>(collectionObserver.ExpressionObserver, element, lambda.Evaluate, ForgetUnheard);
+            if (lambda.Hears)
+                held.Hear(lambda, HearUnheard, KeepWhileMutating);
+            if ((unheard ??= new(typeof(TElement).IsValueType ? EqualityComparer<object>.Default : ReferenceEqualityComparer.Instance)).TryGetValue(element, out var others))
+            {
+                foreach (var other in others)
+                    other.Evaluate();
+                others.Add(held);
+            }
+            else
+                unheard.Add(element, [held]);
+            held.Evaluate();
+            return held;
+        }
+        if (unheard is { Count: > 0 } heldUnheard && element is not null && heldUnheard.ContainsKey(element))
+            (heardAgain ??= []).Add(observableExpression);
+        return observableExpression;
+    }
+
+    /// <summary>
+    /// Evaluates again an occurrence whose observation could not be built once something its lambda reads for the element other than the element itself changed, as the query cannot hear the element but can hear that, taking what it evaluates to as it takes any observation's
+    /// </summary>
+    void HearUnheard(UnheardObservation<TElement, TResult> placeholder)
+    {
+        using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
+        lock (access)
+            if (!released && !placeholder.IsDisposed)
+                placeholder.Evaluate();
+    }
+
+    /// <summary>
+    /// Forgets what was held for an occurrence whose observation could not be built, once it is let go of
+    /// </summary>
+    void ForgetUnheard(UnheardObservation<TElement, TResult> placeholder)
+    {
+        if (unheard is { } heldUnheard && placeholder.Argument is { } element && heldUnheard.TryGetValue(element, out var held) && held.Remove(placeholder) && held.Count == 0)
+            heldUnheard.Remove(element);
+    }
+
+    /// <summary>
+    /// Once a change of the source has been taken, gives every occurrence held by an <see cref="UnheardObservation{TArgument, TResult}"/> of an element whose observation could be built meanwhile an observation of its own, of the occurrence's own element, which may differ from the one which arrived in what equality passes over, and gives each occurrence of the element which arrived during the change from the first by which it was heard again an observation anew after those, so that the observations of the element announce a change of it in the order its occurrences arrived, as a query observing its elements itself does, and takes what each evaluates to; where building one throws, what was thrown is kept, and the element's occurrences stay as they are until it next arrives; what an occurrence held before is let go of once every occurrence has its observation, what letting go of one throws being kept, so that it keeps no occurrence from being given its observation or taken
+    /// </summary>
+    void MoveHeardAgainWithAccess()
+    {
+        while (heardAgain is { } arrivals)
+        {
+            heardAgain = null;
+            for (var a = 0; a < arrivals.Count; ++a)
+            {
+                var element = arrivals[a].Argument;
+                if (released || unheard is not { } heldUnheard || element is null || !heldUnheard.TryGetValue(element, out var held) || observableExpressionStates is not { } states)
+                    continue;
+                var replaced = new List<IObservableExpression<TElement, TResult>>(held.Count + arrivals.Count - a);
+                foreach (var placeholder in held)
+                    if (states.ContainsKey(placeholder))
+                        replaced.Add(placeholder);
+                if (replaced.Count == 0)
+                    continue;
+                var placeholderCount = replaced.Count;
+                for (var later = a; later < arrivals.Count; ++later)
+                    if (arrivals[later].Argument is { } arrived && heldUnheard.Comparer.Equals(arrived, element) && states.ContainsKey(arrivals[later]))
+                        replaced.Add(arrivals[later]);
+                var observations = new IObservableExpression<TElement, TResult>[replaced.Count];
+                var built = 0;
+                try
+                {
+                    for (; built < observations.Length; ++built)
+                        observations[built] = collectionObserver.ExpressionObserver.ObserveWithoutOptimization(Selector, replaced[built].Argument);
+                }
+                catch (Exception ex)
+                {
+                    KeepWhileMutating(ExceptionDispatchInfo.Capture(ex));
+                    for (var i = 0; i < built; ++i)
+                        DisposeWhileMutating(observations[i]);
+                    continue;
+                }
+                for (var i = 0; i < observations.Length; ++i)
+                {
+                    var before = replaced[i];
+                    var state = states[before];
+                    states.Remove(before);
+                    if (i >= placeholderCount)
+                        before.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
+                    var projection = new Projection(observations[i], state.Projection.CommittedResult);
+                    for (int n = 0, nn = state.Nodes.Count; n < nn; ++n)
+                        state.Nodes[n].ItemReference = projection;
+                    states.Add(observations[i], (projection, state.Nodes, state.Fault));
+                    observations[i].PropertyChanged += ObservableExpressionPropertyChangedHandler;
+                }
+                for (var i = 0; i < replaced.Count; ++i)
+                    DisposeWhileMutating(replaced[i]);
+                for (var i = 0; i < observations.Length; ++i)
+                    TakeEvaluationWithAccess(observations[i]);
+            }
+        }
+    }
+
+    /// <summary>
     /// Observes an element as <see cref="ObserveElementWithAccess(TElement, int)"/> does, recording its projection to be placed together with those observed beside it by <see cref="PlaceObservedWithAccess"/> rather than placing it now
     /// </summary>
     /// <returns>The fault of the element's projection, if it has one; otherwise, <c>null</c></returns>
     Exception? ObserveElementForPlacementWithAccess(TElement element, List<(Projection Item, int Weight)> observed)
     {
-        var observableExpression = collectionObserver.ExpressionObserver.ObserveWithoutOptimization(Selector, element);
+        var observableExpression = ObserveWithAccess(element);
         ref var state = ref StateOfWithAccess(observableExpression);
         var isObserved = !Unsafe.IsNullRef(ref state);
         if (!isObserved)
@@ -298,25 +490,34 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
         return nodes;
     }
 
+    /// <summary>
+    /// Observes the source, taking what the elements announced as it was observed before subscribing to it, so that a throw in either leaves the query holding nothing and subscribed to nothing
+    /// </summary>
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
         lock (access)
         {
+            var sourceTaking = new SourceTaking(this);
+            var observed = false;
             FaultList? faultList = null;
             try
             {
                 ObserveSourceWithAccess(ref faultList);
+                OperationFault = faultList?.Fault;
+                InheritOperationFault(source.OperationFault);
+                observed = true;
+                sourceTaking.Dispose();
             }
             catch
             {
                 released = true;
                 ExceptionDispatchInfo? alsoThrown = null;
                 ReleaseObservationsWithAccess(ref alsoThrown);
+                if (!observed)
+                    sourceTaking.Dispose();
                 throw;
             }
-            OperationFault = faultList?.Fault;
-            InheritOperationFault(source.OperationFault);
             sourceSubscription = source.SubscribeDependent(this);
         }
     }
@@ -409,6 +610,7 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
         {
             if (released)
                 return;
+            using var sourceTaking = new SourceTaking(this);
             cursorNode = null;
             FaultList? faultList = null;
             NotifyCollectionChangedEventArgs? eventArgs = null;

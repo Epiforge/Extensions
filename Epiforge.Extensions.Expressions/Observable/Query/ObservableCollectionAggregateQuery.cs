@@ -50,9 +50,11 @@ sealed class ObservableCollectionAggregateQuery<TElement, TAccumulate, TResult>(
 
     void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
-        using var changeHold = HoldOwnChanges();
         if (e.PropertyName == nameof(ObservableCollectionQuery<>.OperationFault))
+        {
+            using var changeHold = HoldOwnChanges();
             Evaluate();
+        }
     }
 
     protected override void OnInitialization()

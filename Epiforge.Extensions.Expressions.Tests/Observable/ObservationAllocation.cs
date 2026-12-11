@@ -51,7 +51,10 @@ public class ObservationAllocation
         public event PropertyChangedEventHandler? PropertyChanged;
     }
 
-    static void AssertAnObservationAllocatesAtMost(Expression<Func<Node, bool>> lambda, int ceiling, int ceilingWithoutDynamicCode)
+    static readonly PropertyChangedEventHandler evaluationChanged = (sender, e) => { };
+    static readonly PropertyChangingEventHandler evaluationChanging = (sender, e) => { };
+
+    static void AssertAnObservationAllocatesAtMost(Expression<Func<Node, bool>> lambda, int ceiling, int ceilingWithoutDynamicCode, bool handled = false)
     {
         var observer = new ExpressionObserver();
         var subject = new Node { Rank = 1, Score = 1, Next = new Node { Rank = 1 } };
@@ -60,7 +63,15 @@ public class ObservationAllocation
         observations[1] = observer.ObserveWithoutOptimization(lambda, subject);
         var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
         for (var i = 2; i < observations.Length; ++i)
-            observations[i] = observer.ObserveWithoutOptimization(lambda, subject);
+        {
+            var observation = observer.ObserveWithoutOptimization(lambda, subject);
+            if (handled)
+            {
+                observation.PropertyChanging += evaluationChanging;
+                observation.PropertyChanged += evaluationChanged;
+            }
+            observations[i] = observation;
+        }
         var allocated = (GC.GetAllocatedBytesForCurrentThread() - allocatedBefore) / (double)observationCount;
         var cachedObservableExpressions = observer.CachedObservableExpressions;
         for (var i = 0; i < observations.Length; ++i)
@@ -85,4 +96,8 @@ public class ObservationAllocation
     [TestMethod]
     public void AnObservationOfAChainAndADeferredOperandAllocatesWithinItsCeiling() =>
         AssertAnObservationAllocatesAtMost(s => s.Next!.Rank > 0 && s.Score > 0, 472, 592);
+
+    [TestMethod]
+    public void AnObservationWithOneHandlerOfEachEventAllocatesWithinItsCeiling() =>
+        AssertAnObservationAllocatesAtMost(s => s.Rank > 0, 272, 320, true);
 }

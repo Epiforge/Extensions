@@ -160,10 +160,22 @@ abstract class ObservableQuery :
     static Queue<Action>? deferredUntilChangeLocksReleased;
 
     /// <summary>
+    /// Holds what this thread is to do once it holds no query's change lock and no other lock of a query counted by <see cref="QueryLockHold"/>, in the order it was asked
+    /// </summary>
+    [ThreadStatic]
+    static Queue<Action>? deferredUntilQueryLocksReleased;
+
+    /// <summary>
     /// Counts the change locks this thread holds, each time it holds one
     /// </summary>
     [ThreadStatic]
     static int heldChangeLocks;
+
+    /// <summary>
+    /// Counts the holds this thread has around a query's work under a lock other than its change lock which can run an element's own code, such as letting go of the query or finding a rank query by its element
+    /// </summary>
+    [ThreadStatic]
+    static int heldQueryLocks;
 
     static long lastSequence;
 
@@ -499,9 +511,48 @@ abstract class ObservableQuery :
     }
 
     /// <summary>
+    /// Does the specified action once this thread holds no query's change lock and no other lock of a query counted by <see cref="QueryLockHold"/>, at once if it holds none now
+    /// </summary>
+    internal static void DeferUntilQueryLocksReleased(Action action)
+    {
+        if (heldQueryLocks == 0)
+        {
+            DeferUntilChangeLocksReleased(action);
+            return;
+        }
+        (deferredUntilQueryLocksReleased ??= new()).Enqueue(action);
+    }
+
+    /// <summary>
+    /// Counts a hold around a query's work under a lock other than its change lock which can run an element's own code, until disposed of, when what was deferred until this thread holds no such lock is done, or deferred further until it holds no change lock
+    /// </summary>
+    private protected readonly ref struct QueryLockHold
+    {
+        public QueryLockHold() =>
+            ++heldQueryLocks;
+
+        public void Dispose()
+        {
+            if (--heldQueryLocks != 0 || deferredUntilQueryLocksReleased is not { Count: > 0 } actions)
+                return;
+            ExceptionDispatchInfo? thrown = null;
+            while (actions.TryDequeue(out var action))
+                try
+                {
+                    DeferUntilChangeLocksReleased(action);
+                }
+                catch (Exception ex)
+                {
+                    thrown ??= ExceptionDispatchInfo.Capture(ex);
+                }
+            thrown?.Throw();
+        }
+    }
+
+    /// <summary>
     /// Does the specified action once this thread holds no query's change lock, at once if it holds none now, so that an action which waits on another thread never waits there while holding a lock that thread may need to make a change
     /// </summary>
-    private protected static void DeferUntilChangeLocksReleased(Action action)
+    internal static void DeferUntilChangeLocksReleased(Action action)
     {
         if (heldChangeLocks == 0 && !runningDeferredUntilChangeLocksReleased)
         {
@@ -827,6 +878,7 @@ abstract class ObservableQuery :
     /// </summary>
     internal void Release()
     {
+        using var queryLockHold = new QueryLockHold();
         lock (this)
             Dispose();
     }

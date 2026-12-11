@@ -239,6 +239,10 @@ public class ExpressionObserver :
     DirectSubscriptionAnalyzer? directSubscriptionAnalyzer;
 
     internal readonly DirectSubscriptionRegistry DirectSubscriptions = new();
+    /// <summary>
+    /// The listeners of the queries this observer made which observe their elements themselves and have listened to one, each held weakly so that a query let go of without being disposed is not kept alive by its observer
+    /// </summary>
+    readonly ConditionalWeakTable<Query.IElementListener, object> elementListeners = [];
     internal readonly SourceNotificationRegistry SourceNotifications = new();
 
     readonly Dictionary<BinaryExpression, ObservableBinaryExpression> cachedObservableBinaryExpressions = new(ExpressionEqualityComparer.Default);
@@ -430,6 +434,51 @@ public class ExpressionObserver :
             registration = cancellationToken.Register(cancellationTokenCancelled);
         return taskCompletionSource.Task;
     }
+
+    /// <summary>
+    /// Adds a listener of a query which observes its elements itself to those a change one of them hears past what a handler throws is given again
+    /// </summary>
+    internal void AddElementListener(Query.IElementListener listener) =>
+        elementListeners.AddOrUpdate(listener, listener);
+
+    /// <summary>
+    /// Gives a change an element announced, which a listener of a query observing its elements itself heard and which a handler of that query threw for, to every other listener of this observer's queries and to this observer's registrations with the element, since the exception leaves the element's raising of the change before they are called; what they throw is let go of, the exception being thrown being the first, which the listener rethrows
+    /// </summary>
+    /// <remarks>
+    /// What heard the change before the listener which threw hears it again, which finds nothing to have changed. A query which does not hold the element finds no element which is that object and does nothing more
+    /// </remarks>
+    internal void HearPastThrow(Query.IElementListener thrower, object sender, PropertyChangedEventArgs e)
+    {
+        foreach (var (listener, _) in elementListeners)
+            if (!ReferenceEquals(listener, thrower))
+                try
+                {
+                    listener.HearAgain(sender, e);
+                }
+                catch
+                {
+                }
+        try
+        {
+            DirectSubscriptions.HearAgain(sender, e);
+        }
+        catch
+        {
+        }
+        try
+        {
+            SourceNotifications.HearAgain(sender, e);
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>
+    /// Removes a listener of a query which observes its elements itself from those a change heard past what a handler throws is given again
+    /// </summary>
+    internal void RemoveElementListener(Query.IElementListener listener) =>
+        elementListeners.Remove(listener);
 
     internal bool ExpressionDisposed(ObservableBinaryExpression observableBinaryExpression)
     {
@@ -1452,6 +1501,11 @@ public class ExpressionObserver :
             return null;
         }
         var observesApart = !typeof(TArgument).IsValueType;
+        if (!observesApart && typeof(INotifyPropertyChanged).IsAssignableFrom(typeof(TArgument)))
+        {
+            ineligibility = "its elements are of a value type which announces its changes, which a query observing its elements itself does not listen to";
+            return null;
+        }
         if (!observesApart && (evaluator.LinkCount != 0 || evaluator.FixedSubexpressions.Length != 0 || evaluator.Shared.Length != 0))
         {
             ineligibility = $"its elements are of a value type and {lambdaExpression} follows a reference, reads a value nothing announces a change to, or shares a subexpression";
@@ -1478,6 +1532,12 @@ public class ExpressionObserver :
     /// </summary>
     internal void WarnElementsNotObservedDirectly(string query, string ineligibility) =>
         TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_QueryNotObservingElementsDirectly, "{Query} builds an observation of each element rather than observing its elements itself, as its observer's ObservesElementsDirectly asks, because {Ineligibility}", query, ineligibility);
+
+    /// <summary>
+    /// Warns that a query observing its elements itself heard a change announced by an object which is not one of its elements, naming the query and the type of that object; the query evaluates every element again for each such change
+    /// </summary>
+    internal void WarnElementChangeAnnouncedByAnotherSender(string query, Type senderType) =>
+        TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_ElementChangeAnnouncedByAnotherSender, "{Query} heard a change announced by an object of type {SenderType}, which is not one of its elements; its results stay right, since it evaluates every element again for each such change. The usual cause is an element raising PropertyChanged with another object as the sender, where it is to raise it with itself as the sender or with none; an element leaving the query while a change it announced is still on its way can also cause it", query, senderType);
 
     static bool ReadsParameter(Expression? expression) =>
         expression switch

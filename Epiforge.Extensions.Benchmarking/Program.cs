@@ -21,11 +21,18 @@ static class Program
             await ConcurrencyStressReport.RunAsync(args.Length > 1 ? int.Parse(args[1], CultureInfo.InvariantCulture) : 200000).ConfigureAwait(false);
             return;
         }
+#if !RELEASED_EXPRESSIONS
         if (args.Length > 0 && args[0] == "--soak")
         {
-            await KeyedViewSoakReport.RunAsync(args.Length > 1 ? int.Parse(args[1], CultureInfo.InvariantCulture) : 20000).ConfigureAwait(false);
+            await KeyedViewSoakReport.RunAsync(args.Length > 1 ? int.Parse(args[1], CultureInfo.InvariantCulture) : 20000, args.Length > 2 ? DateTime.Parse(args[2], CultureInfo.InvariantCulture) : null).ConfigureAwait(false);
             return;
         }
+        if (args.Length > 1 && args[0] == "--soak-replay")
+        {
+            DirectPathSoak.Replay(int.Parse(args[1], CultureInfo.InvariantCulture));
+            return;
+        }
+#endif
         BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args, configuration);
     }
 }

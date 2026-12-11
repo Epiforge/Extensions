@@ -48,9 +48,11 @@ sealed class ObservableDictionaryAnyQuery<TKey, TValue>(CollectionObserver colle
 
     void ObservableDictionaryQueryPropertyChanged(PropertyChangedEventArgs e)
     {
-        using var changeHold = HoldOwnChanges();
         if (e.PropertyName == nameof(ObservableDictionaryQuery<,>.OperationFault))
+        {
+            using var changeHold = HoldOwnChanges();
             Evaluate();
+        }
     }
 
     void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e)
@@ -97,8 +99,10 @@ sealed class ObservableDictionaryAnyQuery<TKey, TValue>(CollectionObserver colle
 
     void WherePropertyChanged(PropertyChangedEventArgs e)
     {
-        using var changeHold = HoldOwnChanges();
         if (e.PropertyName == nameof(IObservableDictionaryQuery<,>.OperationFault))
+        {
+            using var changeHold = HoldOwnChanges();
             Evaluate();
+        }
     }
 }

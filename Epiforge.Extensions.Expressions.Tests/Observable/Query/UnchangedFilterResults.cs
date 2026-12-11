@@ -265,6 +265,24 @@ public class UnchangedFilterResults
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
+    public void AnElementWhoseFilterStopsThrowingAgainLosesTheFaultAChangeGaveIt(bool observesElementsDirectly)
+    {
+        var element = new Held { Rank = 20 };
+        var other = new Held { Rank = 1 };
+        var source = new ObservableRangeCollection<Held>(new[] { element, other });
+        using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
+        using var query = sourceQuery.ObserveWhere(held => 10 / held.Rank > 1);
+        Assert.AreEqual(observesElementsDirectly, IsObservedDirectly(element));
+        element.Rank = 0;
+        Assert.IsNotNull(query.OperationFault, "the filter held no fault for an element its predicate began to throw for");
+        element.Rank = 20;
+        Assert.IsNull(query.OperationFault, "the filter held the fault a change gave an element its predicate no longer threw for, the element's membership being as it was");
+        Assert.IsTrue(query.SequenceEqual(new[] { other }));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
     public void AnElementWhoseFilterStartsThrowingGainsAFaultThoughItStaysOut(bool observesElementsDirectly)
     {
         var element = new Held { Rank = 20 };

@@ -254,6 +254,355 @@ public class QueryConstructionPastThrows
         }
     }
 
+    static List<int> Expected(string kind, IEnumerable<Fragile> source) =>
+        kind switch
+        {
+            "where" => [.. source.Where(fragile => fragile.Rank > 0).Select(fragile => fragile.Rank)],
+            "select" => [.. source.Select(fragile => fragile.Rank)],
+            _ => [.. source.Select(fragile => fragile.Rank).OrderBy(rank => rank)]
+        };
+
+    /// <summary>
+    /// A query, whether it observes its elements itself or builds an observation of each, to which an element arrives which refuses its handler finishes the change holding what its source does, takes the element's next arrival without throwing, and follows the element from then on
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, "where", "add")]
+    [DataRow(false, "select", "add")]
+    [DataRow(false, "order by", "add")]
+    [DataRow(false, "where", "replace")]
+    [DataRow(false, "select", "replace")]
+    [DataRow(false, "order by", "replace")]
+    [DataRow(false, "where", "batch")]
+    [DataRow(false, "select", "batch")]
+    [DataRow(false, "order by", "batch")]
+    [DataRow(false, "where", "reset")]
+    [DataRow(false, "select", "reset")]
+    [DataRow(false, "order by", "reset")]
+    [DataRow(true, "where", "add")]
+    [DataRow(true, "select", "add")]
+    [DataRow(true, "order by", "add")]
+    [DataRow(true, "where", "replace")]
+    [DataRow(true, "select", "replace")]
+    [DataRow(true, "order by", "replace")]
+    [DataRow(true, "where", "batch")]
+    [DataRow(true, "select", "batch")]
+    [DataRow(true, "order by", "batch")]
+    [DataRow(true, "where", "reset")]
+    [DataRow(true, "select", "reset")]
+    [DataRow(true, "order by", "reset")]
+    public void AQueryToWhichAnElementArrivesWhichRefusesItsHandlerHoldsWhatItsSourceDoes(bool observesElementsDirectly, string kind, string change)
+    {
+        var source = new ObservableRangeCollection<Fragile>(new[] { new Fragile(5), new Fragile(3), new Fragile(7) });
+        var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
+        var query = Query(kind, sourceQuery);
+        var arriving = new Fragile(9);
+        try
+        {
+            arriving.ThrowOnNextAdd();
+            var thrown = Caught(change switch
+            {
+                "add" => () => source.Add(arriving),
+                "replace" => () => source[1] = arriving,
+                "batch" => () => source.AddRange(new[] { arriving, new Fragile(4) }),
+                _ => () => source.Reset(new[] { new Fragile(2), arriving, new Fragile(4) })
+            });
+            Assert.IsInstanceOfType<FragileAdditionException>(thrown, $"the change did not throw what the element's accessor threw, so this row does not try what it is for; it threw {thrown?.GetType().Name ?? "nothing"}");
+            CollectionAssert.AreEqual(Expected(kind, source), Ranks(kind, query), "the query did not finish the change in which the element refused its handler holding what its source does");
+            thrown = Caught(() => source.Add(arriving));
+            Assert.IsNull(thrown, $"the element's next arrival threw {thrown?.GetType().Name}: {thrown?.Message}");
+            CollectionAssert.AreEqual(Expected(kind, source), Ranks(kind, query), "the query does not hold what its source does once the element arrived again");
+            arriving.Rank = 8;
+            CollectionAssert.AreEqual(Expected(kind, source), Ranks(kind, query), "the query does not follow the element which refused its handler once it arrived again");
+            source.Remove(arriving);
+            CollectionAssert.AreEqual(Expected(kind, source), Ranks(kind, query), "the query does not hold what its source does once an occurrence of the element left");
+        }
+        finally
+        {
+            query.Dispose();
+            sourceQuery.Dispose();
+        }
+        Assert.AreEqual(0, arriving.HandlerCount, "something kept a handler on the element which refused one, once the query was disposed of");
+    }
+
+    /// <summary>
+    /// A query, whether it observes its elements itself or builds an observation of each, holding several occurrences of an element which refused its handler, refused as each arrived or as the first of a batch did, holds what its source does and follows every occurrence once the element is heard again, as each occurrence leaves, and holds no handler on it once disposed of
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, "where", "twice")]
+    [DataRow(false, "select", "twice")]
+    [DataRow(false, "order by", "twice")]
+    [DataRow(false, "where", "batch")]
+    [DataRow(false, "select", "batch")]
+    [DataRow(false, "order by", "batch")]
+    [DataRow(true, "where", "twice")]
+    [DataRow(true, "select", "twice")]
+    [DataRow(true, "order by", "twice")]
+    [DataRow(true, "where", "batch")]
+    [DataRow(true, "select", "batch")]
+    [DataRow(true, "order by", "batch")]
+    public void AQueryHoldingSeveralOccurrencesOfAnElementWhichRefusedItsHandlerFollowsEachOnceTheElementIsHeardAgain(bool observesElementsDirectly, string kind, string history)
+    {
+        var source = new ObservableRangeCollection<Fragile>(new[] { new Fragile(5), new Fragile(3) });
+        var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
+        var query = Query(kind, sourceQuery);
+        var arriving = new Fragile(9);
+        try
+        {
+            arriving.ThrowOnNextAdd();
+            Assert.IsInstanceOfType<FragileAdditionException>(Caught(() => source.Add(arriving)), "the first arrival did not throw what the element's accessor threw, so this row does not try what it is for");
+            if (history == "twice")
+            {
+                arriving.ThrowOnNextAdd();
+                Assert.IsInstanceOfType<FragileAdditionException>(Caught(() => source.Add(arriving)), "the second arrival did not throw what the element's accessor threw, so this row does not try what it is for");
+                var thrown = Caught(() => source.Add(arriving));
+                Assert.IsNull(thrown, $"the element's third arrival threw {thrown?.GetType().Name}: {thrown?.Message}");
+            }
+            else
+            {
+                arriving.ThrowOnNextAdd();
+                Assert.IsInstanceOfType<FragileAdditionException>(Caught(() => source.AddRange(new[] { arriving, arriving })), "the batch did not throw what the element's accessor threw, so this row does not try what it is for");
+            }
+            CollectionAssert.AreEqual(Expected(kind, source), Ranks(kind, query), "the query does not hold what its source does once the element was heard again");
+            arriving.Rank = 8;
+            CollectionAssert.AreEqual(Expected(kind, source), Ranks(kind, query), "the query does not follow every occurrence of the element once it was heard again");
+            var rank = 8;
+            while (source.Contains(arriving))
+            {
+                source.Remove(arriving);
+                CollectionAssert.AreEqual(Expected(kind, source), Ranks(kind, query), "the query does not hold what its source does once an occurrence of the element left");
+                arriving.Rank = --rank;
+                CollectionAssert.AreEqual(Expected(kind, source), Ranks(kind, query), "the query does not follow the occurrences of the element left once one left");
+            }
+        }
+        finally
+        {
+            query.Dispose();
+            sourceQuery.Dispose();
+        }
+        Assert.AreEqual(0, arriving.HandlerCount, "something kept a handler on the element which refused one, once the query was disposed of");
+    }
+
+    /// <summary>
+    /// An element equal to every other of its name, which counts its handlers and can refuse the next one added
+    /// </summary>
+    public sealed class Namesake(string name, int rank) :
+        INotifyPropertyChanged
+    {
+        int handlerCount;
+        PropertyChangedEventHandler? handlers;
+        int rank = rank;
+        int throwOnAdd;
+
+        public int HandlerCount =>
+            Volatile.Read(ref handlerCount);
+
+        public string Name { get; } = name;
+
+        public int Rank
+        {
+            get => rank;
+            set
+            {
+                rank = value;
+                Volatile.Read(ref handlers)?.Invoke(this, new PropertyChangedEventArgs(nameof(Rank)));
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add
+            {
+                if (Interlocked.Exchange(ref throwOnAdd, 0) != 0)
+                    throw new FragileAdditionException();
+                lock (this)
+                {
+                    handlers += value;
+                    ++handlerCount;
+                }
+            }
+            remove
+            {
+                lock (this)
+                {
+                    var before = handlers;
+                    handlers -= value;
+                    if (!ReferenceEquals(before, handlers))
+                        --handlerCount;
+                }
+            }
+        }
+
+        public override bool Equals(object? obj) =>
+            obj is Namesake other && other.Name == Name;
+
+        public override int GetHashCode() =>
+            Name.GetHashCode(StringComparison.Ordinal);
+
+        public void ThrowOnNextAdd() =>
+            Volatile.Write(ref throwOnAdd, 1);
+    }
+
+    /// <summary>
+    /// A filter or a projection, whether it observes its elements itself or builds an observation of each, to which an element arrives which refuses its handler, and then an element equal to it but distinct from it, follows each occurrence by its own element, and holds no handler on either once disposed of; an ordering keeps one entry for elements which are equal, on both paths, and is not asked
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, "where")]
+    [DataRow(false, "select")]
+    [DataRow(true, "where")]
+    [DataRow(true, "select")]
+    public void AnElementEqualToOneWhichRefusedItsHandlerDoesNotTakeOverItsOccurrences(bool observesElementsDirectly, string kind)
+    {
+        var source = new ObservableRangeCollection<Namesake>(new[] { new Namesake("x", 5) });
+        var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
+        var query = kind == "select" ? (IDisposable)sourceQuery.ObserveSelect(namesake => namesake.Rank) : sourceQuery.ObserveWhere(namesake => namesake.Rank > 0);
+        List<int> Held() =>
+            kind == "select" ? [.. (IEnumerable<int>)query] : [.. ((IEnumerable<Namesake>)query).Select(namesake => namesake.Rank)];
+        List<int> Expected() =>
+            kind == "select" ? [.. source.Select(namesake => namesake.Rank)] : [.. source.Where(namesake => namesake.Rank > 0).Select(namesake => namesake.Rank)];
+        var refusing = new Namesake("m", 9);
+        var namesake = new Namesake("m", 7);
+        try
+        {
+            refusing.ThrowOnNextAdd();
+            Assert.IsInstanceOfType<FragileAdditionException>(Caught(() => source.Add(refusing)), "the element's arrival did not throw what its accessor threw, so this row does not try what it is for");
+            var thrown = Caught(() => source.Add(namesake));
+            Assert.IsNull(thrown, $"the arrival of an element equal to the one which refused its handler threw {thrown?.GetType().Name}: {thrown?.Message}");
+            CollectionAssert.AreEqual(Expected(), Held(), "the query does not hold what its source does once an element equal to the one which refused its handler arrived");
+            namesake.Rank = 3;
+            CollectionAssert.AreEqual(Expected(), Held(), "a change of the element equal to the one which refused its handler is not held as its source holds it");
+            source.RemoveAt(2);
+            CollectionAssert.AreEqual(Expected(), Held(), "the query does not hold what its source does once the element equal to the one which refused its handler left");
+        }
+        finally
+        {
+            query.Dispose();
+            sourceQuery.Dispose();
+        }
+        Assert.AreEqual(0, refusing.HandlerCount, "something kept a handler on the element which refused one, once the query was disposed of");
+        Assert.AreEqual(0, namesake.HandlerCount, "something kept a handler on the element equal to it, once the query was disposed of");
+    }
+
+    /// <summary>
+    /// An element of a value type announcing the changes of the element it wraps, which can refuse a handler, so that every copy of it refuses as one
+    /// </summary>
+    public readonly struct Owned(Fragile owner) :
+        INotifyPropertyChanged
+    {
+        public Fragile Owner { get; } = owner;
+
+        public int Rank =>
+            Owner.Rank;
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add => Owner.PropertyChanged += value;
+            remove => Owner.PropertyChanged -= value;
+        }
+    }
+
+    /// <summary>
+    /// A filter or a projection of elements of a value type, to which an element arrives which refuses a handler, follows each occurrence of the element once an occurrence of it arrives whose observation can be, as it leaves, and holds no handler on what it reaches once disposed of; a filter observing its elements itself listens to none of a value type, so it meets no refusal and is not asked
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, "where")]
+    [DataRow(false, "select")]
+    [DataRow(true, "select")]
+    public void AQueryOfElementsOfAValueTypeFollowsAnElementWhoseObservationCouldNotBeBuiltOnceItCanBe(bool observesElementsDirectly, string kind)
+    {
+        var owner = new Fragile(9);
+        var source = new ObservableRangeCollection<Owned>(new[] { new Owned(new Fragile(5)) });
+        var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
+        var query = kind == "select" ? (IDisposable)sourceQuery.ObserveSelect(owned => owned.Rank) : sourceQuery.ObserveWhere(owned => owned.Rank > 0);
+        List<int> Held() =>
+            kind == "select" ? [.. (IEnumerable<int>)query] : [.. ((IEnumerable<Owned>)query).Select(owned => owned.Owner.Rank)];
+        List<int> Expected() =>
+            kind == "select" ? [.. source.Select(owned => owned.Owner.Rank)] : [.. source.Where(owned => owned.Owner.Rank > 0).Select(owned => owned.Owner.Rank)];
+        try
+        {
+            owner.ThrowOnNextAdd();
+            Assert.IsInstanceOfType<FragileAdditionException>(Caught(() => source.Add(new Owned(owner))), "the element's arrival did not throw what its accessor threw, so this row does not try what it is for");
+            var thrown = Caught(() => source.Add(new Owned(owner)));
+            Assert.IsNull(thrown, $"the element's next arrival threw {thrown?.GetType().Name}: {thrown?.Message}");
+            CollectionAssert.AreEqual(Expected(), Held(), "the query does not hold what its source does once the element arrived again");
+            owner.Rank = -2;
+            CollectionAssert.AreEqual(Expected(), Held(), "the query does not follow every occurrence of the element once it arrived again");
+            source.RemoveAt(1);
+            owner.Rank = 3;
+            CollectionAssert.AreEqual(Expected(), Held(), "the query does not follow the occurrence of the element left once one left");
+        }
+        finally
+        {
+            query.Dispose();
+            sourceQuery.Dispose();
+        }
+        Assert.AreEqual(0, owner.HandlerCount, "something kept a handler on the element which refused one, once the query was disposed of");
+    }
+
+    /// <summary>
+    /// An element of a value type announcing the changes of the element it wraps, which can refuse a handler, equal to every other wrapping the same element whatever its label
+    /// </summary>
+    public readonly struct Labeled(Fragile owner, string label) :
+        INotifyPropertyChanged,
+        IEquatable<Labeled>
+    {
+        public string Label { get; } = label;
+
+        public Fragile Owner { get; } = owner;
+
+        public int Rank =>
+            Owner.Rank;
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add => Owner.PropertyChanged += value;
+            remove => Owner.PropertyChanged -= value;
+        }
+
+        public bool Equals(Labeled other) =>
+            ReferenceEquals(Owner, other.Owner);
+
+        public override bool Equals(object? obj) =>
+            obj is Labeled other && Equals(other);
+
+        public override int GetHashCode() =>
+            RuntimeHelpers.GetHashCode(Owner);
+    }
+
+    /// <summary>
+    /// A filter or a projection of elements of a value type, to which an element arrives which refuses a handler, and then an element equal to it which differs in what equality passes over, holds each occurrence as its own element once the element is heard again; a filter observing its elements itself listens to none of a value type, so it meets no refusal and is not asked
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, "where")]
+    [DataRow(false, "select")]
+    [DataRow(true, "select")]
+    public void AnOccurrenceOfAValueTypeHeardAgainKeepsWhatEqualityPassesOver(bool observesElementsDirectly, string kind)
+    {
+        var owner = new Fragile(9);
+        var source = new ObservableRangeCollection<Labeled>(new[] { new Labeled(new Fragile(5), "x") });
+        var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
+        var query = kind == "select" ? (IDisposable)sourceQuery.ObserveSelect(labeled => labeled.Label + ":" + labeled.Rank) : sourceQuery.ObserveWhere(labeled => labeled.Rank > 0);
+        List<string> Held() =>
+            kind == "select" ? [.. (IEnumerable<string>)query] : [.. ((IEnumerable<Labeled>)query).Select(labeled => labeled.Label + ":" + labeled.Rank)];
+        List<string> Expected() =>
+            [.. source.Where(labeled => kind == "select" || labeled.Rank > 0).Select(labeled => labeled.Label + ":" + labeled.Rank)];
+        try
+        {
+            owner.ThrowOnNextAdd();
+            Assert.IsInstanceOfType<FragileAdditionException>(Caught(() => source.Add(new Labeled(owner, "a"))), "the element's arrival did not throw what its accessor threw, so this row does not try what it is for");
+            var thrown = Caught(() => source.Add(new Labeled(owner, "b")));
+            Assert.IsNull(thrown, $"the arrival of an element equal to the one which refused its handler threw {thrown?.GetType().Name}: {thrown?.Message}");
+            CollectionAssert.AreEqual(Expected(), Held(), "the query does not hold each occurrence as its own element once the element was heard again");
+            owner.Rank = 7;
+            CollectionAssert.AreEqual(Expected(), Held(), "the query does not follow each occurrence as its own element once the element was heard again");
+        }
+        finally
+        {
+            query.Dispose();
+            sourceQuery.Dispose();
+        }
+        Assert.AreEqual(0, owner.HandlerCount, "something kept a handler on the element which refused one, once the query was disposed of");
+    }
+
     /// <summary>
     /// A query observing its elements itself whose source resets to elements one of which refuses its handler finishes the reset, holds every new element, listens to that element once it arrives again, and holds on to nothing once disposed of
     /// </summary>

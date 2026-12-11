@@ -1504,7 +1504,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var orderBy = ObserveOrderBy(selectorsAndDirections);
         try
         {
-            var rank = ((ObservableCollectionOrderByQuery<TElement>)((ScopedObservableCollectionQuery<TElement>)orderBy).query).ObserveRank(element);
+            IObservableScalarQuery<(int Ahead, int Tied)> rank;
+            using (new QueryLockHold())
+                rank = ((ObservableCollectionOrderByQuery<TElement>)((ScopedObservableCollectionQuery<TElement>)orderBy).query).ObserveRank(element);
             rank.Disposed += (_, _) => orderBy.Dispose();
             return rank;
         }

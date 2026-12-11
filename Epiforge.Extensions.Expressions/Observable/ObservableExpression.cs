@@ -132,7 +132,7 @@ abstract class ObservableExpression :
     ObservableExpressionSubscription? firstDependent;
     ObservableExpressionSubscription? lastDependent;
     /// <summary>
-    /// What the node evaluated to, held as one reference so that a thread reading it while another writes it reads one evaluation or the other and never a fault from one with a result from the other: the result itself, or the fault wrapped
+    /// What the node evaluated to, held as one reference so that a thread reading it while another writes it reads one evaluation or the other and never a fault from one with a result from the other: the result itself, or the fault wrapped; where observations are shared between threads and the node keeps a list of dependents, a new evaluation is written by an exchange, a full fence, so that the write is visible before the list is read to tell the dependents of it, as a dependent subscribing on another thread reads the node only behind a full fence after subscribing, and one of the two then sees the other; a node with one dependent only never reads a list, and announces through that dependent's own compare-exchange instead
     /// </summary>
     object? evaluation;
     protected readonly ExpressionObserver observer;
@@ -170,7 +170,11 @@ abstract class ObservableExpression :
             var (currentFault, currentResult) = CurrentEvaluation;
             if (!ReferenceEquals(currentFault, value.Fault) || !resultEqualityComparer.Equals(currentResult, value.Result))
             {
-                Volatile.Write(ref evaluation, value.Fault is { } fault ? new FaultedEvaluation(fault) : value.Result);
+                var newEvaluation = value.Fault is { } fault ? new FaultedEvaluation(fault) : value.Result;
+                if (dependentsAccess is not null && observer.IsThreadSafe)
+                    Interlocked.Exchange(ref evaluation, newEvaluation);
+                else
+                    Volatile.Write(ref evaluation, newEvaluation);
                 Took(currentResult);
             }
         }
@@ -670,6 +674,9 @@ abstract class ObservableExpression :
     protected void RemovedFromCache() =>
         observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionDisposed, "Disposed observation of {Expression}", Expression);
 
+    /// <summary>
+    /// Subscribes a dependent to be told of the node's changes; where observations are shared between threads, the subscription is made visible behind a full fence before the dependent goes on to read the node, so that a change of the node's evaluation made on another thread meanwhile is either told to it or found by its read, since that thread writes the evaluation behind a full fence before it reads the dependents; the fence is needed even where the link is made under a lock whose release fences already, for the link made with no lock where the node has one dependent only
+    /// </summary>
     internal ObservableExpressionSubscription SubscribeDependent(IObservableExpressionDependent dependent)
     {
         ArgumentNullException.ThrowIfNull(dependent);
@@ -679,6 +686,8 @@ abstract class ObservableExpression :
                 LinkDependent(subscription);
         else
             LinkDependent(subscription);
+        if (observer.IsThreadSafe)
+            Interlocked.MemoryBarrier();
         return subscription;
     }
 
@@ -774,8 +783,14 @@ abstract class ScopedObservableExpression :
     object? evaluationState = EvaluationAnnouncement.Unread;
     bool notificationForced;
     bool notificationPending;
-    PropertyChangedEventHandler[]? propertyChanged;
-    PropertyChangingEventHandler[]? propertyChanging;
+    /// <summary>
+    /// The handlers of <see cref="PropertyChanged"/>: nothing, one handler held as itself, or an array of two or more
+    /// </summary>
+    object? propertyChanged;
+    /// <summary>
+    /// The handlers of <see cref="PropertyChanging"/>, kept as those of <see cref="PropertyChanged"/> are
+    /// </summary>
+    object? propertyChanging;
     readonly ObservableExpressionSubscription? subscription;
 
     private protected (Exception? Fault, object? Result) evaluation =>
@@ -806,14 +821,14 @@ abstract class ScopedObservableExpression :
 
     public event PropertyChangedEventHandler? PropertyChanged
     {
-        add => EventHandlers.Add(ref propertyChanged, value);
-        remove => EventHandlers.Remove(ref propertyChanged, value);
+        add => EventHandlers.AddToLoneOrSeveral(ref propertyChanged, value);
+        remove => EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanged, value);
     }
 
     public event PropertyChangingEventHandler? PropertyChanging
     {
-        add => EventHandlers.Add(ref propertyChanging, value);
-        remove => EventHandlers.Remove(ref propertyChanging, value);
+        add => EventHandlers.AddToLoneOrSeveral(ref propertyChanging, value);
+        remove => EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanging, value);
     }
 
     public event EventHandler? Disposed
@@ -882,10 +897,10 @@ abstract class ScopedObservableExpression :
     }
 
     void IEvaluationAnnouncer.RaiseEvaluationChanged() =>
-        EventHandlers.Raise(Volatile.Read(ref propertyChanged), this, ObservableExpression.EvaluationPropertyChangedEventArgs);
+        EventHandlers.RaiseLoneOrSeveral(Volatile.Read(ref propertyChanged), this, ObservableExpression.EvaluationPropertyChangedEventArgs);
 
     void IEvaluationAnnouncer.RaiseEvaluationChanging() =>
-        EventHandlers.Raise(Volatile.Read(ref propertyChanging), this, ObservableExpression.EvaluationPropertyChangingEventArgs);
+        EventHandlers.RaiseLoneOrSeveral(Volatile.Read(ref propertyChanging), this, ObservableExpression.EvaluationPropertyChangingEventArgs);
 
     void RaiseIfEvaluationChanged() =>
         EvaluationAnnouncement.RaiseIfEvaluationChanged(this, observer, observableExpression, ref evaluationState, ref notificationForced);

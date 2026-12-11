@@ -20,6 +20,20 @@ public class ScalarSourceFaults
         public string Tag { get; } = tag;
     }
 
+    static void AssertTheFaultIsReportedWhileItStands<TResult>(IObservableScalarQuery<TResult> query, Keyed outsider, TResult expected)
+    {
+        using (query)
+        {
+            outsider.Key = 1;
+            var whileFaulted = query.Evaluation;
+            outsider.Key = 3;
+            var afterRecovery = query.Evaluation;
+            Assert.IsNotNull(whileFaulted.Fault, "the filter's fault on what it leaves out was not reported");
+            Assert.IsNull(afterRecovery.Fault, "the filter's fault was still reported after it cleared");
+            Assert.AreEqual(expected, afterRecovery.Result, "the result was not reported once the fault cleared");
+        }
+    }
+
     [TestMethod]
     [DataRow("first")]
     [DataRow("first or default")]
@@ -157,5 +171,83 @@ public class ScalarSourceFaults
         Assert.IsNotNull(whileFaulted.Fault, "the lambda's fault was not reported");
         Assert.IsNull(afterRecovery.Fault, "the lambda's fault was still reported after it cleared");
         Assert.AreEqual(aggregate switch { "count" => 1, "sum" => 15, _ => 7 }, afterRecovery.Result, "the aggregate was not recomputed once the fault cleared");
+    }
+
+    [TestMethod]
+    [DataRow("count")]
+    [DataRow("any")]
+    [DataRow("any matching")]
+    [DataRow("all")]
+    [DataRow("sum")]
+    [DataRow("average")]
+    [DataRow("max")]
+    [DataRow("aggregate")]
+    public void AScalarOverAFilterReportsTheFilterFaultingOnAnElementItLeavesOut(string scalar)
+    {
+        var member = new Keyed("member", 2);
+        var outsider = new Keyed("outsider", 3);
+        var observer = CollectionObserverHelpers.Create();
+        using var sourceQuery = observer.ObserveReadOnlyList(new ObservableRangeCollection<Keyed>([member, outsider]));
+        using var filter = sourceQuery.ObserveWhere(element => 10 / (element.Key - 1) > 6);
+        switch (scalar)
+        {
+            case "count":
+                AssertTheFaultIsReportedWhileItStands(filter.ObserveCount(), outsider, 1);
+                break;
+            case "any":
+                AssertTheFaultIsReportedWhileItStands(filter.ObserveAny(), outsider, true);
+                break;
+            case "any matching":
+                AssertTheFaultIsReportedWhileItStands(filter.ObserveAny(element => element.Key > 0), outsider, true);
+                break;
+            case "all":
+                AssertTheFaultIsReportedWhileItStands(filter.ObserveAll(element => element.Key > 0), outsider, true);
+                break;
+            case "sum":
+                AssertTheFaultIsReportedWhileItStands(filter.ObserveSum(element => element.Key), outsider, 2);
+                break;
+            case "average":
+                AssertTheFaultIsReportedWhileItStands(filter.ObserveAverage(element => element.Key), outsider, 2);
+                break;
+            case "max":
+                AssertTheFaultIsReportedWhileItStands(filter.ObserveMax(Comparer<Keyed>.Create((x, y) => x.Key.CompareTo(y.Key))), outsider, member);
+                break;
+            default:
+                AssertTheFaultIsReportedWhileItStands(filter.ObserveAggregate(() => 0, (sum, element) => sum + element.Key, sum => sum), outsider, 2);
+                break;
+        }
+    }
+
+    [TestMethod]
+    [DataRow("any matching")]
+    [DataRow("all")]
+    [DataRow("aggregate")]
+    [DataRow("single")]
+    [DataRow("first")]
+    public void AScalarOverADictionaryFilterReportsTheFilterFaultingOnAKeyItLeavesOut(string scalar)
+    {
+        var member = new Keyed("member", 2);
+        var outsider = new Keyed("outsider", 3);
+        var observer = CollectionObserverHelpers.Create();
+        using var sourceQuery = observer.ObserveReadOnlyDictionary(new ObservableDictionary<string, Keyed>(new Dictionary<string, Keyed> { ["member"] = member, ["outsider"] = outsider }));
+        using var filter = sourceQuery.ObserveWhere((key, value) => 10 / (value.Key - 1) > 6);
+        switch (scalar)
+        {
+            case "any matching":
+                AssertTheFaultIsReportedWhileItStands(filter.ObserveAny((key, value) => value.Key > 0), outsider, true);
+                break;
+            case "all":
+                AssertTheFaultIsReportedWhileItStands(filter.ObserveAll((key, value) => value.Key > 0), outsider, true);
+                break;
+            case "aggregate":
+                AssertTheFaultIsReportedWhileItStands(filter.ObserveAggregate(() => 0, (sum, key, value) => sum + value.Key, sum => sum), outsider, 2);
+                break;
+            case "single":
+                AssertTheFaultIsReportedWhileItStands(filter.ObserveSingle(), outsider, new KeyValuePair<string, Keyed>("member", member));
+                break;
+            default:
+                AssertTheFaultIsReportedWhileItStands(filter.ObserveFirst(), outsider, new KeyValuePair<string, Keyed>("member", member));
+                break;
+        }
     }
 }

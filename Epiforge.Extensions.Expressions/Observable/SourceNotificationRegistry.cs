@@ -127,7 +127,7 @@ sealed class SourceNotificationOwner :
     void SourceDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e) =>
         NotifyAttachments(sender, e);
 
-    void SourcePropertyChanged(object? sender, PropertyChangedEventArgs e) =>
+    internal void SourcePropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         NotifyAttachments(sender, e);
 }
 
@@ -167,6 +167,17 @@ sealed class SourceNotificationRegistry
             owner.Attach(attachment);
             return attachment;
         }
+    }
+
+    /// <summary>
+    /// Raises a change of a property of a source again to this registry's registration with the source's <see cref="INotifyPropertyChanged.PropertyChanged"/>, outside the registry's lock, as the source did when the exception a handler registered before it threw kept it from being called
+    /// </summary>
+    internal void HearAgain(object source, PropertyChangedEventArgs e)
+    {
+        SourceNotificationOwner? owner;
+        lock (ownersAccess)
+            owners.TryGetValue((source, SourceNotificationKind.PropertyChanged), out owner);
+        owner?.SourcePropertyChanged(source, e);
     }
 
     internal void Detach(SourceNotificationAttachment? attachment)

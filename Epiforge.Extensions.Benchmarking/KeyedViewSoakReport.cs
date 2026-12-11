@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Benchmarking;
 
 /// <summary>
-/// Changes a collection on one thread while three others change the keys and values of its elements, many rounds at a time, and then checks a grouping, a lookup, an ordering by two keys, a dictionary, a rank and chains of queries over it against what LINQ makes of the collection as it was left
+/// Changes a collection on one thread while three others change the keys and values of its elements, many rounds at a time, and then checks a grouping, a lookup, an ordering by two keys, a dictionary, a rank and chains of queries over it against what LINQ makes of the collection as it was left, on the ordinary path and on the direct path alike, among rounds of the direct path's own scenarios (<see cref="DirectPathSoak"/>), until a number of rounds or a stop time
 /// </summary>
 /// <remarks>
 /// The grouping, the lookup, the ordering and the dictionary observe each element's key themselves and hear the collection's changes before its own handlers do, so a change to the collection and a change to a key meet under their locks rather than under one query's beneath them. Nothing here can force the interleaving which would lose one of them, so it runs enough of them for a loss to be seen, and a zero is an absence of evidence rather than a proof.
@@ -21,8 +21,6 @@ static class KeyedViewSoakReport
     static readonly Expression<Func<BenchmarkPerson, IComparable>> comparableKey = person => 12 / (person.Rank - 3);
     static readonly Expression<Func<BenchmarkPerson, IComparable>> comparableName = person => person.Name;
     static readonly Expression<Func<BenchmarkPerson, string>> name = person => person.Name;
-
-    sealed record Reading(int Rounds, IReadOnlyDictionary<string, int> Mismatches, IReadOnlyDictionary<string, int> Faults, int LeakedRounds, string? FirstMismatch, TimeSpan Elapsed);
 
     static bool Evaluates(BenchmarkPerson person) =>
         person.Rank != 3;
@@ -190,12 +188,104 @@ static class KeyedViewSoakReport
     static string Identities(IEnumerable<BenchmarkPerson> elements) =>
         string.Join(",", elements.Select(RuntimeHelpers.GetHashCode).Order());
 
-    static async Task<Reading> MeasureAsync(int rounds)
+    /// <summary>
+    /// Plays one round of the keyed views on one path, yielding each way a view then disagreed with what LINQ makes of the collection, what was thrown out of a change, and whether the observer held anything cached once every view was disposed of
+    /// </summary>
+    static (List<string> Mismatches, List<string> Faults, bool Leaked) KeyedRound(int round, bool direct)
     {
-        var mismatches = new ConcurrentDictionary<string, int>();
+        var mismatches = new List<string>();
         var faults = new ConcurrentDictionary<string, int>();
-        var leakedRounds = 0;
-        string? firstMismatch = null;
+        var random = new Random(round);
+        var pool = new List<BenchmarkPerson>(poolSize);
+        for (var i = 0; i < poolSize; ++i)
+            pool.Add(new BenchmarkPerson(names[random.Next(names.Length)], random.Next(7)));
+        var source = new ObservableRangeCollection<BenchmarkPerson>(Enumerable.Range(0, collectionSize).Select(_ => pool[random.Next(poolSize)]));
+        var observer = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { ObservesElementsDirectly = direct }));
+        var views = new List<IDisposable>();
+        try
+        {
+            var sourceQuery = observer.ObserveReadOnlyList(source);
+            views.Add(sourceQuery);
+            var grouping = sourceQuery.ObserveGroupBy(key);
+            views.Add(grouping);
+            var lookup = sourceQuery.ObserveToLookup(key);
+            views.Add(lookup);
+            var ordering = sourceQuery.ObserveOrderBy((comparableKey, false), (comparableName, true));
+            views.Add(ordering);
+            var dictionary = sourceQuery.ObserveToDictionary(key, name);
+            views.Add(dictionary);
+            var rank = sourceQuery.ObserveRank(pool[0], (comparableKey, false), (comparableName, true));
+            views.Add(rank);
+            var evenPeople = sourceQuery.ObserveWhere(evenRank);
+            views.Add(evenPeople);
+            var evenGrouping = evenPeople.ObserveGroupBy(key);
+            views.Add(evenGrouping);
+            var evenNames = evenPeople.ObserveSelect(name);
+            views.Add(evenNames);
+            var keptDictionary = dictionary.ObserveWhere(keptName);
+            views.Add(keptDictionary);
+            var keptKeyedNames = keptDictionary.ObserveToCollection(keyedName);
+            views.Add(keptKeyedNames);
+            Churn(random, source, pool, faults);
+            foreach (var (view, detail) in Check(source, grouping, lookup, ordering, dictionary, rank, pool[0]).Concat(CheckChains(source, evenGrouping, evenNames, keptDictionary, keptKeyedNames)))
+                mismatches.Add($"the {view} {detail}");
+        }
+        catch (Exception ex)
+        {
+            faults.AddOrUpdate($"{ex.GetType().Name} building or reading a view", 1, (_, count) => count + 1);
+        }
+        for (var i = views.Count - 1; i >= 0; --i)
+            views[i].Dispose();
+        return (mismatches, [.. faults.Keys], observer.CachedObservableQueries != 0 || observer.ExpressionObserver.CachedObservableExpressions != 0);
+    }
+
+    static DirectPathSoak.Outcome Keyed(int round)
+    {
+        var ordinary = KeyedRound(round, false);
+        var direct = KeyedRound(round, true);
+        var mismatch = ordinary.Mismatches.Count == 0 && direct.Mismatches.Count > 0 ? $"seed {round}, keyed views: on the direct path {direct.Mismatches[0]} (threads interleave differently from one play to the next, so the seed sets the changes and not their order)" : null;
+        return new("keyed views", mismatch, ordinary.Mismatches.Count > 0, false, [.. ordinary.Faults, .. direct.Faults], ordinary.Leaked || direct.Leaked, false);
+    }
+
+    /// <summary>
+    /// Plays the scenario a round number names: one round in four the keyed views, one in four the direct path's scenarios on several threads, and two in four on one thread
+    /// </summary>
+    static DirectPathSoak.Outcome PlayRound(int round) =>
+        (round & 3) switch
+        {
+            0 => Keyed(round),
+            1 => DirectPathSoak.Threads(round),
+            _ => DirectPathSoak.OneThread(round)
+        };
+
+    sealed class Tally
+    {
+        public int Rounds;
+        public int Mismatches;
+        public int OrdinaryInconsistent;
+        public int DirectNotTaken;
+        public int Leaked;
+        public int Stalled;
+        public readonly ConcurrentDictionary<string, int> Faults = new();
+    }
+
+    static IEnumerable<int> Rounds(int rounds, DateTime? stop)
+    {
+        for (var round = 0; rounds == 0 || round < rounds; ++round)
+        {
+            if (stop is { } until && DateTime.Now >= until)
+                yield break;
+            yield return round;
+        }
+    }
+
+    /// <summary>
+    /// Plays rounds until the number given or the stop time, whichever comes first, on both paths, and writes a report of what each scenario found and every mismatch with its seed and replay
+    /// </summary>
+    internal static async Task RunAsync(int rounds, DateTime? stop)
+    {
+        var tallies = new ConcurrentDictionary<string, Tally>();
+        var records = new ConcurrentQueue<string>();
         var stopwatch = Stopwatch.StartNew();
         var finished = 0;
         var lastFinished = 0;
@@ -208,91 +298,68 @@ static class KeyedViewSoakReport
             {
                 lastFinished = done;
                 stalledSince = elapsed;
-                var remaining = TimeSpan.FromSeconds(elapsed.TotalSeconds / done * (rounds - done));
-                Console.WriteLine($"{done:N0} of {rounds:N0} rounds, {elapsed.TotalMinutes:N1} min, about {remaining.TotalMinutes:N1} min to go; mismatches {mismatches.Values.Sum():N0}, faults {faults.Values.Sum():N0}, leaked rounds {Volatile.Read(ref leakedRounds):N0}");
+                Console.WriteLine($"{done:N0} rounds, {elapsed.TotalMinutes:N1} min; mismatches {tallies.Values.Sum(tally => tally.Mismatches):N0}, rounds the ordinary path got wrong {tallies.Values.Sum(tally => tally.OrdinaryInconsistent):N0}, direct path not taken {tallies.Values.Sum(tally => tally.DirectNotTaken):N0}, faults {tallies.Values.Sum(tally => tally.Faults.Values.Sum()):N0}, leaked {tallies.Values.Sum(tally => tally.Leaked):N0}, stalled {tallies.Values.Sum(tally => tally.Stalled):N0}");
             }
             else if (elapsed - stalledSince >= TimeSpan.FromSeconds(60))
-                Console.WriteLine($"no round has finished for {(elapsed - stalledSince).TotalSeconds:N0} s at {done:N0} of {rounds:N0}; a round may be stuck, which would itself be a finding, so take a dump of this process before ending it");
+                Console.WriteLine($"no round has finished for {(elapsed - stalledSince).TotalSeconds:N0} s at {done:N0}; a round may be stuck, which would itself be a finding, so take a dump of this process before ending it");
         }
-        using var progress = new Timer(_ => Report(), null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));
-        await Parallel.ForEachAsync(Enumerable.Range(0, rounds), new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 4) }, (round, _) =>
-        {
-            var random = new Random(round);
-            var pool = new List<BenchmarkPerson>(poolSize);
-            for (var i = 0; i < poolSize; ++i)
-                pool.Add(new BenchmarkPerson(names[random.Next(names.Length)], random.Next(7)));
-            var source = new ObservableRangeCollection<BenchmarkPerson>(Enumerable.Range(0, collectionSize).Select(_ => pool[random.Next(poolSize)]));
-            var observer = new CollectionObserver();
-            var views = new List<IDisposable>();
-            try
+        using (var progress = new Timer(_ => Report(), null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10)))
+            await Parallel.ForEachAsync(Rounds(rounds, stop), new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 4) }, (round, _) =>
             {
-                var sourceQuery = observer.ObserveReadOnlyList(source);
-                views.Add(sourceQuery);
-                var grouping = sourceQuery.ObserveGroupBy(key);
-                views.Add(grouping);
-                var lookup = sourceQuery.ObserveToLookup(key);
-                views.Add(lookup);
-                var ordering = sourceQuery.ObserveOrderBy((comparableKey, false), (comparableName, true));
-                views.Add(ordering);
-                var dictionary = sourceQuery.ObserveToDictionary(key, name);
-                views.Add(dictionary);
-                var rank = sourceQuery.ObserveRank(pool[0], (comparableKey, false), (comparableName, true));
-                views.Add(rank);
-                var evenPeople = sourceQuery.ObserveWhere(evenRank);
-                views.Add(evenPeople);
-                var evenGrouping = evenPeople.ObserveGroupBy(key);
-                views.Add(evenGrouping);
-                var evenNames = evenPeople.ObserveSelect(name);
-                views.Add(evenNames);
-                var keptDictionary = dictionary.ObserveWhere(keptName);
-                views.Add(keptDictionary);
-                var keptKeyedNames = keptDictionary.ObserveToCollection(keyedName);
-                views.Add(keptKeyedNames);
-                Churn(random, source, pool, faults);
-                foreach (var (view, detail) in Check(source, grouping, lookup, ordering, dictionary, rank, pool[0]).Concat(CheckChains(source, evenGrouping, evenNames, keptDictionary, keptKeyedNames)))
+                var outcome = PlayRound(round);
+                var tally = tallies.GetOrAdd(outcome.Scenario, _ => new());
+                Interlocked.Increment(ref tally.Rounds);
+                if (outcome.Mismatch is { } mismatch)
                 {
-                    mismatches.AddOrUpdate(view, 1, (_, count) => count + 1);
-                    Interlocked.CompareExchange(ref firstMismatch, $"round {round:N0}, the {view} {detail}", null);
+                    Interlocked.Increment(ref tally.Mismatches);
+                    records.Enqueue(mismatch);
                 }
-            }
-            catch (Exception ex)
-            {
-                faults.AddOrUpdate($"{ex.GetType().Name} building or reading a view", 1, (_, count) => count + 1);
-            }
-            for (var i = views.Count - 1; i >= 0; --i)
-                views[i].Dispose();
-            if (observer.CachedObservableQueries != 0 || observer.ExpressionObserver.CachedObservableExpressions != 0)
-                Interlocked.Increment(ref leakedRounds);
-            Interlocked.Increment(ref finished);
-            return ValueTask.CompletedTask;
-        }).ConfigureAwait(false);
-        return new(rounds, mismatches, faults, leakedRounds, firstMismatch, stopwatch.Elapsed);
-    }
-
-    internal static async Task RunAsync(int rounds)
-    {
-        var reading = await MeasureAsync(rounds).ConfigureAwait(false);
+                if (outcome.OrdinaryInconsistent)
+                    Interlocked.Increment(ref tally.OrdinaryInconsistent);
+                if (outcome.DirectNotTaken)
+                    Interlocked.Increment(ref tally.DirectNotTaken);
+                if (outcome.Leaked)
+                    Interlocked.Increment(ref tally.Leaked);
+                if (outcome.Stalled)
+                    Interlocked.Increment(ref tally.Stalled);
+                foreach (var fault in outcome.Faults)
+                    tally.Faults.AddOrUpdate(fault, 1, (_, count) => count + 1);
+                Interlocked.Increment(ref finished);
+                return ValueTask.CompletedTask;
+            }).ConfigureAwait(false);
         static string Counts(IReadOnlyDictionary<string, int> counts) =>
             counts.Count == 0 ? "none" : string.Join(", ", counts.OrderBy(count => count.Key).Select(count => $"{count.Key} {count.Value:N0}"));
         var report = new StringBuilder();
-        report.AppendLine("# Keyed view soak report");
+        report.AppendLine("# Differential soak report");
         report.AppendLine();
-        report.AppendLine($"Taken {DateTime.Now:yyyy-MM-dd HH:mm}, {Environment.ProcessorCount} logical processors, {Math.Max(1, Environment.ProcessorCount / 4)} rounds at a time, each over {collectionSize} elements drawn from {poolSize}, with one thread making {changesPerThread:N0} changes to the collection while three make {changesPerThread:N0} changes each to ranks and names.");
+        report.AppendLine($"Taken {DateTime.Now:yyyy-MM-dd HH:mm}, {Environment.ProcessorCount} logical processors, {Math.Max(1, Environment.ProcessorCount / 4)} rounds at a time, {stopwatch.Elapsed.TotalMinutes:N1} minutes{(stop is { } until ? $", to stop at {until:yyyy-MM-dd HH:mm}" : string.Empty)}. Every round is played on the ordinary path and on the direct path from the same seed.");
         report.AppendLine();
-        report.AppendLine("`Mismatches` counts, by view, each way a view disagreed with what LINQ makes of the collection once every thread had finished: what it held, and whether it reported a fault. `Faults` counts exceptions thrown out of a change, by type. `Leaked rounds` counts rounds after which the observer still held a query or an expression cached once every view was disposed of. All three should be zero.");
+        report.AppendLine("- **Keyed views:** one thread changes a collection of 32 elements drawn from 64 while three change ranks and names, 3,000 changes each; a grouping, a lookup, an ordering, a dictionary, a rank and chains of queries are checked against LINQ once every thread has finished.");
+        report.AppendLine("- **One thread:** a filter or projection by a captured shared value (Shared, Faulting where a rank equal to the shared value throws, Projected, Beyond which reads each element's team, Mixed which reads it for ranks over four) takes 60 operations: the shared value changed and flipped, ranks, teams, the source, a getter or a handler armed to change a rank or the shared value as the next operation is taken. Both paths must announce alike, and each must hold what LINQ makes of the source after every operation.");
+        report.AppendLine("- **Threads:** the same lambdas while four threads change the shared value (changing and flipping it), ranks, the source and teams, in 300 bursts of one to three changes each which start together, a handler changing ranks as elements leave; each path must hold what LINQ makes of the source after every burst.");
         report.AppendLine();
-        report.AppendLine("| Rounds | Mismatches | Faults | Leaked rounds | Elapsed |");
-        report.AppendLine("|---: |--- |--- |---: |---: |");
-        report.AppendLine($"| {reading.Rounds:N0} | {Counts(reading.Mismatches)} | {Counts(reading.Faults)} | {reading.LeakedRounds:N0} | {reading.Elapsed.TotalSeconds:N0} s |");
-        if (reading.FirstMismatch is { } firstMismatch)
+        report.AppendLine("`Mismatches` counts rounds in which the direct path differed while the ordinary path held what LINQ makes of the source throughout; only those count. `Ordinary wrong` counts rounds in which the ordinary path itself did not, which are set aside. `Not taken` counts rounds in which the query fell back from the direct path, which would test nothing. `Leaked` counts rounds after which an observer held anything cached once disposed of, and `Stalled` rounds in which a thread did not finish within two minutes.");
+        report.AppendLine();
+        report.AppendLine("| Scenario | Rounds | Mismatches | Ordinary wrong | Not taken | Faults | Leaked | Stalled |");
+        report.AppendLine("|--- |---: |---: |---: |---: |--- |---: |---: |");
+        foreach (var (scenario, tally) in tallies.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+            report.AppendLine($"| {scenario} | {tally.Rounds:N0} | {tally.Mismatches:N0} | {tally.OrdinaryInconsistent:N0} | {tally.DirectNotTaken:N0} | {Counts(tally.Faults)} | {tally.Leaked:N0} | {tally.Stalled:N0} |");
+        var mismatches = records.ToArray();
+        if (mismatches.Length > 0)
         {
             report.AppendLine();
-            report.AppendLine($"First mismatch: {firstMismatch}.");
+            report.AppendLine("## Mismatches");
+            report.AppendLine();
+            foreach (var record in mismatches.Take(50))
+                report.AppendLine($"- {record}");
+            if (mismatches.Length > 50)
+                report.AppendLine($"- and {mismatches.Length - 50:N0} more, in `soak-mismatches.md`");
         }
         var text = report.ToString();
         Console.Write(text);
         var path = Path.Combine(AppContext.BaseDirectory, "soak-report.md");
         File.WriteAllText(path, text);
+        File.WriteAllLines(Path.Combine(AppContext.BaseDirectory, "soak-mismatches.md"), mismatches);
         Console.WriteLine();
         Console.WriteLine($"written to {path}");
     }

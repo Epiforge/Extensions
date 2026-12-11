@@ -269,8 +269,14 @@ class DirectObservableExpression<TArgument, TResult> :
     private protected readonly DirectEvaluator<TArgument, TResult> evaluator;
     bool notificationForced;
     bool notificationPending;
-    PropertyChangedEventHandler[]? propertyChanged;
-    PropertyChangingEventHandler[]? propertyChanging;
+    /// <summary>
+    /// The handlers of <see cref="PropertyChanged"/>: nothing, one handler held as itself, or an array of two or more, so that an observation with one handler, which is what a query's observation of an element has, keeps no array
+    /// </summary>
+    object? propertyChanged;
+    /// <summary>
+    /// The handlers of <see cref="PropertyChanging"/>, kept as those of <see cref="PropertyChanged"/> are
+    /// </summary>
+    object? propertyChanging;
     private protected readonly object?[] state;
 
     public TArgument Argument =>
@@ -310,14 +316,14 @@ class DirectObservableExpression<TArgument, TResult> :
 
     public event PropertyChangedEventHandler? PropertyChanged
     {
-        add => EventHandlers.Add(ref propertyChanged, value);
-        remove => EventHandlers.Remove(ref propertyChanged, value);
+        add => EventHandlers.AddToLoneOrSeveral(ref propertyChanged, value);
+        remove => EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanged, value);
     }
 
     public event PropertyChangingEventHandler? PropertyChanging
     {
-        add => EventHandlers.Add(ref propertyChanging, value);
-        remove => EventHandlers.Remove(ref propertyChanging, value);
+        add => EventHandlers.AddToLoneOrSeveral(ref propertyChanging, value);
+        remove => EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanging, value);
     }
 
     /// <summary>
@@ -438,10 +444,10 @@ class DirectObservableExpression<TArgument, TResult> :
     }
 
     void IEvaluationAnnouncer.RaiseEvaluationChanged() =>
-        EventHandlers.Raise(Volatile.Read(ref propertyChanged), this, EvaluationPropertyChangedEventArgs);
+        EventHandlers.RaiseLoneOrSeveral(Volatile.Read(ref propertyChanged), this, EvaluationPropertyChangedEventArgs);
 
     void IEvaluationAnnouncer.RaiseEvaluationChanging() =>
-        EventHandlers.Raise(Volatile.Read(ref propertyChanging), this, EvaluationPropertyChangingEventArgs);
+        EventHandlers.RaiseLoneOrSeveral(Volatile.Read(ref propertyChanging), this, EvaluationPropertyChangingEventArgs);
 
     void RaiseIfEvaluationChanged() =>
         EvaluationAnnouncement.RaiseIfEvaluationChanged(this, observer, this, ref announcedState, ref notificationForced);
@@ -734,7 +740,7 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
     /// Publishes the operands the evaluation just made entered, yielding whether it entered one the record it was made under did not have, in which case the evaluation is to be made again
     /// </summary>
     /// <remarks>
-    /// A change of a member read within such an operand, announced before this is published, is not heeded, though the evaluation may have read the member before the change was made. The source stored the value behind a full fence before announcing it, so an evaluation made after the publication reads it, which is why the evaluation is made again; a change announced after the publication is heeded. Where the evaluation made again enters yet another operand, every operand is published as entered for the one after it, so that whatever that one reads is heeded while it reads, and what it did enter is published once it has: a call therefore ends, whatever the source answers
+    /// A change of a member read within such an operand, announced before this is published, is not heeded, though the evaluation may have read the member before the change was made. The source stored the value behind a full fence before announcing it, so an evaluation made after the publication reads it, which is why the evaluation is made again; a change announced after the publication is heeded. Where the evaluation made again enters yet another operand, every operand is published as entered for the one after it, so that whatever that one reads is heeded while it reads, and what it did enter is published once it has: a call therefore ends, whatever the source answers. Where what the evaluation entered is what is published already, nothing is published again: the record is written only by the thread making the observation's evaluation, one at a time, so what is read is what was last published, and a change announced meanwhile was heeded by that record as it stands
     /// </remarks>
     bool RecordReached(ref int repeats)
     {
@@ -742,6 +748,8 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
         for (int group = 0, groups = evaluator.DeferredGroupCount; group < groups; ++group)
             if (state[evaluator.ReachedOffset + group] is not null)
                 reached |= 1L << group;
+        if (Volatile.Read(ref reachedGroups) == reached)
+            return false;
         if ((reached & ~Interlocked.Exchange(ref reachedGroups, reached)) == 0)
             return false;
         if (++repeats > 1)

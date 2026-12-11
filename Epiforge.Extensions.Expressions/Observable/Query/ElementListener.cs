@@ -1,14 +1,61 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 /// <summary>
+/// A listener of a query which observes its elements itself, as its observer knows it so as to give it a change it would otherwise not hear because a handler of another query threw as that query heard it
+/// </summary>
+interface IElementListener
+{
+    /// <summary>
+    /// Hears a change an element announced again, as the listener hears one, except that a change of an object which is not an element of the owning query is let go of
+    /// </summary>
+    void HearAgain(object sender, PropertyChangedEventArgs e);
+}
+
+/// <summary>
 /// What a query does when something its <see cref="ElementListener{TElement, TResult}"/> listens to changed, each called on the thread which raised the change, with none of the query's locks held
 /// </summary>
 interface IElementListenerOwner
 {
     /// <summary>
-    /// An element announced a change of a member the lambda reads; <paramref name="wanted"/> is what <see cref="ElementListener{TElement, TResult}.Heeds"/> asks of each of the element's units
+    /// An element announced a change of a member the lambda reads; <paramref name="wanted"/> is what <see cref="ElementListener{TElement, TResult}.Heeds(object, long)"/> asks of each of the element's units. Yields <c>false</c> only where the query, not yet released, finds no element which is that object, among those it holds and those which have left it but which it could not stop listening to
     /// </summary>
-    void ElementChanged(object element, long wanted);
+    bool ElementChanged(object element, long wanted);
+
+    /// <summary>
+    /// An object which is not one of the query's elements announced a change of a member the lambda reads, as an element does which hands its handlers to another object that raises <see cref="INotifyPropertyChanged.PropertyChanged"/> with itself as the sender: the query cannot tell which element changed, so it evaluates every one again, and it warns its observer's logger the first time
+    /// </summary>
+    void ChangedByAnotherSender(object sender);
+
+    /// <summary>
+    /// Listening to an element succeeded after having thrown, so that every unit of it is to be evaluated again as a change of every member it has would have it evaluated, a change made while nothing listened having been announced to no one
+    /// </summary>
+    void ElementReheard(object element) =>
+        ElementChanged(element, -1);
+
+    /// <summary>
+    /// A unit has come to be observed apart, with the owning query's lock held
+    /// </summary>
+    void ListenedApart(object unit)
+    {
+    }
+
+    /// <summary>
+    /// Takes a change of an element at once on the calling thread, where the query can with none of its locks, yielding whether it did
+    /// </summary>
+    bool TakenAtOnce(object element) =>
+        false;
+
+    /// <summary>
+    /// Takes a change of an element at once as <see cref="TakenAtOnce(object)"/> does, where what each occurrence heeds is kept in its word; <paramref name="wanted"/> is what the change asks of it
+    /// </summary>
+    bool TakenAtOnce(object element, long wanted) =>
+        false;
+
+    /// <summary>
+    /// Leaves a unit which the calling thread claimed to the thread which holds every unit for a change of what the lambda shares, letting the claim go, yielding whether it did, which it does not once that thread holds them no longer
+    /// </summary>
+    bool LeftToHolderOfAll(object unit) =>
+        false;
 
     /// <summary>
     /// A subexpression which reads nothing of an element changed, once the propagation of that change has ended
@@ -22,13 +69,58 @@ interface IElementListenerOwner
 }
 
 /// <summary>
+/// What ties an evaluation a thread is making for an element listener to the others under way on that thread, whatever the element and result types of the listener each is for
+/// </summary>
+abstract class ElementTaking
+{
+    /// <summary>
+    /// The unit this taking is evaluating for on its thread, while it is, by which a change that evaluation causes of a unit any evaluation under way on the same thread holds is told apart from one made by another thread
+    /// </summary>
+    internal object? EvaluatingUnit;
+    /// <summary>
+    /// The evaluation under way on this thread when this one began, of any element listener
+    /// </summary>
+    internal ElementTaking? Outer;
+    internal object? Owner;
+}
+
+/// <summary>
+/// Where a test may act within a commit, which nothing but a test sets
+/// </summary>
+static class ElementListenerSeams
+{
+    /// <summary>
+    /// Done with the element of a place committed by its hold alone, once its membership is taken and before it is let go
+    /// </summary>
+    internal static Action<object?>? CommittedByHold = null;
+}
+
+/// <summary>
+/// What each thread keeps of the element listeners at work on it, kept apart from the listeners' own type, which is generic, so that reaching it is not a matter of the listener's type arguments
+/// </summary>
+static class ElementListenerThread
+{
+    /// <summary>
+    /// The listener which is making an observation announce and reading it on this thread, so that the announcement is not taken as a change of its own
+    /// </summary>
+    [ThreadStatic]
+    internal static object? Announcing;
+    /// <summary>
+    /// The innermost evaluation for a change under way on this thread, by any element listener, the others under way reached through <see cref="ElementTaking.Outer"/>, so that a change any of them causes of a unit one of them is evaluating for is told apart from one made by another thread
+    /// </summary>
+    [ThreadStatic]
+    internal static ElementTaking? Evaluating;
+}
+
+/// <summary>
 /// Evaluates a lambda for the elements of a query without an observation of each: it listens to each element's own property changes, observes once what reads nothing of the element, and gives an ordinary observation only to an evaluation which could not otherwise be what an observation of its own would make it
 /// </summary>
 /// <remarks>
-/// <para>A unit is whatever the owning query keeps one evaluation of the lambda for: one occurrence of an element, or an element. An evaluation is observed apart, by an observation of its own, where it reached something which is neither of the element nor shared, where the element is itself a collection or a dictionary the lambda watches, or where a value the lambda reads which nothing announces a change to is no longer what it was when the evaluations sharing the states began, since an observation resolves such values as it is built.</para>
-/// <para>The evaluations made as elements arrive are made with the owning query's lock held, as it builds an observation with its lock held, and with a state of their own. The evaluations made as elements and what is shared change are made with no lock held, on the thread which raised the change and with a state that thread holds for as long as it is evaluating, so that no change waits on a lock while an element is being read and two threads changing two elements do not wait on each other. Only a change of a unit which another change of that same unit is being evaluated for is left to the thread evaluating, which evaluates again before it lets the unit go, as an observation does.</para>
+/// <para>A unit is whatever the owning query keeps one evaluation of the lambda for: one occurrence of an element, or an element. An evaluation is observed apart, by an observation of its own, where it reached something which is neither of the element nor shared, where the element is itself a collection or a dictionary the lambda watches, or where a value the lambda reads which nothing announces a change to is no longer what it was when the evaluations sharing the states began, since an observation resolves such values as it is built. A unit of an element another unit of which is observed apart already arrives observed apart too, and so is one evaluated for a change while an earlier unit of its element is observed apart, so that every unit of the element after one observed apart is taken by its observation, and the units are taken in the order they arrived.</para>
+/// <para>The evaluations made as elements arrive are made with the owning query's lock held, as it builds an observation with its lock held, and with a state of their own. The evaluations made as elements and what is shared change are made with no lock held, on the thread which raised the change and with a state that thread holds for as long as it is evaluating, so that no change waits on a lock while an element is being read and two threads changing two elements do not wait on each other. Only a change of a unit which another change of that same unit is being evaluated for, or held by a thread taking a change of what the lambda shares for many units at once, is left to that thread, which evaluates again before it lets the unit go, as an observation does.</para>
 /// </remarks>
 sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObserver, ExpressionObserver expressionObserver, Expression<Func<TElement, TResult>> lambda, DirectEvaluator<TElement, TResult> evaluator, IElementListenerOwner owner) :
+    IElementListener,
     IEvaluationAnnouncer,
     IObservableExpressionDependent
 {
@@ -37,16 +129,36 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     /// </summary>
     internal struct Change
     {
+        const long besideApart = long.MinValue;
+
         internal IObservableExpression<TElement, TResult>? Apart;
         internal IObservableExpression<TElement, TResult>? Built;
-        internal long Reached;
+        long reached;
+
+        /// <summary>
+        /// Whether the unit is to be evaluated beside apart, by an observation built for it rather than directly, because an earlier unit of its element is observed apart; kept in the sign bit of what <see cref="Reached"/> keeps, which no operand's bit is, so that a change stays three words wide
+        /// </summary>
+        internal bool BesideApart
+        {
+            readonly get => reached < 0;
+            set => reached = value ? reached | besideApart : reached & ~besideApart;
+        }
+
+        /// <summary>
+        /// The operands not always evaluated which the evaluation entered, one bit each, never the sign bit, which is dropped from whatever is given
+        /// </summary>
+        internal long Reached
+        {
+            readonly get => reached & ~besideApart;
+            set => reached = value & ~besideApart | reached & besideApart;
+        }
     }
 
     sealed class ApartHandler(ElementListener<TElement, TResult> listener, object unit)
     {
         internal void Changed(object? sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(IObservableExpression<,>.Evaluation) && !ReferenceEquals(announcing, listener))
+            if (e.PropertyName == nameof(IObservableExpression<,>.Evaluation) && !ReferenceEquals(ElementListenerThread.Announcing, listener))
                 listener.Enter(unitChanged, unit, always);
         }
     }
@@ -54,7 +166,8 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     /// <summary>
     /// What a thread evaluating for a change holds while it does: a state to evaluate with, and whether ending an evaluation asked for another, which only that thread touches
     /// </summary>
-    internal sealed class Taking
+    internal sealed class Taking :
+        ElementTaking
     {
         /// <summary>
         /// Whether the evaluation under way asked for another from within itself, on this thread, as an element announcing as it is read does
@@ -62,14 +175,9 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         internal bool AskedByItself;
         internal object?[]? Based;
         /// <summary>
-        /// The unit this taking is evaluating for on its thread, while it is, by which a change that evaluation causes of a unit any evaluation under way on the same thread holds is told apart from one made by another thread
+        /// Whether the thread holding this is taking a change of what the lambda shares with it, holding one unit after another, in which case it keeps this as it lets each unit go
         /// </summary>
-        internal object? EvaluatingUnit;
-        /// <summary>
-        /// The evaluation under way on this thread when this one began, of a listener of the same element and result types
-        /// </summary>
-        internal Taking? Outer;
-        internal ElementListener<TElement, TResult>? Owner;
+        internal bool InRun;
         internal int Repeats;
         internal bool Requested;
         /// <summary>
@@ -80,21 +188,44 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     }
 
     const long always = -1;
+    /// <summary>
+    /// The bit of a unit's claim word by which a change the thread holding the unit by its own number raised itself, from within its evaluation, is noted for it
+    /// </summary>
+    const long askedByItselfByThread = 1L << 34;
+    /// <summary>
+    /// The bit of a unit's claim word which marks the unit as held by the thread whose number lies above the two lowest bits, which evaluates with nothing taken to hold the unit with
+    /// </summary>
+    const long heldByThread = long.MinValue;
+    const long threadOfHolder = (long)uint.MaxValue << threadShift;
+    const int threadShift = 2;
     const int elementChanged = 0;
+    const int elementReheard = 3;
+    /// <summary>
+    /// Where the bits of a unit's word begin which the owning query marks while it takes changes at once, which the marks of the operands a unit's last evaluation entered must stay below for such a taking to read them
+    /// </summary>
+    const int ownersBits = 60;
+    /// <summary>
+    /// Where the marks of the operands a unit's last evaluation entered begin in the unit's own word, above the two bits by which it is claimed
+    /// </summary>
+    const int reachedShift = 2;
+    /// <summary>
+    /// How many operands not always evaluated a unit's own word has room for the marks of, between the two bits by which it is claimed and the two highest, which are the owning query's
+    /// </summary>
+    const int wordCapacity = 60;
+    /// <summary>
+    /// A change an element's handler heard, whose sender is to be found among the owning query's elements, and is not one of them where an element hands its handlers to another object
+    /// </summary>
+    const int senderChanged = 4;
     const int sharedChanged = 2;
     const int unitChanged = 1;
 
-    /// <summary>
-    /// The listener which is making an observation announce and reading it on this thread, so that the announcement is not taken as a change of its own
-    /// </summary>
-    [ThreadStatic]
-    static object? announcing;
-    /// <summary>
-    /// The innermost evaluation for a change under way on this thread, by a listener of these element and result types, the others under way reached through <see cref="Taking.Outer"/>, so that a change any of them causes of a unit one of them is evaluating for is told apart from one made by another thread
-    /// </summary>
-    [ThreadStatic]
-    static Taking? evaluatingTaking;
     static readonly bool isValueType = typeof(TElement).IsValueType;
+
+    /// <summary>
+    /// The bit of an operand not always evaluated, by its index, folded below the sign bit where there are more than sixty-three, the sign bit being what a change keeps for itself; operands which share a bit are each heeded where either is
+    /// </summary>
+    static long GroupBit(int group) =>
+        1L << group % 63;
 
     static bool[] GroupsReachingBeyond(DirectEvaluator evaluator)
     {
@@ -124,7 +255,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         var groups = new long[names.Length];
         for (var i = 0; i < sites.Length; ++i)
             if (sites[i].IsMemberOfArgument)
-                groups[Array.IndexOf(names, sites[i].PropertyName)] |= sites[i].DeferredGroup == 0 ? always : 1L << sites[i].DeferredGroup - 1;
+                groups[Array.IndexOf(names, sites[i].PropertyName)] |= sites[i].DeferredGroup == 0 ? always : GroupBit(sites[i].DeferredGroup - 1);
         return groups;
     }
 
@@ -182,6 +313,17 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     int arrivingThread;
     readonly bool canReachBeyond = ReachesBeyond(evaluator);
     PropertyChangedEventHandler? elementPropertyChangedHandler;
+    /// <summary>
+    /// Whether this listener's observer knows it, as it does once it has listened to an element, so as to give it a change a handler of another query kept it from hearing
+    /// </summary>
+    bool heardPastThrow;
+    /// <summary>
+    /// The thread which holds every unit for a change of what the lambda shares, or nothing, and how many such changes it is within, which only that thread touches
+    /// </summary>
+    int holderOfAll;
+    int holdsOfAll;
+    int holdsByThread;
+    int holdsWithMarks;
     readonly bool[] groupsReachingBeyond = GroupsReachingBeyond(evaluator);
     /// <summary>
     /// The changes the thread taking arrivals raised itself meanwhile, in the order it raised them
@@ -194,7 +336,11 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     readonly long[] groupsReading = GroupsReading(evaluator, NamesRead(evaluator));
     bool prepared;
     /// <summary>
-    /// The operands not always evaluated which the last evaluation for each unit sharing the states entered, kept only where a member of the element is read within one, which only a thread holding the owning query's lock touches
+    /// The marks of every operand not always evaluated, as they lie in a unit's own word before they are shifted to their place in it, or nothing where the lambda has more such operands than a word has room for
+    /// </summary>
+    readonly long groupsInWord = evaluator.DeferredGroupCount <= wordCapacity ? (1L << evaluator.DeferredGroupCount) - 1 : 0;
+    /// <summary>
+    /// The operands not always evaluated which the last evaluation for each unit sharing the states entered, kept only where a member of the element is read within one and the unit has no word of its own with room for them, which only a thread holding the owning query's lock touches
     /// </summary>
     Dictionary<object, long>? reached;
     readonly bool recordsReached = ReadsWithinAnOperandNotAlwaysEvaluated(evaluator);
@@ -209,6 +355,18 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     /// What threads evaluating for changes held and let go of, each keeping its state for the next, taken and given back by exchange so that no thread waits for another; made with the listener, so that every one given back is where <see cref="Release"/> looks
     /// </summary>
     readonly Taking?[] spares = new Taking?[Math.Min(Environment.ProcessorCount, 8)];
+    /// <summary>
+    /// Whether a unit has been claimed with the owning query's lock held, which is when <see cref="spareWithAccess"/> comes to be kept
+    /// </summary>
+    bool claimsWithAccess;
+    /// <summary>
+    /// Whether the lambda shares nothing, so that what a thread held for an evaluation holds nothing to let go of and losing it loses nothing
+    /// </summary>
+    readonly bool sharesNothing = evaluator.Shared.Length == 0;
+    /// <summary>
+    /// What a thread evaluating for a change held and let go of, kept for the next claim made with the owning query's lock held, where the lambda shares nothing: only a thread holding that lock takes it, so it is taken by reading and clearing it, and it is given back by a write with no lock held, by which at worst one is lost to the other
+    /// </summary>
+    Taking? spareWithAccess;
 
     void AcquireShared(object?[] state, bool subscribing)
     {
@@ -235,19 +393,19 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     /// <summary>
     /// Makes an observation announce what it evaluates to now, if it has yet to, and reads what it announced, so that an evaluation observed apart is taken in its turn among those which are not, and is never taken as something its observation did not go on to announce
     /// </summary>
-    TResult Announced(IObservableExpression<TElement, TResult> observation, out Exception? fault)
+    internal TResult Announced(IObservableExpression<TElement, TResult> observation, out Exception? fault)
     {
         if (observation is IEvaluationAnnouncer announcer)
         {
-            var outer = announcing;
-            announcing = this;
+            var outer = ElementListenerThread.Announcing;
+            ElementListenerThread.Announcing = this;
             try
             {
                 announcer.RaisePendingNotification();
             }
             finally
             {
-                announcing = outer;
+                ElementListenerThread.Announcing = outer;
             }
         }
         var (observedFault, result) = observation.Evaluation;
@@ -303,9 +461,92 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     /// <remarks>
     /// Each key has two bits of the word: the lower is set while a thread holds the unit for that key, and the upper while another change of it has been asked for. A change left to the thread holding the unit always sets the upper bit by an exchange, though it is set already, so that the member's change this thread made comes before that thread's taking up of the request, and is read by the evaluation which follows
     /// </remarks>
-    internal bool Claim(ref long word, int key, object unit, [NotNullWhen(true)] out Taking? taking)
+    internal bool Claim(ref long word, int key, object unit, [NotNullWhen(true)] out Taking? taking) =>
+        Claim(ref word, key, unit, false, out taking);
+
+    /// <summary>
+    /// Claims a unit as <see cref="Claim(ref long, int, object, out Taking?)"/> does, with the owning query's lock held, so that what it holds meanwhile can be the one kept for such claims where the lambda shares nothing
+    /// </summary>
+    internal bool ClaimWithAccess(ref long word, int key, object unit, [NotNullWhen(true)] out Taking? taking) =>
+        Claim(ref word, key, unit, true, out taking);
+
+    bool Claim(ref long word, int key, object unit, bool withAccess, [NotNullWhen(true)] out Taking? taking)
     {
         taking = null;
+        if (!Hold(ref word, key, unit))
+            return false;
+        taking = (withAccess ? TakeSpareWithAccess() : null) ?? TakeSpare() ?? new();
+        taking.AskedByItself = false;
+        taking.Repeats = 0;
+        taking.Requested = false;
+        taking.RoundsAskedByItself = 0;
+        return true;
+    }
+
+    /// <summary>
+    /// Keeps what a thread took to evaluate with for the next, or lets go of what its state shares, where the thread is done with it and holds no unit with it
+    /// </summary>
+    internal void GiveBackTaking(Taking taking) =>
+        GiveBack(taking);
+
+    /// <summary>
+    /// Determines whether another change of a unit was asked for while the calling thread holds it for the first key
+    /// </summary>
+    internal static bool IsRequested(ref long word) =>
+        (Volatile.Read(ref word) & 2) != 0;
+
+    /// <summary>
+    /// Takes up another change of a unit asked for while the calling thread holds it for the first key, clearing the request, for the thread to evaluate the unit again after it
+    /// </summary>
+    internal static void TakeRequest(ref long word)
+    {
+        long current;
+        do
+            current = Volatile.Read(ref word);
+        while (Interlocked.CompareExchange(ref word, current & ~2L, current) != current);
+    }
+
+    /// <summary>
+    /// Yields what a unit held in a run of a change of what the lambda shares is held with from then on, as any other is; where its evaluation in the run asked for another from within itself, that evaluation is counted toward the limit of rounds asked for so, as pending where it is handed on to be taken and as a round already made where the unit is to be evaluated again
+    /// </summary>
+    internal Taking TakingForRun(bool askedByItself, bool handedOn)
+    {
+        var taking = TakeSpare() ?? new();
+        taking.AskedByItself = askedByItself && handedOn;
+        taking.Repeats = 0;
+        taking.Requested = false;
+        taking.RoundsAskedByItself = askedByItself && !handedOn ? 1 : 0;
+        return taking;
+    }
+
+    /// <summary>
+    /// Begins the taking of a change of what the lambda shares, for which the calling thread holds one unit after another with <see cref="Hold"/> and evaluates for each with the one state this yields, which it keeps as it lets each go and gives back with <see cref="EndRun"/>
+    /// </summary>
+    internal Taking BeginRun()
+    {
+        var taking = TakeSpare() ?? new();
+        taking.AskedByItself = false;
+        taking.InRun = true;
+        taking.Repeats = 0;
+        taking.Requested = false;
+        taking.RoundsAskedByItself = 0;
+        return taking;
+    }
+
+    /// <summary>
+    /// Gives back what <see cref="BeginRun"/> yielded, once the calling thread holds no unit with it
+    /// </summary>
+    internal void EndRun(Taking taking)
+    {
+        taking.InRun = false;
+        GiveBack(taking);
+    }
+
+    /// <summary>
+    /// Holds a unit for the calling thread for a change of the specified key, by the unit's claim word, or leaves the change to the thread which holds the unit already, which will evaluate again before it lets go; nothing is taken to hold it with, which is the caller's to have. Having claimed the word, a thread reads whether another holds every unit for a change of what the lambda shares, and if so leaves the unit to that thread, which takes it once it holds them no longer
+    /// </summary>
+    internal bool Hold(ref long word, int key, object unit)
+    {
         if (Volatile.Read(ref released) != 0)
             return false;
         var held = 1L << 2 * key;
@@ -316,22 +557,57 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             if ((current & held) == 0)
             {
                 if (Interlocked.CompareExchange(ref word, current | held, current) == current)
-                    break;
+                {
+                    var holder = Volatile.Read(ref holderOfAll);
+                    return holder == 0 || key != 0 || holder == Environment.CurrentManagedThreadId || !owner.LeftToHolderOfAll(unit);
+                }
             }
             else if (EvaluatingOnThisThread(unit) is { } holding)
             {
                 holding.AskedByItself = true;
                 return false;
             }
+            else if (HoldsWithMarks && ElementInside.OfThread is var inside && ReferenceEquals(inside.Unit, unit))
+            {
+                inside.Asked = true;
+                return false;
+            }
+            else if (HoldsByThread && current < 0 && (int)(current >> threadShift) == Environment.CurrentManagedThreadId)
+            {
+                if (Interlocked.CompareExchange(ref word, current | askedByItselfByThread, current) == current)
+                    return false;
+            }
             else if (Interlocked.CompareExchange(ref word, current | requested, current) == current)
                 return false;
         }
-        taking = TakeSpare() ?? new();
+    }
+
+    /// <summary>
+    /// Determines whether a unit is observed apart, with the owning query's lock held
+    /// </summary>
+    internal bool IsObservedApart(object unit) =>
+        apart is { } observed && observed.ContainsKey(unit);
+
+    /// <summary>
+    /// Gets whether any unit is observed apart, with the owning query's lock held
+    /// </summary>
+    internal bool ObservesAnyApart =>
+        apart is { Count: > 0 };
+
+    /// <summary>
+    /// Has a thread which has let a unit go keep what it held it with for the next, where it is taking a change of what the lambda shares, or give it back
+    /// </summary>
+    void LetGo(Taking taking)
+    {
+        if (!taking.InRun)
+        {
+            GiveBack(taking);
+            return;
+        }
         taking.AskedByItself = false;
         taking.Repeats = 0;
         taking.Requested = false;
         taking.RoundsAskedByItself = 0;
-        return true;
     }
 
     void Dispatch(int kind, object? target, long wanted)
@@ -341,8 +617,15 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             case elementChanged:
                 owner.ElementChanged(target!, wanted);
                 break;
+            case senderChanged:
+                if (!owner.ElementChanged(target!, wanted))
+                    owner.ChangedByAnotherSender(target!);
+                break;
             case unitChanged:
                 owner.UnitChanged(target!);
+                break;
+            case elementReheard:
+                owner.ElementReheard(target!);
                 break;
             default:
                 owner.SharedChanged();
@@ -350,14 +633,38 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         }
     }
 
+    /// <remarks>
+    /// Where what this does for a change of an element throws, its observer gives the change to what the exception keeps the element from calling, at once where this thread holds no query's change lock and is neither letting go of a query nor finding an ordering's rank query, and otherwise once it is not, since giving it enters every query of the observer and a thread holding one query's lock is not to wait on another's; the exception is rethrown at once. A change raised with no sender is not given, and where an element's or a result's own equality, hash code or comparison raises a change as a query compares it, the change may be given while that query's lock is held
+    /// </remarks>
     void ElementPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         var wanted = Wanted(e.PropertyName);
         if (wanted == 0)
             return;
-        if (sender is null)
-            Enter(sharedChanged, null, always);
-        else
+        try
+        {
+            if (sender is null)
+                Enter(sharedChanged, null, always);
+            else if (Volatile.Read(ref arrivingThread) != 0 || !(HoldsByThread ? owner.TakenAtOnce(sender) : HoldsWithMarks && owner.TakenAtOnce(sender, wanted)))
+                Enter(senderChanged, sender, wanted);
+        }
+        catch when (sender is not null)
+        {
+            HearPastThrowOnceQueryLocksReleased(sender, e);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Has this listener's observer give a change this listener heard, which a handler of its query threw for, to what the exception keeps the element from calling, once this thread holds no query's lock counted as one; kept apart from <see cref="ElementPropertyChanged"/> so that what the action captures is allocated only where a handler throws
+    /// </summary>
+    void HearPastThrowOnceQueryLocksReleased(object sender, PropertyChangedEventArgs e) =>
+        ObservableQuery.DeferUntilQueryLocksReleased(() => expressionObserver.HearPastThrow(this, sender, e));
+
+    void IElementListener.HearAgain(object sender, PropertyChangedEventArgs e)
+    {
+        var wanted = Wanted(e.PropertyName);
+        if (wanted != 0 && (Volatile.Read(ref arrivingThread) != 0 || !(HoldsByThread ? owner.TakenAtOnce(sender) : HoldsWithMarks && owner.TakenAtOnce(sender, wanted))))
             Enter(elementChanged, sender, wanted);
     }
 
@@ -367,22 +674,28 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     internal void Reheard(TElement element)
     {
         if (element is not null)
-            Enter(elementChanged, element, always);
+            Enter(elementReheard, element, always);
     }
 
     /// <summary>
     /// Ends an evaluation made for a change of a unit, with the owning query's lock held, before its result is taken: where the evaluation reached beyond the element, the observation built for it is listened to from here on and read again, so that a change to it made since it was built is not lost
     /// </summary>
-    internal void End(object unit, Taking taking, ref Change change, ref TResult result, ref Exception? fault)
+    internal void End(object unit, Taking taking, ref Change change, ref TResult result, ref Exception? fault) =>
+        End(unit, ref Unsafe.NullRef<long>(), taking, ref change, ref result, ref fault);
+
+    /// <summary>
+    /// Ends an evaluation made for a change of a unit as <see cref="End(object, Taking, ref Change, ref TResult, ref Exception?)"/> does, the operands the unit's last evaluation entered being kept in the unit's own word where that has room for them
+    /// </summary>
+    internal void End(object unit, ref long word, Taking taking, ref Change change, ref TResult result, ref Exception? fault)
     {
         if (change.Built is not { } built)
         {
             if (!recordsReached || change.Apart is not null)
                 return;
-            if (Record(unit, change.Reached) == 0)
+            if (Record(unit, ref word, change.Reached) == 0)
                 return;
             if (++taking.Repeats > 1)
-                reached![unit] = always;
+                Record(unit, ref word, always);
             taking.Requested = true;
             return;
         }
@@ -393,7 +706,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             result = Announced(one.Observation, out fault);
             return;
         }
-        ObserveApart(unit, built);
+        ObserveApart(unit, ref word, built);
         result = Announced(built, out fault);
     }
 
@@ -417,6 +730,12 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         change.Built is null && !recordsReached;
 
     /// <summary>
+    /// Determines whether ending an evaluation made for a change would do nothing, as <see cref="EndsAtOnce(in Change)"/> does, and also where the unit keeps in its own word the operands its last evaluation entered and this evaluation entered those same operands, so that there is nothing to record of what it read; only the thread which holds the unit writes those marks, so it reads them here with no lock held
+    /// </summary>
+    internal bool EndsAtOnce(in Change change, ref long word) =>
+        change.Built is null && (!recordsReached || change.Apart is null && KeepsInWord(ref word) && (Volatile.Read(ref word) >> reachedShift & groupsInWord) == change.Reached);
+
+    /// <summary>
     /// Has the owning query take a change on the calling thread, unless that thread is taking arrivals, in which case the change is left until it has
     /// </summary>
     void Enter(int kind, object? target, long wanted)
@@ -437,7 +756,13 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     /// <remarks>
     /// Nothing the lambda reads is read before the first unit arrives, as nothing is where an observation of each is built. The values it reads which nothing announces a change to are resolved again for each arrival, as they are for each observation: where they are no longer what the states were made with, the unit is observed apart, unless nothing shares the states, which are then made again with the values as they are
     /// </remarks>
-    internal TResult EvaluateArriving(TElement element, object unit, out Exception? fault)
+    internal TResult EvaluateArriving(TElement element, object unit, out Exception? fault) =>
+        EvaluateArriving(element, unit, ref Unsafe.NullRef<long>(), out fault);
+
+    /// <summary>
+    /// Evaluates the lambda for a unit which has arrived as <see cref="EvaluateArriving(TElement, object, out Exception?)"/> does, the operands the evaluation entered being kept in the unit's own word where that has room for them, observing it apart where the owning query says another unit of its element is observed apart already
+    /// </summary>
+    internal TResult EvaluateArriving(TElement element, object unit, ref long word, out Exception? fault, bool besideApart = false)
     {
         var others = sharing++;
         if (!prepared)
@@ -448,16 +773,16 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         else if (evaluator.FixedSubexpressions.Length != 0 && !BaseHolds())
         {
             if (others != 0)
-                return ObserveApart(unit, element, out fault);
+                return ObserveApart(unit, ref word, element, out fault);
             Rebase();
         }
-        if (IsItselfFollowed(element))
-            return ObserveApart(unit, element, out fault);
+        if (besideApart || IsItselfFollowed(element))
+            return ObserveApart(unit, ref word, element, out fault);
         var result = EvaluateWith(arrivalState, element, out fault, out var reachedBeyond);
         if (reachedBeyond)
-            return ObserveApart(unit, element, out fault);
+            return ObserveApart(unit, ref word, element, out fault);
         if (recordsReached)
-            Record(unit, Reached(arrivalState));
+            Record(unit, ref word, Reached(arrivalState));
         return result;
     }
 
@@ -468,15 +793,15 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     {
         taking.EvaluatingUnit = unit;
         taking.Owner = this;
-        taking.Outer = evaluatingTaking;
-        evaluatingTaking = taking;
+        taking.Outer = ElementListenerThread.Evaluating;
+        ElementListenerThread.Evaluating = taking;
         try
         {
             return EvaluateChange(element, taking, ref change, out fault);
         }
         finally
         {
-            evaluatingTaking = taking.Outer;
+            ElementListenerThread.Evaluating = taking.Outer;
             taking.EvaluatingUnit = null;
             taking.Outer = null;
         }
@@ -486,6 +811,13 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     {
         if (change.Apart is { } observed)
             return Announced(observed, out fault);
+        if (change.BesideApart)
+        {
+            change.Built = collectionObserver.ExpressionObserver.ObserveWithoutOptimization(lambda, element);
+            var (besideFault, besideResult) = change.Built.Evaluation;
+            fault = besideFault;
+            return besideResult;
+        }
         var values = Volatile.Read(ref based);
         if (!ReferenceEquals(values, taking.Based))
         {
@@ -575,7 +907,13 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     /// Determines, with the owning query's lock held, whether a change of a member read within the specified operands is one a unit is evaluated for, which it is where the last evaluation for the unit entered one of them, where the member is read outside every operand not always evaluated, and where the unit is observed apart, whose observation decides as much for itself
     /// </summary>
     internal bool Heeds(object unit, long wanted) =>
-        wanted == always || !recordsReached || apart is { } observed && observed.ContainsKey(unit) || reached is { } entered && entered.TryGetValue(unit, out var groups) && (groups & wanted) != 0;
+        Heeds(unit, ref Unsafe.NullRef<long>(), wanted);
+
+    /// <summary>
+    /// Determines whether a change is one a unit is evaluated for as <see cref="Heeds(object, long)"/> does, reading the operands the unit's last evaluation entered from the unit's own word where they are kept there
+    /// </summary>
+    internal bool Heeds(object unit, ref long word, long wanted) =>
+        wanted == always || !recordsReached || apart is { } observed && observed.ContainsKey(unit) || (KeepsInWord(ref word) ? (Volatile.Read(ref word) >> reachedShift & groupsInWord & wanted) != 0 : reached is { } entered && entered.TryGetValue(unit, out var groups) && (groups & wanted) != 0);
 
     bool IsItselfFollowed(TElement element)
     {
@@ -597,8 +935,14 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     /// </summary>
     internal void Listen(TElement element)
     {
-        if (IsListenedTo(element))
-            ((INotifyPropertyChanged)element!).PropertyChanged += elementPropertyChangedHandler ??= ElementPropertyChanged;
+        if (!IsListenedTo(element))
+            return;
+        if (!heardPastThrow)
+        {
+            expressionObserver.AddElementListener(this);
+            heardPastThrow = true;
+        }
+        ((INotifyPropertyChanged)element!).PropertyChanged += elementPropertyChangedHandler ??= ElementPropertyChanged;
     }
 
     /// <summary>
@@ -607,22 +951,38 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     internal long NextArrival() =>
         ++arrivals;
 
-    TResult ObserveApart(object unit, TElement element, out Exception? fault)
+    /// <summary>
+    /// Determines whether the operands a unit's last evaluation entered are kept in the unit's own word, which they are where the owning query gives the unit one and the lambda has no more such operands than a word has room for
+    /// </summary>
+    bool KeepsInWord(ref long word) =>
+        groupsInWord != 0 && !Unsafe.IsNullRef(ref word);
+
+    TResult ObserveApart(object unit, ref long word, TElement element, out Exception? fault)
     {
         var observation = collectionObserver.ExpressionObserver.ObserveWithoutOptimization(lambda, element);
-        ObserveApart(unit, observation);
+        ObserveApart(unit, ref word, observation);
         var (observedFault, result) = observation.Evaluation;
         fault = observedFault;
         return result;
     }
 
-    void ObserveApart(object unit, IObservableExpression<TElement, TResult> observation)
+    /// <summary>
+    /// Listens to an observation built for a unit evaluated beside apart, as the unit's own, with the owning query's lock held; nothing is evaluated
+    /// </summary>
+    internal void ListenApart(object unit, ref long word, IObservableExpression<TElement, TResult> observation) =>
+        ObserveApart(unit, ref word, observation);
+
+    void ObserveApart(object unit, ref long word, IObservableExpression<TElement, TResult> observation)
     {
         PropertyChangedEventHandler handler = new ApartHandler(this, unit).Changed;
         observation.PropertyChanged += handler;
         (apart ??= new(ReferenceEqualityComparer.Instance)).Add(unit, (observation, handler));
         --sharing;
-        reached?.Remove(unit);
+        if (KeepsInWord(ref word))
+            Record(unit, ref word, 0);
+        else
+            reached?.Remove(unit);
+        owner.ListenedApart(unit);
     }
 
     void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency)
@@ -660,15 +1020,26 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         var entered = 0L;
         for (int group = 0, groups = evaluator.DeferredGroupCount; group < groups; ++group)
             if (state[evaluator.ReachedOffset + group] is not null)
-                entered |= 1L << group;
+                entered |= GroupBit(group);
         return entered;
     }
 
     /// <summary>
     /// Keeps the operands the last evaluation for a unit entered, with the owning query's lock held, yielding those it entered which the evaluation before it had not
     /// </summary>
-    long Record(object unit, long entered)
+    long Record(object unit, ref long word, long entered)
     {
+        if (KeepsInWord(ref word))
+        {
+            entered &= groupsInWord;
+            while (true)
+            {
+                var current = Volatile.Read(ref word);
+                var kept = current >> reachedShift & groupsInWord;
+                if (kept == entered || Interlocked.CompareExchange(ref word, current & ~(groupsInWord << reachedShift) | entered << reachedShift, current) == current)
+                    return entered & ~kept;
+            }
+        }
         var records = reached ??= new(ReferenceEqualityComparer.Instance);
         records.TryGetValue(unit, out var before);
         if (entered == 0)
@@ -705,6 +1076,8 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     internal void Release()
     {
         Interlocked.Exchange(ref released, 1);
+        if (heardPastThrow)
+            expressionObserver.RemoveElementListener(this);
         ExceptionDispatchInfo? thrown = null;
         if (apart is { } observed)
         {
@@ -784,7 +1157,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             else if (Interlocked.CompareExchange(ref word, current & ~(held | requested), current) == current)
                 break;
         }
-        GiveBack(taking);
+        LetGo(taking);
         return false;
     }
 
@@ -793,9 +1166,9 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     /// </summary>
     Taking? EvaluatingOnThisThread(object unit)
     {
-        for (var taking = evaluatingTaking; taking is not null; taking = taking.Outer)
+        for (var taking = ElementListenerThread.Evaluating; taking is not null; taking = taking.Outer)
             if (ReferenceEquals(taking.Owner, this) && ReferenceEquals(taking.EvaluatingUnit, unit))
-                return taking;
+                return (Taking)taking;
         return null;
     }
 
@@ -832,7 +1205,104 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             if (Interlocked.CompareExchange(ref word, current & ~mask, current) == current)
                 break;
         }
-        GiveBack(taking);
+        LetGo(taking);
+    }
+
+    /// <summary>
+    /// Lets go of a unit held with nothing taken to hold it by, unless another change of it was asked for meanwhile, in which case it is kept and <c>false</c> is yielded
+    /// </summary>
+    internal bool LetGoHeld(ref long word)
+    {
+        var isReleased = Volatile.Read(ref released) != 0;
+        while (true)
+        {
+            var current = Volatile.Read(ref word);
+            if ((current & 2) != 0 && !isReleased)
+                return false;
+            if (Interlocked.CompareExchange(ref word, current & ~3L, current) == current)
+                return true;
+        }
+    }
+
+    /// <summary>
+    /// Lets go of a unit held with nothing taken to hold it by, whatever arrived meanwhile, as when it has left the query or is left to another thread
+    /// </summary>
+    internal static void AbandonHeld(ref long word)
+    {
+        while (true)
+        {
+            var current = Volatile.Read(ref word);
+            if (Interlocked.CompareExchange(ref word, current & ~3L, current) == current)
+                return;
+        }
+    }
+
+    /// <summary>
+    /// Has the calling thread hold, for a change of what the lambda shares, every unit no thread holds, by one interlocked operation and with nothing written to any unit; a thread which holds a unit afterwards finds this and leaves the unit to it. Yields whether the thread holds them, which it does not while another thread does; a thread which holds them already holds them once more
+    /// </summary>
+    internal bool HoldAll()
+    {
+        var thread = Environment.CurrentManagedThreadId;
+        if (Volatile.Read(ref holderOfAll) == thread)
+        {
+            ++holdsOfAll;
+            return true;
+        }
+        if (Interlocked.CompareExchange(ref holderOfAll, thread, 0) != 0)
+            return false;
+        holdsOfAll = 1;
+        return true;
+    }
+
+    /// <summary>
+    /// Ends what <see cref="HoldAll"/> began, with the owning query's lock held, yielding whether the calling thread holds every unit no longer
+    /// </summary>
+    internal bool LetAllGoWithAccess()
+    {
+        if (--holdsOfAll != 0)
+            return false;
+        Volatile.Write(ref holderOfAll, 0);
+        return true;
+    }
+
+    /// <summary>
+    /// Gets whether a thread other than the calling one holds every unit, with the owning query's lock held
+    /// </summary>
+    internal bool AnotherHoldsAllWithAccess =>
+        Volatile.Read(ref holderOfAll) is var holder && holder != 0 && holder != Environment.CurrentManagedThreadId;
+
+    /// <summary>
+    /// Gets whether a thread taking a change of what the lambda shares can hold every unit at once and evaluate each with nothing written to it, with the owning query's lock held: no unit is held but by <see cref="Hold"/>, the lambda cannot reach beyond an element and reads nothing of one within an operand not always evaluated, and no unit is observed apart
+    /// </summary>
+    internal bool HoldsAllWithAccess =>
+        !TakesAtOnce && !canReachBeyond && !recordsReached && apart is not { Count: > 0 };
+
+    /// <summary>
+    /// Gets whether the owning query keeps whether a unit has a fault in the unit's own word, which it does where the listener takes changes at once, or where a thread taking a change of what the lambda shares may hold every unit at once and must read a unit's fault without the lock
+    /// </summary>
+    internal bool KeepsFaultsInWord =>
+        TakesAtOnce || !canReachBeyond && !recordsReached;
+
+    /// <summary>
+    /// Evaluates the lambda for an element of a unit the calling thread holds by holding every unit, with no lock held, with the one state it took for the change, and with nothing taken to note what was entered, there being nothing to note
+    /// </summary>
+    internal TResult EvaluateWithAll(TElement element, Taking taking, out Exception? fault)
+    {
+        if (!ReferenceEquals(Volatile.Read(ref based), taking.Based))
+        {
+            var change = default(Change);
+            return EvaluateChange(element, taking, ref change, out fault);
+        }
+        try
+        {
+            fault = null;
+            return evaluator.Evaluate(element, taking.State!);
+        }
+        catch (Exception ex)
+        {
+            fault = ex;
+            return default!;
+        }
     }
 
     /// <summary>
@@ -853,6 +1323,11 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     void GiveBack(Taking taking)
     {
         taking.Requested = false;
+        if (claimsWithAccess && Volatile.Read(ref spareWithAccess) is null)
+        {
+            Volatile.Write(ref spareWithAccess, taking);
+            return;
+        }
         for (var i = 0; i < spares.Length; ++i)
             if (Interlocked.CompareExchange(ref spares[i], taking, null) is null)
             {
@@ -861,6 +1336,205 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
                 return;
             }
         Drop(taking);
+    }
+
+    /// <summary>
+    /// Claims a unit which nothing holds for the calling thread, with the owning query's lock held, by marking the unit's word with the thread's own number, where the owning query keeps one word for each unit with one key and the lambda is evaluated with a state which is empty, so that every thread can evaluate with the same one; the thread then evaluates by <see cref="EvaluateHeldByThread"/> and lets go by <see cref="RelinquishHeldByThread"/>, and takes something to hold the unit with, by <see cref="HoldOrdinarily"/>, only where that evaluation is not the end of the change
+    /// </summary>
+    internal bool ClaimByThreadWithAccess(ref long word, in Change change) =>
+        HoldsByThread && change.Apart is null && Volatile.Read(ref released) == 0 && Interlocked.CompareExchange(ref word, HeldByThisThread, 0) == 0;
+
+    /// <summary>
+    /// Claims a unit which nothing holds for the calling thread as <see cref="ClaimByThreadWithAccess"/> does, with no lock held, yielding what the unit's word holds while it is held so
+    /// </summary>
+    internal bool ClaimByThread(ref long word, out long held)
+    {
+        held = HeldByThisThread;
+        return Volatile.Read(ref released) == 0 && Interlocked.CompareExchange(ref word, held, 0) == 0;
+    }
+
+    /// <summary>
+    /// Claims a unit whose word holds nothing but what its last evaluation entered, with no lock held
+    /// </summary>
+    internal bool ClaimWithMarks(ref long word, long kept) =>
+        Volatile.Read(ref released) == 0 && Interlocked.CompareExchange(ref word, kept | 1, kept) == kept;
+
+    /// <summary>
+    /// Lets go of a unit claimed by <see cref="ClaimWithMarks"/> whose evaluation entered what its word holds, yielding whether it did, which it does not where anything was asked of the unit meanwhile
+    /// </summary>
+    internal bool EndsWithMarks(ref long word, long kept, long entered) =>
+        entered == (kept >> reachedShift & groupsInWord) && Interlocked.CompareExchange(ref word, kept, kept | 1) == (kept | 1);
+
+    /// <summary>
+    /// Evaluates the lambda for an element of the unit the calling thread is inside of, with the thread's own state, yielding what the evaluation entered; the unit is let go and the thread is inside of nothing once anything other than what the lambda throws is thrown through it
+    /// </summary>
+    internal TResult EvaluateInside(ElementInside inside, ref long word, TElement element, out Exception? fault, out long entered)
+    {
+        try
+        {
+            var state = inside.State;
+            if (state.Length < evaluator.StateCount)
+                inside.State = state = new object?[evaluator.StateCount];
+            Array.Clear(state, evaluator.ReachedOffset, evaluator.DeferredGroupCount);
+            TResult result;
+            try
+            {
+                fault = null;
+                result = evaluator.Evaluate(element, state);
+            }
+            catch (Exception ex)
+            {
+                fault = ex;
+                result = default!;
+            }
+            entered = Reached(state);
+            return result;
+        }
+        catch
+        {
+            inside.Unit = null;
+            Relinquish(ref word, 0, TakingForHeld(inside));
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Whether a word holds nothing but what its unit's last evaluation entered, and whether that heeds a change
+    /// </summary>
+    internal bool HoldsOnlyMarks(long kept, long wanted, out bool heeded)
+    {
+        heeded = wanted == always || (kept >> reachedShift & groupsInWord & wanted) != 0;
+        return (kept & ~(groupsInWord << reachedShift)) == 0;
+    }
+
+    /// <summary>
+    /// Whether what each unit heeds is kept in its word below the bits the owning query marks, and an evaluation writes nothing but what it entered
+    /// </summary>
+    bool HoldsWithMarks
+    {
+        get
+        {
+            var holds = holdsWithMarks;
+            if (holds == 0)
+                holdsWithMarks = holds = OwnerHoldsByThread && recordsReached && groupsInWord != 0 && (groupsInWord << reachedShift) >> ownersBits == 0 && !canReachBeyond && sharesNothing && evaluator.HeldCount == 0 && evaluator.LinkCount == 0 && evaluator.ValueCount == 0 ? 1 : -1;
+            return holds > 0;
+        }
+    }
+
+    /// <summary>
+    /// The taking with which a unit claimed by <see cref="ClaimWithMarks"/> is held from then on as any other is
+    /// </summary>
+    internal Taking TakingForHeld(ElementInside inside)
+    {
+        var asked = inside.Asked;
+        inside.Asked = false;
+        var taking = TakeSpare() ?? new();
+        taking.AskedByItself = asked;
+        taking.Repeats = 0;
+        taking.Requested = false;
+        taking.RoundsAskedByItself = 0;
+        return taking;
+    }
+
+    /// <summary>
+    /// Evaluates the lambda for an element because it changed, with no lock held, by the thread which holds its unit by <see cref="ClaimByThreadWithAccess"/>; where the evaluation does not come back, as when the thread is aborted within it, the unit is let go as <see cref="Relinquish"/> lets one go, before what was thrown goes on
+    /// </summary>
+    internal TResult EvaluateHeldByThread(ref long word, TElement element, out Exception? fault)
+    {
+        try
+        {
+            TResult result;
+            try
+            {
+                fault = null;
+                result = evaluator.Evaluate(element, arrivalState);
+            }
+            catch (Exception ex)
+            {
+                fault = ex;
+                result = default!;
+            }
+            return result;
+        }
+        catch
+        {
+            Relinquish(ref word, 0, HoldOrdinarily(ref word));
+            throw;
+        }
+    }
+
+    static long HeldByThisThread =>
+        heldByThread | (long)Environment.CurrentManagedThreadId << threadShift | 1;
+
+    /// <summary>
+    /// Has the calling thread, which holds a unit by <see cref="ClaimByThreadWithAccess"/>, hold it from here on as <see cref="Claim(ref long, int, object, out Taking?)"/> would have it held, yielding what it holds meanwhile, on which a change the thread raised itself from within its evaluation is noted as one asked for by the evaluation itself
+    /// </summary>
+    internal Taking HoldOrdinarily(ref long word)
+    {
+        long current;
+        do
+            current = Volatile.Read(ref word);
+        while (Interlocked.CompareExchange(ref word, current & ~(heldByThread | askedByItselfByThread | threadOfHolder), current) != current);
+        var taking = TakeSpare() ?? new();
+        taking.AskedByItself = (current & askedByItselfByThread) != 0;
+        taking.Repeats = 0;
+        taking.Requested = false;
+        taking.RoundsAskedByItself = 0;
+        return taking;
+    }
+
+    /// <summary>
+    /// Gets whether a unit can be held by a thread's own number in the unit's word, which it can where the owning query says its words have room for one and the lambda is evaluated with a state which is empty, which no evaluation writes and every thread can therefore evaluate with at once
+    /// </summary>
+    bool HoldsByThread
+    {
+        get
+        {
+            var holds = holdsByThread;
+            if (holds == 0)
+                holdsByThread = holds = OwnerHoldsByThread && evaluator.StateCount == 0 && evaluator.DeferredGroupCount == 0 && !canReachBeyond && !recordsReached && sharesNothing ? 1 : -1;
+            return holds > 0;
+        }
+    }
+
+    /// <summary>
+    /// Gets whether the owning query keeps a word for each unit which is claimed by one key alone and in which it marks no bit below the one <see cref="ownersBits"/> names, nor the highest, so that a thread's number has room in it above the two lowest bits; the filter and the projection mark the three bits from that one up, and an ordering by one key the third of them alone
+    /// </summary>
+    internal bool OwnerHoldsByThread { get; init; }
+
+    /// <summary>
+    /// Gets whether the calling thread, which holds the owning query's lock, is taking arrivals within arrivals it was already taking, as where a getter read for an arrival changes the source
+    /// </summary>
+    internal bool ArrivesWithinArrival =>
+        arrivingDepth > 1;
+
+    /// <summary>
+    /// Gets whether a change of an element is offered to the owning query to take at once, with none of its locks, before it is taken the ordinary way, which it is where a unit can be held by a thread's own number, whose word then keeps no marks of operands, or where what each unit heeds is kept in its word below the sixtieth bit; either way the sixtieth and sixty-first bits are the owning query's to mark what such a taking must not run into
+    /// </summary>
+    internal bool TakesAtOnce =>
+        HoldsByThread || HoldsWithMarks;
+
+    /// <summary>
+    /// Lets go of a unit the calling thread holds by <see cref="ClaimByThreadWithAccess"/>, where nothing was noted in the unit's word meanwhile: no other change of it arrived, the thread raised none itself, and it has not left
+    /// </summary>
+    internal bool RelinquishHeldByThread(ref long word)
+    {
+        var held = HeldByThisThread;
+        return Interlocked.CompareExchange(ref word, 0, held) == held;
+    }
+
+    /// <summary>
+    /// Takes the one kept for claims made with the owning query's lock held, with that lock held, where the lambda shares nothing and one is kept
+    /// </summary>
+    Taking? TakeSpareWithAccess()
+    {
+        if (!sharesNothing)
+            return null;
+        claimsWithAccess = true;
+        if (Volatile.Read(ref spareWithAccess) is not { } spare)
+            return null;
+        Volatile.Write(ref spareWithAccess, null);
+        return spare;
     }
 
     /// <summary>

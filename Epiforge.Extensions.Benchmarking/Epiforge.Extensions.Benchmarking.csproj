@@ -11,6 +11,15 @@
         <TargetFramework>net10.0</TargetFramework>
     </PropertyGroup>
 
+    <PropertyGroup Condition="'$(ReleasedExpressions)' != ''">
+        <DefineConstants>$(DefineConstants);RELEASED_EXPRESSIONS</DefineConstants>
+    </PropertyGroup>
+
+    <ItemGroup Condition="'$(ReleasedExpressions)' != ''">
+        <Compile Remove="DirectPathSoak.cs" />
+        <Compile Remove="KeyedViewSoakReport.cs" />
+    </ItemGroup>
+
     <ItemGroup>
         <ProjectReference Include="..\Epiforge.Extensions.Blazor\Epiforge.Extensions.Blazor.csproj" />
         <ProjectReference Include="..\Epiforge.Extensions.Collections\Epiforge.Extensions.Collections.csproj" Condition="'$(ReleasedExpressions)' == ''" />
