@@ -226,7 +226,7 @@ public class ExpressionObserver :
         ObservesElementsDirectly = options.ObservesElementsDirectly;
         Optimizer = Memoizing(options.Optimizer);
         PreferAsyncDisposal = options.PreferAsyncDisposal;
-        UseDirectSubscription = options.UseDirectSubscription;
+        UseObservationAcceleration = options.UseObservationAcceleration;
         disposeConstructedTypes = [..options.DisposeConstructedTypes.Keys];
         disposeMethodReturnValues = [..options.DisposeMethodReturnValues.Keys];
         ignoredPropertyChangeNotifications = [..options.IgnoredPropertyChangeNotifications.Keys];
@@ -376,7 +376,12 @@ public class ExpressionObserver :
     public bool PreferAsyncDisposal { get; }
 
     /// <inheritdoc/>
-    public bool UseDirectSubscription { get; }
+    [Obsolete("Use the UseObservationAcceleration property")]
+    public bool UseDirectSubscription =>
+        UseObservationAcceleration;
+
+    /// <inheritdoc/>
+    public bool UseObservationAcceleration { get; }
 
     /// <inheritdoc/>
     public Task ConditionAsync(Expression<Func<bool>> condition) =>
@@ -1484,7 +1489,7 @@ public class ExpressionObserver :
     internal DirectEvaluator<TArgument, TResult>? ElementSourcedEvaluator<TArgument, TResult>(Expression<Func<TArgument, TResult>> lambdaExpression, out string? ineligibility)
     {
         ineligibility = null;
-        if (!UseDirectSubscription)
+        if (!UseObservationAcceleration)
         {
             ineligibility = "its observer does not subscribe directly to change sources";
             return null;
@@ -1550,7 +1555,7 @@ public class ExpressionObserver :
 
     DirectObservableExpression<TArgument, TResult>? DirectObservation<TArgument, TResult>(Expression<Func<TArgument, TResult>> lambdaExpression, TArgument argument, bool optimize)
     {
-        if (!UseDirectSubscription || CompiledLambda(lambdaExpression, optimize) is not { Sites: not null } evaluator)
+        if (!UseObservationAcceleration || CompiledLambda(lambdaExpression, optimize) is not { Sites: not null } evaluator)
             return null;
         var fixedSubexpressions = evaluator.FixedSubexpressions;
         var state = evaluator.CreateState();
@@ -1595,7 +1600,7 @@ public class ExpressionObserver :
     [return: DisposeWhenDiscarded]
     internal IObservableExpression<TArgument, TResult> ObserveComparingBy<TArgument, TResult>(Expression<Func<TArgument, TResult>> expression, TArgument argument, IEqualityComparer<TResult> resultComparer, ref DirectEvaluator? comparing)
     {
-        if (!UseDirectSubscription)
+        if (!UseObservationAcceleration)
             return ObserveWithoutOptimization(expression, argument);
         comparing ??= CompiledLambda(expression, false) is DirectEvaluator<TArgument, TResult> { Sites: not null } compiled ? compiled.ComparingBy(resultComparer) : DirectEvaluator.Ineligible;
         if (comparing.Sites is null)

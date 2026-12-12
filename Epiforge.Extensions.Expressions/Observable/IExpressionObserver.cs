@@ -71,9 +71,19 @@ public interface IExpressionObserver
     bool PreferAsyncDisposal { get; }
 
     /// <summary>
+    /// Gets whether the expression observer may observe an eligible expression by subscribing directly to its change sources instead of by building a graph of observable expressions; the default is <c>true</c>; kept for compatibility, it yields <see cref="UseObservationAcceleration"/>
+    /// </summary>
+    [Obsolete("Use the UseObservationAcceleration property")]
+    bool UseDirectSubscription =>
+        UseObservationAcceleration;
+
+    /// <summary>
     /// Gets whether the expression observer may observe an eligible expression by subscribing directly to its change sources instead of by building a graph of observable expressions; the default is <c>true</c>
     /// </summary>
-    bool UseDirectSubscription { get; }
+    /// <remarks>
+    /// This governs observations of expressions, not how queries observe their elements, which <see cref="ObservesElementsDirectly"/> decides, though a query observes its elements itself only where this is <c>true</c> as well
+    /// </remarks>
+    bool UseObservationAcceleration { get; }
 
     /// <summary>
     /// Returns a task which is only completed when the specified condition evaluates to <c>true</c>
