@@ -38,7 +38,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return result[key];
         }
     }
@@ -50,7 +50,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return result.Count;
         }
     }
@@ -62,7 +62,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return keysSnapshot ??= result.Keys.ToList().AsReadOnly();
         }
     }
@@ -71,7 +71,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return valuesSnapshot ??= result.Values.ToList().AsReadOnly();
         }
     }
@@ -102,19 +102,19 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
 
     public override bool Contains(KeyValuePair<TKey, TValue> item)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return result.Contains(item);
     }
 
     public override bool ContainsKey(TKey key)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return result.ContainsKey(key);
     }
 
     public override void CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             ((ICollection<KeyValuePair<TKey, TValue>>)result).CopyTo(array, arrayIndex);
     }
 
@@ -126,7 +126,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
             if (removedFromCache)
             {
                 ExceptionDispatchInfo? thrown = null;
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     released = true;
                     foreach (var (observableExpression, _, _) in observableExpressions.Values)
@@ -148,13 +148,13 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
 
     public override IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator()
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return (enumerationSnapshot ??= result.ToList().AsReadOnly()).GetEnumerator();
     }
 
     public override IReadOnlyList<KeyValuePair<TKey, TValue>> GetRange(IEnumerable<TKey> keys)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return result.GetRange(keys);
     }
 
@@ -169,7 +169,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<KeyValuePair<TSourceKey, TSourceValue>, KeyValuePair<TKey, TValue>> observableExpression || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released)
                 return;
@@ -255,7 +255,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             foreach (var sourceKeyValuePair in source)
                 ObserveSourceKeyValuePairWithAccess(sourceKeyValuePair, result);
@@ -346,7 +346,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 faultsChanged = true;
                 SetOperationFault();
@@ -382,7 +382,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
     {
         if (e.Action is NotifyDictionaryChangedAction.Reset)
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 if (released)
                     return;
@@ -414,7 +414,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
         if (e.OldItems is { } oldItems)
             foreach (var keyValuePair in oldItems)
             {
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     if (released)
                         return;
@@ -432,7 +432,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
         if (e.NewItems is { } newItems)
             foreach (var keyValuePair in newItems)
             {
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     if (released)
                         return;
@@ -440,7 +440,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
                 }
                 RaiseNotificationsDeferredSoFar();
             }
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             if (!released)
                 SetOperationFault();
     }
@@ -450,7 +450,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
 
     public override bool TryGetValue(TKey key, out TValue value)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return result.TryGetValue(key, out value);
     }
 }

@@ -264,13 +264,13 @@ sealed class SharedSubexpression
     /// </remarks>
     internal ObservableExpression Acquire(object?[] values)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, null, LockKind.Access))
             if (Take(values) is { } taken)
                 return taken;
         var pinned = new object?[Evaluator.FixedSubexpressions.Length];
         Array.Copy(values, ValueOffset, pinned, 0, pinned.Length);
         var built = TypedBuild is { } typedBuild ? typedBuild(Evaluator, pinned) : engine.BuildShared(Evaluator, pinned);
-        lock (access)
+        using (ObservedLock.Enter(access, null, LockKind.Access))
         {
             if (Take(values) is not { } taken)
             {
@@ -337,7 +337,7 @@ sealed class SharedSubexpression
     /// </summary>
     internal void Release(ObservableExpression shared)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, null, LockKind.Access))
             for (int i = 0, ii = observations.Count; i < ii; ++i)
             {
                 var (pinned, observation, held) = observations[i];

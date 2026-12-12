@@ -2,7 +2,8 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 /// <inheritdoc/>
 public class CollectionObserver :
-    ICollectionObserver
+    ICollectionObserver,
+    ILockOwner
 {
     /// <summary>
     /// Initializes a new instance of <see cref="CollectionObserver"/>
@@ -34,6 +35,20 @@ public class CollectionObserver :
     /// </summary>
     internal readonly ILogger? TraceLogger;
 
+    ILogger? ILockOwner.DeadlockLogger =>
+        TraceLogger;
+
+    CollectionObserver? ILockOwner.DeadlockObserver =>
+        this;
+
+    /// <summary>
+    /// Occurs when threads are found waiting in a cycle for locks of the library, at least one of them a lock of a query this observer made, each thread holding the lock the one before it waits for; it is raised on the thread pool, once for each such cycle, while the threads in it go on waiting, since the library cannot free them without leaving what they were doing half done
+    /// </summary>
+    public event EventHandler<QueriesDeadlockedEventArgs>? QueriesDeadlocked;
+
+    internal void OnQueriesDeadlocked(QueriesDeadlockedEventArgs e) =>
+        QueriesDeadlocked?.Invoke(this, e);
+
     readonly Dictionary<IEnumerable, ObservableQuery> cachedEnumerableObservableCollections = new(ReferenceEqualityComparer.Instance);
     readonly Dictionary<IEnumerable, ObservableQuery> cachedGenericEnumerableObservableCollections = new(ReferenceEqualityComparer.Instance);
     readonly Dictionary<IEnumerable, ObservableQuery> cachedGenericListObservableCollections = new(ReferenceEqualityComparer.Instance);
@@ -62,17 +77,17 @@ public class CollectionObserver :
         get
         {
             var count = 0;
-            lock (cachedEnumerableObservableCollectionsAccess)
+            using (ObservedLock.Enter(cachedEnumerableObservableCollectionsAccess, this, LockKind.Cache))
                 count += cachedEnumerableObservableCollections.Values.Sum(query => 1 + query.CachedObservableQueries);
-            lock (cachedGenericEnumerableObservableCollectionsAccess)
+            using (ObservedLock.Enter(cachedGenericEnumerableObservableCollectionsAccess, this, LockKind.Cache))
                 count += cachedGenericEnumerableObservableCollections.Values.Sum(query => 1 + query.CachedObservableQueries);
-            lock (cachedGenericListObservableCollectionsAccess)
+            using (ObservedLock.Enter(cachedGenericListObservableCollectionsAccess, this, LockKind.Cache))
                 count += cachedGenericListObservableCollections.Values.Sum(query => 1 + query.CachedObservableQueries);
-            lock (cachedListObservableCollectionsAccess)
+            using (ObservedLock.Enter(cachedListObservableCollectionsAccess, this, LockKind.Cache))
                 count += cachedListObservableCollections.Values.Sum(query => 1 + query.CachedObservableQueries);
-            lock (cachedReadOnlyDictionaryObservableDictionariesAccess)
+            using (ObservedLock.Enter(cachedReadOnlyDictionaryObservableDictionariesAccess, this, LockKind.Cache))
                 count += cachedReadOnlyDictionaryObservableDictionaries.Values.Sum(query => 1 + query.CachedObservableQueries);
-            lock (cachedReadOnlyListObservableCollectionsAccess)
+            using (ObservedLock.Enter(cachedReadOnlyListObservableCollectionsAccess, this, LockKind.Cache))
                 count += cachedReadOnlyListObservableCollections.Values.Sum(query => 1 + query.CachedObservableQueries);
             return count;
         }
@@ -152,7 +167,7 @@ public class CollectionObserver :
     {
         ArgumentNullException.ThrowIfNull(enumerable);
         ObservableCollectionQueryEnumerable enumerableObservableCollection;
-        lock (cachedEnumerableObservableCollectionsAccess)
+        using (ObservedLock.Enter(cachedEnumerableObservableCollectionsAccess, this, LockKind.Cache))
         {
             if (cachedEnumerableObservableCollections.TryGetValue(enumerable, out var cachedCollectionObservableCollection))
             {
@@ -164,7 +179,7 @@ public class CollectionObserver :
         var built = new ObservableCollectionQueryEnumerable(this, enumerable);
         built.Observations = 1;
         built.Initialize();
-        lock (cachedEnumerableObservableCollectionsAccess)
+        using (ObservedLock.Enter(cachedEnumerableObservableCollectionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedEnumerableObservableCollections, enumerable, out var exists);
             if (!exists)
@@ -184,7 +199,7 @@ public class CollectionObserver :
     {
         ArgumentNullException.ThrowIfNull(list);
         ObservableCollectionQueryList listObservableCollection;
-        lock (cachedListObservableCollectionsAccess)
+        using (ObservedLock.Enter(cachedListObservableCollectionsAccess, this, LockKind.Cache))
         {
             if (cachedListObservableCollections.TryGetValue(list, out var cachedCollectionObservableCollection))
             {
@@ -196,7 +211,7 @@ public class CollectionObserver :
         var built = new ObservableCollectionQueryList(this, list);
         built.Observations = 1;
         built.Initialize();
-        lock (cachedListObservableCollectionsAccess)
+        using (ObservedLock.Enter(cachedListObservableCollectionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedListObservableCollections, list, out var exists);
             if (!exists)
@@ -216,7 +231,7 @@ public class CollectionObserver :
     {
         ArgumentNullException.ThrowIfNull(enumerable);
         ObservableCollectionQueryGenericEnumerable<TElement> enumerableObservableCollection;
-        lock (cachedGenericEnumerableObservableCollectionsAccess)
+        using (ObservedLock.Enter(cachedGenericEnumerableObservableCollectionsAccess, this, LockKind.Cache))
         {
             if (cachedGenericEnumerableObservableCollections.TryGetValue(enumerable, out var cachedEnumerableObservableCollection))
             {
@@ -228,7 +243,7 @@ public class CollectionObserver :
         var built = new ObservableCollectionQueryGenericEnumerable<TElement>(this, enumerable);
         built.Observations = 1;
         built.Initialize();
-        lock (cachedGenericEnumerableObservableCollectionsAccess)
+        using (ObservedLock.Enter(cachedGenericEnumerableObservableCollectionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedGenericEnumerableObservableCollections, enumerable, out var exists);
             if (!exists)
@@ -248,7 +263,7 @@ public class CollectionObserver :
     {
         ArgumentNullException.ThrowIfNull(list);
         ObservableCollectionQueryGenericList<TElement> listObservableCollection;
-        lock (cachedGenericListObservableCollectionsAccess)
+        using (ObservedLock.Enter(cachedGenericListObservableCollectionsAccess, this, LockKind.Cache))
         {
             if (cachedGenericListObservableCollections.TryGetValue(list, out var cachedListObservableCollection))
             {
@@ -260,7 +275,7 @@ public class CollectionObserver :
         var built = new ObservableCollectionQueryGenericList<TElement>(this, list);
         built.Observations = 1;
         built.Initialize();
-        lock (cachedGenericListObservableCollectionsAccess)
+        using (ObservedLock.Enter(cachedGenericListObservableCollectionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedGenericListObservableCollections, list, out var exists);
             if (!exists)
@@ -279,7 +294,7 @@ public class CollectionObserver :
     {
         ArgumentNullException.ThrowIfNull(readOnlyList);
         ObservableCollectionQueryReadOnlyList<TElement> readOnlyListObservableCollection;
-        lock (cachedReadOnlyListObservableCollectionsAccess)
+        using (ObservedLock.Enter(cachedReadOnlyListObservableCollectionsAccess, this, LockKind.Cache))
         {
             if (cachedReadOnlyListObservableCollections.TryGetValue(readOnlyList, out var cachedReadOnlyListObservableCollection))
             {
@@ -291,7 +306,7 @@ public class CollectionObserver :
         var built = new ObservableCollectionQueryReadOnlyList<TElement>(this, readOnlyList, changeLockHolder);
         built.Observations = 1;
         built.Initialize();
-        lock (cachedReadOnlyListObservableCollectionsAccess)
+        using (ObservedLock.Enter(cachedReadOnlyListObservableCollectionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedReadOnlyListObservableCollections, readOnlyList, out var exists);
             if (!exists)
@@ -316,7 +331,7 @@ public class CollectionObserver :
     {
         ArgumentNullException.ThrowIfNull(dictionary);
         ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue> readOnlyDictionaryObservableDictionary;
-        lock (cachedReadOnlyDictionaryObservableDictionariesAccess)
+        using (ObservedLock.Enter(cachedReadOnlyDictionaryObservableDictionariesAccess, this, LockKind.Cache))
         {
             if (cachedReadOnlyDictionaryObservableDictionaries.TryGetValue(dictionary, out var cachedReadOnlyDictionaryObservableDictionary))
             {
@@ -328,7 +343,7 @@ public class CollectionObserver :
         var built = new ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(this, dictionary);
         built.Observations = 1;
         built.Initialize();
-        lock (cachedReadOnlyDictionaryObservableDictionariesAccess)
+        using (ObservedLock.Enter(cachedReadOnlyDictionaryObservableDictionariesAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedReadOnlyDictionaryObservableDictionaries, dictionary, out var exists);
             if (!exists)
@@ -345,7 +360,7 @@ public class CollectionObserver :
 
     internal bool QueryDisposed(ObservableCollectionQueryEnumerable enumerableObservableCollection)
     {
-        lock (cachedEnumerableObservableCollectionsAccess)
+        using (ObservedLock.Enter(cachedEnumerableObservableCollectionsAccess, this, LockKind.Cache))
         {
             var remaining = --enumerableObservableCollection.Observations;
             if (remaining < 0)
@@ -362,7 +377,7 @@ public class CollectionObserver :
 
     internal bool QueryDisposed(ObservableCollectionQueryList listObservableCollection)
     {
-        lock (cachedListObservableCollectionsAccess)
+        using (ObservedLock.Enter(cachedListObservableCollectionsAccess, this, LockKind.Cache))
         {
             var remaining = --listObservableCollection.Observations;
             if (remaining < 0)
@@ -379,7 +394,7 @@ public class CollectionObserver :
 
     internal bool QueryDisposed<TElement>(ObservableCollectionQueryGenericEnumerable<TElement> enumerableObservableCollection)
     {
-        lock (cachedGenericEnumerableObservableCollectionsAccess)
+        using (ObservedLock.Enter(cachedGenericEnumerableObservableCollectionsAccess, this, LockKind.Cache))
         {
             var remaining = --enumerableObservableCollection.Observations;
             if (remaining < 0)
@@ -396,7 +411,7 @@ public class CollectionObserver :
 
     internal bool QueryDisposed<TElement>(ObservableCollectionQueryGenericList<TElement> listObservableCollection)
     {
-        lock (cachedGenericListObservableCollectionsAccess)
+        using (ObservedLock.Enter(cachedGenericListObservableCollectionsAccess, this, LockKind.Cache))
         {
             var remaining = --listObservableCollection.Observations;
             if (remaining < 0)
@@ -413,7 +428,7 @@ public class CollectionObserver :
 
     internal bool QueryDisposed<TElement>(ObservableCollectionQueryReadOnlyList<TElement> readOnlyListObservableCollection)
     {
-        lock (cachedReadOnlyListObservableCollectionsAccess)
+        using (ObservedLock.Enter(cachedReadOnlyListObservableCollectionsAccess, this, LockKind.Cache))
         {
             var remaining = --readOnlyListObservableCollection.Observations;
             if (remaining < 0)
@@ -431,7 +446,7 @@ public class CollectionObserver :
     internal bool QueryDisposed<TKey, TValue>(ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue> readOnlyDictionaryObservableDictionary)
         where TKey : notnull
     {
-        lock (cachedReadOnlyDictionaryObservableDictionariesAccess)
+        using (ObservedLock.Enter(cachedReadOnlyDictionaryObservableDictionariesAccess, this, LockKind.Cache))
         {
             var remaining = --readOnlyDictionaryObservableDictionary.Observations;
             if (remaining < 0)

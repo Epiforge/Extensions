@@ -20,7 +20,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return elements[index];
         }
     }
@@ -32,7 +32,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return elements.Count;
         }
     }
@@ -52,7 +52,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
             if (removedFromCache)
             {
                 ExceptionDispatchInfo? thrown = null;
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     released = true;
                     foreach (var (observableExpression, _, _) in observableExpressions.Values)
@@ -79,7 +79,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
 
     public override IEnumerator<TElement> GetEnumerator()
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             var snapshot = new List<TElement>(elements.Count);
             for (int i = 0, ii = elements.Count; i < ii; ++i)
@@ -99,7 +99,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<KeyValuePair<TKey, TValue>, TElement> observableExpression || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released)
                 return;
@@ -122,7 +122,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             var faultList = new FaultList();
             var expressionObserver = collectionObserver.ExpressionObserver;
@@ -168,7 +168,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 InheritOperationFault(source.OperationFault);
         }
     }
@@ -176,7 +176,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
     void SourceDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released)
                 return;

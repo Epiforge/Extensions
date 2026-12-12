@@ -57,7 +57,7 @@ sealed class ScopedObservableScalarQuery<TResult> :
     {
         add
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
                     return;
@@ -67,7 +67,7 @@ sealed class ScopedObservableScalarQuery<TResult> :
         }
         remove
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanged is null)
                     return;
@@ -81,7 +81,7 @@ sealed class ScopedObservableScalarQuery<TResult> :
     {
         add
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
                     return;
@@ -91,7 +91,7 @@ sealed class ScopedObservableScalarQuery<TResult> :
         }
         remove
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanging is null)
                     return;
@@ -130,7 +130,7 @@ sealed class ScopedObservableScalarQuery<TResult> :
         if (Volatile.Read(ref changeAccess) is { } access)
             try
             {
-                lock (access)
+                using (ObservedLock.Enter(access, query, LockKind.Subscription))
                     DetachWithAccess();
             }
             catch (Exception ex)

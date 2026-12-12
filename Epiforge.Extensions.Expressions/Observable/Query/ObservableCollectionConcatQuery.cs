@@ -24,7 +24,7 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
         get
         {
             int offset;
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 offset = firstCount;
             return index >= offset ? SecondContents[index - offset] : first[index];
         }
@@ -85,7 +85,7 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
 
     void FirstCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (e.Action is NotifyCollectionChangedAction.Reset)
                 firstCount = first.Count;
@@ -103,7 +103,7 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (subscription == firstSubscription)
                 FirstCollectionChanged(e);
@@ -126,7 +126,7 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
         if (Second is not ObservableQuery)
             observedSecond = collectionObserver.GetObservableCollectionQuery(Second);
         using var changeHold = HoldChangesOf(first, SecondQuery);
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             firstCount = first.Count;
             secondCount = SecondContents.Count;
@@ -140,7 +140,7 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
 
     void SecondCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (e.Action is NotifyCollectionChangedAction.Reset)
                 secondCount = SecondContents.Count;

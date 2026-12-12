@@ -204,7 +204,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             if (ExistingChildrenAccess is not { } access)
                 return 0;
             var count = 0;
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Children))
             {
                 count += cachedConcatQueries?.Values.Sum(concatQuery => 1 + concatQuery.CachedObservableQueries) ?? 0;
                 count += cachedSelectQueries?.Values.Sum(selectQuery => 1 + selectQuery.CachedObservableQueries) ?? 0;
@@ -674,7 +674,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         ArgumentNullException.ThrowIfNull(func);
         ArgumentNullException.ThrowIfNull(resultSelector);
         ObservableCollectionAggregateQuery<TElement, TAccumulate, TResult> aggregateQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             var key = (seedFactory, func, resultSelector);
@@ -688,7 +688,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionAggregateQuery<TElement, TAccumulate, TResult>(collectionObserver, this, seedFactory, func, resultSelector);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             var key = (seedFactory, func, resultSelector);
@@ -713,7 +713,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var key = predicate;
         if (collectionObserver.ExpressionObserver.Optimizer is { } optimizer)
             key = (Expression<Func<TElement, bool>>)optimizer(key);
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.AllQueries ??= new(ExpressionEqualityComparer.Default)).TryGetValue(key, out allQuery!))
@@ -725,7 +725,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionAllQuery<TElement>(collectionObserver, this, key);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.AllQueries ??= new(ExpressionEqualityComparer.Default), key, out var exists);
@@ -745,7 +745,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     public IObservableScalarQuery<bool> ObserveAny()
     {
         ObservableCollectionAnyQuery<TElement> anyQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.AnyQueries ??= new(ExpressionEqualityComparer.Default!)).TryGetValue(null, out anyQuery!))
@@ -757,7 +757,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionAnyQuery<TElement>(collectionObserver, this);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if (!(caches.AnyQueries ??= new(ExpressionEqualityComparer.Default!)).TryGetValue(null, out anyQuery!))
@@ -779,7 +779,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var key = predicate;
         if (collectionObserver.ExpressionObserver.Optimizer is { } optimizer)
             key = (Expression<Func<TElement, bool>>)optimizer(key);
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.AnyQueries ??= new(ExpressionEqualityComparer.Default!)).TryGetValue(key, out anyQuery!))
@@ -791,7 +791,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionAnyQuery<TElement>(collectionObserver, this, key);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if (!(caches.AnyQueries ??= new(ExpressionEqualityComparer.Default!)).TryGetValue(key, out anyQuery!))
@@ -813,7 +813,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     public IObservableCollectionQuery<TElement> ObserveAppend(TElement element)
     {
         ObservableCollectionAppendQuery<TElement> appendQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.AppendQueries ??= []).TryGetValue(element, out appendQuery!))
@@ -825,7 +825,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionAppendQuery<TElement>(collectionObserver, this, element);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if (!(caches.AppendQueries ??= []).TryGetValue(element, out appendQuery!))
@@ -847,7 +847,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var key = selector;
         if (collectionObserver.ExpressionObserver.Optimizer is { } optimizer)
             key = (Expression<Func<TElement, TResult>>)optimizer(key);
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.AverageQueries ??= new(ExpressionEqualityComparer.Default)).TryGetValue(key, out averageQuery!))
@@ -859,7 +859,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionAverageQuery<TElement, TResult>(collectionObserver, this, key);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.AverageQueries ??= new(ExpressionEqualityComparer.Default), key, out var exists);
@@ -879,7 +879,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     public IObservableCollectionQuery<TResult> ObserveCast<TResult>()
     {
         ObservableQuery castQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.CastQueries ??= []).TryGetValue(typeof(TResult), out castQuery!))
@@ -891,7 +891,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionCastQuery<TElement, TResult>(collectionObserver, this);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if (!(caches.CastQueries ??= []).TryGetValue(typeof(TResult), out castQuery!))
@@ -910,7 +910,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     {
         ArgumentNullException.ThrowIfNull(comparer);
         ObservableCollectionComparisonQuery<TElement> comparisonQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.ComparisonQueries ??= []).TryGetValue((soughtComparison, comparer), out comparisonQuery!))
@@ -922,7 +922,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionComparisonQuery<TElement>(collectionObserver, this, soughtComparison, comparer);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.ComparisonQueries ??= [], (soughtComparison, comparer), out var exists);
@@ -986,7 +986,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         if (second is ScopedObservableCollectionQuery<TElement> scopedSecond)
             second = scopedSecond.query;
         ObservableCollectionConcatQuery<TElement> concatQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             if ((cachedConcatQueries ??= []).TryGetValue(second, out concatQuery!))
             {
@@ -997,7 +997,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionConcatQuery<TElement>(collectionObserver, this, second);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedConcatQueries ??= [], second, out var exists);
             if (!exists)
@@ -1016,7 +1016,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     public IObservableScalarQuery<int> ObserveCount()
     {
         ObservableCollectionCountQuery<TElement>? countQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             countQuery = childQueryCaches?.CountQuery;
             if (countQuery is not null)
@@ -1028,7 +1028,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionCountQuery<TElement>(collectionObserver, this);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             countQuery = caches.CountQuery;
@@ -1070,7 +1070,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     {
         ArgumentNullException.ThrowIfNull(comparer);
         ObservableCollectionDistinctQuery<TElement> distinctQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.DistinctQueries ??= []).TryGetValue(comparer, out distinctQuery!))
@@ -1082,7 +1082,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionDistinctQuery<TElement>(collectionObserver, this, comparer);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if (!(caches.DistinctQueries ??= []).TryGetValue(comparer, out distinctQuery!))
@@ -1105,7 +1105,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     {
         ArgumentNullException.ThrowIfNull(indexForCount);
         ObservableCollectionIndexForCountQuery<TElement> indexForCountQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             caches.IndexForCountQueries ??= [];
@@ -1118,7 +1118,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionIndexForCountQuery<TElement>(collectionObserver, this, indexForCount);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             caches.IndexForCountQueries ??= [];
@@ -1186,7 +1186,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     IObservableScalarQuery<TElement> ObserveIndex(Index? index, bool outOfRangeIsDefault)
     {
         ObservableCollectionIndexQuery<TElement> indexQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.IndexQueries ??= []).TryGetValue((index, outOfRangeIsDefault), out var cachedIndexQuery))
@@ -1199,7 +1199,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionIndexQuery<TElement>(collectionObserver, this, index, outOfRangeIsDefault);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.IndexQueries ??= [], (index, outOfRangeIsDefault), out var exists);
@@ -1219,7 +1219,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     public IObservableCollectionQuery<TElement> ObserveIndividualChanges()
     {
         ObservableCollectionIndividualChangesQuery<TElement>? individualChangesQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             individualChangesQuery = childQueryCaches?.IndividualChangeQuery;
             if (individualChangesQuery is not null)
@@ -1231,7 +1231,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionIndividualChangesQuery<TElement>(collectionObserver, this);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             individualChangesQuery = caches.IndividualChangeQuery;
@@ -1260,7 +1260,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         if (collectionObserver.ExpressionObserver.Optimizer is { } optimizer)
             optimizedKeySelector = (Expression<Func<TElement, TKey>>)optimizer(optimizedKeySelector);
         var key = (optimizedKeySelector, keyEqualityComparer);
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.GroupByQueries ??= new(CachedGroupByQueryEqualityComparer.Default)).TryGetValue(key, out groupByQuery!))
@@ -1272,7 +1272,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionGroupByQuery<TKey, TElement>(collectionObserver, this, optimizedKeySelector, keyEqualityComparer);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.GroupByQueries ??= new(CachedGroupByQueryEqualityComparer.Default), key, out var exists);
@@ -1384,7 +1384,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     public IObservableCollectionQuery<TResult> ObserveOfType<TResult>()
     {
         ObservableQuery ofTypeQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.OfTypeQueries ??= []).TryGetValue(typeof(TResult), out ofTypeQuery!))
@@ -1396,7 +1396,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionOfTypeQuery<TElement, TResult>(collectionObserver, this);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if (!(caches.OfTypeQueries ??= []).TryGetValue(typeof(TResult), out ofTypeQuery!))
@@ -1426,7 +1426,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var key = selectorsAndDirections.ToList().AsReadOnly();
         if (collectionObserver.ExpressionObserver.Optimizer is { } optimizer)
             key = key.Select(selectorAndDirection => ((Expression<Func<TElement, IComparable>>)optimizer(selectorAndDirection.selector), selectorAndDirection.isDescending)).ToList().AsReadOnly();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.OrderByQueries ??= new(CachedOrderByQueryEqualityComparer.Default)).TryGetValue(key, out orderByQuery!))
@@ -1439,7 +1439,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         built.Observations = 1;
         built.Initialize();
         var isBuiltCached = false;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.OrderByQueries ??= new(CachedOrderByQueryEqualityComparer.Default), key, out var exists);
@@ -1468,7 +1468,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     public IObservableCollectionQuery<TElement> ObservePrepend(TElement element)
     {
         ObservableCollectionPrependQuery<TElement> prependQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.PrependQueries ??= []).TryGetValue(element, out prependQuery!))
@@ -1480,7 +1480,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionPrependQuery<TElement>(collectionObserver, this, element);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if (!(caches.PrependQueries ??= []).TryGetValue(element, out prependQuery!))
@@ -1525,7 +1525,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var key = selector;
         if (collectionObserver.ExpressionObserver.Optimizer is { } optimizer)
             key = (Expression<Func<TElement, TResult>>)optimizer(key);
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             if ((cachedSelectQueries ??= new(ExpressionEqualityComparer.Default)).TryGetValue(key, out selectQuery!))
             {
@@ -1547,7 +1547,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         built.Observations = 1;
         built.Initialize();
         var isBuiltCached = false;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedSelectQueries ??= new(ExpressionEqualityComparer.Default), key, out var exists);
             if (!exists)
@@ -1579,7 +1579,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var key = selector;
         if (collectionObserver.ExpressionObserver.Optimizer is { } optimizer)
             key = (Expression<Func<TElement, IEnumerable<TResult>>>)optimizer(key);
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             if ((cachedSelectManyQueries ??= new(ExpressionEqualityComparer.Default)).TryGetValue(key, out selectManyQuery!))
             {
@@ -1590,7 +1590,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionSelectManyQuery<TElement, TResult>(collectionObserver, this, key);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedSelectManyQueries ??= new(ExpressionEqualityComparer.Default), key, out var exists);
             if (!exists)
@@ -1657,7 +1657,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     public IObservableCollectionQuery<TElement> ObserveSlice(Range range)
     {
         ObservableCollectionSliceQuery<TElement> sliceQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.SliceQueries ??= []).TryGetValue(range, out sliceQuery!))
@@ -1669,7 +1669,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionSliceQuery<TElement>(collectionObserver, this, range);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.SliceQueries ??= [], range, out var exists);
@@ -1697,7 +1697,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var key = selector;
         if (collectionObserver.ExpressionObserver.Optimizer is { } optimizer)
             key = (Expression<Func<TElement, TResult>>)optimizer(key);
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.SumQueries ??= new(ExpressionEqualityComparer.Default)).TryGetValue(key, out sumQuery!))
@@ -1709,7 +1709,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionSumQuery<TElement, TResult>(collectionObserver, this, key);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.SumQueries ??= new(ExpressionEqualityComparer.Default), key, out var exists);
@@ -1755,7 +1755,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var key = (keySelector, valueSelector, equalityComparer);
         if (collectionObserver.ExpressionObserver.Optimizer is { } optimizer)
             key = ((Expression<Func<TElement, TKey>>)optimizer(keySelector), (Expression<Func<TElement, TValue>>)optimizer(valueSelector), equalityComparer);
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.ToDictionaryQueries ??= new(CachedToDictionaryQueryEqualityComparer.Default)).TryGetValue(key, out toDictionaryQuery!))
@@ -1767,7 +1767,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(collectionObserver, this, key.keySelector, key.valueSelector, key.equalityComparer);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.ToDictionaryQueries ??= new(CachedToDictionaryQueryEqualityComparer.Default), key, out var exists);
@@ -1799,7 +1799,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         if (collectionObserver.ExpressionObserver.Optimizer is { } optimizer)
             optimizedKeySelector = (Expression<Func<TElement, TKey>>)optimizer(optimizedKeySelector);
         var key = (optimizedKeySelector, keyEqualityComparer);
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.ToLookupQueries ??= new(CachedLookupQueryEqualityComparer.Default)).TryGetValue(key, out lookupQuery!))
@@ -1811,7 +1811,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionLookupQuery<TKey, TElement>(collectionObserver, this, optimizedKeySelector, keyEqualityComparer);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.ToLookupQueries ??= new(CachedLookupQueryEqualityComparer.Default), key, out var exists);
@@ -1834,7 +1834,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         ArgumentNullException.ThrowIfNull(synchronizationCallback);
         ObservableCollectionUsingSynchronizationCallbackQuery<TElement> usingSynchronizationCallbackQuery;
         var key = (context, synchronizationCallback);
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.UsingSynchronizationCallbackQueries ??= []).TryGetValue(key, out usingSynchronizationCallbackQuery!))
@@ -1846,7 +1846,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionUsingSynchronizationCallbackQuery<TElement>(collectionObserver, this, context, synchronizationCallback);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSynchronizationCallbackQueries ??= [], key, out var exists);
@@ -1869,7 +1869,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         ArgumentNullException.ThrowIfNull(synchronizationCallback);
         ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TElement> usingSynchronizationCallbackEventuallyQuery;
         var key = (context, synchronizationCallback);
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.UsingSynchronizationCallbackEventuallyQueries ??= []).TryGetValue(key, out usingSynchronizationCallbackEventuallyQuery!))
@@ -1881,7 +1881,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TElement>(collectionObserver, this, context, synchronizationCallback);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSynchronizationCallbackEventuallyQueries ??= [], key, out var exists);
@@ -1902,7 +1902,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     {
         ArgumentNullException.ThrowIfNull(synchronizationContext);
         ObservableCollectionUsingSynchronizationContextQuery<TElement> usingSynchronizationContextQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.UsingSynchronizationContextQueries ??= []).TryGetValue(synchronizationContext, out usingSynchronizationContextQuery!))
@@ -1914,7 +1914,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionUsingSynchronizationContextQuery<TElement>(collectionObserver, this, synchronizationContext);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSynchronizationContextQueries ??= [], synchronizationContext, out var exists);
@@ -1935,7 +1935,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     {
         ArgumentNullException.ThrowIfNull(synchronizationContext);
         ObservableCollectionUsingSynchronizationContextEventuallyQuery<TElement> usingSynchronizationContextEventuallyQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.UsingSynchronizationContextEventuallyQueries ??= []).TryGetValue(synchronizationContext, out usingSynchronizationContextEventuallyQuery!))
@@ -1947,7 +1947,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionUsingSynchronizationContextEventuallyQuery<TElement>(collectionObserver, this, synchronizationContext);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSynchronizationContextEventuallyQueries ??= [], synchronizationContext, out var exists);
@@ -1968,7 +1968,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     {
         ArgumentNullException.ThrowIfNull(lockObject);
         ObservableCollectionUsingSyncRootQuery<TElement> usingSyncRootQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.UsingSyncRootQueries ??= []).TryGetValue(lockObject, out usingSyncRootQuery!))
@@ -1980,7 +1980,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionUsingSyncRootQuery<TElement>(collectionObserver, this, lockObject);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSyncRootQueries ??= [], lockObject, out var exists);
@@ -2001,7 +2001,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     {
         ArgumentNullException.ThrowIfNull(lockObject);
         ObservableCollectionUsingSyncRootEventuallyQuery<TElement> usingSyncRootEventuallyQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if ((caches.UsingSyncRootEventuallyQueries ??= []).TryGetValue(lockObject, out usingSyncRootEventuallyQuery!))
@@ -2013,7 +2013,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionUsingSyncRootEventuallyQuery<TElement>(collectionObserver, this, lockObject);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSyncRootEventuallyQueries ??= [], lockObject, out var exists);
@@ -2042,7 +2042,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         if (observesElementsDirectly && collectionObserver.ElementSourcedEvaluator(key, out ineligibility) is { } elementEvaluator)
         {
             ObservableCollectionElementWhereQuery<TElement> elementWhereQuery;
-            lock (ChildrenAccess)
+            using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
             {
                 if ((cachedElementWhereQueries ??= new(ExpressionEqualityComparer.Default)).TryGetValue(key, out elementWhereQuery!))
                 {
@@ -2053,7 +2053,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             var listening = new ObservableCollectionElementWhereQuery<TElement>(collectionObserver, this, key, elementEvaluator);
             listening.Observations = 1;
             listening.Initialize();
-            lock (ChildrenAccess)
+            using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
             {
                 ref var cachedListening = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedElementWhereQueries ??= new(ExpressionEqualityComparer.Default), key, out var listeningExists);
                 if (!listeningExists)
@@ -2067,7 +2067,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             }
             return ObservableQuery.ReleaseLosingBuild(listening, elementWhereQuery.AsScoped());
         }
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             if ((cachedWhereQueries ??= new(ExpressionEqualityComparer.Default)).TryGetValue(key, out whereQuery!))
             {
@@ -2079,7 +2079,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         built.Observations = 1;
         built.Initialize();
         var isBuiltCached = false;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedWhereQueries ??= new(ExpressionEqualityComparer.Default), key, out var exists);
             if (!exists)
@@ -2109,7 +2109,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed<TAccumulate, TResult>(ObservableCollectionAggregateQuery<TElement, TAccumulate, TResult> aggregateQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --aggregateQuery.Observations;
             if (remaining < 0)
@@ -2126,7 +2126,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionAllQuery<TElement> allQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --allQuery.Observations;
             if (remaining < 0)
@@ -2143,7 +2143,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionAnyQuery<TElement> anyQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --anyQuery.Observations;
             if (remaining < 0)
@@ -2160,7 +2160,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionAppendQuery<TElement> appendQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --appendQuery.Observations;
             if (remaining < 0)
@@ -2177,7 +2177,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed<TResult>(ObservableCollectionAverageQuery<TElement, TResult> averageQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --averageQuery.Observations;
             if (remaining < 0)
@@ -2194,7 +2194,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionComparisonQuery<TElement> comparisonQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --comparisonQuery.Observations;
             if (remaining < 0)
@@ -2211,7 +2211,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionConcatQuery<TElement> concatQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --concatQuery.Observations;
             if (remaining < 0)
@@ -2228,7 +2228,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed<TKey>(ObservableCollectionGroupByQuery<TKey, TElement> groupByQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --groupByQuery.Observations;
             if (remaining < 0)
@@ -2245,7 +2245,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionCountQuery<TElement> countQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --countQuery.Observations;
             if (remaining < 0)
@@ -2262,7 +2262,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionIndexForCountQuery<TElement> indexForCountQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --indexForCountQuery.Observations;
             if (remaining < 0)
@@ -2279,7 +2279,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionIndexQuery<TElement> indexQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --indexQuery.Observations;
             if (remaining < 0)
@@ -2296,7 +2296,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionIndividualChangesQuery<TElement> individualChangesQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --individualChangesQuery.Observations;
             if (remaining < 0)
@@ -2314,7 +2314,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     internal bool QueryDisposed<TKey>(ObservableCollectionLookupQuery<TKey, TElement> lookupQuery)
         where TKey : notnull
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --lookupQuery.Observations;
             if (remaining < 0)
@@ -2331,7 +2331,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed<TResult>(ObservableCollectionOfTypeQuery<TElement, TResult> ofTypeQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --ofTypeQuery.Observations;
             if (remaining < 0)
@@ -2348,7 +2348,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionOrderByQuery<TElement> orderByQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --orderByQuery.Observations;
             if (remaining < 0)
@@ -2365,7 +2365,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionPrependQuery<TElement> prependQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --prependQuery.Observations;
             if (remaining < 0)
@@ -2382,7 +2382,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionDistinctQuery<TElement> distinctQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --distinctQuery.Observations;
             if (remaining < 0)
@@ -2399,7 +2399,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed<TResult>(ObservableCollectionCastQuery<TElement, TResult> castQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --castQuery.Observations;
             if (remaining < 0)
@@ -2416,7 +2416,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed<TResult>(ObservableCollectionElementSelectQuery<TElement, TResult> selectQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --selectQuery.Observations;
             if (remaining < 0)
@@ -2433,7 +2433,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed<TResult>(ObservableCollectionSelectQuery<TElement, TResult> selectQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --selectQuery.Observations;
             if (remaining < 0)
@@ -2450,7 +2450,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed<TResult>(ObservableCollectionSelectManyQuery<TElement, TResult> selectManyQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --selectManyQuery.Observations;
             if (remaining < 0)
@@ -2467,7 +2467,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionSliceQuery<TElement> sliceQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --sliceQuery.Observations;
             if (remaining < 0)
@@ -2484,7 +2484,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed<TResult>(ObservableCollectionSumQuery<TElement, TResult> sumQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --sumQuery.Observations;
             if (remaining < 0)
@@ -2502,7 +2502,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     internal bool QueryDisposed<TKey, TValue>(ObservableCollectionToDictionaryQuery<TElement, TKey, TValue> toDictionaryQuery)
         where TKey : notnull
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --toDictionaryQuery.Observations;
             if (remaining < 0)
@@ -2519,7 +2519,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TElement> usingSynchronizationCallbackEventuallyQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --usingSynchronizationCallbackEventuallyQuery.Observations;
             if (remaining < 0)
@@ -2536,7 +2536,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionUsingSynchronizationCallbackQuery<TElement> usingSynchronizationCallbackQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --usingSynchronizationCallbackQuery.Observations;
             if (remaining < 0)
@@ -2553,7 +2553,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionUsingSynchronizationContextEventuallyQuery<TElement> usingSynchronizationContextEventuallyQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --usingSynchronizationContextEventuallyQuery.Observations;
             if (remaining < 0)
@@ -2570,7 +2570,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionUsingSynchronizationContextQuery<TElement> usingSynchronizationContextQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --usingSynchronizationContextQuery.Observations;
             if (remaining < 0)
@@ -2587,7 +2587,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionUsingSyncRootEventuallyQuery<TElement> usingSyncRootEventuallyQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --usingSyncRootEventuallyQuery.Observations;
             if (remaining < 0)
@@ -2604,7 +2604,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionUsingSyncRootQuery<TElement> usingSyncRootQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --usingSyncRootQuery.Observations;
             if (remaining < 0)
@@ -2621,7 +2621,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionElementWhereQuery<TElement> elementWhereQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --elementWhereQuery.Observations;
             if (remaining < 0)
@@ -2638,7 +2638,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionWhereQuery<TElement> whereQuery)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --whereQuery.Observations;
             if (remaining < 0)

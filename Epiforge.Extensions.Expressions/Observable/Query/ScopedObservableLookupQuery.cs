@@ -33,7 +33,7 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
     {
         add
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
                     return;
@@ -45,7 +45,7 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
         }
         remove
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (dictionaryChanged is null)
                     return;
@@ -61,7 +61,7 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
     {
         add
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
                     return;
@@ -73,7 +73,7 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
         }
         remove
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (boxedDictionaryChanged is null)
                     return;

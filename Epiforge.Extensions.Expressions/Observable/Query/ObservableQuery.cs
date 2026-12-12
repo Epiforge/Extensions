@@ -2,7 +2,8 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 abstract class ObservableQuery :
     SyncDisposable,
-    IObservableQuery
+    IObservableQuery,
+    ILockOwner
 {
     /// <summary>
     /// Holds the locks under which one or more queries change, taken in the order the queries were constructed, until disposed of
@@ -42,7 +43,15 @@ abstract class ObservableQuery :
                 single = first;
                 if (second is not null && !ReferenceEquals(second, first))
                 {
-                    second.EnterChangeLock();
+                    try
+                    {
+                        second.EnterChangeLock();
+                    }
+                    catch (Exception ex)
+                    {
+                        ExitChangeLocksPastAThrow([first], 1, ex);
+                        throw;
+                    }
                     this.second = second;
                 }
                 return;
@@ -94,9 +103,39 @@ abstract class ObservableQuery :
                 if (distinct == 0 || !ReferenceEquals(queries[distinct - 1], queries[i]))
                     queries[distinct++] = queries[i];
             queries.RemoveRange(distinct, queries.Count - distinct);
-            for (var i = 0; i < queries.Count; ++i)
-                queries[i].EnterChangeLock();
+            var entered = 0;
+            try
+            {
+                for (; entered < queries.Count; ++entered)
+                    queries[entered].EnterChangeLock();
+            }
+            catch (Exception ex)
+            {
+                ExitChangeLocksPastAThrow(queries, entered, ex);
+                queries.Clear();
+                spareChangeLocks = queries;
+                throw;
+            }
             return queries;
+        }
+
+        /// <summary>
+        /// Exits, latest first, the change locks a hold entered before entering the next one threw, so that a hold which could not be made leaves the thread holding none of its locks; what exiting throws is thrown with what entering threw, since neither may be lost
+        /// </summary>
+        static void ExitChangeLocksPastAThrow(IReadOnlyList<ObservableQuery> queries, int entered, Exception enteringThrew)
+        {
+            List<Exception>? exitingThrew = null;
+            while (entered > 0)
+                try
+                {
+                    queries[--entered].ExitChangeLock();
+                }
+                catch (Exception ex)
+                {
+                    (exitingThrew ??= []).Add(ex);
+                }
+            if (exitingThrew is not null)
+                throw new AggregateException([enteringThrew, .. exitingThrew]);
         }
     }
 
@@ -276,6 +315,12 @@ abstract class ObservableQuery :
     public ICollectionObserver CollectionObserver =>
         collectionObserver;
 
+    ILogger? ILockOwner.DeadlockLogger =>
+        collectionObserver.TraceLogger;
+
+    CollectionObserver? ILockOwner.DeadlockObserver =>
+        collectionObserver;
+
 #if IS_NET_9_0_OR_GREATER
     private protected Lock? ExistingChildrenAccess =>
 #else
@@ -336,11 +381,7 @@ abstract class ObservableQuery :
 
     void BeginNotificationDeferral()
     {
-#if IS_NET_9_0_OR_GREATER
-        ChangeAccess.Enter();
-#else
-        Monitor.Enter(ChangeAccess);
-#endif
+        ObservedLock.EnterHeld(ChangeAccess, this, LockKind.Change);
         ++heldChangeLocks;
         ++DeferralState.Depth;
     }
@@ -586,11 +627,7 @@ abstract class ObservableQuery :
             holder.EnterChangeLock();
             return;
         }
-#if IS_NET_9_0_OR_GREATER
-        ChangeAccess.Enter();
-#else
-        Monitor.Enter(ChangeAccess);
-#endif
+        ObservedLock.EnterHeld(ChangeAccess, this, LockKind.Change);
         ++heldChangeLocks;
     }
 
@@ -638,7 +675,7 @@ abstract class ObservableQuery :
     /// </summary>
     internal void Initialize()
     {
-        lock (this)
+        using (ObservedLock.Enter(this, this, LockKind.Lifetime))
         {
             if (isInitialized)
                 return;
@@ -879,7 +916,7 @@ abstract class ObservableQuery :
     internal void Release()
     {
         using var queryLockHold = new QueryLockHold();
-        lock (this)
+        using (ObservedLock.Enter(this, this, LockKind.Lifetime))
             Dispose();
     }
 
@@ -923,7 +960,7 @@ abstract class ObservableQuery :
     /// </summary>
     internal void SetObservesChanges(ObservableQuerySubscription subscription, bool observesChanges)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             if (subscription.IsRemoved || subscription.ObservesChanges == observesChanges)
                 return;
@@ -935,7 +972,7 @@ abstract class ObservableQuery :
     ObservableQuerySubscription Subscribe(IObservableQueryDependent dependent, bool isHandle, bool observesChanges)
     {
         ArgumentNullException.ThrowIfNull(dependent);
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             if (isHandle)
                 Volatile.Write(ref handles, handles + 1);
@@ -970,7 +1007,7 @@ abstract class ObservableQuery :
     internal void UnsubscribeDependent(ObservableQuerySubscription subscription)
     {
         ArgumentNullException.ThrowIfNull(subscription);
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             if (subscription.IsRemoved)
                 return;

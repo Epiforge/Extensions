@@ -66,7 +66,7 @@ sealed class ObservableCollectionOfTypeQuery<TElement, TResult>(CollectionObserv
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 if (index < 0 || index >= results.Count)
                     throw ExceptionHelper.IndexArgumentWasOutOfRange;
@@ -105,7 +105,7 @@ sealed class ObservableCollectionOfTypeQuery<TElement, TResult>(CollectionObserv
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     released = true;
                     source.UnsubscribeDependent(sourceSubscription!);
@@ -147,7 +147,7 @@ sealed class ObservableCollectionOfTypeQuery<TElement, TResult>(CollectionObserv
 
     public override IEnumerator<TResult> GetEnumerator()
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             resultsLent = true;
             Interlocked.Increment(ref liveEnumerations);
@@ -163,7 +163,7 @@ sealed class ObservableCollectionOfTypeQuery<TElement, TResult>(CollectionObserv
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 if (!released)
                     InheritOperationFault(source.OperationFault);
         }
@@ -172,7 +172,7 @@ sealed class ObservableCollectionOfTypeQuery<TElement, TResult>(CollectionObserv
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             FilterAllWithAccess();
             count = results.Count;
@@ -184,7 +184,7 @@ sealed class ObservableCollectionOfTypeQuery<TElement, TResult>(CollectionObserv
     void SourceCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released)
                 return;
@@ -314,7 +314,7 @@ sealed class ObservableCollectionOfTypeQuery<TElement, TResult>(CollectionObserv
 
     private protected override bool TryCopyTo(TResult[] array, int arrayIndex)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (array.Length - arrayIndex < results.Count)
                 return false;

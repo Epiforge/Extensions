@@ -105,7 +105,7 @@ sealed class ObservableCollectionUsingSyncRootEventuallyQuery<TElement>(Collecti
                     while (true)
                     {
                         var e = await pendingCollectionChangeEvents.DequeueAsync(linkedCancellationTokenSource.Token).ConfigureAwait(false);
-                        lock (SyncRoot!)
+                        using (ObservedLock.Enter(SyncRoot!, this, LockKind.SyncRoot))
                         {
                             using var changeHold = HoldOwnChanges();
                             switch (e.Action)
@@ -131,7 +131,7 @@ sealed class ObservableCollectionUsingSyncRootEventuallyQuery<TElement>(Collecti
                     if (disposedCancellationToken.IsCancellationRequested)
                         return;
                     resetElementsQueue.TryDequeue(out var resetElements);
-                    lock (SyncRoot!)
+                    using (ObservedLock.Enter(SyncRoot!, this, LockKind.SyncRoot))
                     {
                         using var changeHold = HoldOwnChanges();
                         elements!.Reset(resetElements!);

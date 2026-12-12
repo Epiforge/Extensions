@@ -24,7 +24,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
         {
             IEnumerable<TResult> enumerable;
             int offset;
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 if (index < 0 || index >= count)
                     throw new IndexOutOfRangeException();
@@ -52,7 +52,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IEnumerable<TResult> enumerable)
             return;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (enumerableNodes is null || !enumerableNodes.TryGetValue(enumerable, out var nodes) || copies is null || !copies.TryGetValue(enumerable, out var copy))
                 return;
@@ -86,7 +86,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
             if (removedFromCache)
             {
                 ExceptionDispatchInfo? thrown = null;
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     if (enumerableNodes is { } observedEnumerables)
                         foreach (var (enumerable, _) in observedEnumerables)
@@ -143,7 +143,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
 
     public override IEnumerator<TResult> GetEnumerator()
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (enumerationSnapshot is null)
             {
@@ -192,7 +192,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
     {
         var projections = source.ObserveSelect(Selector);
         using var changeHold = HoldChangesOf(((ScopedObservableCollectionQuery<IEnumerable<TResult>>)projections).query);
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             select = projections;
             OperationFault = select.OperationFault;
@@ -253,7 +253,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
     void SelectCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             enumerationSnapshot = null;
             NotifyCollectionChangedEventArgs? eventArgs = null;

@@ -35,7 +35,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return result[key];
         }
     }
@@ -47,7 +47,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return result.Count;
         }
     }
@@ -59,7 +59,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return keysSnapshot ??= result.Keys.ToList().AsReadOnly();
         }
     }
@@ -68,20 +68,20 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return valuesSnapshot ??= result.Values.ToList().AsReadOnly();
         }
     }
 
     public override bool Contains(KeyValuePair<TKey, TResult> item)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return result.Contains(item);
     }
 
     public override bool ContainsKey(TKey key)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return result.ContainsKey(key);
     }
 
@@ -98,7 +98,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
 
     public override void CopyTo(KeyValuePair<TKey, TResult>[] array, int arrayIndex)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             ((ICollection<KeyValuePair<TKey, TResult>>)result).CopyTo(array, arrayIndex);
     }
 
@@ -116,7 +116,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     released = true;
                     source.UnsubscribeDictionaryDependent(sourceSubscription!);
@@ -135,13 +135,13 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
 
     public override IEnumerator<KeyValuePair<TKey, TResult>> GetEnumerator()
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return (enumerationSnapshot ??= result.ToList().AsReadOnly()).GetEnumerator();
     }
 
     public override IReadOnlyList<KeyValuePair<TKey, TResult>> GetRange(IEnumerable<TKey> keys)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return result.GetRange(keys);
     }
 
@@ -180,7 +180,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             FaultList? faultList = null;
             result = new(source.Count, source.KeyComparer);
@@ -217,7 +217,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
         FaultList? faultList = null;
         if (e.Action is NotifyDictionaryChangedAction.Reset)
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 if (released)
                     return;
@@ -236,7 +236,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
         {
             if (TryConvert(keyValuePair.Value, out _, out var fault))
             {
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     if (released)
                         return;
@@ -246,14 +246,14 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
                 RaiseNotificationsDeferredSoFar();
             }
             else if (fault is not null)
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                     (faultList ??= new(OwnOperationFault)).RemoveKey(keyValuePair.Key, keyComparer);
         }
         foreach (var keyValuePair in e.NewItems)
         {
             if (TryConvert(keyValuePair.Value, out var converted, out var fault))
             {
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     if (released)
                         return;
@@ -263,11 +263,11 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
                 RaiseNotificationsDeferredSoFar();
             }
             else if (fault is not null)
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                     (faultList ??= new(OwnOperationFault)).Add(new EvaluationFaultException(keyValuePair.Key, fault));
         }
         if (faultList is not null)
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 if (!released)
                     OperationFault = faultList.Fault;
     }
@@ -301,7 +301,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 if (!released)
                     InheritOperationFault(source.OperationFault);
         }
@@ -338,7 +338,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
 
     public override bool TryGetValue(TKey key, out TResult value)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return result.TryGetValue(key, out value);
     }
 }

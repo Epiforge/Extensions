@@ -61,7 +61,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 if (index < 0 || index >= results.Count)
                     throw ExceptionHelper.IndexArgumentWasOutOfRange;
@@ -77,7 +77,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return results.Count;
         }
     }
@@ -109,7 +109,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     released = true;
                     source.UnsubscribeDependent(sourceSubscription!);
@@ -123,7 +123,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
 
     public override IEnumerator<TElement> GetEnumerator()
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             resultsLent = true;
             Interlocked.Increment(ref liveEnumerations);
@@ -154,7 +154,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 if (!released)
                     InheritOperationFault(source.OperationFault);
         }
@@ -163,7 +163,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             ObserveSourceWithAccess();
             InheritOperationFault(source.OperationFault);
@@ -216,7 +216,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
     void SourceCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released)
                 return;
@@ -274,7 +274,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
         if (e.OldItems is { } oldItems)
             for (int i = 0, ii = oldItems.Count; i < ii; ++i)
             {
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     if (released)
                         return;
@@ -286,7 +286,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
         if (e.NewItems is { } newItems)
             for (int i = 0, ii = newItems.Count; i < ii; ++i)
             {
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     if (released)
                         return;
@@ -304,7 +304,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
 
     private protected override bool TryCopyTo(TElement[] array, int arrayIndex)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (array.Length - arrayIndex < results.Count)
                 return false;

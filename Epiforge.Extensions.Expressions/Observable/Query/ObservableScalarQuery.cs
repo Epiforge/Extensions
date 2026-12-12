@@ -14,7 +14,7 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
         {
             if (ExistingChildrenAccess is not { } access)
                 return 0;
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Children))
                 return cachedTransformQueries?.Values.Sum(transformQuery => 1 + transformQuery.CachedObservableQueries) ?? 0;
         }
     }
@@ -43,7 +43,7 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
     {
         ArgumentNullException.ThrowIfNull(transform);
         ObservableQuery transformQuery;
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             if ((cachedTransformQueries ??= new(ExpressionEqualityComparer.Default)).TryGetValue(transform, out transformQuery!))
             {
@@ -54,7 +54,7 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
         var built = new ObservableScalarTransformQuery<TResult, TTransform>(collectionObserver, this, transform);
         built.Observations = 1;
         built.Initialize();
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedTransformQueries ??= new(ExpressionEqualityComparer.Default), transform, out var exists);
             if (!exists)
@@ -81,7 +81,7 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
 
     internal bool QueryDisposed<TTransform>(ObservableScalarTransformQuery<TResult, TTransform> query)
     {
-        lock (ChildrenAccess)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --query.Observations;
             if (remaining < 0)

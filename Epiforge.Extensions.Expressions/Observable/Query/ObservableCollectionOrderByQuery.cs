@@ -294,7 +294,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return results[index];
         }
     }
@@ -304,7 +304,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         get
         {
             var count = base.CachedObservableQueries;
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 count += cachedRankQueries?.Values.Sum(rankQuery => 1 + rankQuery.CachedObservableQueries) ?? 0;
             return count;
         }
@@ -317,7 +317,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return results.Count;
         }
     }
@@ -334,7 +334,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         {
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     released = true;
                     if (sourceSubscription is not null)
@@ -464,7 +464,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
 
     public override IEnumerator<TElement> GetEnumerator()
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             var snapshot = enumerationSnapshot ??= results.ToList();
             enumerationSnapshotPatches = 0;
@@ -524,7 +524,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         try
         {
             using (var notificationDeferral = DeferNotificationsUntilMutationCompletes())
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                     if (!released)
                     {
                         keyChanged = KeyEvaluationChangedWithAccess(observation, ref comparingThrew);
@@ -551,7 +551,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         try
         {
             using (var notificationDeferral = DeferNotificationsUntilMutationCompletes())
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                     if (!released && !placeholder.IsDisposed)
                     {
                         placeholder.Evaluate();
@@ -614,7 +614,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         bool faultPending;
         var heldByThread = false;
         ElementListener<TElement, IComparable>.Taking? taking = null;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released)
                 return true;
@@ -716,7 +716,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         long[] order;
         int unitCount;
         var isInOrder = true;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released || entries.Count == 0)
                 return;
@@ -812,7 +812,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         IComparable? keptComparable;
         Exception? keptFault;
         bool faultPending;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released || !entries.TryGetValue(entry.Element, out var current) || !ReferenceEquals(current, entry))
                 return;
@@ -877,7 +877,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         var listener = keyListeners![take.KeyIndex];
         ObservableCollectionOrderingComparer<TElement>.Entry? entry;
         int i;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released || element is not TElement typed || !entries.TryGetValue(typed, out entry) || !ReferenceEquals(entry.Element, element) || !take.IndexOf(entry, out i))
                 return false;
@@ -913,7 +913,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             {
                 thrown ??= ExceptionDispatchInfo.Capture(ex);
             }
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             if (!released)
                 foreach (var entry in entries.Values)
                     if (!take.IndexOf(entry, out _) && !(take.Arrived?.Contains(entry) ?? false))
@@ -960,7 +960,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         IComparable? keptComparable;
         Exception? keptFault;
         bool faultPending;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released || !entries.TryGetValue(entry.Element, out var current) || !ReferenceEquals(current, entry) || listener.IsObservedApart(entry))
                 return false;
@@ -1010,7 +1010,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         {
             for (var rounds = 0; ; ++rounds)
             {
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                     change = listener.Begin(entry);
                 taking.AskedByItself = false;
                 taking.RoundsAskedByItself = rounds;
@@ -1077,7 +1077,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                     faultPending = begunFaultPending;
                 }
                 else
-                    lock (access)
+                    using (ObservedLock.Enter(access, this, LockKind.Access))
                     {
                         if (released || !entries.TryGetValue(entry.Element, out var current) || !ReferenceEquals(current, entry))
                         {
@@ -1118,7 +1118,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                 var keyChanged = false;
                 using (var notificationDeferral = DeferNotificationsUntilMutationCompletes())
                 {
-                    lock (access)
+                    using (ObservedLock.Enter(access, this, LockKind.Access))
                     {
                         if (released || !entries.TryGetValue(entry.Element, out var kept) || !ReferenceEquals(kept, entry))
                         {
@@ -1205,7 +1205,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         try
         {
             using (var notificationDeferral = DeferNotificationsUntilMutationCompletes())
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     if (released || !entries.TryGetValue(entry.Element, out var kept) || !ReferenceEquals(kept, entry) || keyListeners![keyIndex].Begin(entry).Apart is not { } observation)
                         return;
@@ -1556,7 +1556,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     internal IObservableScalarQuery<(int Ahead, int Tied)> ObserveRank(TElement element)
     {
         ObservableCollectionRankQuery<TElement> rankQuery;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             cachedRankQueries ??= [];
             if (cachedRankQueries.TryGetValue(element, out rankQuery!))
@@ -1568,7 +1568,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         var built = new ObservableCollectionRankQuery<TElement>(collectionObserver, this, element);
         built.Observations = 1;
         built.Initialize();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             cachedRankQueries ??= [];
             if (!cachedRankQueries.TryGetValue(element, out rankQuery!))
@@ -1589,7 +1589,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     {
         if (e.Action is NotifyCollectionChangedAction.Reset)
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 if (released)
                     return;
@@ -1607,7 +1607,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             if (e.OldItems is { } oldItems && oldItems.Count > 0)
             {
                 List<(int Index, ObservableCollectionOrderingComparer<TElement>.Entry Entry, int Count)>? removals = null;
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     if (released)
                         return;
@@ -1625,7 +1625,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                 if (removals is not null)
                     for (var i = 0; i < removals.Count;)
                     {
-                        lock (access)
+                        using (ObservedLock.Enter(access, this, LockKind.Access))
                         {
                             if (released)
                                 return;
@@ -1638,7 +1638,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             {
                 List<(int Index, ObservableCollectionOrderingComparer<TElement>.Entry Entry, int Count)>? grown = null;
                 List<ObservableCollectionOrderingComparer<TElement>.Entry>? arrivals = null;
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     if (released)
                         return;
@@ -1660,7 +1660,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                 if (grown is not null)
                     foreach (var (_, entry, count) in grown)
                     {
-                        lock (access)
+                        using (ObservedLock.Enter(access, this, LockKind.Access))
                         {
                             if (released)
                                 return;
@@ -1671,7 +1671,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                 if (arrivals is not null)
                     for (var i = 0; i < arrivals.Count;)
                     {
-                        lock (access)
+                        using (ObservedLock.Enter(access, this, LockKind.Access))
                         {
                             if (released)
                                 return;
@@ -1681,7 +1681,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                     }
             }
         }
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             if (!released)
                 TakeFaultWithAccess();
     }
@@ -1801,7 +1801,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 if (!released)
                     InheritOperationFault(source.OperationFault);
         }
@@ -1811,7 +1811,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     {
         using var changeHold = HoldChangesOf(source);
         object?[]? raised;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             var ordered = new List<TElement>();
             BeginArrivals();
@@ -1942,7 +1942,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
 
     internal bool QueryDisposed(ObservableCollectionRankQuery<TElement> rankQuery)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             var remaining = --rankQuery.Observations;
             if (remaining < 0)
@@ -1965,7 +1965,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     /// </remarks>
     internal (Exception? Fault, (int Ahead, int Tied) Result, bool Unmatched) RankOf(TElement element)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (OperationFault is { } fault)
                 return (fault, default, false);

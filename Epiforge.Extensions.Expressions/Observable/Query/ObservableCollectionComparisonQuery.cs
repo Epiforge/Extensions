@@ -76,7 +76,7 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
     void Evaluate()
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (observableCollectionQuery.OperationFault is { } queryFault)
             {
@@ -101,7 +101,7 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
         if (e.Action is NotifyCollectionChangedAction.Move)
             return;
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (observableCollectionQuery.OperationFault is not null)
                 return;

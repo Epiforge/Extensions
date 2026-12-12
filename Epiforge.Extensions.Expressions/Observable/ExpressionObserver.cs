@@ -4,7 +4,8 @@
 /// Represents an observer of expressions
 /// </summary>
 public class ExpressionObserver :
-    IExpressionObserver
+    IExpressionObserver,
+    ILockOwner
 {
     #region Cache Comparers
 
@@ -300,34 +301,34 @@ public class ExpressionObserver :
         get
         {
             var count = 0;
-            lock (cachedObservableBinaryExpressionsAccess)
+            using (ObservedLock.Enter(cachedObservableBinaryExpressionsAccess, this, LockKind.Cache))
                 count += cachedObservableBinaryExpressions.Count;
-            lock (cachedObservableConditionalExpressionsAccess)
+            using (ObservedLock.Enter(cachedObservableConditionalExpressionsAccess, this, LockKind.Cache))
                 count += cachedObservableConditionalExpressions.Count;
-            lock (cachedObservableConstantExpressionsAccess)
+            using (ObservedLock.Enter(cachedObservableConstantExpressionsAccess, this, LockKind.Cache))
             {
                 count += cachedObservableConstantExpressionExpressions.Count;
                 count += cachedObservableConstantExpressions.Count;
             }
-            lock (cachedObservableIndexExpressionsAccess)
+            using (ObservedLock.Enter(cachedObservableIndexExpressionsAccess, this, LockKind.Cache))
                 count += cachedObservableIndexExpressions.Count;
-            lock (cachedObservableInvocationExpressionsAccess)
+            using (ObservedLock.Enter(cachedObservableInvocationExpressionsAccess, this, LockKind.Cache))
                 count += cachedObservableInvocationExpressions.Count;
-            lock (cachedObservableMemberExpressionsAccess)
+            using (ObservedLock.Enter(cachedObservableMemberExpressionsAccess, this, LockKind.Cache))
                 count += cachedObservableMemberExpressions.Count;
-            lock (cachedObservableMemberInitExpressionsAccess)
+            using (ObservedLock.Enter(cachedObservableMemberInitExpressionsAccess, this, LockKind.Cache))
                 count += cachedObservableMemberInitExpressions.Count;
-            lock (cachedObservableMethodCallExpressionsAccess)
+            using (ObservedLock.Enter(cachedObservableMethodCallExpressionsAccess, this, LockKind.Cache))
                 count += cachedObservableMethodCallExpressions.Count;
-            lock (cachedObservableNewArrayInitExpressionsAccess)
+            using (ObservedLock.Enter(cachedObservableNewArrayInitExpressionsAccess, this, LockKind.Cache))
                 count += cachedObservableNewArrayInitExpressions.Count;
-            lock (cachedObservableNewExpressionsAccess)
+            using (ObservedLock.Enter(cachedObservableNewExpressionsAccess, this, LockKind.Cache))
                 count += cachedObservableNewExpressions.Count;
-            lock (cachedObservableTryExpressionsAccess)
+            using (ObservedLock.Enter(cachedObservableTryExpressionsAccess, this, LockKind.Cache))
                 count += cachedObservableTryExpressions.Count;
-            lock (cachedObservableTypeBinaryExpressionsAccess)
+            using (ObservedLock.Enter(cachedObservableTypeBinaryExpressionsAccess, this, LockKind.Cache))
                 count += cachedObservableTypeBinaryExpressions.Count;
-            lock (cachedObservableUnaryExpressionsAccess)
+            using (ObservedLock.Enter(cachedObservableUnaryExpressionsAccess, this, LockKind.Cache))
                 count += cachedObservableUnaryExpressions.Count;
             return count;
         }
@@ -355,6 +356,12 @@ public class ExpressionObserver :
     /// Gets the logger the observer's own traces are written through, which is <see cref="Logger"/> made unable to throw, so that whether a trace could be written never changes what an observation evaluates to
     /// </summary>
     internal ILogger? TraceLogger { get; }
+
+    ILogger? ILockOwner.DeadlockLogger =>
+        TraceLogger;
+
+    Query.CollectionObserver? ILockOwner.DeadlockObserver =>
+        null;
 
     /// <inheritdoc/>
     public bool MemberExpressionsListenToGeneratedTypesFieldValuesForCollectionChanged { get; }
@@ -441,7 +448,7 @@ public class ExpressionObserver :
 
     internal bool ExpressionDisposed(ObservableBinaryExpression observableBinaryExpression)
     {
-        lock (cachedObservableBinaryExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableBinaryExpressionsAccess, this, LockKind.Cache))
         {
             var remaining = --observableBinaryExpression.Observations;
             if (remaining < 0)
@@ -458,7 +465,7 @@ public class ExpressionObserver :
 
     internal bool ExpressionDisposed(ObservableConditionalExpression observableConditionalExpression)
     {
-        lock (cachedObservableConditionalExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableConditionalExpressionsAccess, this, LockKind.Cache))
         {
             var remaining = --observableConditionalExpression.Observations;
             if (remaining < 0)
@@ -476,7 +483,7 @@ public class ExpressionObserver :
     internal bool ExpressionDisposed(ObservableConstantExpression observableConstantExpression)
     {
         var cachedExpressions = typeof(Expression).IsAssignableFrom(observableConstantExpression.ConstantExpression.Type) ? cachedObservableConstantExpressionExpressions : cachedObservableConstantExpressions;
-        lock (cachedObservableConstantExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableConstantExpressionsAccess, this, LockKind.Cache))
         {
             var remaining = --observableConstantExpression.Observations;
             if (remaining < 0)
@@ -493,7 +500,7 @@ public class ExpressionObserver :
 
     internal bool ExpressionDisposed(ObservableIndexExpression observableIndexExpression)
     {
-        lock (cachedObservableIndexExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableIndexExpressionsAccess, this, LockKind.Cache))
         {
             var remaining = --observableIndexExpression.Observations;
             if (remaining < 0)
@@ -510,7 +517,7 @@ public class ExpressionObserver :
 
     internal bool ExpressionDisposed(ObservableInvocationExpression observableInvocationExpression)
     {
-        lock (cachedObservableInvocationExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableInvocationExpressionsAccess, this, LockKind.Cache))
         {
             var remaining = --observableInvocationExpression.Observations;
             if (remaining < 0)
@@ -527,7 +534,7 @@ public class ExpressionObserver :
 
     internal bool ExpressionDisposed(ObservableMemberExpression observableMemberExpression)
     {
-        lock (cachedObservableMemberExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableMemberExpressionsAccess, this, LockKind.Cache))
         {
             var remaining = --observableMemberExpression.Observations;
             if (remaining < 0)
@@ -544,7 +551,7 @@ public class ExpressionObserver :
 
     internal bool ExpressionDisposed(ObservableMemberInitExpression observableMemberInitExpression)
     {
-        lock (cachedObservableMemberInitExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableMemberInitExpressionsAccess, this, LockKind.Cache))
         {
             var remaining = --observableMemberInitExpression.Observations;
             if (remaining < 0)
@@ -561,7 +568,7 @@ public class ExpressionObserver :
 
     internal bool ExpressionDisposed(ObservableMethodCallExpression observableMethodCallExpression)
     {
-        lock (cachedObservableMethodCallExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableMethodCallExpressionsAccess, this, LockKind.Cache))
         {
             var remaining = --observableMethodCallExpression.Observations;
             if (remaining < 0)
@@ -578,7 +585,7 @@ public class ExpressionObserver :
 
     internal bool ExpressionDisposed(ObservableNewArrayInitExpression observableNewArrayInitExpression)
     {
-        lock (cachedObservableNewArrayInitExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableNewArrayInitExpressionsAccess, this, LockKind.Cache))
         {
             var remaining = --observableNewArrayInitExpression.Observations;
             if (remaining < 0)
@@ -595,7 +602,7 @@ public class ExpressionObserver :
 
     internal bool ExpressionDisposed(ObservableNewExpression observableNewExpression)
     {
-        lock (cachedObservableNewExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableNewExpressionsAccess, this, LockKind.Cache))
         {
             var remaining = --observableNewExpression.Observations;
             if (remaining < 0)
@@ -612,7 +619,7 @@ public class ExpressionObserver :
 
     internal bool ExpressionDisposed(ObservableTryExpression observableTryExpression)
     {
-        lock (cachedObservableTryExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableTryExpressionsAccess, this, LockKind.Cache))
         {
             var remaining = --observableTryExpression.Observations;
             if (remaining < 0)
@@ -629,7 +636,7 @@ public class ExpressionObserver :
 
     internal bool ExpressionDisposed(ObservableTypeBinaryExpression observableTypeBinaryExpression)
     {
-        lock (cachedObservableTypeBinaryExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableTypeBinaryExpressionsAccess, this, LockKind.Cache))
         {
             var remaining = --observableTypeBinaryExpression.Observations;
             if (remaining < 0)
@@ -646,7 +653,7 @@ public class ExpressionObserver :
 
     internal bool ExpressionDisposed(ObservableUnaryExpression observableUnaryExpression)
     {
-        lock (cachedObservableUnaryExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableUnaryExpressionsAccess, this, LockKind.Cache))
         {
             var remaining = --observableUnaryExpression.Observations;
             if (remaining < 0)
@@ -707,7 +714,7 @@ public class ExpressionObserver :
     ObservableBinaryExpression GetObservableExpression(BinaryExpression binaryExpression, bool deferEvaluation)
     {
         ObservableBinaryExpression? observableBinaryExpression;
-        lock (cachedObservableBinaryExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableBinaryExpressionsAccess, this, LockKind.Cache))
         {
             if (cachedObservableBinaryExpressions.TryGetValue(binaryExpression, out observableBinaryExpression))
             {
@@ -723,7 +730,7 @@ public class ExpressionObserver :
             _ => new ObservableBinaryExpression(this, binaryExpression, deferEvaluation)
         };
         Build(built);
-        lock (cachedObservableBinaryExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableBinaryExpressionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedObservableBinaryExpressions, binaryExpression, out var exists);
             if (!exists)
@@ -742,7 +749,7 @@ public class ExpressionObserver :
     ObservableConditionalExpression GetObservableExpression(ConditionalExpression conditionalExpression, bool deferEvaluation)
     {
         ObservableConditionalExpression? observableConditionalExpression;
-        lock (cachedObservableConditionalExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableConditionalExpressionsAccess, this, LockKind.Cache))
         {
             if (cachedObservableConditionalExpressions.TryGetValue(conditionalExpression, out observableConditionalExpression))
             {
@@ -752,7 +759,7 @@ public class ExpressionObserver :
         }
         var built = new ObservableConditionalExpression(this, conditionalExpression, deferEvaluation);
         Build(built);
-        lock (cachedObservableConditionalExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableConditionalExpressionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedObservableConditionalExpressions, conditionalExpression, out var exists);
             if (!exists)
@@ -771,7 +778,7 @@ public class ExpressionObserver :
     ObservableConstantExpression GetObservableExpression(ConstantExpression constantExpression, bool deferEvaluation)
     {
         ObservableConstantExpression? observableConstantExpression;
-        lock (cachedObservableConstantExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableConstantExpressionsAccess, this, LockKind.Cache))
         {
             var cachedExpressions = typeof(Expression).IsAssignableFrom(constantExpression.Type) ? cachedObservableConstantExpressionExpressions : cachedObservableConstantExpressions;
             if (cachedExpressions.TryGetValue(constantExpression, out observableConstantExpression))
@@ -782,7 +789,7 @@ public class ExpressionObserver :
         }
         var built = new ObservableConstantExpression(this, constantExpression, deferEvaluation);
         Build(built);
-        lock (cachedObservableConstantExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableConstantExpressionsAccess, this, LockKind.Cache))
         {
             var cachedExpressions = typeof(Expression).IsAssignableFrom(constantExpression.Type) ? cachedObservableConstantExpressionExpressions : cachedObservableConstantExpressions;
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedExpressions, constantExpression, out var exists);
@@ -802,7 +809,7 @@ public class ExpressionObserver :
     ObservableIndexExpression GetObservableExpression(IndexExpression indexExpression, bool deferEvaluation)
     {
         ObservableIndexExpression? observableIndexExpression;
-        lock (cachedObservableIndexExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableIndexExpressionsAccess, this, LockKind.Cache))
         {
             if (cachedObservableIndexExpressions.TryGetValue(indexExpression, out observableIndexExpression))
             {
@@ -812,7 +819,7 @@ public class ExpressionObserver :
         }
         var built = new ObservableIndexExpression(this, indexExpression, deferEvaluation);
         Build(built);
-        lock (cachedObservableIndexExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableIndexExpressionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedObservableIndexExpressions, indexExpression, out var exists);
             if (!exists)
@@ -831,7 +838,7 @@ public class ExpressionObserver :
     ObservableInvocationExpression GetObservableExpression(InvocationExpression invocationExpression, bool deferEvaluation)
     {
         ObservableInvocationExpression? observableInvocationExpression;
-        lock (cachedObservableInvocationExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableInvocationExpressionsAccess, this, LockKind.Cache))
         {
             if (cachedObservableInvocationExpressions.TryGetValue(invocationExpression, out observableInvocationExpression))
             {
@@ -841,7 +848,7 @@ public class ExpressionObserver :
         }
         var built = new ObservableInvocationExpression(this, invocationExpression, deferEvaluation);
         Build(built);
-        lock (cachedObservableInvocationExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableInvocationExpressionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedObservableInvocationExpressions, invocationExpression, out var exists);
             if (!exists)
@@ -860,7 +867,7 @@ public class ExpressionObserver :
     ObservableMemberExpression GetObservableExpression(MemberExpression memberExpression, bool deferEvaluation)
     {
         ObservableMemberExpression? observableInvocationExpression;
-        lock (cachedObservableMemberExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableMemberExpressionsAccess, this, LockKind.Cache))
         {
             if (cachedObservableMemberExpressions.TryGetValue(memberExpression, out observableInvocationExpression))
             {
@@ -870,7 +877,7 @@ public class ExpressionObserver :
         }
         var built = new ObservableMemberExpression(this, memberExpression, deferEvaluation);
         Build(built);
-        lock (cachedObservableMemberExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableMemberExpressionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedObservableMemberExpressions, memberExpression, out var exists);
             if (!exists)
@@ -889,7 +896,7 @@ public class ExpressionObserver :
     ObservableMemberInitExpression GetObservableExpression(MemberInitExpression memberInitExpression, bool deferEvaluation)
     {
         ObservableMemberInitExpression? observableInvocationExpression;
-        lock (cachedObservableMemberInitExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableMemberInitExpressionsAccess, this, LockKind.Cache))
         {
             if (cachedObservableMemberInitExpressions.TryGetValue(memberInitExpression, out observableInvocationExpression))
             {
@@ -899,7 +906,7 @@ public class ExpressionObserver :
         }
         var built = new ObservableMemberInitExpression(this, memberInitExpression, deferEvaluation);
         Build(built);
-        lock (cachedObservableMemberInitExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableMemberInitExpressionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedObservableMemberInitExpressions, memberInitExpression, out var exists);
             if (!exists)
@@ -918,7 +925,7 @@ public class ExpressionObserver :
     ObservableMethodCallExpression GetObservableExpression(MethodCallExpression methodCallExpression, bool deferEvaluation)
     {
         ObservableMethodCallExpression? observableMethodCallExpression;
-        lock (cachedObservableMethodCallExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableMethodCallExpressionsAccess, this, LockKind.Cache))
         {
             if (cachedObservableMethodCallExpressions.TryGetValue(methodCallExpression, out observableMethodCallExpression))
             {
@@ -928,7 +935,7 @@ public class ExpressionObserver :
         }
         var built = new ObservableMethodCallExpression(this, methodCallExpression, deferEvaluation);
         Build(built);
-        lock (cachedObservableMethodCallExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableMethodCallExpressionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedObservableMethodCallExpressions, methodCallExpression, out var exists);
             if (!exists)
@@ -947,7 +954,7 @@ public class ExpressionObserver :
     ObservableNewArrayInitExpression GetObservableExpression(NewArrayExpression newArrayInitExpression, bool deferEvaluation)
     {
         ObservableNewArrayInitExpression? observableNewArrayInitExpression;
-        lock (cachedObservableNewArrayInitExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableNewArrayInitExpressionsAccess, this, LockKind.Cache))
         {
             if (cachedObservableNewArrayInitExpressions.TryGetValue(newArrayInitExpression, out observableNewArrayInitExpression))
             {
@@ -957,7 +964,7 @@ public class ExpressionObserver :
         }
         var built = new ObservableNewArrayInitExpression(this, newArrayInitExpression, deferEvaluation);
         Build(built);
-        lock (cachedObservableNewArrayInitExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableNewArrayInitExpressionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedObservableNewArrayInitExpressions, newArrayInitExpression, out var exists);
             if (!exists)
@@ -976,7 +983,7 @@ public class ExpressionObserver :
     ObservableNewExpression GetObservableExpression(NewExpression newExpression, bool deferEvaluation)
     {
         ObservableNewExpression? observableNewExpression;
-        lock (cachedObservableNewExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableNewExpressionsAccess, this, LockKind.Cache))
         {
             if (cachedObservableNewExpressions.TryGetValue(newExpression, out observableNewExpression))
             {
@@ -986,7 +993,7 @@ public class ExpressionObserver :
         }
         var built = new ObservableNewExpression(this, newExpression, deferEvaluation);
         Build(built);
-        lock (cachedObservableNewExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableNewExpressionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedObservableNewExpressions, newExpression, out var exists);
             if (!exists)
@@ -1006,7 +1013,7 @@ public class ExpressionObserver :
     {
         ThrowIfUnobservable(tryExpression);
         ObservableTryExpression? observableTryExpression;
-        lock (cachedObservableTryExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableTryExpressionsAccess, this, LockKind.Cache))
         {
             if (cachedObservableTryExpressions.TryGetValue(tryExpression, out observableTryExpression))
             {
@@ -1016,7 +1023,7 @@ public class ExpressionObserver :
         }
         var built = new ObservableTryExpression(this, tryExpression, deferEvaluation);
         Build(built);
-        lock (cachedObservableTryExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableTryExpressionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedObservableTryExpressions, tryExpression, out var exists);
             if (!exists)
@@ -1035,7 +1042,7 @@ public class ExpressionObserver :
     ObservableTypeBinaryExpression GetObservableExpression(TypeBinaryExpression typeBinaryExpression, bool deferEvaluation)
     {
         ObservableTypeBinaryExpression? observableTypeBinaryExpression;
-        lock (cachedObservableTypeBinaryExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableTypeBinaryExpressionsAccess, this, LockKind.Cache))
         {
             if (cachedObservableTypeBinaryExpressions.TryGetValue(typeBinaryExpression, out observableTypeBinaryExpression))
             {
@@ -1045,7 +1052,7 @@ public class ExpressionObserver :
         }
         var built = new ObservableTypeBinaryExpression(this, typeBinaryExpression, deferEvaluation);
         Build(built);
-        lock (cachedObservableTypeBinaryExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableTypeBinaryExpressionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedObservableTypeBinaryExpressions, typeBinaryExpression, out var exists);
             if (!exists)
@@ -1064,7 +1071,7 @@ public class ExpressionObserver :
     ObservableUnaryExpression GetObservableExpression(UnaryExpression unaryExpression, bool deferEvaluation)
     {
         ObservableUnaryExpression? observableUnaryExpression;
-        lock (cachedObservableUnaryExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableUnaryExpressionsAccess, this, LockKind.Cache))
         {
             if (cachedObservableUnaryExpressions.TryGetValue(unaryExpression, out observableUnaryExpression))
             {
@@ -1074,7 +1081,7 @@ public class ExpressionObserver :
         }
         var built = new ObservableUnaryExpression(this, unaryExpression, deferEvaluation);
         Build(built);
-        lock (cachedObservableUnaryExpressionsAccess)
+        using (ObservedLock.Enter(cachedObservableUnaryExpressionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedObservableUnaryExpressions, unaryExpression, out var exists);
             if (!exists)

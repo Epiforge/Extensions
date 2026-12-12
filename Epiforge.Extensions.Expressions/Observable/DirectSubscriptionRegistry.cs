@@ -338,7 +338,7 @@ sealed class DirectSubscriptionRegistry
     internal DirectSubscriptionAttachment Attach(object source, DirectSubscriptionKind kind, string? propertyName, DirectObservableExpression observation, bool forcesNotification, byte group)
     {
         var attachment = new DirectSubscriptionAttachment(observation, kind, propertyName, forcesNotification, group);
-        lock (registrationsAccess)
+        using (ObservedLock.Enter(registrationsAccess, null, LockKind.Registry))
         {
             var registration = RegistrationOf(kind);
             var key = (source, registration);
@@ -370,7 +370,7 @@ sealed class DirectSubscriptionRegistry
     internal void HearAgain(object source, PropertyChangedEventArgs e)
     {
         object? existing;
-        lock (registrationsAccess)
+        using (ObservedLock.Enter(registrationsAccess, null, LockKind.Registry))
             registrations.TryGetValue((source, DirectSubscriptionRegistration.PropertyChanged), out existing);
         if (existing is DirectSubscriptionSource shared)
             shared.SourcePropertyChanged(source, e);
@@ -382,7 +382,7 @@ sealed class DirectSubscriptionRegistry
     {
         if (attachment.Source is null)
             return;
-        lock (registrationsAccess)
+        using (ObservedLock.Enter(registrationsAccess, null, LockKind.Registry))
         {
             if (attachment.IsRemoved)
                 return;

@@ -30,7 +30,7 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return elements[index];
         }
     }
@@ -42,7 +42,7 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return elements.Count;
         }
     }
@@ -66,7 +66,7 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
 
     public override IEnumerator<TElement> GetEnumerator()
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return (enumerationSnapshot ??= elements.ToList().AsReadOnly()).GetEnumerator();
     }
 
@@ -94,7 +94,7 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 InheritOperationFault(source.OperationFault);
         }
     }
@@ -106,7 +106,7 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
     void FollowSourceChange(NotifyCollectionChangedEventArgs e)
     {
         if (e.Action is NotifyCollectionChangedAction.Reset)
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 pendingSourceChanges?.Clear();
                 elements.Reset(source);
@@ -120,7 +120,7 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
                 var insertionIndex = e.NewStartingIndex - 1;
                 for (var i = 0; i < count; ++i)
                 {
-                    lock (access)
+                    using (ObservedLock.Enter(access, this, LockKind.Access))
                         elements.Move(extractionIndex, ++insertionIndex);
                     RaiseNotificationsDeferredSoFar();
                     if (e.OldStartingIndex > e.NewStartingIndex)
@@ -133,7 +133,7 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
             var index = e.OldStartingIndex;
             for (int i = 0, ii = Math.Max(replaceOldItems.Count, replaceNewItems.Count); i < ii; ++i)
             {
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     if (i >= replaceOldItems.Count)
                         elements.Insert(index + i, (TElement)replaceNewItems[i]!);
@@ -153,7 +153,7 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
                 if (count > 0)
                     for (var i = 0; i < count; ++i)
                     {
-                        lock (access)
+                        using (ObservedLock.Enter(access, this, LockKind.Access))
                             elements.RemoveAt(e.OldStartingIndex);
                         RaiseNotificationsDeferredSoFar();
                     }
@@ -164,7 +164,7 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
                 if (count > 0)
                     for (var i = 0; i < count; ++i)
                     {
-                        lock (access)
+                        using (ObservedLock.Enter(access, this, LockKind.Access))
                             elements.Insert(e.NewStartingIndex + i, (TElement)newItems[i]!);
                         RaiseNotificationsDeferredSoFar();
                     }

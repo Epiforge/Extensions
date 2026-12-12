@@ -100,7 +100,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 if (index < 0 || index >= count)
                     throw ExceptionHelper.IndexArgumentWasOutOfRange;
@@ -130,7 +130,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
             if (removedFromCache)
             {
                 ExceptionDispatchInfo? thrown = null;
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     released = true;
                     ReleaseObservationsWithAccess(ref thrown);
@@ -178,7 +178,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
 
     public override IEnumerator<TElement> GetEnumerator()
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             var snapshot = UseEnumerationSnapshotWithAccess();
             enumerationSnapshotShared = true;
@@ -198,7 +198,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<TElement, bool> observableExpression || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released)
                 return;
@@ -423,7 +423,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     void HearUnheard(UnheardObservation<TElement, bool> placeholder)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             if (!released && !placeholder.IsDisposed)
                 placeholder.Evaluate();
     }
@@ -623,7 +623,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             using var sourceTaking = new SourceTaking(this, true);
             FaultList? faultList = null;
@@ -724,7 +724,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 if (!released)
                     InheritOperationFault(source.OperationFault);
         }
@@ -780,7 +780,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     bool TakeNextRaisedWhileTakingSource()
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (takingSource != 0 || released)
                 return false;
@@ -808,7 +808,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     void TakeSourceChanges(NotifyCollectionChangedEventArgs e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (followingSourceChange)
             {
@@ -848,7 +848,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     void TakeSourceChange(NotifyCollectionChangedEventArgs e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released)
                 return;
@@ -1040,7 +1040,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
 
     private protected override bool TryCopyTo(TElement[] array, int arrayIndex)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (array.Length - arrayIndex < count)
                 return false;

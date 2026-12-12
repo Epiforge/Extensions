@@ -314,7 +314,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 if (index < 0 || index >= positions.Count)
                     throw ExceptionHelper.IndexArgumentWasOutOfRange;
@@ -335,7 +335,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return positions.Count;
         }
     }
@@ -351,7 +351,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
             if (removedFromCache)
             {
                 ExceptionDispatchInfo? thrown = null;
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     released = true;
                     StopFollowingAllWithAccess(ref thrown);
@@ -380,7 +380,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
 
     public override IEnumerator<TResult> GetEnumerator()
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             var snapshot = UseEnumerationSnapshotWithAccess();
             enumerationSnapshotShared = true;
@@ -440,7 +440,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         var faulted = false;
         var heldByThread = false;
         ElementListener<TElement, TResult>.Taking? taking = null;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released)
                 return true;
@@ -539,7 +539,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         long[] order;
         int unitCount;
         var isInOrder = true;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released || positions.Count == 0)
                 return;
@@ -582,7 +582,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
             for (int start = 0, end; start < unitCount; start = end)
             {
                 end = Math.Min(start + runLength, unitCount);
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                     for (var i = start; i < end; ++i)
                     {
                         var projection = units[i];
@@ -794,7 +794,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     bool TakeWithinTake(Take take, object element, long wanted)
     {
         Projection?[] occurrences;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released || followed is not { } elements || !elements.TryGetValue(element, out var nodes) || nodes.Count == 0)
                 return false;
@@ -897,7 +897,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         if ((held & heldInRun) != 0)
             faulted = (held & faultedInRun) != 0;
         else
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 if (released || projection.Node is null || listener.IsObservedApart(projection))
                     return false;
@@ -973,7 +973,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         change = default;
         try
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 change = listener.Begin(projection);
                 change.BesideApart = change.Apart is null && IsBesideApartWithAccess(projection);
@@ -991,7 +991,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
                 }
                 if (change.Built is not null)
                 {
-                    lock (access)
+                    using (ObservedLock.Enter(access, this, LockKind.Access))
                         if (!released && projection.Node is not null)
                         {
                             listener.End(projection, ref projection.Claim, taking, ref change, ref result, ref fault);
@@ -1070,7 +1070,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
                     faulted = begunFaulted;
                 }
                 else
-                    lock (access)
+                    using (ObservedLock.Enter(access, this, LockKind.Access))
                     {
                         if (released || projection.Node is null)
                         {
@@ -1120,7 +1120,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
                     laters = EvaluateLaterOccurrencesBesideApart(projection, ref thrown);
                 using (var notificationDeferral = DeferNotificationsUntilMutationCompletes())
                 {
-                    lock (access)
+                    using (ObservedLock.Enter(access, this, LockKind.Access))
                     {
                         if (released || projection.Node is null)
                         {
@@ -1288,7 +1288,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     List<LaterOccurrence>? EvaluateLaterOccurrencesBesideApart(Projection projection, ref ExceptionDispatchInfo? thrown)
     {
         List<LaterOccurrence>? laters = null;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released || followed is not { } elements || projection.Element is not { } element || !elements.TryGetValue(element, out var nodes) || nodes.Count < 2)
                 return null;
@@ -1493,7 +1493,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     {
         var projection = (Projection)unit;
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released || projection.Node is null || listener.Begin(projection).Apart is not { } observation)
                 return;
@@ -1649,7 +1649,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     {
         using var changeHold = HoldChangesOf(source);
         object? raised;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             FaultList? faultList = null;
             listener.BeginArrival();
@@ -1811,7 +1811,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 if (!released)
                     InheritOperationFault(source.OperationFault);
         }
@@ -1824,7 +1824,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         try
         {
             using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 if (released)
                     return;
@@ -1888,7 +1888,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     void TakeSourceChangeWithAccess(NotifyCollectionChangedEventArgs e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released)
                 return;
@@ -2035,7 +2035,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
 
     private protected override bool TryCopyTo(TResult[] array, int arrayIndex)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (array.Length - arrayIndex < positions.Count)
                 return false;

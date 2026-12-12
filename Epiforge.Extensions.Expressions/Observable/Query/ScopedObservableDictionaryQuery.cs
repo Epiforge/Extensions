@@ -58,7 +58,7 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     {
         add
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
                     return;
@@ -68,7 +68,7 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         }
         remove
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanged is null)
                     return;
@@ -82,7 +82,7 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     {
         add
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
                     return;
@@ -92,7 +92,7 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         }
         remove
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanging is null)
                     return;
@@ -106,7 +106,7 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     {
         add
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
                     return;
@@ -118,7 +118,7 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         }
         remove
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (collectionChanged is null)
                     return;
@@ -134,7 +134,7 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     {
         add
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
                     return;
@@ -146,7 +146,7 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         }
         remove
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (dictionaryChanged is null)
                     return;
@@ -162,7 +162,7 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     {
         add
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
                     return;
@@ -174,7 +174,7 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         }
         remove
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (boxedDictionaryChanged is null)
                     return;
@@ -215,7 +215,7 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         if (Volatile.Read(ref changeAccess) is { } access)
             try
             {
-                lock (access)
+                using (ObservedLock.Enter(access, query, LockKind.Subscription))
                     DetachWithAccess();
             }
             catch (Exception ex)

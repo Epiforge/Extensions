@@ -55,7 +55,7 @@ class ScopedObservableCollectionQuery<TElement> :
     {
         add
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
                     return;
@@ -65,7 +65,7 @@ class ScopedObservableCollectionQuery<TElement> :
         }
         remove
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanged is null)
                     return;
@@ -79,7 +79,7 @@ class ScopedObservableCollectionQuery<TElement> :
     {
         add
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
                     return;
@@ -89,7 +89,7 @@ class ScopedObservableCollectionQuery<TElement> :
         }
         remove
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanging is null)
                     return;
@@ -103,7 +103,7 @@ class ScopedObservableCollectionQuery<TElement> :
     {
         add
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
                     return;
@@ -115,7 +115,7 @@ class ScopedObservableCollectionQuery<TElement> :
         }
         remove
         {
-            lock (ChangeAccess)
+            using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (collectionChanged is null)
                     return;
@@ -156,7 +156,7 @@ class ScopedObservableCollectionQuery<TElement> :
         if (Volatile.Read(ref changeAccess) is { } access)
             try
             {
-                lock (access)
+                using (ObservedLock.Enter(access, query, LockKind.Subscription))
                     DetachWithAccess();
             }
             catch (Exception ex)

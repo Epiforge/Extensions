@@ -36,7 +36,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return groupings[index];
         }
     }
@@ -48,7 +48,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return groupings.Count;
         }
     }
@@ -104,7 +104,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
             if (removedFromCache)
             {
                 ExceptionDispatchInfo? thrown = null;
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     released = true;
                     foreach (var (_, grouping) in collectionAndGroupingByKey.Values)
@@ -143,7 +143,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
 
     public override IEnumerator<IObservableGrouping<TKey, TElement>> GetEnumerator()
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return (enumerationSnapshot ??= groupings.ToList().AsReadOnly()).GetEnumerator();
     }
 
@@ -158,7 +158,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<TElement, TKey> observation || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released)
                 return;
@@ -181,7 +181,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
     {
         groupings.CollectionChanged += GroupingsCollectionChanged;
         using var changeHold = HoldChangesOf(source);
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             var elementsByKey = new NullableKeyDictionary<TKey, List<TElement>>(KeyEqualityComparer);
             var keysInOrder = new List<TKey>();
@@ -207,7 +207,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released)
                 return;
@@ -255,7 +255,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 if (!released)
                     InheritOperationFault(source.OperationFault);
         }

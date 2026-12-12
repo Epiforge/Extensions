@@ -81,7 +81,7 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 if (index < 0 || index >= results.Count)
                     throw ExceptionHelper.IndexArgumentWasOutOfRange;
@@ -97,7 +97,7 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return results.Count;
         }
     }
@@ -122,7 +122,7 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     released = true;
                     source.UnsubscribeDependent(sourceSubscription!);
@@ -139,7 +139,7 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
 
     public override IEnumerator<TResult> GetEnumerator()
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             resultsLent = true;
             Interlocked.Increment(ref liveEnumerations);
@@ -155,7 +155,7 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 if (!released)
                     InheritOperationFault(source.OperationFault);
         }
@@ -164,7 +164,7 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             FaultList? faultList = null;
             CastAllWithAccess(ref faultList);
@@ -213,7 +213,7 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
     void SourceCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released)
                 return;
@@ -286,7 +286,7 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
 
     private protected override bool TryCopyTo(TResult[] array, int arrayIndex)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (array.Length - arrayIndex < results.Count)
                 return false;

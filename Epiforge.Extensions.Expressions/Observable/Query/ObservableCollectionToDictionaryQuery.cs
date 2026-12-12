@@ -97,7 +97,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return dictionary[key];
         }
     }
@@ -112,7 +112,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return dictionary.Count;
         }
     }
@@ -121,7 +121,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return keysSnapshot ??= dictionary.Keys.ToList().AsReadOnly();
         }
     }
@@ -130,7 +130,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
     {
         get
         {
-            lock(access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return valuesSnapshot ??= dictionary.Values.ToList().AsReadOnly();
         }
     }
@@ -185,7 +185,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
         if (sender is not IObservableExpression<TElement, Claim> observation || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
         HashSet<TKey>? touched = null;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released || !entries.TryGetValue(observation.Argument, out var entry) || !ReferenceEquals(entry.Observation, observation))
                 return;
@@ -228,19 +228,19 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
 
     public override bool Contains(KeyValuePair<TKey, TValue> item)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return dictionary.Contains(item);
     }
 
     public override bool ContainsKey(TKey key)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return dictionary.ContainsKey(key);
     }
 
     public override void CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             ((ICollection<KeyValuePair<TKey, TValue>>)dictionary).CopyTo(array, arrayIndex);
     }
 
@@ -280,7 +280,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
             if (removedFromCache)
             {
                 ExceptionDispatchInfo? thrown = null;
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     released = true;
                     if (sourceSubscription is not null)
@@ -302,13 +302,13 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
 
     public override IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator()
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return (enumerationSnapshot ??= dictionary.ToList().AsReadOnly()).GetEnumerator();
     }
 
     public override IReadOnlyList<KeyValuePair<TKey, TValue>> GetRange(IEnumerable<TKey> keys)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return dictionary.GetRange(keys);
     }
 
@@ -339,7 +339,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
     void FollowSourceChange(NotifyCollectionChangedEventArgs e)
     {
         HashSet<TKey>? touched = null;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released)
                 return;
@@ -404,7 +404,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 if (!released)
                     InheritOperationFault(source.OperationFault);
         }
@@ -414,7 +414,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
     {
         pairSelector = PairSelector(KeySelector, ValueSelector);
         using var changeHold = HoldChangesOf(source);
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             BuildWithAccess();
             foreach (var (key, claimants) in claimantsByKey)
@@ -469,7 +469,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
     {
         foreach (var key in touched)
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 if (released)
                     return;
@@ -480,7 +480,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
             }
             RaiseNotificationsDeferredSoFar();
         }
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             GiveBackKeySetWithAccess(touched);
             if (!released)
@@ -585,7 +585,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
 
     public override bool TryGetValue(TKey key, out TValue value)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return dictionary.TryGetValue(key, out value);
     }
 

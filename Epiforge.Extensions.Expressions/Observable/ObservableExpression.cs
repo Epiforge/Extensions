@@ -1,7 +1,8 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable;
 
 abstract class ObservableExpression :
-    PlainSyncDisposable
+    PlainSyncDisposable,
+    ILockOwner
 {
     sealed class FaultedEvaluation(Exception fault)
     {
@@ -136,6 +137,12 @@ abstract class ObservableExpression :
     /// </summary>
     object? evaluation;
     protected readonly ExpressionObserver observer;
+
+    ILogger? ILockOwner.DeadlockLogger =>
+        observer.TraceLogger;
+
+    Query.CollectionObserver? ILockOwner.DeadlockObserver =>
+        null;
     readonly FastEqualityComparer resultEqualityComparer;
     /// <summary>
     /// What taking a value threw, by telling a dependent, disposing of the value replaced or disposing of a value made again equal to the one held, for each node this thread is evaluating or building, kept for it to throw once the evaluation has ended; made only once something throws, so that a node costs nothing for it
@@ -706,7 +713,7 @@ abstract class ObservableExpression :
         ArgumentNullException.ThrowIfNull(dependent);
         var subscription = new ObservableExpressionSubscription(dependent);
         if (dependentsAccess is { } access)
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 LinkDependent(subscription);
         else
             LinkDependent(subscription);
@@ -749,7 +756,7 @@ abstract class ObservableExpression :
             Dispose();
             return;
         }
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             Dispose();
     }
 
@@ -757,7 +764,7 @@ abstract class ObservableExpression :
     {
         ArgumentNullException.ThrowIfNull(subscription);
         if (dependentsAccess is { } access)
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 UnlinkDependent(subscription);
         else
             UnlinkDependent(subscription);

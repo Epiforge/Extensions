@@ -83,7 +83,7 @@ sealed class ObservableCollectionUsingSyncRootQuery<TElement>(CollectionObserver
     /// </summary>
     void ApplyPendingChanges()
     {
-        lock (SyncRoot!)
+        using (ObservedLock.Enter(SyncRoot!, this, LockKind.SyncRoot))
         {
             using var changeHold = HoldOwnChanges();
             while (pending.TryDequeue(out var next))
@@ -127,7 +127,7 @@ sealed class ObservableCollectionUsingSyncRootQuery<TElement>(CollectionObserver
         if (e.PropertyName == nameof(OperationFault))
             DeferUntilChangeLocksReleased(() =>
             {
-                lock (SyncRoot!)
+                using (ObservedLock.Enter(SyncRoot!, this, LockKind.SyncRoot))
                 {
                     using var changeHold = HoldOwnChanges();
                     OperationFault = source.OperationFault;

@@ -46,7 +46,7 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
         subtract = GenericSubtraction<TResult, TResult, TResult>.Instance;
         select = observableCollectionQuery.ObserveSelect(Selector);
         using var changeHold = HoldChangesOf(Unscoped(select));
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             Recompute();
         selectSubscription = Unscoped(select).SubscribeDependent(this);
     }
@@ -93,7 +93,7 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             switch (e.Action)
             {
@@ -116,7 +116,7 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
         if (e.PropertyName == nameof(IObservableCollectionQuery<>.OperationFault))
         {
             using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 Recompute();
         }
     }

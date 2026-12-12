@@ -154,7 +154,7 @@ sealed class SourceNotificationRegistry
 
     internal SourceNotificationAttachment Attach(object source, SourceNotificationKind kind, Action<object?, EventArgs> handler)
     {
-        lock (ownersAccess)
+        using (ObservedLock.Enter(ownersAccess, null, LockKind.Registry))
         {
             var key = (source, kind);
             if (!owners.TryGetValue(key, out var owner))
@@ -175,7 +175,7 @@ sealed class SourceNotificationRegistry
     internal void HearAgain(object source, PropertyChangedEventArgs e)
     {
         SourceNotificationOwner? owner;
-        lock (ownersAccess)
+        using (ObservedLock.Enter(ownersAccess, null, LockKind.Registry))
             owners.TryGetValue((source, SourceNotificationKind.PropertyChanged), out owner);
         owner?.SourcePropertyChanged(source, e);
     }
@@ -184,7 +184,7 @@ sealed class SourceNotificationRegistry
     {
         if (attachment?.Owner is not { } owner)
             return;
-        lock (ownersAccess)
+        using (ObservedLock.Enter(ownersAccess, null, LockKind.Registry))
         {
             owner.Detach(attachment);
             if (owner.Live > 0)

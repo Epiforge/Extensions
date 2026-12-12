@@ -36,7 +36,7 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
         get
         {
             int elementsOffset;
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 if (index < 0 || index >= count)
                     throw ExceptionHelper.IndexArgumentWasOutOfRange;
@@ -95,7 +95,7 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
         for (int i = 0, ii = steps.Count; i < ii; ++i)
         {
             var step = steps[i];
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 sourceCount = currentSourceCount;
                 offset = step.Offset;
@@ -123,7 +123,7 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
     public override IEnumerator<TElement> GetEnumerator()
     {
         int elementsOffset, elementsCount;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             (elementsOffset, elementsCount) = (offset, count);
         return source.Skip(elementsOffset).Take(elementsCount).GetEnumerator();
     }
@@ -167,7 +167,7 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             sourceCount = source.Count;
             (offset, count) = GetWindow(sourceCount);
@@ -183,7 +183,7 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
     bool TryPlanSteps(NotifyCollectionChangedEventArgs e, out List<Step>? steps)
     {
         int lowerOffset, upperOffset, previousSourceCount;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             (lowerOffset, upperOffset, previousSourceCount) = (offset, offset + count, sourceCount);
         steps = null;
         switch (e.Action)
@@ -316,7 +316,7 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
                 Merge(ref steps, new(NotifyCollectionChangedAction.Add, 0, 0, null, ReadSource(newLowerOffset, newUpperOffset), newLowerOffset, newLength));
         }
         if (steps is null)
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 sourceCount = previousSourceCount + shift;
                 (offset, count) = (newLowerOffset, newLength);
@@ -341,7 +341,7 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
     void Resynchronize()
     {
         sourceChangedMeanwhile = false;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             sourceCount = source.Count;
             (offset, count) = GetWindow(sourceCount);
@@ -373,7 +373,7 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 InheritOperationFault(source.OperationFault);
         }
     }

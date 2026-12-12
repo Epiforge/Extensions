@@ -46,7 +46,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return groupings[index];
         }
     }
@@ -56,7 +56,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         get
         {
             using var changeHold = HoldOwnChanges();
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 if (groupingByKey.TryGetValue(key, out var existingGrouping))
                     return existingGrouping;
@@ -85,7 +85,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return groupings.Count;
         }
     }
@@ -103,7 +103,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return groupingByKey.Keys.ToList().AsReadOnly();
         }
     }
@@ -118,7 +118,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     {
         get
         {
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 return groupingByKey.Values.ToList().AsReadOnly();
 
         }
@@ -202,13 +202,13 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
 
     public bool ContainsKey(TKey key)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return groupingByKey.ContainsKey(key);
     }
 
     public void CopyTo(KeyValuePair<TKey, IObservableGrouping<TKey, TElement>>[] array, int arrayIndex)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             groupingByKey.CopyTo(array, arrayIndex);
     }
 
@@ -220,7 +220,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
             if (removedFromCache)
             {
                 ExceptionDispatchInfo? thrown = null;
-                lock (access)
+                using (ObservedLock.Enter(access, this, LockKind.Access))
                 {
                     released = true;
                     DisposePastAThrow(groupingByKey, ref thrown);
@@ -261,19 +261,19 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
 
     public override IEnumerator<IObservableGrouping<TKey, TElement>> GetEnumerator()
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return (enumerationSnapshot ??= groupings.ToList().AsReadOnly()).GetEnumerator();
     }
 
     IEnumerator<KeyValuePair<TKey, IObservableGrouping<TKey, TElement>>> IEnumerable<KeyValuePair<TKey, IObservableGrouping<TKey, TElement>>>.GetEnumerator()
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return groupingByKey.ToList().GetEnumerator();
     }
 
     public IReadOnlyList<KeyValuePair<TKey, IObservableGrouping<TKey, TElement>>> GetRange(IEnumerable<TKey> keys)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return groupingByKey.GetRange(keys);
     }
 
@@ -288,7 +288,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<TElement, TKey> observation || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released)
                 return;
@@ -311,7 +311,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     {
         groupings.CollectionChanged += GroupingsCollectionChanged;
         using var changeHold = HoldChangesOf(source);
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             var elementsByKey = new Dictionary<TKey, List<TElement>>(KeyEqualityComparer);
             var keysInOrder = new List<TKey>();
@@ -337,7 +337,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released)
                 return;
@@ -385,7 +385,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
-            lock (access)
+            using (ObservedLock.Enter(access, this, LockKind.Access))
                 if (!released)
                     InheritOperationFault(source.OperationFault);
         }
@@ -461,7 +461,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
 
     public bool TryGetValue(TKey key, out IObservableGrouping<TKey, TElement> value)
     {
-        lock (access)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return groupingByKey.TryGetValue(key, out value);
     }
 }
