@@ -15,6 +15,15 @@
         <DefineConstants>$(DefineConstants);RELEASED_EXPRESSIONS</DefineConstants>
     </PropertyGroup>
 
+    <ItemGroup Condition="'$(ReleasedExpressions)' == ''">
+        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracle.cs" Link="Oracle\QueryOracle.cs" />
+        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracleDriver.cs" Link="Oracle\QueryOracleDriver.cs" />
+        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracleGenerator.cs" Link="Oracle\QueryOracleGenerator.cs" />
+        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracleModel.cs" Link="Oracle\QueryOracleModel.cs" />
+        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracleSoak.cs" Link="Oracle\QueryOracleSoak.cs" />
+        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracleVocabulary.cs" Link="Oracle\QueryOracleVocabulary.cs" />
+    </ItemGroup>
+
     <ItemGroup Condition="'$(ReleasedExpressions)' != ''">
         <Compile Remove="DirectPathSoak.cs" />
         <Compile Remove="KeyedViewSoakReport.cs" />

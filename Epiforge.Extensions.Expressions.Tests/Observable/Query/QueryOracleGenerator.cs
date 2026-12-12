@@ -1,0 +1,560 @@
+namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
+
+/// <summary>
+/// The shapes of lambda the generator makes: the common direct shapes, the refusals R1 to R7 and the attach cases A1 to A5 of the direct-only study, the guarded pinned read, ignored members, value-equal elements and faults
+/// </summary>
+public enum OracleShape
+{
+    Plain,
+    Pivot,
+    PivotHeld,
+    Guarded,
+    A1,
+    A2,
+    A3,
+    A4,
+    A5,
+    R1,
+    R2,
+    R3,
+    R4,
+    R5,
+    R6,
+    R7,
+    Ignored,
+    Valued,
+    Faulting
+}
+
+/// <summary>
+/// The steps which make a shape count as played
+/// </summary>
+public enum OracleTrigger
+{
+    None,
+    RankChanged,
+    PivotRankChanged,
+    ThresholdThenGuardFlip,
+    LinkReplaced,
+    LinkRankChanged,
+    GuardIntoDeferred,
+    BagChanged,
+    ThresholdBetweenArrivals,
+    SecondOccurrenceTakesLink,
+    RefusedThenReheard,
+    ItemsReplaced,
+    ItemsEntryMoved,
+    RemadeEqual,
+    RemadeUnequal,
+    GaugeRaised,
+    SpotReplaced,
+    InvokedOperandChanged,
+    LetTargetChanged,
+    SharedChanged,
+    MaybeToggled,
+    DeepOperandFlipped,
+    Drift,
+    QuietWithPivot,
+    ValuedChanged,
+    FaultEntered,
+    FaultPinned
+}
+
+/// <summary>
+/// What a plan's query yields: the elements, a plain projection, a projection naming its element, or a projection to made values
+/// </summary>
+public enum OracleResult
+{
+    Element,
+    Plain,
+    Identified,
+    Lease
+}
+
+/// <summary>
+/// The kinds of step the driver plays
+/// </summary>
+public enum OracleActionKind
+{
+    Insert,
+    Remove,
+    Replace,
+    ReplaceSame,
+    Move,
+    Reset,
+    AddRange,
+    Rank,
+    Score,
+    Tag,
+    Use,
+    Maybe,
+    Team,
+    Mentor,
+    TargetRank,
+    Spot,
+    Gauge,
+    ItemsAssign,
+    ItemsReplace,
+    ItemsMove,
+    BagAdd,
+    BagRemove,
+    Quiet,
+    QuietWithPivot,
+    Threshold,
+    StaticThreshold,
+    Weight,
+    TargetWeight,
+    Pivot,
+    Shared,
+    Limit,
+    ArmGetter,
+    ArmHandler
+}
+
+/// <summary>
+/// One step of a plan, with the trigger it plays where it is one
+/// </summary>
+public readonly record struct OracleAction(OracleActionKind Kind, int A = 0, int B = 0, int C = 0, OracleTrigger Trigger = OracleTrigger.None)
+{
+    public bool IsStructural =>
+        Kind is OracleActionKind.Insert or OracleActionKind.Remove or OracleActionKind.Replace or OracleActionKind.ReplaceSame or OracleActionKind.Move or OracleActionKind.Reset or OracleActionKind.AddRange;
+
+    public override string ToString() =>
+        Kind switch
+        {
+            OracleActionKind.Insert => $"insert e{B} at {A}",
+            OracleActionKind.Remove => $"remove at {A}",
+            OracleActionKind.Replace => $"replace at {A} with e{B}",
+            OracleActionKind.ReplaceSame => $"replace at {A} with itself",
+            OracleActionKind.Move => $"move {A} to {B}",
+            OracleActionKind.Reset => $"reset to seed {A}",
+            OracleActionKind.AddRange => $"add {C} from e{B}",
+            OracleActionKind.ArmGetter => $"next read of e{A}.Rank does {(OracleActionKind)B} {C}",
+            OracleActionKind.ArmHandler => $"next announcement does {(OracleActionKind)A} {B} {C}",
+            _ => $"{Kind} {A} {B} {C}"
+        } + (Trigger == OracleTrigger.None ? "" : $" [{Trigger}]");
+}
+
+/// <summary>
+/// A plan: a seed, what is queried and how, the shape of its lambda, and the steps to play
+/// </summary>
+public sealed record OraclePlan(int Seed, OracleOperator Operator, OracleShape Shape, OracleResult Result, bool Descending, int PoolSize, int TargetCount, int[] Source, IReadOnlyList<OracleAction> Actions)
+{
+    /// <summary>
+    /// The plan's lambda over its scene where it is given rather than generated from the seed
+    /// </summary>
+    public Func<OracleScene, LambdaExpression>? Lambda { get; init; }
+
+    /// <summary>
+    /// What is done to the scene before the query is built, where anything is
+    /// </summary>
+    public Action<OracleScene>? Setup { get; init; }
+
+    public bool IsBag =>
+        Shape == OracleShape.A3;
+
+    public bool IsPlainProjection =>
+        Operator == OracleOperator.Select && Result is OracleResult.Plain or OracleResult.Lease;
+
+    public string Describe(IReadOnlyList<OracleAction> actions) =>
+        $"seed {Seed}: {Operator} {Shape} {Result}{(Descending ? " descending" : "")}; pool {PoolSize}; source {string.Join(",", Source.Select(i => $"e{i}"))}; steps: {string.Join("; ", actions)}";
+}
+
+/// <summary>
+/// Makes plans from seeds: a shape, an operator and a result, a pool of elements and a source, and steps weighted toward the shape's triggers
+/// </summary>
+static class OracleGenerator
+{
+    static readonly OracleShape[] shapes = Enum.GetValues<OracleShape>();
+
+    /// <summary>
+    /// The triggers each shape is played by
+    /// </summary>
+    public static IReadOnlyList<OracleTrigger> TriggersOf(OracleShape shape) =>
+        shape switch
+        {
+            OracleShape.Plain => [OracleTrigger.RankChanged],
+            OracleShape.Pivot or OracleShape.PivotHeld => [OracleTrigger.PivotRankChanged],
+            OracleShape.Guarded => [OracleTrigger.ThresholdThenGuardFlip],
+            OracleShape.A1 => [OracleTrigger.LinkReplaced, OracleTrigger.LinkRankChanged],
+            OracleShape.A2 => [OracleTrigger.GuardIntoDeferred],
+            OracleShape.A3 => [OracleTrigger.BagChanged],
+            OracleShape.A4 => [OracleTrigger.ThresholdBetweenArrivals],
+            OracleShape.A5 => [OracleTrigger.SecondOccurrenceTakesLink, OracleTrigger.RefusedThenReheard],
+            OracleShape.R1 => [OracleTrigger.ItemsReplaced, OracleTrigger.ItemsEntryMoved],
+            OracleShape.R2 => [OracleTrigger.RemadeEqual, OracleTrigger.RemadeUnequal],
+            OracleShape.R3 => [OracleTrigger.GaugeRaised, OracleTrigger.SpotReplaced],
+            OracleShape.R4 => [OracleTrigger.InvokedOperandChanged],
+            OracleShape.R5 => [OracleTrigger.LetTargetChanged, OracleTrigger.SharedChanged],
+            OracleShape.R6 => [OracleTrigger.MaybeToggled],
+            OracleShape.R7 => [OracleTrigger.DeepOperandFlipped],
+            OracleShape.Ignored => [OracleTrigger.Drift, OracleTrigger.QuietWithPivot],
+            OracleShape.Valued => [OracleTrigger.ValuedChanged],
+            _ => [OracleTrigger.FaultEntered, OracleTrigger.FaultPinned]
+        };
+
+    /// <summary>
+    /// The plan of a seed, with its shape, operator and result chosen by the seed unless specified
+    /// </summary>
+    public static OraclePlan MakePlan(int seed, OracleShape? shape = null, OracleOperator? @operator = null, OracleResult? result = null, int steps = 30)
+    {
+        var random = new Random(seed);
+        var chosenShape = shape ?? shapes[random.Next(shapes.Length)];
+        var chosenOperator = @operator ?? (OracleOperator)random.Next(3);
+        var chosenResult = chosenOperator != OracleOperator.Select ? OracleResult.Element : result ?? (chosenShape == OracleShape.R2 && random.Next(2) == 0 ? OracleResult.Lease : random.Next(2) == 0 ? OracleResult.Plain : OracleResult.Identified);
+        if (chosenOperator == OracleOperator.Select && chosenResult == OracleResult.Element)
+            chosenResult = OracleResult.Plain;
+        var descending = chosenOperator == OracleOperator.OrderBy && random.Next(3) == 0;
+        var poolSize = random.Next(5, 10);
+        var targets = 4;
+        var source = Enumerable.Range(0, random.Next(3, 8)).Select(_ => random.Next(poolSize)).Select(i => chosenShape == OracleShape.A5 && i == 1 ? 2 : i).ToArray();
+        var plain = chosenOperator == OracleOperator.Select && chosenResult is OracleResult.Plain or OracleResult.Lease;
+        var actions = new List<OracleAction>();
+        var triggers = TriggersOf(chosenShape);
+        for (var i = 0; i < steps; ++i)
+        {
+            if (random.Next(3) == 0)
+                actions.AddRange(TriggerSteps(random, chosenShape, triggers[random.Next(triggers.Count)], poolSize, targets));
+            else
+                actions.Add(CommonStep(random, chosenShape, poolSize, targets, plain));
+        }
+        return new OraclePlan(seed, chosenOperator, chosenShape, chosenResult, descending, poolSize, targets, source, actions);
+    }
+
+    static OracleAction CommonStep(Random random, OracleShape shape, int poolSize, int targets, bool plain)
+    {
+        var bag = shape == OracleShape.A3;
+        var e = random.Next(poolSize);
+        switch (random.Next(bag ? 12 : 26))
+        {
+            case 0:
+            case 1:
+                return new(OracleActionKind.Insert, random.Next(100), e);
+            case 2:
+                return new(OracleActionKind.Remove, random.Next(100));
+            case 3:
+                return new(OracleActionKind.Replace, random.Next(100), e);
+            case 4:
+                return new(OracleActionKind.ReplaceSame, random.Next(100));
+            case 5:
+                return new(OracleActionKind.Move, random.Next(100), random.Next(100));
+            case 6:
+                return random.Next(3) == 0 ? new(OracleActionKind.Reset, random.Next(1000)) : new(OracleActionKind.AddRange, 0, e, random.Next(1, 3));
+            case 7:
+            case 8:
+                return new(OracleActionKind.Rank, e, random.Next(10));
+            case 9:
+                return bag ? new(OracleActionKind.BagAdd, e, random.Next(5)) : new(OracleActionKind.Score, e, random.Next(10));
+            case 10:
+                return bag ? new(OracleActionKind.BagRemove, e) : new(OracleActionKind.Use, e, random.Next(2));
+            case 11:
+                return random.Next(2) == 0 ? new(OracleActionKind.ArmGetter, e, (int)OracleActionKind.Rank, random.Next(poolSize) * 16 + random.Next(10)) : ArmHandler(random, poolSize, plain);
+            case 12:
+                return new(OracleActionKind.Tag, e, random.Next(3));
+            case 13:
+                return new(OracleActionKind.Maybe, e, random.Next(4) - 1);
+            case 14:
+                return new(OracleActionKind.Team, e, random.Next(targets));
+            case 15:
+                return new(OracleActionKind.Mentor, e, random.Next(targets));
+            case 16:
+                return new(OracleActionKind.TargetRank, random.Next(targets), random.Next(10));
+            case 17:
+                return new(OracleActionKind.Threshold, random.Next(10));
+            case 18:
+                return new(OracleActionKind.Pivot, e);
+            case 19:
+                return new(OracleActionKind.Shared, random.Next(targets));
+            case 20:
+                return new(OracleActionKind.Weight, e, random.Next(10));
+            case 21:
+                return new(OracleActionKind.Spot, e, random.Next(3), random.Next(3));
+            case 22:
+                return new(OracleActionKind.Gauge, e, random.Next(5));
+            case 23:
+                return new(OracleActionKind.ItemsReplace, e, random.Next(3), random.Next(targets));
+            case 24:
+                return new(OracleActionKind.StaticThreshold, random.Next(10));
+            default:
+                return new(OracleActionKind.Quiet, e, random.Next(5));
+        }
+    }
+
+    static OracleAction ArmHandler(Random random, int poolSize, bool plain) =>
+        (plain ? 0 : random.Next(3)) switch
+        {
+            0 => new(OracleActionKind.ArmHandler, (int)OracleActionKind.Rank, random.Next(poolSize), random.Next(10)),
+            1 => new(OracleActionKind.ArmHandler, (int)OracleActionKind.Insert, random.Next(100), random.Next(poolSize)),
+            _ => new(OracleActionKind.ArmHandler, (int)OracleActionKind.Remove, random.Next(100))
+        };
+
+    static IEnumerable<OracleAction> TriggerSteps(Random random, OracleShape shape, OracleTrigger trigger, int poolSize, int targets)
+    {
+        var e = random.Next(poolSize);
+        switch (trigger)
+        {
+            case OracleTrigger.RankChanged:
+            case OracleTrigger.ValuedChanged:
+            case OracleTrigger.InvokedOperandChanged:
+                yield return new(OracleActionKind.Rank, e, random.Next(10), 0, trigger);
+                break;
+            case OracleTrigger.PivotRankChanged:
+                yield return new(OracleActionKind.Rank, 0, random.Next(10), 0, trigger);
+                break;
+            case OracleTrigger.ThresholdThenGuardFlip:
+                yield return new(OracleActionKind.Use, e, 0);
+                yield return new(OracleActionKind.Threshold, random.Next(10));
+                yield return new(OracleActionKind.Insert, random.Next(100), e);
+                yield return new(OracleActionKind.Use, e, 1, 0, trigger);
+                break;
+            case OracleTrigger.LinkReplaced:
+                yield return new(OracleActionKind.Team, e, random.Next(targets), 0, trigger);
+                break;
+            case OracleTrigger.LinkRankChanged:
+                yield return new(OracleActionKind.TargetRank, random.Next(targets), random.Next(10), 0, trigger);
+                break;
+            case OracleTrigger.GuardIntoDeferred:
+                yield return new(OracleActionKind.Rank, e, random.Next(3));
+                yield return new(OracleActionKind.TargetRank, random.Next(targets), random.Next(10), 0, trigger);
+                break;
+            case OracleTrigger.BagChanged:
+                yield return random.Next(2) == 0 ? new(OracleActionKind.BagAdd, e, random.Next(5), 0, trigger) : new(OracleActionKind.BagRemove, e, 0, 0, trigger);
+                break;
+            case OracleTrigger.ThresholdBetweenArrivals:
+                yield return new(OracleActionKind.Insert, random.Next(100), e);
+                yield return random.Next(4) switch
+                {
+                    0 => new(OracleActionKind.Threshold, random.Next(10)),
+                    1 => new(OracleActionKind.StaticThreshold, random.Next(10)),
+                    2 => new(OracleActionKind.TargetWeight, random.Next(targets), random.Next(10)),
+                    _ => new(OracleActionKind.Weight, random.Next(poolSize), random.Next(10))
+                };
+                yield return new(OracleActionKind.Insert, random.Next(100), random.Next(2) == 0 ? e : random.Next(poolSize), 0, trigger);
+                yield return new(OracleActionKind.Rank, e, random.Next(10));
+                break;
+            case OracleTrigger.SecondOccurrenceTakesLink:
+                yield return new(OracleActionKind.Insert, random.Next(100), e);
+                yield return new(OracleActionKind.Use, e, 1);
+                yield return new(OracleActionKind.Insert, random.Next(100), e, 0, trigger);
+                yield return new(OracleActionKind.TargetRank, random.Next(targets), random.Next(10));
+                break;
+            case OracleTrigger.RefusedThenReheard:
+                yield return new(OracleActionKind.Insert, random.Next(100), 1);
+                yield return new(OracleActionKind.Insert, random.Next(100), 1, 0, trigger);
+                yield return new(OracleActionKind.Rank, 1, random.Next(10));
+                break;
+            case OracleTrigger.ItemsReplaced:
+                yield return new(OracleActionKind.ItemsAssign, e, random.Next(targets), 0, trigger);
+                break;
+            case OracleTrigger.ItemsEntryMoved:
+                yield return new(OracleActionKind.ItemsMove, e, random.Next(3), random.Next(3), trigger);
+                break;
+            case OracleTrigger.RemadeEqual:
+                yield return new(OracleActionKind.Score, e, random.Next(10), 1, trigger);
+                break;
+            case OracleTrigger.RemadeUnequal:
+                yield return new(OracleActionKind.Score, e, random.Next(10), 0, trigger);
+                break;
+            case OracleTrigger.GaugeRaised:
+                yield return new(OracleActionKind.Gauge, e, random.Next(5), 0, trigger);
+                break;
+            case OracleTrigger.SpotReplaced:
+                yield return new(OracleActionKind.Spot, e, random.Next(3), random.Next(3), trigger);
+                break;
+            case OracleTrigger.LetTargetChanged:
+                yield return random.Next(2) == 0 ? new(OracleActionKind.Mentor, e, random.Next(targets), 0, trigger) : new(OracleActionKind.TargetRank, random.Next(targets), random.Next(10), 0, trigger);
+                break;
+            case OracleTrigger.SharedChanged:
+                yield return random.Next(2) == 0 ? new(OracleActionKind.Shared, random.Next(targets), 0, 0, trigger) : new(OracleActionKind.TargetRank, random.Next(targets), random.Next(10), 0, trigger);
+                break;
+            case OracleTrigger.MaybeToggled:
+                yield return new(OracleActionKind.Maybe, e, random.Next(2) == 0 ? -1 : random.Next(3), 0, trigger);
+                break;
+            case OracleTrigger.DeepOperandFlipped:
+                yield return new(OracleActionKind.Score, e, random.Next(10), 0, trigger);
+                break;
+            case OracleTrigger.Drift:
+                yield return new(OracleActionKind.Quiet, e, random.Next(5), 0, trigger);
+                yield return new(OracleActionKind.Rank, e, random.Next(10));
+                break;
+            case OracleTrigger.QuietWithPivot:
+                yield return new(OracleActionKind.QuietWithPivot, e, random.Next(5), random.Next(10), trigger);
+                break;
+            case OracleTrigger.FaultEntered:
+                yield return new(OracleActionKind.Rank, e, 3, 0, trigger);
+                break;
+            default:
+                yield return new(OracleActionKind.Limit, random.Next(10), 1);
+                yield return new(OracleActionKind.Insert, random.Next(100), e, 0, trigger);
+                yield return new(OracleActionKind.Limit, random.Next(10), 0);
+                yield return new(OracleActionKind.Rank, e, random.Next(10));
+                break;
+        }
+    }
+}
+
+/// <summary>
+/// Builds a plan's lambda over its scene: the shape's core, decorated with the graph's node kinds over announced members of the element, as a predicate, a projection or a key
+/// </summary>
+static class OracleLambdas
+{
+    static readonly MethodInfo max = typeof(Math).GetMethod(nameof(Math.Max), [typeof(int), typeof(int)])!;
+    static readonly MethodInfo sum = typeof(Enumerable).GetMethod(nameof(Enumerable.Sum), [typeof(IEnumerable<int>)])!;
+    static readonly Func<int, int> doubledAndOne = value => value * 2 + 1;
+
+    static Expression Member(Expression target, string name) =>
+        Expression.PropertyOrField(target, name);
+
+    public static LambdaExpression Build(OraclePlan plan, OracleScene scene)
+    {
+        var random = new Random(plan.Seed ^ 0x51ab);
+        var x = Expression.Parameter(plan.IsBag ? typeof(OracleBag) : typeof(OracleItem), "x");
+        var (core, isBoolean) = Core(plan, random, x, scene);
+        if (!isBoolean && plan.Shape is not OracleShape.R2 and not OracleShape.Ignored && !plan.IsBag)
+            for (var depth = random.Next(3); depth > 0; --depth)
+                core = Decorate(random, core, x);
+        if (plan.Shape == OracleShape.Ignored && !isBoolean && core.Type == typeof(int) && random.Next(2) == 0)
+            core = Expression.Add(Member(x, nameof(OracleItem.Quiet)), core);
+        var n = Expression.Constant(random.Next(2, 7));
+        Expression body;
+        switch (plan.Operator)
+        {
+            case OracleOperator.Where:
+                body = isBoolean ? core : core.Type == typeof(OracleLease) ? Expression.GreaterThan(Member(core, nameof(OracleLease.Value)), n) : Expression.GreaterThan(core, n);
+                return Expression.Lambda(typeof(Func<,>).MakeGenericType(x.Type, typeof(bool)), body, x);
+            case OracleOperator.OrderBy:
+                body = Expression.Convert(isBoolean ? Expression.Condition(core, Expression.Constant(1), Expression.Constant(0)) : core.Type == typeof(OracleLease) ? Member(core, nameof(OracleLease.Value)) : core, typeof(IComparable));
+                return Expression.Lambda(typeof(Func<,>).MakeGenericType(x.Type, typeof(IComparable)), body, x);
+            default:
+                var value = isBoolean ? Expression.Condition(core, Expression.Constant(1), Expression.Constant(0)) : core;
+                if (plan.Result == OracleResult.Lease)
+                    body = value.Type == typeof(OracleLease) ? value : Expression.New(typeof(OracleLease).GetConstructor([typeof(int)])!, value);
+                else
+                {
+                    if (value.Type == typeof(OracleLease))
+                        value = Member(value, nameof(OracleLease.Value));
+                    body = plan.Result == OracleResult.Identified ? Expression.Call(typeof(OracleIdentified<int>).GetMethod(nameof(OracleIdentified<int>.Of))!, Expression.Convert(x, typeof(object)), value) : value;
+                }
+                return Expression.Lambda(typeof(Func<,>).MakeGenericType(x.Type, body.Type), body, x);
+        }
+    }
+
+    static (Expression Core, bool IsBoolean) Core(OraclePlan plan, Random random, ParameterExpression x, OracleScene scene)
+    {
+        var holder = Expression.Constant(scene.Holder);
+        var rank = Member(x, nameof(OracleItem.Rank));
+        Expression Rank(Expression target) =>
+            Member(target, nameof(OracleItem.Rank));
+        switch (plan.Shape)
+        {
+            case OracleShape.Pivot:
+                return (Expression.Subtract(rank, Rank(Member(holder, nameof(OracleHolder.Pivot)))), false);
+            case OracleShape.PivotHeld:
+                return (Expression.Subtract(rank, Rank(Expression.Constant(scene.Elements[0], typeof(OracleItem)))), false);
+            case OracleShape.Guarded:
+                return (Expression.AndAlso(Member(x, nameof(OracleItem.Use)), Expression.GreaterThan(rank, Member(random.Next(2) == 0 ? holder : Expression.Constant(scene.PlainHolder), nameof(OracleHolder.Threshold)))), true);
+            case OracleShape.A1:
+                return (Rank(Member(x, nameof(OracleItem.Team))), false);
+            case OracleShape.A2:
+                return (Expression.OrElse(Expression.GreaterThan(rank, Expression.Constant(4)), Expression.GreaterThan(Rank(Member(x, nameof(OracleItem.Team))), Expression.Constant(4))), true);
+            case OracleShape.A3:
+                return (random.Next(3) switch
+                {
+                    0 => Member(x, nameof(OracleBag.Count)),
+                    1 => Expression.Call(sum, x),
+                    _ => Expression.Add(rank, Member(x, nameof(OracleBag.Count)))
+                }, false);
+            case OracleShape.A4:
+                return (Expression.Subtract(rank, random.Next(5) switch
+                {
+                    0 => Member(holder, nameof(OracleHolder.Threshold)),
+                    4 => Member(Expression.Constant(scene.PlainHolder), nameof(OraclePlainHolder.Threshold)),
+                    1 => Expression.Field(null, typeof(OracleStatics).GetField(nameof(OracleStatics.Threshold))!),
+                    2 => Member(x, nameof(OracleItem.Weight)),
+                    _ => Member(Member(x, nameof(OracleItem.Team)), nameof(OracleTarget.Weight))
+                }), false);
+            case OracleShape.A5:
+                return (Expression.Condition(Member(x, nameof(OracleItem.Use)), Rank(Member(x, nameof(OracleItem.Team))), rank), false);
+            case OracleShape.R1:
+                var items = Member(x, nameof(OracleItem.Items));
+                return (Rank(Expression.MakeIndex(items, typeof(OracleCollection<OracleTarget>).GetProperty("Item", [typeof(int)]), [Expression.Constant(random.Next(3))])), false);
+            case OracleShape.R2:
+                var score = Member(x, nameof(OracleItem.Score));
+                var operand = random.Next(2) == 0 ? Expression.Modulo(score, Expression.Constant(3)) : score;
+                return (random.Next(5) switch
+                {
+                    0 => Expression.New(typeof(OracleLease).GetConstructor([typeof(int)])!, operand),
+                    1 => Expression.Call(typeof(OracleLease).GetMethod(nameof(OracleLease.Make))!, operand),
+                    2 => Member(x, nameof(OracleItem.Leased)),
+                    3 => Expression.MakeIndex(x, typeof(OracleItem).GetProperty("Item", [typeof(int)]), [Expression.Constant(random.Next(3))]),
+                    _ => Expression.Add(Expression.New(typeof(OracleLease).GetConstructor([typeof(int)])!, operand), rank)
+                }, false);
+            case OracleShape.R3:
+                return (random.Next(2) == 0 ? Member(Member(x, nameof(OracleItem.Gauge)), nameof(OracleGauge.P)) : Expression.Add(Member(Member(x, nameof(OracleItem.Spot)), nameof(OracleSpot.Y)), Member(Member(x, nameof(OracleItem.Spot)), nameof(OracleSpot.X))), false);
+            case OracleShape.R4:
+                return (Expression.Invoke(Expression.Constant(doubledAndOne), rank), false);
+            case OracleShape.R5:
+                var a = Expression.Parameter(typeof(OracleTarget), "a");
+                var b = Expression.Parameter(typeof(OracleTarget), "b");
+                return (random.Next(2) == 0
+                    ? Expression.Invoke(Expression.Lambda(Expression.Add(Rank(a), Rank(b)), a, b), Member(x, nameof(OracleItem.Team)), Member(x, nameof(OracleItem.Mentor)))
+                    : Expression.Invoke(Expression.Lambda(Expression.Add(Rank(a), Rank(Member(holder, nameof(OracleHolder.Shared)))), a), Member(x, nameof(OracleItem.Team))), false);
+            case OracleShape.R6:
+                var maybe = Expression.Parameter(typeof(int?), "m");
+                return (Expression.Coalesce(Member(x, nameof(OracleItem.Maybe)), Expression.Constant(random.Next(5)), Expression.Lambda(Expression.Multiply(Expression.Convert(maybe, typeof(int)), Expression.Constant(2)), maybe)), false);
+            case OracleShape.R7:
+                Expression chain = Expression.Equal(rank, Expression.Constant(1000));
+                for (var i = 1; i < 66; ++i)
+                    chain = Expression.OrElse(chain, i == 65 ? Expression.GreaterThan(Member(x, nameof(OracleItem.Score)), Expression.Constant(4)) : Expression.Equal(rank, Expression.Constant(1000 + i)));
+                return (chain, true);
+            case OracleShape.Ignored:
+                var quiet = Member(x, nameof(OracleItem.Quiet));
+                var pivot = Member(holder, nameof(OracleHolder.Pivot));
+                return random.Next(3) switch
+                {
+                    0 => (quiet, false),
+                    1 => (Expression.AndAlso(Member(pivot, nameof(OracleItem.Use)), Expression.GreaterThan(quiet, Expression.Constant(1))), true),
+                    _ => (Expression.Add(rank, Rank(pivot)), false)
+                };
+            case OracleShape.Faulting:
+                return random.Next(3) switch
+                {
+                    0 => (Expression.Divide(Expression.Constant(12), Expression.Subtract(rank, Expression.Constant(3))), false),
+                    1 => (Expression.GreaterThan(rank, Expression.Property(null, typeof(OracleStatics).GetProperty(nameof(OracleStatics.Limit))!)), true),
+                    _ => (Rank(Member(x, nameof(OracleItem.Mentor))), false)
+                };
+            default:
+                return (rank, false);
+        }
+    }
+
+    static Expression Decorate(Random random, Expression core, ParameterExpression x)
+    {
+        var c = Expression.Constant(random.Next(1, 4));
+        switch (random.Next(10))
+        {
+            case 0:
+                return Expression.Add(core, Expression.Multiply(Member(x, nameof(OracleItem.Score)), c));
+            case 1:
+                return Expression.Condition(Member(x, nameof(OracleItem.Use)), core, Expression.Negate(core));
+            case 2:
+                return Expression.Call(max, core, c);
+            case 3:
+                var v = Expression.Parameter(typeof(int), "v");
+                return Expression.Invoke(Expression.Lambda(Expression.Subtract(v, Expression.Constant(1)), v), core);
+            case 4:
+                return Expression.Add(core, Expression.Coalesce(Member(x, nameof(OracleItem.Maybe)), c));
+            case 5:
+                var tag = Member(x, nameof(OracleItem.Tag));
+                return Expression.Add(core, Expression.Condition(Expression.TypeIs(tag, typeof(string)), Member(tag, nameof(string.Length)), Expression.Constant(0)));
+            case 6:
+                return Expression.Add(core, Expression.ArrayIndex(Expression.NewArrayInit(typeof(int), Member(x, nameof(OracleItem.Score)), c), Expression.Constant(0)));
+            case 7:
+                return Member(Expression.MemberInit(Expression.New(typeof(OracleBox)), Expression.Bind(typeof(OracleBox).GetProperty(nameof(OracleBox.V))!, core)), nameof(OracleBox.V));
+            case 8:
+                return Expression.TryCatch(core, Expression.Catch(typeof(ArithmeticException), Expression.Constant(-1)));
+            default:
+                return Expression.Subtract(core, Expression.Call(Member(x, nameof(OracleItem.Tag)), typeof(string).GetMethod(nameof(string.IndexOf), [typeof(char)])!, Expression.Constant('a')));
+        }
+    }
+}

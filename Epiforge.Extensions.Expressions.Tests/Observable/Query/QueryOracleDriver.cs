@@ -1,0 +1,511 @@
+namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
+
+/// <summary>
+/// The objects of one play: the elements, the targets they link to, what the lambdas capture, and the source
+/// </summary>
+public sealed class OracleScene
+{
+    public OracleScene(OraclePlan plan)
+    {
+        var random = new Random(plan.Seed ^ 0x7e11);
+        Targets = [.. Enumerable.Range(0, plan.TargetCount).Select(i => new OracleTarget($"t{i}", random.Next(10)) { Weight = random.Next(10) })];
+        Elements = new object[plan.PoolSize];
+        for (var i = 0; i < Elements.Length; ++i)
+        {
+            if (plan.IsBag)
+            {
+                var bag = new OracleBag($"e{i}") { Rank = random.Next(10) };
+                bag.AddRange(Enumerable.Range(0, random.Next(3)).Select(_ => random.Next(5)).ToList());
+                Elements[i] = bag;
+                continue;
+            }
+            var item = plan.Shape switch
+            {
+                OracleShape.Valued => new OracleValued($"e{i}", i / 2),
+                OracleShape.A5 when i == 1 => (OracleItem)new OracleRefusing($"e{i}", 1),
+                _ => new OracleItem($"e{i}")
+            };
+            item.Rank = random.Next(10);
+            item.Score = random.Next(10);
+            item.Tag = random.Next(3) switch { 0 => "", 1 => "a", _ => "ba" };
+            item.Use = random.Next(2) == 0;
+            item.Maybe = random.Next(3) == 0 ? null : random.Next(5);
+            item.Team = Targets[random.Next(Targets.Length)];
+            item.Mentor = plan.Shape == OracleShape.Faulting && random.Next(3) == 0 ? null : Targets[random.Next(Targets.Length)];
+            item.Weight = random.Next(10);
+            item.Quiet = random.Next(5);
+            item.Spot = new OracleSpot(random.Next(3), random.Next(3));
+            item.Gauge.Core.P = random.Next(5);
+            item.Items = new OracleCollection<OracleTarget>(Enumerable.Range(0, 3).Select(_ => Targets[random.Next(Targets.Length)]));
+            Elements[i] = item;
+        }
+        Holder = new OracleHolder { Pivot = Elements[0] as OracleItem, Shared = Targets[0], Threshold = random.Next(10) };
+        PlainHolder.Threshold = Holder.Threshold;
+        StaticThreshold = random.Next(10);
+        Limit = random.Next(10);
+    }
+
+    public object[] Elements { get; }
+
+    public OracleHolder Holder { get; }
+
+    public OraclePlainHolder PlainHolder { get; } = new();
+
+    public int Limit { get; }
+
+    public int StaticThreshold { get; }
+
+    public OracleTarget[] Targets { get; }
+}
+
+/// <summary>
+/// What a query is checked through, over a query of the library's
+/// </summary>
+sealed class OracleQuerySubject<T>(IObservableCollectionQuery<T> query) :
+    IOracleSubject<T>
+{
+    public int Count =>
+        query.Count;
+
+    public Exception? OperationFault =>
+        query.OperationFault;
+
+    public event NotifyCollectionChangedEventHandler? CollectionChanged
+    {
+        add => query.CollectionChanged += value;
+        remove => query.CollectionChanged -= value;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged
+    {
+        add => query.PropertyChanged += value;
+        remove => query.PropertyChanged -= value;
+    }
+
+    public IEnumerator<T> GetEnumerator() =>
+        query.GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() =>
+        GetEnumerator();
+}
+
+/// <summary>
+/// The only place the option for how queries observe their elements is set: the observer a play's queries are built on, with the ignored members and the registered disposals of the vocabulary
+/// </summary>
+static class OracleObservers
+{
+    public static readonly IReadOnlySet<PropertyInfo> Ignored = new HashSet<PropertyInfo>
+    {
+        typeof(OracleItem).GetProperty(nameof(OracleItem.Quiet))!,
+        typeof(OracleSpot).GetProperty(nameof(OracleSpot.Y))!
+    };
+
+    public static CollectionObserver Create(bool observesElementsDirectly)
+    {
+        var options = new ExpressionObserverOptions { ObservesElementsDirectly = observesElementsDirectly };
+        foreach (var property in Ignored)
+            options.AddIgnoredPropertyChangeNotification(property);
+        options.AddExpressionValueDisposal(() => default(OracleItem)!.Leased);
+        options.AddExpressionValueDisposal(() => default(OracleItem)![0]);
+        options.AddExpressionValueDisposal(() => default(OracleLease)! + 0);
+        return new CollectionObserver(new ExpressionObserver(options));
+    }
+}
+
+/// <summary>
+/// What one play on one subject came to: the oracle's failures, what was thrown, what was announced, and the shapes played with their triggers
+/// </summary>
+public sealed record OracleVerdict(string Subject, IReadOnlyList<string> Failures, IReadOnlyList<string> Thrown, string Log, IReadOnlyList<(OracleShape Shape, OracleTrigger Trigger)> Played)
+{
+    public bool Failed(string check) =>
+        Failures.Any(failure => failure.StartsWith(check + ":", StringComparison.Ordinal));
+
+    public override string ToString() =>
+        $"{Subject}: {(Failures.Count == 0 ? "no failure" : string.Join(" | ", Failures))}{(Thrown.Count == 0 ? "" : $"; thrown: {string.Join(" | ", Thrown)}")}";
+}
+
+/// <summary>
+/// Plays a plan on a subject: performs and records every change, armed ones included, keeps the book of occurrences, and has the oracle check the query after every step
+/// </summary>
+static class OracleDriver
+{
+    static readonly MethodInfo play = typeof(OracleDriver).GetMethod(nameof(PlayAs), BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    /// <summary>
+    /// The name of the subject a play is on
+    /// </summary>
+    public static string SubjectName(bool observesElementsDirectly) =>
+        observesElementsDirectly ? "direct" : "ordinary";
+
+    public static OracleVerdict Play(OraclePlan plan, bool observesElementsDirectly) =>
+        Play(plan, plan.Actions, observesElementsDirectly);
+
+    public static OracleVerdict Play(OraclePlan plan, IReadOnlyList<OracleAction> actions, bool observesElementsDirectly)
+    {
+        var scene = new OracleScene(plan);
+        plan.Setup?.Invoke(scene);
+        var lambda = plan.Lambda?.Invoke(scene) ?? OracleLambdas.Build(plan, scene);
+        var elementType = plan.IsBag ? typeof(OracleBag) : typeof(OracleItem);
+        var itemType = plan.Operator == OracleOperator.Select ? lambda.ReturnType : elementType;
+        try
+        {
+            return (OracleVerdict)play.MakeGenericMethod(elementType, itemType).Invoke(null, [plan, actions, observesElementsDirectly, scene, lambda])!;
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+            throw;
+        }
+    }
+
+    static OracleVerdict PlayAs<TElement, TItem>(OraclePlan plan, IReadOnlyList<OracleAction> actions, bool observesElementsDirectly, OracleScene scene, LambdaExpression lambda)
+        where TElement : class
+        where TItem : notnull
+    {
+        var subjectName = SubjectName(observesElementsDirectly);
+        var world = new OracleWorld();
+        var previousWorld = OracleWorld.Current;
+        OracleWorld.Current = world;
+        OracleStatics.Threshold = scene.StaticThreshold;
+        OracleStatics.SetLimit(scene.Limit, false);
+        var thrown = new List<string>();
+        var played = new List<(OracleShape, OracleTrigger)>();
+        var pool = scene.Elements.Cast<TElement>().ToArray();
+        var source = new OracleCollection<TElement>(plan.Source.Select(i => pool[i]));
+        var ids = Enumerable.Range(0, source.Count).ToList();
+        var nextId = ids.Count;
+        var model = new OracleModel<TElement>(lambda, plan.Operator, OracleObservers.Ignored, plan.Result == OracleResult.Identified, plan.Descending);
+        var observer = OracleObservers.Create(observesElementsDirectly);
+        IObservableCollectionQuery<TElement>? sourceQuery = null;
+        IObservableCollectionQuery<TItem>? query = null;
+        try
+        {
+            sourceQuery = observer.ObserveReadOnlyList((IReadOnlyList<TElement>)source);
+            model.Build(source);
+            try
+            {
+                query = plan.Operator switch
+                {
+                    OracleOperator.Where => (IObservableCollectionQuery<TItem>)sourceQuery.ObserveWhere((Expression<Func<TElement, bool>>)lambda),
+                    OracleOperator.OrderBy => (IObservableCollectionQuery<TItem>)sourceQuery.ObserveOrderBy((Expression<Func<TElement, IComparable>>)lambda, plan.Descending),
+                    _ => sourceQuery.ObserveSelect((Expression<Func<TElement, TItem>>)lambda)
+                };
+            }
+            catch (Exception ex)
+            {
+                thrown.Add($"building: {ex.GetType().Name}: {ex.Message}");
+                return new OracleVerdict(subjectName, [], thrown, "", played);
+            }
+            Func<TItem, object?>? unitOf = plan.Operator switch
+            {
+                OracleOperator.Select when plan.Result == OracleResult.Identified => item => (item as OracleIdentified<int>)?.Source,
+                OracleOperator.Select => null,
+                _ => item => item
+            };
+            var equality = model.ResultEquality<TItem>();
+            Func<TItem, bool>? isDisposed = typeof(TItem) == typeof(OracleLease) ? item => item is OracleLease { IsDisposed: true } : null;
+            var oracle = new QueryOracle<TItem>(new OracleQuerySubject<TItem>(query), unitOf, equality, isDisposed, () => world.ReadAfterDisposal, plan.Operator == OracleOperator.OrderBy ? model.KeyOrder : null, ids, plan.Operator == OracleOperator.Select);
+            OracleState<TItem> Now() =>
+                model.State<TItem>(source.ToList(), [.. ids]);
+            var takingSourceChange = false;
+            var armedActing = false;
+            world.Changing = (target, member, e) =>
+            {
+                if (ReferenceEquals(target, source) && e is null)
+                    return;
+                if (ReferenceEquals(target, source))
+                {
+                    Number(e!, source, ids, ref nextId);
+                    model.SourceChanged(e!, source.ToList());
+                    if (armedActing && takingSourceChange)
+                        oracle.NoteReentrantSourceChange();
+                }
+                else
+                    model.MemberChanged(target, member);
+                model.NoteIgnored();
+                oracle.Record(Now());
+            };
+            oracle.BeginStep(new(), Now());
+            oracle.EndStep();
+            Action? armedHandler = null;
+            query.CollectionChanged += (_, _) =>
+            {
+                if (Interlocked.Exchange(ref armedHandler, null) is { } act)
+                {
+                    armedActing = true;
+                    try
+                    {
+                        act();
+                    }
+                    finally
+                    {
+                        armedActing = false;
+                    }
+                }
+            };
+            for (var i = 0; i < actions.Count; ++i)
+            {
+                var action = actions[i];
+                var evaluations = model.Evaluations;
+                var signals = model.Signals.Copy();
+                var count = source.Count;
+                OracleStep step = action.Kind switch
+                {
+                    OracleActionKind.Insert => new(Arriving: [nextId]),
+                    OracleActionKind.Replace when count > 0 && !ReferenceEquals(source[action.A % count], pool[action.B % pool.Length]) => new(Arriving: [nextId], ReplacedAt: action.A % count, PassedOn: plan.IsPlainProjection ? [ids[action.A % count], nextId] : [source[action.A % count], pool[action.B % pool.Length]]),
+                    OracleActionKind.AddRange => new(Arriving: [.. Enumerable.Range(nextId, action.C)]),
+                    OracleActionKind.Reset => new(SourceResets: 1, Arriving: [.. Enumerable.Range(nextId, new Random(action.A).Next(2, 7))]),
+                    OracleActionKind.ReplaceSame or OracleActionKind.Replace when count > 0 => new(PassedOn: [plan.IsPlainProjection ? ids[action.A % count] : source[action.A % count]]),
+                    OracleActionKind.Move when count > 1 && action.A % count != action.B % count && plan.Operator != OracleOperator.OrderBy => new(PassedOn: [plan.IsPlainProjection ? ids[action.A % count] : source[action.A % count]]),
+                    _ => new()
+                };
+                oracle.BeginStep(step, Now());
+                takingSourceChange = action.IsStructural;
+                try
+                {
+                    if (Perform(action, scene, pool, source, plan, ref armedHandler, value => armedActing = value))
+                    {
+                        model.NoteIgnored();
+                        oracle.Record(Now());
+                    }
+                }
+                catch (Exception ex)
+                {
+                    thrown.Add($"step {i} ({action}): {ex.GetType().Name}: {ex.Message}");
+                }
+                finally
+                {
+                    takingSourceChange = false;
+                }
+                if (action.Kind is not OracleActionKind.ArmGetter and not OracleActionKind.ArmHandler)
+                {
+                    armedHandler = null;
+                    foreach (var element in pool)
+                        (element as OracleItem)?.OnNextRankRead(null);
+                }
+                oracle.EndStep();
+                oracle.Log.Append("| ");
+                if (action.Trigger != OracleTrigger.None && Played(action.Trigger, signals, model.Signals, model.Evaluations != evaluations || action.IsStructural && source.Count != count))
+                    played.Add((plan.Shape, action.Trigger));
+            }
+            return new OracleVerdict(subjectName, [.. oracle.Failures], thrown, oracle.Log.ToString(), played);
+        }
+        finally
+        {
+            world.Changing = null;
+            try
+            {
+                query?.Dispose();
+                sourceQuery?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                thrown.Add($"disposing: {ex.GetType().Name}: {ex.Message}");
+            }
+            OracleWorld.Current = previousWorld;
+        }
+    }
+
+    /// <summary>
+    /// Whether a trigger step did what makes its shape count as played: an equal or a changed result where the trigger is about one, a fault entered or pinned, a value pinned apart by an arrival, an ignored member seen at a new value, and otherwise any evaluation or arrival
+    /// </summary>
+    static bool Played(OracleTrigger trigger, OracleSignals before, OracleSignals after, bool evaluatedOrArrived) =>
+        trigger switch
+        {
+            OracleTrigger.RemadeEqual => after.RemadeEqual > before.RemadeEqual,
+            OracleTrigger.RemadeUnequal or OracleTrigger.DeepOperandFlipped or OracleTrigger.PivotRankChanged => after.Changed > before.Changed,
+            OracleTrigger.FaultEntered => after.FaultEntered > before.FaultEntered,
+            OracleTrigger.FaultPinned => after.ArrivedFaulted > before.ArrivedFaulted,
+            OracleTrigger.ThresholdBetweenArrivals => after.PinnedApart > before.PinnedApart,
+            OracleTrigger.Drift => after.Drifted > before.Drifted,
+            _ => evaluatedOrArrived
+        };
+
+    /// <summary>
+    /// Keeps the numbers of the source's occurrences in step with a change of the source: a replacement of an element by itself keeps its number, every other arrival takes the next
+    /// </summary>
+    static void Number<TElement>(NotifyCollectionChangedEventArgs e, IReadOnlyList<TElement> source, List<int> ids, ref int nextId)
+    {
+        switch (e.Action)
+        {
+            case NotifyCollectionChangedAction.Add:
+                for (var i = 0; i < e.NewItems!.Count; ++i)
+                    ids.Insert(e.NewStartingIndex + i, nextId++);
+                break;
+            case NotifyCollectionChangedAction.Remove:
+                ids.RemoveRange(e.OldStartingIndex, e.OldItems!.Count);
+                break;
+            case NotifyCollectionChangedAction.Replace:
+                for (var i = 0; i < e.NewItems!.Count; ++i)
+                    if (!ReferenceEquals(e.OldItems![i], e.NewItems[i]))
+                        ids[e.NewStartingIndex + i] = nextId++;
+                break;
+            case NotifyCollectionChangedAction.Move:
+                var moved = ids.GetRange(e.OldStartingIndex, e.OldItems!.Count);
+                ids.RemoveRange(e.OldStartingIndex, moved.Count);
+                ids.InsertRange(e.NewStartingIndex, moved);
+                break;
+            case NotifyCollectionChangedAction.Reset:
+                ids.Clear();
+                for (var i = 0; i < source.Count; ++i)
+                    ids.Add(nextId++);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Performs a step, yielding whether it changed only what nothing announces, so that the driver records the state it left
+    /// </summary>
+    static bool Perform<TElement>(OracleAction action, OracleScene scene, TElement[] pool, OracleCollection<TElement> source, OraclePlan plan, ref Action? armedHandler, Action<bool> setArmedActing)
+        where TElement : class
+    {
+        var count = source.Count;
+        var item = action.Kind is >= OracleActionKind.Rank and < OracleActionKind.Threshold ? pool[action.A % pool.Length] as OracleItem : null;
+        switch (action.Kind)
+        {
+            case OracleActionKind.Insert:
+                source.Insert(action.A % (count + 1), pool[action.B % pool.Length]);
+                break;
+            case OracleActionKind.Remove when count > 0:
+                source.RemoveAt(action.A % count);
+                break;
+            case OracleActionKind.Replace when count > 0:
+                source[action.A % count] = pool[action.B % pool.Length];
+                break;
+            case OracleActionKind.ReplaceSame when count > 0:
+                var index = action.A % count;
+                source[index] = source[index];
+                break;
+            case OracleActionKind.Move when count > 1:
+                source.Move(action.A % count, action.B % count);
+                break;
+            case OracleActionKind.Reset:
+                var random = new Random(action.A);
+                source.Reset(Enumerable.Range(0, random.Next(2, 7)).Select(_ => pool[random.Next(pool.Length)]).ToList());
+                break;
+            case OracleActionKind.AddRange:
+                source.AddRange(Enumerable.Range(0, action.C).Select(j => pool[(action.B + j) % pool.Length]).ToList());
+                break;
+            case OracleActionKind.Rank:
+                if (pool[action.A % pool.Length] is OracleBag rankedBag)
+                    rankedBag.Rank = action.B;
+                else if (item is not null)
+                    item.Rank = action.B;
+                break;
+            case OracleActionKind.Score when item is not null:
+                item.Score = action.C == 1 ? item.Score + 3 : action.B;
+                break;
+            case OracleActionKind.Tag when item is not null:
+                item.Tag = action.B switch { 0 => "", 1 => "a", _ => "ba" };
+                break;
+            case OracleActionKind.Use when item is not null:
+                item.Use = action.B == 1;
+                break;
+            case OracleActionKind.Maybe when item is not null:
+                item.Maybe = action.B < 0 ? null : action.B;
+                break;
+            case OracleActionKind.Team when item is not null:
+                item.Team = scene.Targets[action.B % scene.Targets.Length];
+                break;
+            case OracleActionKind.Mentor when item is not null:
+                item.Mentor = scene.Targets[action.B % scene.Targets.Length];
+                break;
+            case OracleActionKind.TargetRank:
+                scene.Targets[action.A % scene.Targets.Length].Rank = action.B;
+                break;
+            case OracleActionKind.Spot when item is not null:
+                item.Spot = new OracleSpot(action.B, action.C);
+                break;
+            case OracleActionKind.Gauge when item is not null:
+                item.Gauge.Core.P = action.B;
+                break;
+            case OracleActionKind.ItemsAssign when item is not null:
+                item.Items = new OracleCollection<OracleTarget>(Enumerable.Range(0, 3).Select(j => scene.Targets[(action.B + j) % scene.Targets.Length]));
+                break;
+            case OracleActionKind.ItemsReplace when item is not null:
+                item.Items[action.B % 3] = scene.Targets[action.C % scene.Targets.Length];
+                break;
+            case OracleActionKind.ItemsMove when item is not null:
+                item.Items.Move(action.B % 3, action.C % 3);
+                break;
+            case OracleActionKind.BagAdd when pool[action.A % pool.Length] is OracleBag bag:
+                bag.Add(action.B);
+                break;
+            case OracleActionKind.BagRemove when pool[action.A % pool.Length] is OracleBag bag && bag.Count > 0:
+                bag.RemoveAt(0);
+                break;
+            case OracleActionKind.Quiet when item is not null:
+                item.Quiet = action.B;
+                break;
+            case OracleActionKind.QuietWithPivot when item is not null:
+                item.Quiet = action.B;
+                if (scene.Holder.Pivot is { } pivot)
+                {
+                    pivot.Rank = action.C;
+                    pivot.Use = !pivot.Use;
+                }
+                break;
+            case OracleActionKind.Threshold:
+                scene.Holder.Threshold = action.A;
+                scene.PlainHolder.Threshold = action.A;
+                return true;
+            case OracleActionKind.StaticThreshold:
+                OracleStatics.Threshold = action.A;
+                return true;
+            case OracleActionKind.Weight when pool[action.A % pool.Length] is OracleItem weighted:
+                weighted.Weight = action.B;
+                return true;
+            case OracleActionKind.TargetWeight:
+                scene.Targets[action.A % scene.Targets.Length].Weight = action.B;
+                return true;
+            case OracleActionKind.Limit:
+                OracleStatics.SetLimit(action.A, action.B == 1);
+                return true;
+            case OracleActionKind.Pivot:
+                scene.Holder.Pivot = pool[action.A % pool.Length] as OracleItem;
+                break;
+            case OracleActionKind.Shared:
+                scene.Holder.Shared = scene.Targets[action.A % scene.Targets.Length];
+                break;
+            case OracleActionKind.ArmGetter when pool[action.A % pool.Length] is OracleItem reader:
+                var target = pool[action.C / 16 % pool.Length];
+                var rank = action.C % 16;
+                reader.OnNextRankRead(() =>
+                {
+                    setArmedActing(true);
+                    try
+                    {
+                        if (target is OracleItem changed)
+                            changed.Rank = rank;
+                        else if (target is OracleBag changedBag)
+                            changedBag.Rank = rank;
+                    }
+                    finally
+                    {
+                        setArmedActing(false);
+                    }
+                });
+                break;
+            case OracleActionKind.ArmHandler:
+                var kind = (OracleActionKind)action.A;
+                armedHandler = kind switch
+                {
+                    OracleActionKind.Insert when !plan.IsPlainProjection => () => source.Insert(action.B % (source.Count + 1), pool[action.C % pool.Length]),
+                    OracleActionKind.Remove when !plan.IsPlainProjection => () =>
+                    {
+                        if (source.Count > 0)
+                            source.RemoveAt(action.B % source.Count);
+                    },
+                    _ => () =>
+                    {
+                        if (pool[action.B % pool.Length] is OracleItem changed)
+                            changed.Rank = action.C;
+                        else if (pool[action.B % pool.Length] is OracleBag changedBag)
+                            changedBag.Rank = action.C;
+                    }
+                };
+                break;
+        }
+        return false;
+    }
+}

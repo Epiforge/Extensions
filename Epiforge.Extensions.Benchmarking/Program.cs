@@ -32,6 +32,19 @@ static class Program
             DirectPathSoak.Replay(int.Parse(args[1], CultureInfo.InvariantCulture));
             return;
         }
+        if (args.Length > 0 && args[0] == "--oracle-soak")
+        {
+            var report = Epiforge.Extensions.Expressions.Tests.Observable.Query.OracleSoak.Run(args.Length > 1 ? int.Parse(args[1], CultureInfo.InvariantCulture) : 20000, args.Length > 2 ? DateTime.Parse(args[2], CultureInfo.InvariantCulture) : null, Console.WriteLine);
+            var path = Path.Combine(AppContext.BaseDirectory, "oracle-soak-report.md");
+            File.WriteAllText(path, report);
+            Console.WriteLine(path);
+            return;
+        }
+        if (args.Length > 1 && args[0] == "--oracle-replay")
+        {
+            Console.WriteLine(Epiforge.Extensions.Expressions.Tests.Observable.Query.OracleSoak.Replay(int.Parse(args[1], CultureInfo.InvariantCulture), args.Length > 2 && args[2] == "direct"));
+            return;
+        }
 #endif
         BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args, configuration);
     }
