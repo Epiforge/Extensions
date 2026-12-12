@@ -307,6 +307,7 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
                     DisposeWhileMutating(observableExpression);
                 }
                 observableExpressions.Clear();
+                pendingSourceChanges?.Clear();
                 var newResult = new ObservableDictionary<TKey, TValue>(source.KeyComparer);
                 var faultList = new FaultList();
                 foreach (var keyValuePair in source)

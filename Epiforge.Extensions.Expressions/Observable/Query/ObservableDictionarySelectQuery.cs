@@ -397,6 +397,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
                 }
                 observableExpressions.Clear();
 
+                pendingSourceChanges?.Clear();
                 var newResult = new ObservableDictionary<TKey, TValue>(EqualityComparer);
                 foreach (var sourceKeyValuePair in source)
                     ObserveSourceKeyValuePairWithAccess(sourceKeyValuePair, newResult);

@@ -2110,13 +2110,13 @@ sealed class ObservableCollectionElementWhereQuery<TElement>(CollectionObserver 
                     }
                     break;
                 case NotifyCollectionChangedAction.Reset:
-                    pendingSourceChanges?.Clear();
                     faultList = new FaultList();
                     StopListeningToAllWhileMutatingWithAccess();
                     var keptLone = loneRoom > 0;
                     EmptyMembershipsWithAccess();
                     enumerationSnapshot = null;
                     enumerationSnapshotShared = false;
+                    pendingSourceChanges?.Clear();
                     ObserveSourceWithAccess(ref faultList, ref newCount);
                     if (keptLone)
                         KeepRoomForLoneWithAccess();

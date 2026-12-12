@@ -433,6 +433,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
     void RebuildWithAccess()
     {
         ReleaseEntriesWhileMutatingWithAccess();
+        pendingSourceChanges?.Clear();
         BuildWithAccess();
         var replacement = new ObservableDictionary<TKey, TValue>(EqualityComparer);
         foreach (var (key, claimants) in claimantsByKey)

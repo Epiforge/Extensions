@@ -578,7 +578,6 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
 
     NotifyCollectionChangedEventArgs ResetWithAccess()
     {
-        pendingSourceChanges?.Clear();
         if (observableExpressionStates is { } states)
         {
             foreach (var (observableExpression, state) in states)
@@ -592,6 +591,7 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
         positions.Clear();
         InvalidateEnumerationSnapshotWithAccess();
         FaultList? faultList = null;
+        pendingSourceChanges?.Clear();
         ObserveSourceWithAccess(ref faultList);
         OperationFault = faultList?.Fault;
         return new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);

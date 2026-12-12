@@ -1594,6 +1594,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                 if (released)
                     return;
                 ReleaseEntriesWithAccess(ref thrownWhileFollowing);
+                pendingSourceChanges?.Clear();
                 var ordered = new List<TElement>();
                 PlaceAllWithAccess(ObserveSourceWithAccess(), ordered);
                 results.Reset(ordered);

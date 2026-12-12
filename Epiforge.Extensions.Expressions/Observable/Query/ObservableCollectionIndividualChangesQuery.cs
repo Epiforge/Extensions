@@ -107,7 +107,10 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
     {
         if (e.Action is NotifyCollectionChangedAction.Reset)
             lock (access)
+            {
+                pendingSourceChanges?.Clear();
                 elements.Reset(source);
+            }
         else if (e.Action is NotifyCollectionChangedAction.Move)
         {
             var count = e.OldItems?.Count ?? 0;

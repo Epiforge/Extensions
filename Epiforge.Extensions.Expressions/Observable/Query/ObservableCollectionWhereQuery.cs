@@ -1003,7 +1003,6 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                     }
                     break;
                 case NotifyCollectionChangedAction.Reset:
-                    pendingSourceChanges?.Clear();
                     faultList = new FaultList();
                     if (observableExpressionStates is { } resetStates)
                     {
@@ -1018,6 +1017,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                     memberships.Clear();
                     enumerationSnapshot = null;
                     enumerationSnapshotShared = false;
+                    pendingSourceChanges?.Clear();
                     ObserveSourceWithAccess(ref faultList, ref newCount);
                     eventArgs = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
                     break;

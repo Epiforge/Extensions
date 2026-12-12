@@ -221,6 +221,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
             {
                 if (released)
                     return;
+                pendingSourceChanges?.Clear();
                 var newResult = new ObservableDictionary<TKey, TResult>(source.Count, source.KeyComparer);
                 foreach (var keyValuePair in source)
                     ConvertInto(keyValuePair, newResult, ref faultList, null);

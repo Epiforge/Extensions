@@ -1787,7 +1787,6 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     /// </summary>
     NotifyCollectionChangedEventArgs ResetWithAccess()
     {
-        pendingSourceChanges?.Clear();
         ExceptionDispatchInfo? thrown = null;
         StopFollowingAllWithAccess(ref thrown);
         KeepWhileMutating(thrown);
@@ -1795,6 +1794,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         positions.Clear();
         InvalidateEnumerationSnapshotWithAccess();
         FaultList? faultList = null;
+        pendingSourceChanges?.Clear();
         ObserveSourceWithAccess(ref faultList);
         if (keptLone && loneProjections is null && !released)
             Volatile.Write(ref loneProjections, ReferenceTable.WithRoomFor(loneRoom));
