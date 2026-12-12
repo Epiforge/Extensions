@@ -138,7 +138,7 @@ abstract class ObservableExpression :
     protected readonly ExpressionObserver observer;
     readonly FastEqualityComparer resultEqualityComparer;
     /// <summary>
-    /// What taking a value threw, by telling a dependent or disposing of the value replaced, for each node this thread is evaluating or building, kept for it to throw once the evaluation has ended; made only once something throws, so that a node costs nothing for it
+    /// What taking a value threw, by telling a dependent, disposing of the value replaced or disposing of a value made again equal to the one held, for each node this thread is evaluating or building, kept for it to throw once the evaluation has ended; made only once something throws, so that a node costs nothing for it
     /// </summary>
     [ThreadStatic]
     static List<(ObservableExpression Node, ExceptionDispatchInfo Thrown)>? thrownTaking;
@@ -177,6 +177,8 @@ abstract class ObservableExpression :
                     Volatile.Write(ref evaluation, newEvaluation);
                 Took(currentResult);
             }
+            else if (value.Result is not ValueType && !ReferenceEquals(currentResult, value.Result))
+                SetAside(value.Result);
         }
     }
 
@@ -449,8 +451,30 @@ abstract class ObservableExpression :
         {
             thrown ??= ExceptionDispatchInfo.Capture(ex);
         }
-        if (thrown is null)
-            return;
+        if (thrown is not null)
+            ThrowOrKeep(thrown);
+    }
+
+    /// <summary>
+    /// Disposes of a value made again equal to the one this node holds, which the node keeps instead, where it disposes of its values; what that throws is thrown or kept as <see cref="Took"/> throws or keeps it
+    /// </summary>
+    void SetAside(object? made)
+    {
+        try
+        {
+            DisposeIfNecessaryAndPossible(made);
+        }
+        catch (Exception ex)
+        {
+            ThrowOrKeep(ExceptionDispatchInfo.Capture(ex));
+        }
+    }
+
+    /// <summary>
+    /// Throws what taking a value, or setting aside one made again equal to it, threw, unless this thread is evaluating or building the node, in which case the first is kept for it to throw once the evaluation has ended, so that the node never takes it for its own fault
+    /// </summary>
+    void ThrowOrKeep(ExceptionDispatchInfo thrown)
+    {
         if (!IsEvaluatingOnThisThread)
             thrown.Throw();
         var kept = thrownTaking ??= [];
