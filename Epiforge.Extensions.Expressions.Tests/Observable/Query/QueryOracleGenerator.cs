@@ -108,7 +108,8 @@ public enum OracleActionKind
     Shared,
     Limit,
     ArmGetter,
-    ArmHandler
+    ArmHandler,
+    ScoreUnnamed
 }
 
 /// <summary>
@@ -149,6 +150,26 @@ public sealed record OraclePlan(int Seed, OracleOperator Operator, OracleShape S
     /// What is done to the scene before the query is built, where anything is
     /// </summary>
     public Action<OracleScene>? Setup { get; init; }
+
+    /// <summary>
+    /// The predicate of a filter built over the source query before the query checked, so that it hears each change of the source first and carries the armed handler, where there is one
+    /// </summary>
+    public Func<OracleScene, LambdaExpression>? Sibling { get; init; }
+
+    /// <summary>
+    /// Whether the source raises its handlers itself and refuses no change made while it announces
+    /// </summary>
+    public bool Unguarded { get; init; }
+
+    /// <summary>
+    /// Whether a consumer's handler which does nothing is on the source beside the source query's
+    /// </summary>
+    public bool ConsumerOnSource { get; init; }
+
+    /// <summary>
+    /// Whether the source announces its additions and removals with no index
+    /// </summary>
+    public bool Indexless { get; init; }
 
     public bool IsBag =>
         Shape == OracleShape.A3;

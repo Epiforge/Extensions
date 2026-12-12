@@ -17,6 +17,7 @@
 
     <ItemGroup Condition="'$(ReleasedExpressions)' == ''">
         <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracle.cs" Link="Oracle\QueryOracle.cs" />
+        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracleChains.cs" Link="Oracle\QueryOracleChains.cs" />
         <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracleDriver.cs" Link="Oracle\QueryOracleDriver.cs" />
         <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracleGenerator.cs" Link="Oracle\QueryOracleGenerator.cs" />
         <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracleModel.cs" Link="Oracle\QueryOracleModel.cs" />

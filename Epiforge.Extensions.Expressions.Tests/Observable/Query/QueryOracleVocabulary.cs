@@ -49,6 +49,7 @@ sealed class OracleWorld
 public abstract class OracleNotifier :
     INotifyPropertyChanged
 {
+    readonly object gate = new();
     PropertyChangedEventHandler? handlers;
 
     public event PropertyChangedEventHandler? PropertyChanged
@@ -56,9 +57,14 @@ public abstract class OracleNotifier :
         add
         {
             Adding();
-            handlers += value;
+            lock (gate)
+                handlers += value;
         }
-        remove => handlers -= value;
+        remove
+        {
+            lock (gate)
+                handlers -= value;
+        }
     }
 
     private protected virtual void Adding()
@@ -75,6 +81,16 @@ public abstract class OracleNotifier :
     {
         OracleWorld.Changed(this, member);
         handlers?.Invoke(Sender, new PropertyChangedEventArgs(member));
+    }
+
+    /// <summary>
+    /// Tells the play of a change of each of the members given, and announces it once with the name given, which may be empty or null, meaning every member
+    /// </summary>
+    private protected void NotifyUnnamed(string? name, params string[] members)
+    {
+        foreach (var member in members)
+            OracleWorld.Changed(this, member);
+        handlers?.Invoke(Sender, new PropertyChangedEventArgs(name));
     }
 
     private protected void Set<TValue>(ref TValue field, TValue value, [CallerMemberName] string member = "")
@@ -160,27 +176,64 @@ public readonly struct OracleGauge(OracleGaugeCore core) :
 }
 
 /// <summary>
-/// A collection which tells its play of a change of its contents before announcing it, at the first of the notifications it raises for the change, which is a property's where its count or indexer changes
+/// A collection which tells its play of a change of its contents before announcing it, at the first of the notifications it raises for the change, which is a property's where its count or indexer changes; it refuses a change made while it announces to more than one handler, as <see cref="ObservableCollection{T}"/> does, unless made unguarded, when it raises its handlers itself and refuses nothing; made index-less, it announces each addition and removal with no index, as the event's constructors taking none make it, while telling its play the change with its index
 /// </summary>
 public class OracleCollection<T> :
     ObservableRangeCollection<T>
 {
+    readonly object gate = new();
+    NotifyCollectionChangedEventHandler? unguardedHandlers;
     bool told;
 
     public OracleCollection()
     {
     }
 
-    public OracleCollection(IEnumerable<T> items) :
+    public OracleCollection(IEnumerable<T> items, bool unguarded = false, bool indexless = false) :
         base(items)
     {
+        Unguarded = unguarded;
+        Indexless = indexless;
+    }
+
+    public bool Indexless { get; }
+
+    public bool Unguarded { get; }
+
+    public override event NotifyCollectionChangedEventHandler? CollectionChanged
+    {
+        add
+        {
+            if (!Unguarded)
+            {
+                base.CollectionChanged += value;
+                return;
+            }
+            lock (gate)
+                unguardedHandlers += value;
+        }
+        remove
+        {
+            if (!Unguarded)
+            {
+                base.CollectionChanged -= value;
+                return;
+            }
+            lock (gate)
+                unguardedHandlers -= value;
+        }
     }
 
     protected override void OnCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
         told = false;
         OracleWorld.Changed(this, OracleReads.Contents, e);
-        base.OnCollectionChanged(e);
+        if (Indexless && e.Action is NotifyCollectionChangedAction.Add or NotifyCollectionChangedAction.Remove)
+            e = new NotifyCollectionChangedEventArgs(e.Action, e.Action == NotifyCollectionChangedAction.Add ? e.NewItems : e.OldItems);
+        if (Unguarded)
+            unguardedHandlers?.Invoke(this, e);
+        else
+            base.OnCollectionChanged(e);
     }
 
     protected override void OnPropertyChanged(PropertyChangedEventArgs e)
@@ -323,6 +376,17 @@ public class OracleItem(string name) :
             Notify(nameof(Leased));
             Notify(OracleReads.Indexer);
         }
+    }
+
+    /// <summary>
+    /// Sets <see cref="Score"/>, announcing the change once with the name given, which may be empty or null, meaning every member
+    /// </summary>
+    public void SetScoreUnnamed(int value, string? name)
+    {
+        if (score == value)
+            return;
+        score = value;
+        NotifyUnnamed(name, nameof(Score), nameof(Leased), OracleReads.Indexer);
     }
 
     public OracleSpot Spot

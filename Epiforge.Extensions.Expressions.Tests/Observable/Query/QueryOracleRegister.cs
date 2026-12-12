@@ -202,7 +202,7 @@ public class QueryOracleRegister
         AssertGreen(ValueEqualInstances(), true);
 
     /// <summary>
-    /// An ordering answers a source's replacement of an element by itself with a Remove and an Add, announcing a state with the element absent, which no source state had (three readings (b)); removed by S2
+    /// An ordering answers a source's replacement of an element by itself with a Remove and an Add, announcing a state with the element absent, which no source state had (three readings (b)); S2's row r3-93, seen red on both subjects at 5b1da1a; removed by S2
     /// </summary>
     static OraclePlan OrderingReplacedByItself() =>
         Plan(OracleOperator.OrderBy, OracleShape.Plain, scene => Over(x => (IComparable)x.Rank),
@@ -353,7 +353,7 @@ public class QueryOracleRegister
         Assert.IsTrue(OracleDriver.Play(RefusedAtArrival(), true).Thrown.Any(QueryOracleRows.IsRefusal));
 
     /// <summary>
-    /// A projection replacing one element by another value-equal one announces a result equal to the one it held, where a computed result is compared by trusted equality and an equal result is not announced (6e(i), 3.4); removed by S2
+    /// A projection replacing one element by another value-equal one announces a result equal to the one it held, where a computed result is compared by trusted equality and an equal result is not announced (6e(i), 3.4); S2's row r3-94, seen red on both subjects at 5b1da1a; removed by S2
     /// </summary>
     static OraclePlan ValueEqualElementReplaced() =>
         Plan(OracleOperator.Select, OracleShape.Valued, scene => Over(x => OracleIdentified<int>.Of(x, x.Rank)),
@@ -372,6 +372,208 @@ public class QueryOracleRegister
     [TestMethod]
     public void AnEqualResultForAValueEqualElementIsAnnouncedByTheDirectSubject() =>
         AssertRed(ValueEqualElementReplaced(), true, "announcement: nothing changed");
+
+    /// <summary>
+    /// Two filters over one source, where a handler of the first inserts as the first announces an insertion: the second hears the nested insertion before the one that provoked it and places both against what it holds, so it rests in an order the source never had, and every announcement it made replays to that order, so only its state at rest against the source shows it; S2's row r3-102; removed by S2
+    /// </summary>
+    static OraclePlan InsertionNestedInASibling(bool unguarded) =>
+        Plan(OracleOperator.Where, OracleShape.Plain, scene => Over(x => x.Rank >= 0),
+            new(OracleActionKind.ArmHandler, (int)OracleActionKind.Insert, 1, 3),
+            new(OracleActionKind.Insert, 0, 2)) with
+        {
+            Source = [0, 1],
+            Setup = Ranked,
+            Sibling = scene => Over(x => x.Rank > 0),
+            Unguarded = unguarded,
+            ConsumerOnSource = unguarded
+        };
+
+    /// <summary>
+    /// Every element of the pool admitted by both of a sibling's and a query's filters
+    /// </summary>
+    internal static void Ranked(OracleScene scene)
+    {
+        for (var i = 0; i < scene.Elements.Length; ++i)
+            ((OracleItem)scene.Elements[i]).Rank = i + 1;
+    }
+
+    [TestMethod]
+    public void AnInsertionNestedInASiblingIsPlacedOutOfOrderOverAGuardedSourceByTheOrdinarySubject() =>
+        AssertRed(InsertionNestedInASibling(false), false, "rest: state");
+
+    [TestMethod]
+    public void AnInsertionNestedInASiblingIsPlacedOutOfOrderOverAGuardedSourceByTheDirectSubject() =>
+        AssertRed(InsertionNestedInASibling(false), true, "rest: state");
+
+    [TestMethod]
+    public void AnInsertionNestedInASiblingIsPlacedOutOfOrderOverAnUnguardedSourceByTheOrdinarySubject() =>
+        AssertRed(InsertionNestedInASibling(true), false, "rest: state");
+
+    [TestMethod]
+    public void AnInsertionNestedInASiblingIsPlacedOutOfOrderOverAnUnguardedSourceByTheDirectSubject() =>
+        AssertRed(InsertionNestedInASibling(true), true, "rest: state");
+
+    /// <summary>
+    /// A source which keeps its contract may announce an addition or a removal with no index, through the event's constructors taking none; a query holding positions passes over such a change and rests out of step with its source, announcing nothing, where the change does not fit and is taken as a Reset of a copy of the source; S2's row from the round 3c adversary (13.1); removed by S2
+    /// </summary>
+    static OraclePlan IndexlessChanges(OracleOperator @operator) =>
+        Plan(@operator, OracleShape.Plain, scene => @operator == OracleOperator.Where ? Over(x => x.Rank >= 0) : Over(x => x.Rank),
+            new(OracleActionKind.Remove, 1),
+            new(OracleActionKind.Insert, 2, 3)) with
+        {
+            Source = [0, 1, 2],
+            Setup = Ranked,
+            Indexless = true
+        };
+
+    [TestMethod]
+    public void AFilterPassesOverChangesWithNoIndexOnTheOrdinarySubject() =>
+        AssertRed(IndexlessChanges(OracleOperator.Where), false, "rest: state");
+
+    [TestMethod]
+    public void AFilterPassesOverChangesWithNoIndexOnTheDirectSubject() =>
+        AssertRed(IndexlessChanges(OracleOperator.Where), true, "rest: state");
+
+    [TestMethod]
+    public void AProjectionPassesOverChangesWithNoIndexOnTheOrdinarySubject() =>
+        AssertRed(IndexlessChanges(OracleOperator.Select), false, "rest: state");
+
+    [TestMethod]
+    public void AProjectionPassesOverChangesWithNoIndexOnTheDirectSubject() =>
+        AssertRed(IndexlessChanges(OracleOperator.Select), true, "rest: state");
+
+    [TestMethod]
+    [DataRow(OracleOperator.Where, false)]
+    [DataRow(OracleOperator.Where, true)]
+    [DataRow(OracleOperator.Select, false)]
+    [DataRow(OracleOperator.Select, true)]
+    public void TheSameChangesWithIndicesAreFollowed(OracleOperator @operator, bool observesElementsDirectly) =>
+        AssertGreen(IndexlessChanges(@operator) with { Indexless = false }, observesElementsDirectly);
+
+    /// <summary>
+    /// A change announced with an empty or null name means every member changed; a part reading a sender's indexer passes over it, since the registry's indexer attachment takes only its own name and the indexer's (DirectSubscriptionRegistry.cs:139), so the result stays as it was at rest; the registry's, outside S2's design (round 3c adversary, 13.3, fix 2); removed by S1
+    /// </summary>
+    static OraclePlan UnnamedIndexerChange(string? name) =>
+        Plan(OracleOperator.Select, OracleShape.Plain, scene => Over(x => x[1].Value),
+            new OracleAction(OracleActionKind.ScoreUnnamed, 0, 7, name is null ? 1 : 0)) with
+        {
+            Source = [0],
+            Setup = scene => ((OracleItem)scene.Elements[0]).Score = 2
+        };
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow(null)]
+    public void AnIndexerReadPassesOverAChangeWithNoNameOnTheOrdinarySubject(string? name) =>
+        AssertRed(UnnamedIndexerChange(name), false, "rest: state");
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow(null)]
+    public void AnIndexerReadPassesOverAChangeWithNoNameOnTheDirectSubject(string? name) =>
+        AssertRed(UnnamedIndexerChange(name), true, "rest: state");
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void TheSameChangeAnnouncedByNameIsHeard(bool observesElementsDirectly) =>
+        AssertGreen(UnnamedIndexerChange(null) with { Actions = [new(OracleActionKind.Score, 0, 7)] }, observesElementsDirectly);
+
+    /// <summary>
+    /// What is wrong with one copy of a query over a source of distinct elements, made into an array with room for every element, if anything: anything thrown, since the array always has room, or what was copied not being one state the query could hold (an element after a place left empty, an element twice, for a filter elements out of the source's order, and for an ordering of the whole source anything but every element)
+    /// </summary>
+    static string? CopyWrong(ICollection query, List<OracleItem> items, bool typed, bool ordering)
+    {
+        Array array = typed ? new OracleItem?[items.Count + 1] : new object?[items.Count + 1];
+        try
+        {
+            query.CopyTo(array, 0);
+        }
+        catch (Exception ex)
+        {
+            return $"threw {ex.GetType().Name}: {ex.Message}";
+        }
+        var copied = array.Cast<object?>().TakeWhile(item => item is not null).Cast<OracleItem>().ToList();
+        if (array.Cast<object?>().Skip(copied.Count).Any(item => item is not null))
+            return $"left a place empty before an element: [{string.Join(",", array.Cast<object?>())}]";
+        if (copied.Distinct().Count() != copied.Count)
+            return $"copied an element twice: [{string.Join(",", copied)}]";
+        if (ordering)
+            return copied.Count == items.Count ? null : $"copied {copied.Count} of the {items.Count} elements: [{string.Join(",", copied)}]";
+        var places = copied.Select(item => items.IndexOf(item)).ToList();
+        return places.SequenceEqual(places.OrderBy(place => place)) ? null : $"copied elements out of the source's order: [{string.Join(",", copied)}]";
+    }
+
+    /// <summary>
+    /// Copies a filter of a source of distinct elements, or an ordering of it, again and again, while two writers change the elements' ranks where any are made to, yielding the first copy that was wrong
+    /// </summary>
+    static string? CopyWhileWriting(bool observesElementsDirectly, bool typed, bool writing, bool ordering)
+    {
+        var items = Enumerable.Range(0, 32).Select(i => new OracleItem($"e{i}") { Rank = i % 4 }).ToList();
+        var source = new OracleCollection<OracleItem>(items);
+        var observer = OracleObservers.Create(observesElementsDirectly);
+        using var sourceQuery = observer.ObserveReadOnlyList((IReadOnlyList<OracleItem>)source);
+        using var query = ordering ? sourceQuery.ObserveOrderBy(x => (IComparable)x.Rank) : sourceQuery.ObserveWhere(x => x.Rank > 1);
+        var stop = 0;
+        var writers = Enumerable.Range(0, writing ? 2 : 0).Select(w => new Thread(() =>
+        {
+            var random = new Random(w);
+            while (Volatile.Read(ref stop) == 0)
+                items[random.Next(items.Count)].Rank = random.Next(4);
+        })
+        {
+            IsBackground = true
+        }).ToList();
+        foreach (var writer in writers)
+            writer.Start();
+        try
+        {
+            for (var copy = 0; copy < 200000; ++copy)
+                if (CopyWrong((ICollection)query, items, typed, ordering) is { } wrong)
+                    return $"copy {copy} {wrong}";
+            return null;
+        }
+        finally
+        {
+            Volatile.Write(ref stop, 1);
+            foreach (var writer in writers)
+                writer.Join();
+        }
+    }
+
+    /// <summary>
+    /// One call of CopyTo while other threads change what a query holds copies one state the query held, or fails as Array.SetValue would where the array is too small; an ordering reads its count and then each place by its indexer under separate holds, so a copy made while a writer moves its elements tears; removed by S1
+    /// </summary>
+    [TestMethod]
+    [Timeout(300000)]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    public void ACopyOfAnOrderingMadeWhileWritersMoveItsElementsTears(bool observesElementsDirectly, bool typed) =>
+        Assert.IsNotNull(CopyWhileWriting(observesElementsDirectly, typed, true, true));
+
+    /// <summary>
+    /// A filter copies the elements it keeps for reading them in order under one hold, so one call of CopyTo copies one state it held however writers change it
+    /// </summary>
+    [TestMethod]
+    [Timeout(300000)]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    public void ACopyOfAFilterMadeWhileWritersChangeItIsWhole(bool observesElementsDirectly, bool typed) =>
+        Assert.IsNull(CopyWhileWriting(observesElementsDirectly, typed, true, false));
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ACopyMadeWhileNothingWritesIsWhole(bool observesElementsDirectly)
+    {
+        foreach (var typed in new[] { true, false })
+            foreach (var ordering in new[] { true, false })
+                Assert.IsNull(CopyWhileWriting(observesElementsDirectly, typed, false, ordering));
+    }
 
     [TestMethod]
     public void AShrunkPlayKeepsFailingTheSameCheckOnTheSameSubject()

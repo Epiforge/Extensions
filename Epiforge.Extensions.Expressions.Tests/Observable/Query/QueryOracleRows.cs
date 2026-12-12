@@ -121,6 +121,30 @@ public class QueryOracleRows
         Assert.IsTrue(state.Accepts!([]));
     }
 
+    /// <summary>
+    /// An identifying projection over a source whose sibling filter's handler removes as the filter announces a removal hears the nested removal first, and the removal that provoked it then names an index past what it holds, which it answers with its recovery Reset, reading the source as it stands (3.5); the oracle allows that Reset only in a step where a consumer's code changed the source while a query took a change, and checks the state it copies
+    /// </summary>
+    static OraclePlan RemovalNestedInASibling() =>
+        new(0, OracleOperator.Select, OracleShape.Plain, OracleResult.Identified, false, 4, 4, [0, 1],
+        [
+            new(OracleActionKind.ArmHandler, (int)OracleActionKind.Remove, 0),
+            new(OracleActionKind.Remove, 1)
+        ])
+        {
+            Lambda = scene => (Expression<Func<OracleItem, OracleIdentified<int>>>)(x => OracleIdentified<int>.Of(x, x.Rank)),
+            Setup = QueryOracleRegister.Ranked,
+            Sibling = scene => (Expression<Func<OracleItem, bool>>)(x => x.Rank > 0)
+        };
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AProjectionRecoversFromARemovalNestedInASiblingWithAReset(bool observesElementsDirectly)
+    {
+        var verdict = OracleDriver.Play(RemovalNestedInASibling(), observesElementsDirectly);
+        Assert.IsTrue(verdict.Failures.Count == 0 && verdict.Thrown.Count == 0 && verdict.Log.Contains("reset", StringComparison.Ordinal), $"{verdict}; announced {verdict.Log}");
+    }
+
     [TestMethod]
     [Timeout(120000)]
     [DynamicData(nameof(Rows))]

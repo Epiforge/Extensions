@@ -171,12 +171,15 @@ static class OracleDriver
         var thrown = new List<string>();
         var played = new List<(OracleShape, OracleTrigger)>();
         var pool = scene.Elements.Cast<TElement>().ToArray();
-        var source = new OracleCollection<TElement>(plan.Source.Select(i => pool[i]));
+        var source = new OracleCollection<TElement>(plan.Source.Select(i => pool[i]), plan.Unguarded, plan.Indexless);
+        if (plan.ConsumerOnSource)
+            source.CollectionChanged += (_, _) => { };
         var ids = Enumerable.Range(0, source.Count).ToList();
         var nextId = ids.Count;
         var model = new OracleModel<TElement>(lambda, plan.Operator, OracleObservers.Ignored, plan.Result == OracleResult.Identified, plan.Descending);
         var observer = OracleObservers.Create(observesElementsDirectly);
         IObservableCollectionQuery<TElement>? sourceQuery = null;
+        IObservableCollectionQuery<TElement>? sibling = null;
         IObservableCollectionQuery<TItem>? query = null;
         try
         {
@@ -184,6 +187,8 @@ static class OracleDriver
             model.Build(source);
             try
             {
+                if (plan.Sibling is { } siblingLambda)
+                    sibling = sourceQuery.ObserveWhere((Expression<Func<TElement, bool>>)siblingLambda(scene));
                 query = plan.Operator switch
                 {
                     OracleOperator.Where => (IObservableCollectionQuery<TItem>)sourceQuery.ObserveWhere((Expression<Func<TElement, bool>>)lambda),
@@ -228,7 +233,7 @@ static class OracleDriver
             oracle.BeginStep(new(), Now());
             oracle.EndStep();
             Action? armedHandler = null;
-            query.CollectionChanged += (_, _) =>
+            ((INotifyCollectionChanged?)sibling ?? query).CollectionChanged += (_, _) =>
             {
                 if (Interlocked.Exchange(ref armedHandler, null) is { } act)
                 {
@@ -296,6 +301,7 @@ static class OracleDriver
             try
             {
                 query?.Dispose();
+                sibling?.Dispose();
                 sourceQuery?.Dispose();
             }
             catch (Exception ex)
@@ -466,6 +472,9 @@ static class OracleDriver
                 break;
             case OracleActionKind.Shared:
                 scene.Holder.Shared = scene.Targets[action.A % scene.Targets.Length];
+                break;
+            case OracleActionKind.ScoreUnnamed when pool[action.A % pool.Length] is OracleItem unnamed:
+                unnamed.SetScoreUnnamed(action.B, action.C == 1 ? null : "");
                 break;
             case OracleActionKind.ArmGetter when pool[action.A % pool.Length] is OracleItem reader:
                 var target = pool[action.C / 16 % pool.Length];
