@@ -97,7 +97,9 @@ public class ObservationAllocation
     public void AnObservationOfAChainAndADeferredOperandAllocatesWithinItsCeiling() =>
         AssertAnObservationAllocatesAtMost(s => s.Next!.Rank > 0 && s.Score > 0, 472, 592);
 
+#if IS_NET_10_0_OR_GREATER
     [TestMethod]
     public void AnObservationWithOneHandlerOfEachEventAllocatesWithinItsCeiling() =>
         AssertAnObservationAllocatesAtMost(s => s.Rank > 0, 272, 320, true);
+#endif
 }

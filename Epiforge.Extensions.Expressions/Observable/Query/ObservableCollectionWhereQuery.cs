@@ -65,6 +65,14 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     Dictionary<IObservableExpression<TElement, bool>, (NodeSet<IObservableExpression<TElement, bool>> Nodes, Exception? Fault)>? observableExpressionStates;
     internal readonly Expression<Func<TElement, bool>> Predicate = predicate;
     /// <summary>
+    /// Whether this query is taking a change of its source, during which a change the source announces, as where a getter read for an arriving element changes the source, waits until this one has been taken
+    /// </summary>
+    bool followingSourceChange;
+    /// <summary>
+    /// The changes the source announced while this query was taking another, in the order they were announced, made with the first of them
+    /// </summary>
+    Queue<NotifyCollectionChangedEventArgs>? pendingSourceChanges;
+    /// <summary>
     /// The observations which announced a change on the thread taking a change of the source or observing the source as the query is built, from within that, as a getter read for an arriving element may for another element, left to be taken once the source is as the change left it, with the lock held, and how deep that thread is within such work
     /// </summary>
     List<IObservableExpression<TElement, bool>>? raisedWhileTakingSource;
@@ -730,7 +738,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         ExceptionDispatchInfo? thrown = null;
         try
         {
-            TakeSourceChange(e);
+            TakeSourceChanges(e);
         }
         catch (Exception ex)
         {
@@ -795,6 +803,46 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
             }
             return true;
         }
+    }
+
+    void TakeSourceChanges(NotifyCollectionChangedEventArgs e)
+    {
+        using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
+        lock (access)
+        {
+            if (followingSourceChange)
+            {
+                (pendingSourceChanges ??= new()).Enqueue(e);
+                return;
+            }
+            TakeSourceChangesWithAccess(e);
+        }
+    }
+
+    /// <summary>
+    /// Takes a change of the source and then each change the source announced while it was being taken, each against what the query holds once the one before it has been taken, with the lock held; what taking one throws is thrown once all have been taken, the first
+    /// </summary>
+    void TakeSourceChangesWithAccess(NotifyCollectionChangedEventArgs e)
+    {
+        followingSourceChange = true;
+        ExceptionDispatchInfo? thrown = null;
+        var next = e;
+        while (true)
+        {
+            try
+            {
+                TakeSourceChange(next);
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
+            if (pendingSourceChanges is not { Count: > 0 } pending)
+                break;
+            next = pending.Dequeue();
+        }
+        followingSourceChange = false;
+        thrown?.Throw();
     }
 
     void TakeSourceChange(NotifyCollectionChangedEventArgs e)
@@ -955,6 +1003,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                     }
                     break;
                 case NotifyCollectionChangedAction.Reset:
+                    pendingSourceChanges?.Clear();
                     faultList = new FaultList();
                     if (observableExpressionStates is { } resetStates)
                     {

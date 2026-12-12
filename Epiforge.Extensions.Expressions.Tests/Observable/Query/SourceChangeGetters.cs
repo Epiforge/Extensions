@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 
 /// <summary>
-/// A filter or a projection whose lambda reads a member a getter of which changes another element, read as the query takes a change of its source or as it is built, whether it observes its elements itself or builds an observation of each
+/// A filter, a projection or an ordering whose lambda reads a member a getter of which changes another element or the source itself, read as the query takes a change of its source or as it is built, whether it observes its elements itself or builds an observation of each
 /// </summary>
 [TestClass]
 public class SourceChangeGetters
@@ -396,5 +396,355 @@ public class SourceChangeGetters
             CollectionAssert.AreEqual(new[] { y }, query.ToList(), "the filter does not hold what its source makes");
             Assert.IsNotNull(query.OperationFault, "the filter holds no fault for the elements its predicate threw for");
         }
+    }
+
+    /// <summary>
+    /// An element which can run something the next time its rank is read
+    /// </summary>
+    public sealed class Arriving(string name, int rank) :
+        INotifyPropertyChanged
+    {
+        PropertyChangedEventHandler? handlers;
+        Action? onRankRead;
+        int rank = rank;
+
+        public string Name { get; } = name;
+
+        public int Rank
+        {
+            get
+            {
+                if (Interlocked.Exchange(ref onRankRead, null) is { } reading)
+                    reading();
+                return Volatile.Read(ref rank);
+            }
+            set
+            {
+                Volatile.Write(ref rank, value);
+                Volatile.Read(ref handlers)?.Invoke(this, new PropertyChangedEventArgs(nameof(Rank)));
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add
+            {
+                lock (this)
+                    handlers += value;
+            }
+            remove
+            {
+                lock (this)
+                    handlers -= value;
+            }
+        }
+
+        public void OnNextRankRead(Action reading) =>
+            Volatile.Write(ref onRankRead, reading);
+
+        public override string ToString() =>
+            Name;
+    }
+
+    static string Held(object query) =>
+        string.Join(",", ((IEnumerable)query).Cast<object>());
+
+    /// <summary>
+    /// An element whose getter, the first time it is read, adds another element to the source, so that the other arrives within its arrival; both are held as LINQ makes them, and the first follows its team afterward
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AnArrivalWithinAnArrivalLeavesTheOuterElementHeard(bool observesElementsDirectly)
+    {
+        var team = new Team { Rank = 1 };
+        var source = new ObservableCollection<Member>();
+        using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
+        using var query = sourceQuery.ObserveWhere(member => (member.UseTeam ? member.Team!.Rank : 0) + member.Trigger > 5);
+        string Expected() =>
+            string.Join(",", source.Where(member => (member.UseTeam ? member.Team!.Rank : 0) + member.Trigger > 5));
+        var e2 = new Member("e2") { UseTeam = false };
+        var e1 = new Member("e1") { UseTeam = true, Team = team };
+        e1.OnNextTriggerRead(() => source.Add(e2));
+        source.Add(e1);
+        Assert.AreEqual(2, source.Count, "the getter did not add the other element, so this row does not try what it is for");
+        Assert.AreEqual(Expected(), Held(query), "the filter does not hold what its source makes once both arrived");
+        team.Rank = 10;
+        Assert.AreEqual(Expected(), Held(query), "the filter does not hold what its source makes once the team followed changed");
+        e1.Team = new Team { Rank = 20 };
+        Assert.AreEqual(Expected(), Held(query), "the filter does not hold what its source makes once the element came to follow another team");
+    }
+
+    /// <summary>
+    /// An ordering: an element whose getter, the first time it is read, adds another element to the source; both are held as LINQ makes them, and the first follows its team afterward
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, "order by")]
+    [DataRow(true, "order by")]
+    public void AnArrivalWithinAnArrivalLeavesTheOuterElementHeardInAnOrdering(bool observesElementsDirectly, string kind)
+    {
+        var team = new Team { Rank = 1 };
+        var source = new ObservableCollection<Member>();
+        using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
+        using var query = kind == "select" ? (IDisposable)sourceQuery.ObserveSelect(member => (member.UseTeam ? member.Team!.Rank : 0) + member.Trigger) : sourceQuery.ObserveOrderBy(member => (member.UseTeam ? member.Team!.Rank : 0) + member.Trigger);
+        string Expected() =>
+            kind == "select" ? string.Join(",", source.Select(member => (member.UseTeam ? member.Team!.Rank : 0) + member.Trigger)) : string.Join(",", source.OrderBy(member => (member.UseTeam ? member.Team!.Rank : 0) + member.Trigger));
+        var e2 = new Member("e2") { UseTeam = false };
+        var e1 = new Member("e1") { UseTeam = true, Team = team };
+        e1.OnNextTriggerRead(() => source.Add(e2));
+        source.Add(e1);
+        Assert.AreEqual(2, source.Count, "the getter did not add the other element, so this row does not try what it is for");
+        Assert.AreEqual(Expected(), Held(query), "the query does not hold what its source makes once both arrived");
+        team.Rank = 10;
+        Assert.AreEqual(Expected(), Held(query), "the query does not hold what its source makes once the team followed changed");
+        e1.Team = new Team { Rank = 20 };
+        Assert.AreEqual(Expected(), Held(query), "the query does not hold what its source makes once the element came to follow another team");
+        e1.Team.Rank = -5;
+        Assert.AreEqual(Expected(), Held(query), "the query does not hold what its source makes once the team newly followed changed");
+    }
+
+    /// <summary>
+    /// After taking what the lambda shares failed once, an arrival within an arrival which takes what the lambda shares leaves nothing behind once the filter is disposed of
+    /// </summary>
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(2)]
+    public void AnArrivalWithinAnArrivalTakingWhatIsSharedAfterTakingItFailedLeavesNothingBehind(int depth)
+    {
+        var gate = new RefusingGate();
+        var source = new ObservableCollection<Member>();
+        var sourceQuery = ElementObservation.Observer(true).ObserveReadOnlyList(source);
+        var query = sourceQuery.ObserveWhere(member => member.Trigger + gate.Value > 5);
+        var first = new Member("a");
+        source.Add(first);
+        source.Remove(first);
+        var refusing = new RefusingGate { RefusesNextHandler = true, Value = 10 };
+        gate = refusing;
+        try
+        {
+            source.Add(new Member("b"));
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        Assert.IsFalse(refusing.RefusesNextHandler, "the gate was not asked for a handler as the lambda's shared part was taken again, so this row does not try what it is for");
+        var e1 = new Member("e1");
+        var e2 = new Member("e2");
+        var e3 = new Member("e3");
+        e1.OnNextTriggerRead(() => source.Add(e2));
+        if (depth > 1)
+            e2.OnNextTriggerRead(() => source.Add(e3));
+        source.Add(e1);
+        Assert.AreEqual(2 + depth, source.Count, "the getters did not add the other elements, so this row does not try what it is for");
+        Assert.AreNotEqual(0, refusing.HandlerCount, "nothing took the lambda's shared part within the arrival, so this row does not try what it is for");
+        query.Dispose();
+        sourceQuery.Dispose();
+        Assert.AreEqual(0, refusing.HandlerCount, "the gate keeps a handler of the lambda's shared part once the filter was disposed of");
+    }
+
+    /// <summary>
+    /// A gate whose next handler can be refused once by throwing, which counts the handlers it keeps
+    /// </summary>
+    public sealed class RefusingGate :
+        INotifyPropertyChanged
+    {
+        int handlerCount;
+        PropertyChangedEventHandler? handlers;
+        int value;
+
+        public int HandlerCount =>
+            Volatile.Read(ref handlerCount);
+
+        public bool RefusesNextHandler { get; set; }
+
+        public int Value
+        {
+            get => value;
+            set
+            {
+                this.value = value;
+                handlers?.Invoke(this, new PropertyChangedEventArgs(nameof(Value)));
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add
+            {
+                if (RefusesNextHandler)
+                {
+                    RefusesNextHandler = false;
+                    throw new InvalidOperationException("the gate refused a handler");
+                }
+                handlers += value;
+                Interlocked.Increment(ref handlerCount);
+            }
+            remove
+            {
+                handlers -= value;
+                Interlocked.Decrement(ref handlerCount);
+            }
+        }
+    }
+
+    /// <summary>
+    /// An element whose getter, the first time it is read, adds the element to the source again; the query holds what its source makes once the arrival is done
+    /// </summary>
+    [TestMethod]
+    [DataRow("where", false)]
+    [DataRow("where", true)]
+    [DataRow("select", false)]
+    [DataRow("select", true)]
+    public void AnElementWhoseGetterAddsItAgainIsHeldAsItsSourceMakesIt(string kind, bool observesElementsDirectly)
+    {
+        var a = new Arriving("a", 1);
+        var x = new Arriving("x", 6);
+        var source = new ObservableRangeCollection<Arriving>([a]);
+        using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
+        using var query = kind == "where" ? (IDisposable)sourceQuery.ObserveWhere(item => item.Rank > 3) : sourceQuery.ObserveSelect(item => item.Rank);
+        var log = new List<string>();
+        ((INotifyCollectionChanged)query).CollectionChanged += (_, args) => log.Add(Logged(args));
+        x.OnNextRankRead(() => source.Add(x));
+        source.Add(x);
+        Assert.AreEqual(3, source.Count, "the getter did not add the element again, so this row does not try what it is for");
+        var expected = kind == "where" ? string.Join(",", source.Where(item => item.Rank > 3)) : string.Join(",", source.Select(item => item.Rank));
+        Assert.AreEqual(expected, Held(query), $"the query does not hold what its source makes once the arrival is done, where it announced {string.Join(" ", log)}");
+    }
+
+    /// <summary>
+    /// An element whose getter, the first time it is read, adds another element to the source; the query holds what its source makes once the arrival is done, and its announcements replay onto what it holds
+    /// </summary>
+    [TestMethod]
+    [DataRow("where", false)]
+    [DataRow("where", true)]
+    [DataRow("select", false)]
+    [DataRow("select", true)]
+    public void AnElementWhoseGetterAddsAnotherIsHeldAsItsSourceMakesIt(string kind, bool observesElementsDirectly)
+    {
+        var a = new Arriving("a", 1);
+        var x = new Arriving("x", 6);
+        var y = new Arriving("y", 7);
+        var source = new ObservableRangeCollection<Arriving>([a]);
+        using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
+        using var query = kind == "where" ? (IDisposable)sourceQuery.ObserveWhere(item => item.Rank > 3) : sourceQuery.ObserveSelect(item => item.Rank);
+        var log = new List<string>();
+        var mirror = new AnnouncementMirror<object>(((IEnumerable)query).Cast<object>(), item => item.ToString()!);
+        ((INotifyCollectionChanged)query).CollectionChanged += (_, args) =>
+        {
+            log.Add(Logged(args));
+            mirror.Apply(args, ((IEnumerable)query).Cast<object>());
+        };
+        x.OnNextRankRead(() => source.Add(y));
+        source.Add(x);
+        Assert.AreEqual(3, source.Count, "the getter did not add the other element, so this row does not try what it is for");
+        var expected = kind == "where" ? string.Join(",", source.Where(item => item.Rank > 3)) : string.Join(",", source.Select(item => item.Rank));
+        Assert.AreEqual(expected, Held(query), $"the query does not hold what its source makes once the arrival is done, where it announced {string.Join(" ", log)}");
+        Assert.IsNull(mirror.Divergence, $"the announcements disagree with what they replay onto: {mirror.Divergence}; announced {string.Join(" ", log)}");
+        Assert.AreEqual(expected, mirror.Held, $"a list replaying the announcements does not hold what the query does, where it announced {string.Join(" ", log)}");
+    }
+
+    /// <summary>
+    /// An element whose getter, the first time it is read, empties the source and adds another element; the query holds what its source makes once the arrival is done, and its announcements replay onto what it holds
+    /// </summary>
+    [TestMethod]
+    [DataRow("where", false)]
+    [DataRow("where", true)]
+    [DataRow("select", false)]
+    [DataRow("select", true)]
+    public void AnElementWhoseGetterResetsTheSourceIsHeldAsItsSourceMakesIt(string kind, bool observesElementsDirectly)
+    {
+        var a = new Arriving("a", 5);
+        var x = new Arriving("x", 6);
+        var z = new Arriving("z", 7);
+        var source = new ObservableRangeCollection<Arriving>([a]);
+        using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
+        using var query = kind == "where" ? (IDisposable)sourceQuery.ObserveWhere(item => item.Rank > 3) : sourceQuery.ObserveSelect(item => item.Rank);
+        var log = new List<string>();
+        var mirror = new AnnouncementMirror<object>(((IEnumerable)query).Cast<object>(), item => item.ToString()!);
+        ((INotifyCollectionChanged)query).CollectionChanged += (_, args) =>
+        {
+            log.Add(Logged(args));
+            mirror.Apply(args, ((IEnumerable)query).Cast<object>());
+        };
+        x.OnNextRankRead(() =>
+        {
+            source.Clear();
+            source.Add(z);
+        });
+        source.Add(x);
+        Assert.AreEqual(1, source.Count, "the getter did not empty the source and add the other element, so this row does not try what it is for");
+        var expected = kind == "where" ? string.Join(",", source.Where(item => item.Rank > 3)) : string.Join(",", source.Select(item => item.Rank));
+        Assert.AreEqual(expected, Held(query), $"the query does not hold what its source makes once the arrival is done, where it announced {string.Join(" ", log)}");
+        Assert.IsNull(mirror.Divergence, $"the announcements disagree with what they replay onto: {mirror.Divergence}; announced {string.Join(" ", log)}");
+        Assert.AreEqual(expected, mirror.Held, $"a list replaying the announcements does not hold what the query does, where it announced {string.Join(" ", log)}");
+    }
+
+    public sealed class Team :
+        INotifyPropertyChanged
+    {
+        int rank;
+
+        public int Rank
+        {
+            get => rank;
+            set
+            {
+                rank = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Rank)));
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+    }
+
+    /// <summary>
+    /// An element which may follow a team, and whose trigger, the first time it is read once armed, runs something
+    /// </summary>
+    public sealed class Member(string name) :
+        INotifyPropertyChanged
+    {
+        Action? onTrigger;
+        Team? team;
+        bool useTeam;
+
+        public string Name { get; } = name;
+
+        public Team? Team
+        {
+            get => team;
+            set
+            {
+                team = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Team)));
+            }
+        }
+
+        public int Trigger
+        {
+            get
+            {
+                if (Interlocked.Exchange(ref onTrigger, null) is { } triggered)
+                    triggered();
+                return 0;
+            }
+        }
+
+        public bool UseTeam
+        {
+            get => useTeam;
+            set
+            {
+                useTeam = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(UseTeam)));
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public void OnNextTriggerRead(Action triggered) =>
+            Volatile.Write(ref onTrigger, triggered);
+
+        public override string ToString() =>
+            Name;
     }
 }

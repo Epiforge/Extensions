@@ -555,7 +555,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                     if (!released && !placeholder.IsDisposed)
                     {
                         placeholder.Evaluate();
-                        thrown = hearingUnheardThrew;
+                        comparingThrew = hearingUnheardThrew;
                         hearingUnheardThrew = null;
                         keyChanged = KeyEvaluationChangedWithAccess(placeholder, ref comparingThrew);
                         TakeFaultWithAccess();

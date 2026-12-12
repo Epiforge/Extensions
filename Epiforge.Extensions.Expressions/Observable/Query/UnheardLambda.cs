@@ -173,7 +173,7 @@ sealed class UnheardLambda<TArgument, TResult>
             if (Decided(test) is { } decided)
             {
                 var taken = Visit(decided ? node.IfTrue : node.IfFalse);
-                return taken.Type == node.Type ? taken : Expression.Convert(taken, node.Type);
+                return taken.Type == node.Type ? taken : node.Type == typeof(void) ? Expression.Block(typeof(void), taken) : Expression.Convert(taken, node.Type);
             }
             return node.Update(test, Visit(node.IfTrue), Visit(node.IfFalse));
         }
@@ -194,7 +194,7 @@ sealed class UnheardLambda<TArgument, TResult>
         [return: NotNullIfNotNull(nameof(node))]
         public override Expression? Visit(Expression? node)
         {
-            if (node is MemberExpression or IndexExpression or MethodCallExpression or InvocationExpression or NewExpression or MemberInitExpression or ListInitExpression)
+            if (node is MemberExpression or IndexExpression or MethodCallExpression or InvocationExpression or NewExpression or MemberInitExpression or ListInitExpression && !(node is MethodCallExpression { Method: var method } && method == keptBesideMethod))
                 ReadsAnything = true;
             return ReadsAnything ? node : base.Visit(node);
         }

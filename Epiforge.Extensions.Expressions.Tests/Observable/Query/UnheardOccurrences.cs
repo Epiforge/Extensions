@@ -358,7 +358,7 @@ public class UnheardOccurrences
             {
                 "where" => [.. source.Where(fragile => values[fragile.Rank] > 50).Select(fragile => values[fragile.Rank])],
                 "select" => [.. source.Select(fragile => values[fragile.Rank])],
-                _ => [.. source.Select(fragile => values[fragile.Rank]).Order()]
+                _ => [.. source.Select(fragile => values[fragile.Rank]).OrderBy(held => held)]
             };
         var refusing = new QueryConstructionPastThrows.Fragile(1);
         try
@@ -431,7 +431,7 @@ public class UnheardOccurrences
                 {
                     "where" => [.. source.Where(fragile => (fragile.Rank > 2 ? fragile.Rank + gate.Value : fragile.Rank) % 2 == 1).Select(fragile => fragile.Rank)],
                     "select" => [.. source.Select(fragile => fragile.Rank > 2 ? fragile.Rank + gate.Value : fragile.Rank)],
-                    _ => [.. source.Select(fragile => fragile.Rank).Order()]
+                    _ => [.. source.Select(fragile => fragile.Rank).OrderBy(rank => rank)]
                 });
             }
             finally
@@ -550,7 +550,7 @@ public class UnheardOccurrences
             {
                 "where" => [.. source.Select(value).Where(held => held > (reach == "through a link" ? 5 : 50))],
                 "select" => [.. source.Select(value)],
-                _ => [.. source.Select(value).Order()]
+                _ => [.. source.Select(value).OrderBy(held => held)]
             };
         var refusing = new RefusingLinked(1) { Child = reach == "through a link" ? linked : null };
         try
@@ -600,7 +600,7 @@ public class UnheardOccurrences
             {
                 "where" => [.. source.Select(Value).Where(held => held > 10)],
                 "select" => [.. source.Select(Value)],
-                _ => [.. source.Select(Value).Order()]
+                _ => [.. source.Select(Value).OrderBy(held => held)]
             };
         var refusing = new RefusingLinked(0) { Child = new RefusingLinked(1) };
         try
@@ -644,7 +644,7 @@ public class UnheardOccurrences
             {
                 "where" => [.. source.Select(fragile => fragile.Rank).Where(rank => rank > 3)],
                 "select" => [.. source.Select(fragile => fragile.Rank)],
-                _ => [.. source.Select(fragile => fragile.Rank).Order()]
+                _ => [.. source.Select(fragile => fragile.Rank).OrderBy(rank => rank)]
             };
         var refusing = new QueryConstructionPastThrows.Fragile(1);
         try
@@ -690,7 +690,7 @@ public class UnheardOccurrences
             {
                 "where" => [.. source.Select(Value).Where(held => held > 5)],
                 "select" => [.. source.Select(Value)],
-                _ => [.. source.Select(Value).Order()]
+                _ => [.. source.Select(Value).OrderBy(held => held)]
             };
         var refusing = new RefusingLinked(3) { RefusesEvery = true };
         try
@@ -734,5 +734,151 @@ public class UnheardOccurrences
         Assert.IsInstanceOfType<QueryConstructionPastThrows.FragileAdditionException>(Caught(() => source.Add(refusing)), "the arrival did not throw what the element's accessor threw, so this row does not try what it is for");
         gate.Value = -1;
         CollectionAssert.AreEqual(new[] { -1, -1 }, query.ToList(), "the projection does not follow what its selector shares for the element which refused its handler");
+    }
+
+    /// <summary>
+    /// An element whose members a stand-in reads, and which hands a lambda to a method yielding a number
+    /// </summary>
+    public sealed class Reading
+    {
+        public int A { get; set; }
+
+        public int B { get; set; }
+
+        public bool Flag { get; set; }
+
+        public int Lookup(int key) =>
+            A * 100 + key;
+
+        public static int Run(Expression<Action> action) =>
+            action.Parameters.Count;
+    }
+
+    sealed class StandIn(object lambda)
+    {
+        public bool Hears =>
+            (bool)lambda.GetType().GetProperty("Hears", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(lambda)!;
+
+        public object Hearing(Reading element)
+        {
+            var read = lambda.GetType().GetMethod("ReadParts", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(lambda, [element]);
+            try
+            {
+                return lambda.GetType().GetMethod("Hearing", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(lambda, [read])!;
+            }
+            catch (TargetInvocationException ex)
+            {
+                throw ex.InnerException!;
+            }
+        }
+
+        public static StandIn Of(Expression<Func<Reading, int>> lambda) =>
+            new(typeof(ExpressionObserver).Assembly.GetType("Epiforge.Extensions.Expressions.Observable.Query.UnheardLambda`2", true)!.MakeGenericType(typeof(Reading), typeof(int)).GetMethod("Of", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [lambda])!);
+    }
+
+    /// <summary>
+    /// An element choosing, by a flag nothing hears, what its key reads
+    /// </summary>
+    public sealed class Choosing(string name)
+    {
+        public bool Flag { get; set; } = true;
+
+        public string Name { get; } = name;
+
+        public override string ToString() =>
+            Name;
+    }
+
+    /// <summary>
+    /// An ordering holding elements whose observations could not be built, as their key holds a part the observer refuses in the branch they do not take; the first to arrive comes, unheard, to take that branch, and a change of what both read has the ordering hear it first, which throws, while a subscriber throws as it hears that element move; what the hearing threw, which came first, reaches the one who made the change
+    /// </summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void AnOrderingHearingAnElementAgainThrowsWhatTheHearingThrewBeforeWhatASubscriberThrew(bool subscriberThrows)
+    {
+        var box = new Gate { Value = 10 };
+        var element = Expression.Parameter(typeof(Choosing), "element");
+        var refused = Expression.TryFinally(Expression.Constant(100), Expression.Empty());
+        var key = Expression.Lambda<Func<Choosing, IComparable>>(Expression.Convert(Expression.Condition(Expression.Property(element, nameof(Choosing.Flag)), Expression.Property(Expression.Constant(box), nameof(Gate.Value)), refused), typeof(IComparable)), element);
+        var source = new ObservableRangeCollection<Choosing>();
+        using var sourceQuery = ElementObservation.Observer(false).ObserveReadOnlyList(source);
+        using var query = sourceQuery.ObserveOrderBy(key);
+        var e = new Choosing("e");
+        var f = new Choosing("f");
+        Caught(() => source.Add(e));
+        Caught(() => source.Add(f));
+        Assert.AreEqual("e,f", string.Join(",", query), "the ordering does not hold both elements in the order they arrived, so this row does not try what it is for");
+        e.Flag = false;
+        var moved = 0;
+        ((INotifyCollectionChanged)query).CollectionChanged += (_, args) =>
+        {
+            ++moved;
+            if (subscriberThrows)
+                throw new InvalidOperationException("the subscriber threw");
+        };
+        var thrown = Caught(() => box.Value = 20);
+        Assert.AreNotEqual(0, moved, "the element did not move, so this row does not try what it is for");
+        if (!subscriberThrows)
+        {
+            Assert.IsInstanceOfType<NotSupportedException>(thrown, $"hearing the element again did not throw, so this row does not try what it is for: {thrown?.GetType().Name}: {thrown?.Message}");
+            return;
+        }
+        Assert.IsInstanceOfType<NotSupportedException>(thrown, $"the change did not throw what hearing the element again threw, which came before what the subscriber threw: {thrown?.GetType().Name}: {thrown?.Message}");
+    }
+
+    /// <summary>
+    /// An ordering holding elements whose observations could not be built, as their key holds a part the observer refuses, yielding a key which cannot be compared with the others, in the branch they do not take; the first to arrive comes, unheard, to take that branch, and a change of what both read has the ordering hear it first, which throws, and then compare its key, which throws; what the hearing threw, which came before what comparing threw, reaches the one who made the change
+    /// </summary>
+    [TestMethod]
+    public void AnOrderingHearingAnElementAgainThrowsWhatTheHearingThrewBeforeWhatComparingThrew()
+    {
+        var box = new Gate { Value = 10 };
+        var element = Expression.Parameter(typeof(Choosing), "element");
+        var refused = Expression.TryFinally(Expression.Convert(Expression.Constant("x"), typeof(IComparable)), Expression.Empty());
+        var key = Expression.Lambda<Func<Choosing, IComparable>>(Expression.Condition(Expression.Property(element, nameof(Choosing.Flag)), Expression.Convert(Expression.Property(Expression.Constant(box), nameof(Gate.Value)), typeof(IComparable)), refused), element);
+        var source = new ObservableRangeCollection<Choosing>();
+        using var sourceQuery = ElementObservation.Observer(false).ObserveReadOnlyList(source);
+        using var query = sourceQuery.ObserveOrderBy(key);
+        var e = new Choosing("e");
+        var f = new Choosing("f");
+        Caught(() => source.Add(e));
+        Caught(() => source.Add(f));
+        Assert.AreEqual("e,f", string.Join(",", query), "the ordering does not hold both elements in the order they arrived, so this row does not try what it is for");
+        e.Flag = false;
+        var thrown = Caught(() => box.Value = 20);
+        Assert.IsInstanceOfType<NotSupportedException>(thrown, $"the change did not throw what hearing the element again threw, which came before what comparing threw: {thrown?.GetType().Name}: {thrown?.Message}");
+    }
+
+    /// <summary>
+    /// A lambda handing on a quoted action whose body is a conditional of no value choosing between two reads of the element; a stand-in's hearing of it is made for an element without throwing
+    /// </summary>
+    [TestMethod]
+    public void AStandInsHearingOfAConditionalOfNoValueIsMadeWithoutThrowing()
+    {
+        var element = Expression.Parameter(typeof(Reading), "element");
+        var conditional = Expression.Condition(Expression.Property(element, nameof(Reading.Flag)), Expression.Property(element, nameof(Reading.A)), Expression.Property(element, nameof(Reading.B)), typeof(void));
+        var run = Expression.Call(typeof(Reading).GetMethod(nameof(Reading.Run))!, Expression.Quote(Expression.Lambda<Action>(conditional)));
+        var standIn = StandIn.Of(Expression.Lambda<Func<Reading, int>>(run, element));
+        Assert.IsTrue(standIn.Hears, "the stand-in hears nothing of the lambda, so this row does not try what it is for");
+        try
+        {
+            standIn.Hearing(new Reading { A = 1, B = 2, Flag = true });
+        }
+        catch (Exception ex)
+        {
+            Assert.Fail($"making the stand-in's hearing threw {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// A lambda reading only a method of the element given a constant, which leaves nothing beyond the element to hear; its stand-in hears nothing, while one given an argument read beyond the element hears it
+    /// </summary>
+    [TestMethod]
+    public void AStandInOfAMethodOfTheElementGivenAConstantHearsNothing()
+    {
+        var key = new StrongBox<int>(5);
+        Assert.IsTrue(StandIn.Of(element => element.Lookup(key.Value)).Hears, "the stand-in of a method given what a box holds hears nothing, so this row does not tell the two apart");
+        Assert.IsFalse(StandIn.Of(element => element.Lookup(5)).Hears, "the stand-in of a method given a constant hears something, which can only be constants");
     }
 }

@@ -283,6 +283,14 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     /// How many elements the table of lone projections is to have room for when it is made: as many as it kept when the query was last emptied, or as the source held as the query last observed it whole, whichever is more
     /// </summary>
     int loneRoom;
+    /// <summary>
+    /// Whether this query is taking a change of its source, during which a change the source announces, as where a getter read for an arriving element changes the source, waits until this one has been taken
+    /// </summary>
+    bool followingSourceChange;
+    /// <summary>
+    /// The changes the source announced while this query was taking another, in the order they were announced, made with the first of them
+    /// </summary>
+    Queue<NotifyCollectionChangedEventArgs>? pendingSourceChanges;
     readonly PrefixWeightedSequence<Projection> positions = new();
     /// <summary>
     /// The elements which have left the query but which threw as it stopped listening to them, so that a change they announce still reaches it and is not taken for one announced by another sender, held weakly so that the query keeps none of them alive
@@ -1775,10 +1783,11 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     }
 
     /// <summary>
-    /// Takes the source afresh as a change of it resets the query, what letting go of the elements held throws being kept until the change has been followed to its end, and makes the table of lone projections anew where the query kept any and the source kept none, so that elements arriving one by one after it find the room a dictionary emptied keeps
+    /// Takes the source afresh as a change of it resets the query, the changes of the source left to be taken after the one being taken being dropped, since the source as it is read already holds them, what letting go of the elements held throws being kept until the change has been followed to its end, and makes the table of lone projections anew where the query kept any and the source kept none, so that elements arriving one by one after it find the room a dictionary emptied keeps
     /// </summary>
     NotifyCollectionChangedEventArgs ResetWithAccess()
     {
+        pendingSourceChanges?.Clear();
         ExceptionDispatchInfo? thrown = null;
         StopFollowingAllWithAccess(ref thrown);
         KeepWhileMutating(thrown);
@@ -1819,10 +1828,15 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
             {
                 if (released)
                     return;
+                if (followingSourceChange)
+                {
+                    (pendingSourceChanges ??= new()).Enqueue(e);
+                    return;
+                }
                 listener.BeginArrival();
                 try
                 {
-                    TakeSourceChangeWithAccess(e);
+                    TakeSourceChangesWithAccess(e);
                 }
                 finally
                 {
@@ -1842,6 +1856,32 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         {
             thrown ??= ExceptionDispatchInfo.Capture(ex);
         }
+        thrown?.Throw();
+    }
+
+    /// <summary>
+    /// Takes a change of the source and then each change the source announced while it was being taken, each against what the query holds once the one before it has been taken, with the lock held; what taking one throws is thrown once all have been taken, the first
+    /// </summary>
+    void TakeSourceChangesWithAccess(NotifyCollectionChangedEventArgs e)
+    {
+        followingSourceChange = true;
+        ExceptionDispatchInfo? thrown = null;
+        var next = e;
+        while (true)
+        {
+            try
+            {
+                TakeSourceChangeWithAccess(next);
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
+            if (pendingSourceChanges is not { Count: > 0 } pending)
+                break;
+            next = pending.Dequeue();
+        }
+        followingSourceChange = false;
         thrown?.Throw();
     }
 

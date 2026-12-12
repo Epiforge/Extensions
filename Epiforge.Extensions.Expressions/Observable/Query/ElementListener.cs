@@ -296,7 +296,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     Dictionary<object, (IObservableExpression<TElement, TResult> Observation, PropertyChangedEventHandler Handler)>? apart;
     long arrivals;
     /// <summary>
-    /// The state the lambda is evaluated with as elements arrive, which only a thread holding the owning query's lock touches
+    /// The state the lambda is evaluated with as elements arrive, which only a thread holding the owning query's lock touches; an arrival within the evaluation of another is evaluated with one of <see cref="deeperArrivalStates"/>
     /// </summary>
     readonly object?[] arrivalState = evaluator.CreateState();
     /// <summary>
@@ -312,7 +312,15 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     /// </summary>
     int arrivingThread;
     readonly bool canReachBeyond = ReachesBeyond(evaluator);
+    /// <summary>
+    /// The states arrivals are evaluated with within the evaluation of another arrival, one to each depth past the first, made when that depth is first reached
+    /// </summary>
+    object?[]?[]? deeperArrivalStates;
     PropertyChangedEventHandler? elementPropertyChangedHandler;
+    /// <summary>
+    /// How many evaluations of arrivals the thread holding the owning query's lock is within, as where a getter one reads adds to the source
+    /// </summary>
+    int evaluatingArrivals;
     /// <summary>
     /// Whether this listener's observer knows it, as it does once it has listened to an element, so as to give it a change a handler of another query kept it from hearing
     /// </summary>
@@ -778,12 +786,67 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         }
         if (besideApart || IsItselfFollowed(element))
             return ObserveApart(unit, ref word, element, out fault);
-        var result = EvaluateWith(arrivalState, element, out fault, out var reachedBeyond);
+        var state = ArrivalStateAt(evaluatingArrivals, out var untaken);
+        ++evaluatingArrivals;
+        TResult result;
+        bool reachedBeyond;
+        try
+        {
+            result = EvaluateWith(state, element, out fault, out reachedBeyond);
+        }
+        finally
+        {
+            --evaluatingArrivals;
+            if (untaken != 0)
+                HandOverShared(state, untaken);
+        }
         if (reachedBeyond)
             return ObserveApart(unit, ref word, element, out fault);
         if (recordsReached)
-            Record(unit, ref word, Reached(arrivalState));
+            Record(unit, ref word, Reached(state));
         return result;
+    }
+
+    /// <summary>
+    /// Yields the state an arrival is evaluated with at a depth of evaluations of arrivals under way on the thread holding the owning query's lock: <see cref="arrivalState"/> at the first, and at a deeper one a state of its own, given what the first holds of the values and shared subexpressions, with the shared subexpressions the first holds nothing of, a bit to each, as where taking them failed as the states were made
+    /// </summary>
+    object?[] ArrivalStateAt(int depth, out long untaken)
+    {
+        untaken = 0;
+        if (depth == 0)
+            return arrivalState;
+        var states = deeperArrivalStates;
+        if (states is null || states.Length < depth)
+        {
+            Array.Resize(ref states, depth);
+            deeperArrivalStates = states;
+        }
+        var state = states[depth - 1] ??= evaluator.CreateState();
+        Array.Copy(arrivalState, evaluator.ValueOffset, state, evaluator.ValueOffset, evaluator.ValueCount);
+        var shared = evaluator.Shared;
+        for (var i = 0; i < shared.Length; ++i)
+            if (state[shared[i].Slot] is not ObservableExpression && !ReferenceEquals(state[shared[i].Slot], SharedSubexpression.Retired))
+                untaken |= 1L << i;
+        return state;
+    }
+
+    /// <summary>
+    /// Gives <see cref="arrivalState"/> what an evaluation at a deeper depth took of the shared subexpressions it held nothing of, or lets go of it where that has come to hold one meanwhile or has been let go of, so that only <see cref="arrivalState"/> holds anything of them and <see cref="Release"/> lets go of it
+    /// </summary>
+    void HandOverShared(object?[] state, long untaken)
+    {
+        var shared = evaluator.Shared;
+        for (var i = 0; i < shared.Length; ++i)
+        {
+            var slot = shared[i].Slot;
+            if ((untaken & 1L << i) == 0 || state[slot] is not ObservableExpression taken)
+                continue;
+            state[slot] = DirectObservableExpression.Unresolved;
+            if (arrivalState[slot] is ObservableExpression || ReferenceEquals(arrivalState[slot], SharedSubexpression.Retired))
+                shared[i].Release(taken);
+            else
+                arrivalState[slot] = taken;
+        }
     }
 
     /// <summary>
@@ -1100,6 +1163,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             observed.Clear();
         }
         reached?.Clear();
+        deeperArrivalStates = null;
         try
         {
             ReleaseShared(arrivalState);

@@ -183,8 +183,8 @@ public class OrderingEqualElements
             default:
                 var grouped = sourceQuery.ObserveGroupBy(element => element.Rank > 12);
                 query = grouped;
-                held = () => string.Join(" ", grouped.OrderBy(grouping => grouping.Key).Where(grouping => grouping.Any()).Select(grouping => $"{grouping.Key}:{string.Join(",", grouping.Select(element => element.Label).Order(StringComparer.Ordinal))}"));
-                expected = () => string.Join(" ", source.GroupBy(element => element.Rank > 12).OrderBy(grouping => grouping.Key).Select(grouping => $"{grouping.Key}:{string.Join(",", grouping.Select(element => element.Label).Order(StringComparer.Ordinal))}"));
+                held = () => string.Join(" ", grouped.OrderBy(grouping => grouping.Key).Where(grouping => grouping.Any()).Select(grouping => $"{grouping.Key}:{string.Join(",", grouping.Select(element => element.Label).OrderBy(label => label, StringComparer.Ordinal))}"));
+                expected = () => string.Join(" ", source.GroupBy(element => element.Rank > 12).OrderBy(grouping => grouping.Key).Select(grouping => $"{grouping.Key}:{string.Join(",", grouping.Select(element => element.Label).OrderBy(label => label, StringComparer.Ordinal))}"));
                 break;
         }
         using (query)

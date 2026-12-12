@@ -271,7 +271,15 @@ sealed class ObservableCollectionElementWhereQuery<TElement>(CollectionObserver 
     Take? spareTake;
     ElementListener<TElement, bool>? listener;
     int liveEnumerations;
+    /// <summary>
+    /// Whether this query is taking a change of its source, during which a change the source announces, as where a getter read for an arriving element changes the source, waits until this one has been taken
+    /// </summary>
+    bool followingSourceChange;
     readonly PrefixWeightedSequence<Place> memberships = new();
+    /// <summary>
+    /// The changes the source announced while this query was taking another, in the order they were announced, made with the first of them
+    /// </summary>
+    Queue<NotifyCollectionChangedEventArgs>? pendingSourceChanges;
     internal readonly Expression<Func<TElement, bool>> Predicate = predicate;
     /// <summary>
     /// The elements which have left the query but which threw as it stopped listening to them, so that a change they announce still reaches it and is not taken for one announced by another sender, held weakly so that the query keeps none of them alive
@@ -1904,10 +1912,15 @@ sealed class ObservableCollectionElementWhereQuery<TElement>(CollectionObserver 
             {
                 if (released)
                     return;
+                if (followingSourceChange)
+                {
+                    (pendingSourceChanges ??= new()).Enqueue(e);
+                    return;
+                }
                 Listener.BeginArrival();
                 try
                 {
-                    TakeSourceChangeWithAccess(e);
+                    TakeSourceChangesWithAccess(e);
                 }
                 finally
                 {
@@ -1927,6 +1940,32 @@ sealed class ObservableCollectionElementWhereQuery<TElement>(CollectionObserver 
         {
             thrown ??= ExceptionDispatchInfo.Capture(ex);
         }
+        thrown?.Throw();
+    }
+
+    /// <summary>
+    /// Takes a change of the source and then each change the source announced while it was being taken, each against what the query holds once the one before it has been taken, with the lock held; what taking one throws is thrown once all have been taken, the first
+    /// </summary>
+    void TakeSourceChangesWithAccess(NotifyCollectionChangedEventArgs e)
+    {
+        followingSourceChange = true;
+        ExceptionDispatchInfo? thrown = null;
+        var next = e;
+        while (true)
+        {
+            try
+            {
+                TakeSourceChangeWithAccess(next);
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
+            if (pendingSourceChanges is not { Count: > 0 } pending)
+                break;
+            next = pending.Dequeue();
+        }
+        followingSourceChange = false;
         thrown?.Throw();
     }
 
@@ -2071,6 +2110,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement>(CollectionObserver 
                     }
                     break;
                 case NotifyCollectionChangedAction.Reset:
+                    pendingSourceChanges?.Clear();
                     faultList = new FaultList();
                     StopListeningToAllWhileMutatingWithAccess();
                     var keptLone = loneRoom > 0;
