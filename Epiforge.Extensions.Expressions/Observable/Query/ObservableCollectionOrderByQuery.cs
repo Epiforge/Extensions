@@ -36,7 +36,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         SelectorsAndDirections = selectorsAndDirections;
         keySelectors = [..selectorsAndDirections.Select(selectorAndDirection => SharedKeySelector(selectorAndDirection.keySelectorExpression))];
         comparer = new([..selectorsAndDirections.Select(selectorAndDirection => selectorAndDirection.isDescending)]);
-        if (collectionObserver.ExpressionObserver.ObservesElementsDirectly && collectionObserver.ExpressionObserver is ExpressionObserver expressionObserver)
+        if (collectionObserver.Engine.ObservesElementsDirectly)
         {
             if (typeof(TElement).IsValueType)
             {
@@ -51,12 +51,12 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             var listeners = new ElementListener<TElement, IComparable>[keySelectors.Length];
             for (var i = 0; i < listeners.Length; ++i)
             {
-                if (expressionObserver.ElementSourcedEvaluator(keySelectors[i], out var ineligibility) is not { } evaluator)
+                if (collectionObserver.ElementSourcedEvaluator(keySelectors[i], out var ineligibility) is not { } evaluator)
                 {
                     WhyElementsAreNotObservedDirectly = ineligibility;
                     return;
                 }
-                listeners[i] = new(collectionObserver, expressionObserver, keySelectors[i], evaluator, new KeyOwner(this, i)) { OwnerHoldsByThread = listeners.Length == 1 };
+                listeners[i] = new(collectionObserver, collectionObserver.Engine, keySelectors[i], evaluator, new KeyOwner(this, i)) { OwnerHoldsByThread = listeners.Length == 1 };
             }
             keyListeners = listeners;
             takesAtOnceByThread = listeners.Length == 1 && listeners[0].TakesAtOnce && listeners[0].EndsAtOnce(default);
@@ -576,7 +576,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     void KeyChangedByAnotherSender(int keyIndex, object sender)
     {
         if (Interlocked.Exchange(ref warnedOfAnotherSender, 1) == 0)
-            (collectionObserver.ExpressionObserver as ExpressionObserver)?.WarnElementChangeAnnouncedByAnotherSender(ToString(), sender.GetType());
+            collectionObserver.WarnElementChangeAnnouncedByAnotherSender(ToString(), sender.GetType());
         KeyOfEveryElementChanged(keyIndex);
     }
 

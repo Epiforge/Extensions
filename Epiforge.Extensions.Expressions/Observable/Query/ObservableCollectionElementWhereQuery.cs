@@ -6,7 +6,7 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 /// <remarks>
 /// What it keeps of an occurrence of an element is its place among the memberships, with when the predicate was first evaluated for it, and, where the element announces changes, an entry by which a change is traced to the places of its occurrences. The predicate is evaluated for an occurrence with the query's lock held when it arrives, as an observation of it would be built, and with no lock held when its element announces and when what is shared changes, the result being taken with the lock held only where the occurrence still has its place
 /// </remarks>
-sealed class ObservableCollectionElementWhereQuery<TElement>(CollectionObserver collectionObserver, ExpressionObserver expressionObserver, ObservableCollectionQuery<TElement> source, Expression<Func<TElement, bool>> predicate, DirectEvaluator<TElement, bool> evaluator) :
+sealed class ObservableCollectionElementWhereQuery<TElement>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> source, Expression<Func<TElement, bool>> predicate, DirectEvaluator<TElement, bool> evaluator) :
     ObservableCollectionQuery<TElement>(collectionObserver),
     IElementListenerOwner,
     IObservableQueryDependent
@@ -316,7 +316,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement>(CollectionObserver 
         count;
 
     ElementListener<TElement, bool> Listener =>
-        listener ??= new(collectionObserver, expressionObserver, Predicate, evaluator, this) { OwnerHoldsByThread = true };
+        listener ??= new(collectionObserver, collectionObserver.Engine, Predicate, evaluator, this) { OwnerHoldsByThread = true };
 
     internal override bool HasIndexerPenalty =>
         true;
@@ -543,7 +543,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement>(CollectionObserver 
     void IElementListenerOwner.ChangedByAnotherSender(object sender)
     {
         if (Interlocked.Exchange(ref warnedOfAnotherSender, 1) == 0)
-            (collectionObserver.ExpressionObserver as ExpressionObserver)?.WarnElementChangeAnnouncedByAnotherSender(ToString(), sender.GetType());
+            collectionObserver.WarnElementChangeAnnouncedByAnotherSender(ToString(), sender.GetType());
         ((IElementListenerOwner)this).SharedChanged();
     }
 

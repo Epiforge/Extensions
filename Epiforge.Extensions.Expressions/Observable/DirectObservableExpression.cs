@@ -423,7 +423,7 @@ class DirectObservableExpression<TArgument, TResult> :
             base.NotifyDependentsChanged();
             return;
         }
-        if (Volatile.Read(ref disposing) != 0 || EvaluationAnnouncement.Enlisted(this, observer, ref notificationPending))
+        if (Volatile.Read(ref disposing) != 0 || EvaluationAnnouncement.Enlisted(this, observer.IsThreadSafe, ref notificationPending))
             return;
         RaiseIfEvaluationChanged();
     }
@@ -438,7 +438,7 @@ class DirectObservableExpression<TArgument, TResult> :
         if (Volatile.Read(ref disposing) != 0)
             return;
         notificationForced = true;
-        if (EvaluationAnnouncement.Enlisted(this, observer, ref notificationPending))
+        if (EvaluationAnnouncement.Enlisted(this, observer.IsThreadSafe, ref notificationPending))
             return;
         RaiseIfEvaluationChanged();
     }

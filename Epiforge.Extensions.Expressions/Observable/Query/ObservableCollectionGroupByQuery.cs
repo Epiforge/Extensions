@@ -14,7 +14,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
         access = new();
         collectionAndGroupingByKey = new(KeyEqualityComparer);
         groupings = [];
-        keys = new(this, collectionObserver.ExpressionObserver, keySelector, keyEqualityComparer, false);
+        keys = new(this, collectionObserver, keySelector, keyEqualityComparer, false);
     }
 
     readonly object access;

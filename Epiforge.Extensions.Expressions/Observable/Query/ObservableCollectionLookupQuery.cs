@@ -20,7 +20,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         groupings = [];
         groupingsQuery = this.collectionObserver.ObserveReadOnlyList(groupings);
         groupingByKey = groupingsQuery.ObserveToDictionary(groupingKey, KeyEqualityComparer);
-        keys = new(this, collectionObserver.ExpressionObserver, keySelector, keyEqualityComparer, true);
+        keys = new(this, collectionObserver, keySelector, keyEqualityComparer, true);
     }
 
     readonly object access;

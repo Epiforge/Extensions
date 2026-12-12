@@ -66,13 +66,13 @@ static class EvaluationAnnouncement
     /// <remarks>
     /// A pending notification may be another thread's, which may already have read the node without this thread's change, so where observations are shared between threads one seen pending is looked at again behind a full fence, as the thread raising it reads the node again behind one of its own before it finishes, and one of the two must then see the other
     /// </remarks>
-    internal static bool Enlisted(IEvaluationAnnouncer announcer, ExpressionObserver observer, ref bool notificationPending)
+    internal static bool Enlisted(IEvaluationAnnouncer announcer, bool isThreadSafe, ref bool notificationPending)
     {
         if (!PropagationScope.IsPropagating)
             return false;
         if (Volatile.Read(ref notificationPending))
         {
-            if (!observer.IsThreadSafe)
+            if (!isThreadSafe)
                 return true;
             Interlocked.MemoryBarrier();
             if (Volatile.Read(ref notificationPending))

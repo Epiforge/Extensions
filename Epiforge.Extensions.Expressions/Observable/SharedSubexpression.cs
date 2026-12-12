@@ -154,7 +154,7 @@ sealed class SharedSubexpression
     /// <summary>
     /// Observes every component reached outside the operands whose evaluation is deferred together, and each other component alone
     /// </summary>
-    internal static SharedSubexpression[] Group(ExpressionObserver observer, Component[] components, IReadOnlyList<(MethodCallExpression Placeholder, bool Eager)> resolved)
+    internal static SharedSubexpression[] Group(DirectEngine engine, Component[] components, IReadOnlyList<(MethodCallExpression Placeholder, bool Eager)> resolved)
     {
         var eager = new List<Component>();
         var lazy = new List<Component>();
@@ -169,9 +169,9 @@ sealed class SharedSubexpression
         var grouped = new SharedSubexpression[(eager.Count > 0 ? 1 : 0) + lazy.Count];
         var index = 0;
         if (eager.Count > 0)
-            grouped[index++] = new(observer, [.. eager], true);
+            grouped[index++] = new(engine, [.. eager], true);
         for (var i = 0; i < lazy.Count; ++i)
-            grouped[index++] = new(observer, [lazy[i]], false);
+            grouped[index++] = new(engine, [lazy[i]], false);
         return grouped;
     }
 
@@ -197,9 +197,9 @@ sealed class SharedSubexpression
         ReferenceEquals(x, y) || x is ValueType && x.Equals(y);
 
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The array is of object, whose array type every program already has")]
-    SharedSubexpression(ExpressionObserver observer, Component[] components, bool eager)
+    SharedSubexpression(DirectEngine engine, Component[] components, bool eager)
     {
-        this.observer = observer;
+        this.engine = engine;
         Components = components;
         Eager = eager;
         if (components.Length == 1)
@@ -236,9 +236,9 @@ sealed class SharedSubexpression
     /// Whether the subexpressions are reached wherever the lambda is evaluated, outside every operand whose evaluation is deferred, in which case an observation takes them as it is built rather than when an evaluation first reaches them
     /// </summary>
     internal readonly bool Eager;
+    readonly DirectEngine engine;
     internal DirectEvaluator Evaluator = DirectEvaluator.Ineligible;
     readonly List<(object?[] Pinned, ObservableExpression Observation, int Observations)> observations = [];
-    readonly ExpressionObserver observer;
     /// <summary>
     /// The type the shared observation's value is compared and defaulted by: that of the one subexpression, or of the values of all of them
     /// </summary>
@@ -269,7 +269,7 @@ sealed class SharedSubexpression
                 return taken;
         var pinned = new object?[Evaluator.FixedSubexpressions.Length];
         Array.Copy(values, ValueOffset, pinned, 0, pinned.Length);
-        var built = TypedBuild is { } typedBuild ? typedBuild(Evaluator, pinned) : observer.BuildShared(Evaluator, pinned);
+        var built = TypedBuild is { } typedBuild ? typedBuild(Evaluator, pinned) : engine.BuildShared(Evaluator, pinned);
         lock (access)
         {
             if (Take(values) is not { } taken)

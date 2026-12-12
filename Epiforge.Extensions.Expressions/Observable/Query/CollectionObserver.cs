@@ -20,8 +20,14 @@ public class CollectionObserver :
     {
         ArgumentNullException.ThrowIfNull(expressionObserver);
         ExpressionObserver = expressionObserver;
-        TraceLogger = expressionObserver is ExpressionObserver observer ? observer.TraceLogger : expressionObserver.Logger is { } logger ? new GuardedLogger(logger) : null;
+        Engine = expressionObserver is ExpressionObserver observer ? observer.Engine : new(expressionObserver);
+        TraceLogger = Engine.TraceLogger;
     }
+
+    /// <summary>
+    /// Gets the engine which compiles and builds what the queries observe by subscribing directly to their change sources, which is that of the expression observer where it is this library's own, so that the queries and that observer's own observations share what either compiled and registered, and otherwise one of this collection observer's own reading that observer's policy
+    /// </summary>
+    internal readonly DirectEngine Engine;
 
     /// <summary>
     /// Gets the logger the queries' own traces are written through, which is the expression observer's logger made unable to throw
@@ -74,6 +80,72 @@ public class CollectionObserver :
 
     /// <inheritdoc/>
     public IExpressionObserver ExpressionObserver { get; }
+
+    /// <summary>
+    /// Yields what evaluates a lambda where nothing it reads can change but named members of its argument, announced by the argument's own property changes, and subexpressions reading nothing of the argument, which are shared, and where one state serves every argument, so that whoever listens to each argument and to what is shared, and evaluates again, observes the lambda without an observation of each argument; otherwise nothing
+    /// </summary>
+    /// <remarks>
+    /// Whether a query observes its elements itself is said by <see cref="DirectEngine.ObservesElementsDirectly"/>, which follows the expression observer's option for this library's own observer and is false for any other. What is asked here is something only the engine of this library's own observer has: a lambda compiled so that one state can serve every argument. A query asks this only where <see cref="DirectEngine.ObservesElementsDirectly"/> says it may, which only that engine does, and observes its elements itself where this says it can
+    /// </remarks>
+    internal DirectEvaluator<TArgument, TResult>? ElementSourcedEvaluator<TArgument, TResult>(Expression<Func<TArgument, TResult>> lambdaExpression, out string? ineligibility)
+    {
+        ineligibility = null;
+        if (!Engine.UseObservationAcceleration)
+        {
+            ineligibility = "its observer does not subscribe directly to change sources";
+            return null;
+        }
+        var compiled = Engine.CompiledLambda(lambdaExpression, false);
+        if (compiled is not DirectEvaluator<TArgument, TResult> { Sites: { } sites } evaluator)
+        {
+            ineligibility = $"{lambdaExpression} cannot be observed by subscribing directly to its change sources";
+            return null;
+        }
+        if (evaluator.HeldCount != 0 || evaluator.DefersShared)
+        {
+            ineligibility = $"{lambdaExpression} makes values which must be held, or shares a subexpression it does not always evaluate";
+            return null;
+        }
+        var observesApart = !typeof(TArgument).IsValueType;
+        if (!observesApart && typeof(INotifyPropertyChanged).IsAssignableFrom(typeof(TArgument)))
+        {
+            ineligibility = "its elements are of a value type which announces its changes, which a query observing its elements itself does not listen to";
+            return null;
+        }
+        if (!observesApart && (evaluator.LinkCount != 0 || evaluator.FixedSubexpressions.Length != 0 || evaluator.Shared.Length != 0))
+        {
+            ineligibility = $"its elements are of a value type and {lambdaExpression} follows a reference, reads a value nothing announces a change to, or shares a subexpression";
+            return null;
+        }
+        for (var i = 0; i < sites.Length; ++i)
+            if (!sites[i].IsOfArgumentAlone && !(observesApart && (sites[i].Link >= 0 || sites[i].DeferredGroup != 0)))
+            {
+                ineligibility = $"{lambdaExpression} reads something other than members of its element and subexpressions which read nothing of its element";
+                return null;
+            }
+        var fixedSubexpressions = evaluator.FixedSubexpressions;
+        for (var i = 0; i < fixedSubexpressions.Length; ++i)
+            if (fixedSubexpressions[i] is MemberExpression && ReadsParameter(fixedSubexpressions[i]))
+            {
+                ineligibility = $"{lambdaExpression} reads a value nothing announces a change to through its element";
+                return null;
+            }
+        return evaluator;
+    }
+
+    /// <summary>
+    /// Observes an expression, without optimizing it, for a consumer within the library which decides by a comparer of its own whether a result differs from the one before it, so that the observation announces every result the comparer tells apart from the last and none it holds equal to it. The consumer keeps what the observations of its expression share, which is made the first time it asks. An expression observed by a graph of observable expressions, or by an expression observer other than this library's, announces as it does for any consumer
+    /// </summary>
+    [return: DisposeWhenDiscarded]
+    internal IObservableExpression<TArgument, TResult> ObserveComparingBy<TArgument, TResult>(Expression<Func<TArgument, TResult>> expression, TArgument argument, IEqualityComparer<TResult> resultComparer, ref DirectEvaluator? comparing)
+    {
+        if (!Engine.UseObservationAcceleration)
+            return ExpressionObserver.ObserveWithoutOptimization(expression, argument);
+        comparing ??= Engine.CompiledLambda(expression, false) is DirectEvaluator<TArgument, TResult> { Sites: not null } compiled ? compiled.ComparingBy(resultComparer) : DirectEvaluator.Ineligible;
+        if (comparing.Sites is null)
+            return ExpressionObserver.ObserveWithoutOptimization(expression, argument);
+        return Engine.ObserveComparing<TArgument, TResult>(comparing, argument);
+    }
 
     /// <inheritdoc/>
     public IObservableCollectionQuery<object?> ObserveEnumerable(IEnumerable enumerable)
@@ -373,4 +445,25 @@ public class CollectionObserver :
         }
         return false;
     }
+
+    /// <summary>
+    /// Warns that a query built while <see cref="IExpressionObserver.ObservesElementsDirectly"/> is on builds an observation of each element instead, naming the query and why
+    /// </summary>
+    internal void WarnElementsNotObservedDirectly(string query, string ineligibility) =>
+        TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_QueryNotObservingElementsDirectly, "{Query} builds an observation of each element rather than observing its elements itself, as its observer's ObservesElementsDirectly asks, because {Ineligibility}", query, ineligibility);
+
+    /// <summary>
+    /// Warns that a query observing its elements itself heard a change announced by an object which is not one of its elements, naming the query and the type of that object; the query evaluates every element again for each such change
+    /// </summary>
+    internal void WarnElementChangeAnnouncedByAnotherSender(string query, Type senderType) =>
+        TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_ElementChangeAnnouncedByAnotherSender, "{Query} heard a change announced by an object of type {SenderType}, which is not one of its elements; its results stay right, since it evaluates every element again for each such change. The usual cause is an element raising PropertyChanged with another object as the sender, where it is to raise it with itself as the sender or with none; an element leaving the query while a change it announced is still on its way can also cause it", query, senderType);
+
+    static bool ReadsParameter(Expression? expression) =>
+        expression switch
+        {
+            ParameterExpression => true,
+            MemberExpression memberExpression => ReadsParameter(memberExpression.Expression),
+            UnaryExpression unaryExpression => ReadsParameter(unaryExpression.Operand),
+            _ => false
+        };
 }

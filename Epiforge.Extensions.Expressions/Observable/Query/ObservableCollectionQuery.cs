@@ -1458,7 +1458,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         if (isBuiltCached)
         {
             if (built.WhyElementsAreNotObservedDirectly is { } ineligibility)
-                ((ExpressionObserver)collectionObserver.ExpressionObserver).WarnElementsNotObservedDirectly($"ObserveOrderBy({string.Join(", ", key.Select(selectorAndDirection => selectorAndDirection.selector))})", ineligibility);
+                collectionObserver.WarnElementsNotObservedDirectly($"ObserveOrderBy({string.Join(", ", key.Select(selectorAndDirection => selectorAndDirection.selector))})", ineligibility);
             return built.AsScoped();
         }
         return ObservableQuery.ReleaseLosingBuild(built, orderByQuery.AsScoped());
@@ -1534,13 +1534,13 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             }
         }
         ObservableCollectionQuery<TResult> built;
-        var directObserver = collectionObserver.ExpressionObserver.ObservesElementsDirectly ? collectionObserver.ExpressionObserver as ExpressionObserver : null;
+        var observesElementsDirectly = collectionObserver.Engine.ObservesElementsDirectly;
         string? ineligibility = null;
-        if (directObserver is not null && typeof(TElement).IsValueType)
+        if (observesElementsDirectly && typeof(TElement).IsValueType)
             ineligibility = "its elements are of a value type";
-        if (directObserver is not null && ineligibility is null && directObserver.ElementSourcedEvaluator(key, out ineligibility) is { } elementEvaluator)
+        if (observesElementsDirectly && ineligibility is null && collectionObserver.ElementSourcedEvaluator(key, out ineligibility) is { } elementEvaluator)
         {
-            built = new ObservableCollectionElementSelectQuery<TElement, TResult>(collectionObserver, directObserver, this, key, elementEvaluator);
+            built = new ObservableCollectionElementSelectQuery<TElement, TResult>(collectionObserver, this, key, elementEvaluator);
         }
         else
             built = new ObservableCollectionSelectQuery<TElement, TResult>(collectionObserver, this, key);
@@ -1564,8 +1564,8 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         }
         if (isBuiltCached)
         {
-            if (directObserver is not null && ineligibility is not null)
-                directObserver.WarnElementsNotObservedDirectly($"ObserveSelect({key})", ineligibility);
+            if (observesElementsDirectly && ineligibility is not null)
+                collectionObserver.WarnElementsNotObservedDirectly($"ObserveSelect({key})", ineligibility);
             return built.AsScoped();
         }
         return ObservableQuery.ReleaseLosingBuild(built, ((ObservableCollectionQuery<TResult>)selectQuery).AsScoped());
@@ -2037,9 +2037,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var key = predicate;
         if (collectionObserver.ExpressionObserver.Optimizer is { } optimizer)
             key = (Expression<Func<TElement, bool>>)optimizer(key);
-        var directObserver = collectionObserver.ExpressionObserver.ObservesElementsDirectly ? collectionObserver.ExpressionObserver as ExpressionObserver : null;
+        var observesElementsDirectly = collectionObserver.Engine.ObservesElementsDirectly;
         string? ineligibility = null;
-        if (directObserver is not null && directObserver.ElementSourcedEvaluator(key, out ineligibility) is { } elementEvaluator)
+        if (observesElementsDirectly && collectionObserver.ElementSourcedEvaluator(key, out ineligibility) is { } elementEvaluator)
         {
             ObservableCollectionElementWhereQuery<TElement> elementWhereQuery;
             lock (ChildrenAccess)
@@ -2050,7 +2050,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
                     return elementWhereQuery.AsScoped();
                 }
             }
-            var listening = new ObservableCollectionElementWhereQuery<TElement>(collectionObserver, directObserver, this, key, elementEvaluator);
+            var listening = new ObservableCollectionElementWhereQuery<TElement>(collectionObserver, this, key, elementEvaluator);
             listening.Observations = 1;
             listening.Initialize();
             lock (ChildrenAccess)
@@ -2096,8 +2096,8 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         }
         if (isBuiltCached)
         {
-            if (directObserver is not null && ineligibility is not null)
-                directObserver.WarnElementsNotObservedDirectly($"ObserveWhere({key})", ineligibility);
+            if (observesElementsDirectly && ineligibility is not null)
+                collectionObserver.WarnElementsNotObservedDirectly($"ObserveWhere({key})", ineligibility);
             return built.AsScoped();
         }
         return ObservableQuery.ReleaseLosingBuild(built, whereQuery.AsScoped());

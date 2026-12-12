@@ -883,7 +883,7 @@ abstract class ScopedObservableExpression :
 
     void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency)
     {
-        if (EvaluationAnnouncement.Enlisted(this, observer, ref notificationPending))
+        if (EvaluationAnnouncement.Enlisted(this, observer.IsThreadSafe, ref notificationPending))
             return;
         RaiseIfEvaluationChanged();
     }
@@ -891,7 +891,7 @@ abstract class ScopedObservableExpression :
     void IObservableExpressionDependent.OnDependencyValueContentsChanged(ObservableExpression dependency)
     {
         notificationForced = true;
-        if (EvaluationAnnouncement.Enlisted(this, observer, ref notificationPending))
+        if (EvaluationAnnouncement.Enlisted(this, observer.IsThreadSafe, ref notificationPending))
             return;
         RaiseIfEvaluationChanged();
     }

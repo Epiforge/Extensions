@@ -160,12 +160,12 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     [ThreadStatic]
     static Take? currentTake;
 
-    internal ObservableCollectionElementSelectQuery(CollectionObserver collectionObserver, ExpressionObserver expressionObserver, ObservableCollectionQuery<TElement> source, Expression<Func<TElement, TResult>> selector, DirectEvaluator<TElement, TResult> evaluator) :
+    internal ObservableCollectionElementSelectQuery(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> source, Expression<Func<TElement, TResult>> selector, DirectEvaluator<TElement, TResult> evaluator) :
         base(collectionObserver)
     {
         this.source = source;
         Selector = selector;
-        listener = new(collectionObserver, expressionObserver, selector, evaluator, this) { OwnerHoldsByThread = true };
+        listener = new(collectionObserver, collectionObserver.Engine, selector, evaluator, this) { OwnerHoldsByThread = true };
         canReachBeyond = ReachesBeyond(evaluator);
     }
 
@@ -526,7 +526,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     void IElementListenerOwner.ChangedByAnotherSender(object sender)
     {
         if (Interlocked.Exchange(ref warnedOfAnotherSender, 1) == 0)
-            (collectionObserver.ExpressionObserver as ExpressionObserver)?.WarnElementChangeAnnouncedByAnotherSender(ToString(), sender.GetType());
+            collectionObserver.WarnElementChangeAnnouncedByAnotherSender(ToString(), sender.GetType());
         ((IElementListenerOwner)this).SharedChanged();
     }
 

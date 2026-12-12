@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 /// <summary>
-/// A listener of a query which observes its elements itself, as its observer knows it so as to give it a change it would otherwise not hear because a handler of another query threw as that query heard it
+/// A listener of a query which observes its elements itself, as the engine of its expression observer knows it so as to give it a change it would otherwise not hear because a handler of another query threw as that query heard it
 /// </summary>
 interface IElementListener
 {
@@ -119,7 +119,7 @@ static class ElementListenerThread
 /// <para>A unit is whatever the owning query keeps one evaluation of the lambda for: one occurrence of an element, or an element. An evaluation is observed apart, by an observation of its own, where it reached something which is neither of the element nor shared, where the element is itself a collection or a dictionary the lambda watches, or where a value the lambda reads which nothing announces a change to is no longer what it was when the evaluations sharing the states began, since an observation resolves such values as it is built. A unit of an element another unit of which is observed apart already arrives observed apart too, and so is one evaluated for a change while an earlier unit of its element is observed apart, so that every unit of the element after one observed apart is taken by its observation, and the units are taken in the order they arrived.</para>
 /// <para>The evaluations made as elements arrive are made with the owning query's lock held, as it builds an observation with its lock held, and with a state of their own. The evaluations made as elements and what is shared change are made with no lock held, on the thread which raised the change and with a state that thread holds for as long as it is evaluating, so that no change waits on a lock while an element is being read and two threads changing two elements do not wait on each other. Only a change of a unit which another change of that same unit is being evaluated for, or held by a thread taking a change of what the lambda shares for many units at once, is left to that thread, which evaluates again before it lets the unit go, as an observation does.</para>
 /// </remarks>
-sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObserver, ExpressionObserver expressionObserver, Expression<Func<TElement, TResult>> lambda, DirectEvaluator<TElement, TResult> evaluator, IElementListenerOwner owner) :
+sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObserver, DirectEngine engine, Expression<Func<TElement, TResult>> lambda, DirectEvaluator<TElement, TResult> evaluator, IElementListenerOwner owner) :
     IElementListener,
     IEvaluationAnnouncer,
     IObservableExpressionDependent
@@ -322,7 +322,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     /// </summary>
     int evaluatingArrivals;
     /// <summary>
-    /// Whether this listener's observer knows it, as it does once it has listened to an element, so as to give it a change a handler of another query kept it from hearing
+    /// Whether this listener's engine knows it, as it does once it has listened to an element, so as to give it a change a handler of another query kept it from hearing
     /// </summary>
     bool heardPastThrow;
     /// <summary>
@@ -642,7 +642,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     }
 
     /// <remarks>
-    /// Where what this does for a change of an element throws, its observer gives the change to what the exception keeps the element from calling, at once where this thread holds no query's change lock and is neither letting go of a query nor finding an ordering's rank query, and otherwise once it is not, since giving it enters every query of the observer and a thread holding one query's lock is not to wait on another's; the exception is rethrown at once. A change raised with no sender is not given, and where an element's or a result's own equality, hash code or comparison raises a change as a query compares it, the change may be given while that query's lock is held
+    /// Where what this does for a change of an element throws, its engine gives the change to what the exception keeps the element from calling, at once where this thread holds no query's change lock and is neither letting go of a query nor finding an ordering's rank query, and otherwise once it is not, since giving it enters every query of the engine and a thread holding one query's lock is not to wait on another's; the exception is rethrown at once. A change raised with no sender is not given, and where an element's or a result's own equality, hash code or comparison raises a change as a query compares it, the change may be given while that query's lock is held
     /// </remarks>
     void ElementPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -664,10 +664,10 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     }
 
     /// <summary>
-    /// Has this listener's observer give a change this listener heard, which a handler of its query threw for, to what the exception keeps the element from calling, once this thread holds no query's lock counted as one; kept apart from <see cref="ElementPropertyChanged"/> so that what the action captures is allocated only where a handler throws
+    /// Has this listener's engine give a change this listener heard, which a handler of its query threw for, to what the exception keeps the element from calling, once this thread holds no query's lock counted as one; kept apart from <see cref="ElementPropertyChanged"/> so that what the action captures is allocated only where a handler throws
     /// </summary>
     void HearPastThrowOnceQueryLocksReleased(object sender, PropertyChangedEventArgs e) =>
-        ObservableQuery.DeferUntilQueryLocksReleased(() => expressionObserver.HearPastThrow(this, sender, e));
+        ObservableQuery.DeferUntilQueryLocksReleased(() => engine.HearPastThrow(this, sender, e));
 
     void IElementListener.HearAgain(object sender, PropertyChangedEventArgs e)
     {
@@ -1002,7 +1002,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             return;
         if (!heardPastThrow)
         {
-            expressionObserver.AddElementListener(this);
+            engine.AddElementListener(this);
             heardPastThrow = true;
         }
         ((INotifyPropertyChanged)element!).PropertyChanged += elementPropertyChangedHandler ??= ElementPropertyChanged;
@@ -1050,7 +1050,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
 
     void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency)
     {
-        if (!EvaluationAnnouncement.Enlisted(this, expressionObserver, ref reevaluationPending))
+        if (!EvaluationAnnouncement.Enlisted(this, engine.IsThreadSafe, ref reevaluationPending))
             Enter(sharedChanged, null, always);
     }
 
@@ -1140,7 +1140,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     {
         Interlocked.Exchange(ref released, 1);
         if (heardPastThrow)
-            expressionObserver.RemoveElementListener(this);
+            engine.RemoveElementListener(this);
         ExceptionDispatchInfo? thrown = null;
         if (apart is { } observed)
         {
@@ -1253,7 +1253,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     internal Exception NeverSettled(TElement element)
     {
         var fault = new InvalidOperationException($"{element} announced a change to a member it read during every evaluation, so its evaluation never settled");
-        expressionObserver.TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_EvaluationNeverSettled, fault, "{Element} is held as faulted by {Lambda} because it announced a change to a member it read during each of {Evaluations} evaluations in a row on the thread evaluating it, so its evaluation never settled", element, lambda, ObservableExpression.UnsettledEvaluationLimit);
+        engine.TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_EvaluationNeverSettled, fault, "{Element} is held as faulted by {Lambda} because it announced a change to a member it read during each of {Evaluations} evaluations in a row on the thread evaluating it, so its evaluation never settled", element, lambda, ObservableExpression.UnsettledEvaluationLimit);
         return fault;
     }
 
