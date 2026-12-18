@@ -283,7 +283,7 @@ public class InterruptsAtEveryWait
         InterruptedPlays.HandOffs.Select(handOff => new object[] { handOff });
 
     /// <summary>
-    /// A query which hands work of the library's own to a thread it does not own, whose thread is interrupted at each point in turn as it does that work, which leaves no interrupt set on a thread of the pool for the pool's own waits to meet, reporting it once instead, a context's own thread seeing the interrupt once at its next wait with nothing reported, a context pumped on a thread of the pool it holds taken for the pool, nothing escaping what was handed to a context, no interrupt on the thread which changed the source, and the query a copy of its source; the count is loose, at most one report, for the base context's eventual cases, where a delivery sometimes leaves the interrupt it met unreported, a known defect whose fix is to be proved by asking for exactly one there too
+    /// A query which hands work of the library's own to a thread it does not own, whose thread is interrupted at each point in turn as it does that work, which leaves no interrupt set on a thread of the pool for the pool's own waits to meet, reporting it once instead, a context's own thread seeing the interrupt once at its next wait with nothing reported, a context pumped on a thread of the pool it holds taken for the pool, nothing escaping what was handed to a context, no interrupt on the thread which changed the source, and the query a copy of its source
     /// </summary>
     [TestMethod]
     [DynamicData(nameof(HandOffs))]

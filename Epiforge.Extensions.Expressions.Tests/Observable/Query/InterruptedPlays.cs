@@ -879,6 +879,34 @@ public static class InterruptedPlays
     }
 
     /// <summary>
+    /// A context which runs what is posted to it as the base one does, on threads of the pool in no order, and which can be waited for until it has run all of it
+    /// </summary>
+    sealed class PooledContext :
+        SynchronizationContext
+    {
+        int posted;
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            Interlocked.Increment(ref posted);
+            base.Post(_ =>
+            {
+                try
+                {
+                    d(state);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref posted);
+                }
+            }, null);
+        }
+
+        public bool Settle() =>
+            SpinWait.SpinUntil(() => Volatile.Read(ref posted) == 0, 5000);
+    }
+
+    /// <summary>
     /// The ways in which a query hands work of the library's own to threads it does not own: each kind of query kept eventually consistent and each kept by sending, for collections and dictionaries, with each kind of context that runs what it is handed on another thread, the base context, which posts to the thread pool, the library's own async context, which runs everything on the pool, and a context with a thread of its own; the base context runs what is sent to it on the sending thread, handing nothing off; and a context which pumps on a thread of the pool it holds for good, which the library cannot tell from the pool, a limit these pin
     /// </summary>
     internal static readonly string[] HandOffs =
@@ -898,7 +926,7 @@ public static class InterruptedPlays
     ];
 
     /// <summary>
-    /// A query which hands work of the library's own to a thread it does not own, in the way specified, whose thread is interrupted at the point specified as it does that work; after which no interrupt is left set on a thread of the pool, which reports the interrupt once instead, a context's own thread sees the interrupt once at its next wait, with nothing reported, a context pumped on a thread of the pool it holds is taken for the pool, its thread seeing nothing and the interrupt reported once, nothing escapes what was handed to the context, no interrupt reaches the thread which changed the source, and the query is a copy of its source, read, where the context has no thread of its own and so reads are not serialized with its deliveries, once its deliveries have stopped; a delivery on such a context sometimes leaves the interrupt it met unreported, a known defect, so at most one report is asked for there, and asking for exactly one, as everywhere else, is how its fix is to be proved
+    /// A query which hands work of the library's own to a thread it does not own, in the way specified, whose thread is interrupted at the point specified as it does that work; after which no interrupt is left set on a thread of the pool, which reports the interrupt once instead, a context's own thread sees the interrupt once at its next wait, with nothing reported, a context pumped on a thread of the pool it holds is taken for the pool, its thread seeing nothing and the interrupt reported once, nothing escapes what was handed to the context, no interrupt reaches the thread which changed the source, and the query is a copy of its source, read, where the context has no thread of its own and so reads are not serialized with its deliveries, once its deliveries are done; nothing it handed to a context is left to run when it ends, since the interrupt of the next such play could then be met in it
     /// </summary>
     public static (bool Interrupted, string? Wrong) PlayHandedOffWork(string handOff, int point, Action<Func<string, bool>?> setReached)
     {
@@ -914,7 +942,13 @@ public static class InterruptedPlays
         var isPumpedOnThePool = handOff.Contains("pumped on a thread of the pool", StringComparison.Ordinal);
         var ownedContext = handOff.Contains("a thread of its own", StringComparison.Ordinal) || isPumpedOnThePool ? new ThreadOwnedContext(isPumpedOnThePool) : null;
         using var asyncContext = handOff.Contains("an async context", StringComparison.Ordinal) ? new AsyncSynchronizationContext() : null;
-        SynchronizationContext? context = ownedContext ?? asyncContext ?? (handOff.Contains("the base context", StringComparison.Ordinal) ? new SynchronizationContext() : null);
+        var pooledContext = handOff.Contains("the base context", StringComparison.Ordinal) ? new PooledContext() : null;
+        var context = ownedContext ?? asyncContext ?? (SynchronizationContext?)pooledContext;
+        void settle()
+        {
+            Assert.IsTrue(pooledContext?.Settle() ?? true, "what was handed to the context was never done");
+            asyncContext?.Send(static _ => { }, null);
+        }
         var isSent = handOff.EndsWith("sent", StringComparison.Ordinal);
         var access = new object();
         var list = new ObservableRangeCollection<int>([1, 2, 3]);
@@ -922,11 +956,13 @@ public static class InterruptedPlays
         IDisposable root;
         IDisposable query;
         Func<bool> isRight;
+        Func<int> countOf;
         if (isDictionary)
         {
             var dictionaryRoot = observer.ObserveReadOnlyDictionary(dictionary);
             var dictionaryQuery = isSent ? dictionaryRoot.ObserveUsingSynchronizationContext(context!) : dictionaryRoot.ObserveUsingSynchronizationContextEventually(context!);
             (root, query) = (dictionaryRoot, dictionaryQuery);
+            countOf = () => dictionaryQuery.Count;
             isRight = () => dictionaryQuery.OrderBy(entry => entry.Key).SequenceEqual(dictionary.OrderBy(entry => entry.Key));
         }
         else
@@ -943,6 +979,7 @@ public static class InterruptedPlays
                 _ => isSent ? listRoot.ObserveUsingSynchronizationContext(context!) : listRoot.ObserveUsingSynchronizationContextEventually(context!)
             };
             (root, query) = (listRoot, listQuery);
+            countOf = () => listQuery.Count;
             isRight = () =>
             {
                 lock (access)
@@ -950,8 +987,6 @@ public static class InterruptedPlays
             };
         }
         var isUnserialized = ownedContext is null && context is not null && !isSent;
-        var delivered = 0;
-        ((INotifyCollectionChanged)query).CollectionChanged += (_, _) => Interlocked.Increment(ref delivered);
         var changer = Thread.CurrentThread;
         var reached = 0;
         var interrupted = false;
@@ -1037,12 +1072,10 @@ public static class InterruptedPlays
             for (var i = 0; i < 100 && !right; ++i)
             {
                 if (isUnserialized)
-                    for (var before = Volatile.Read(ref delivered); ; before = Volatile.Read(ref delivered))
-                    {
-                        Thread.Sleep(100);
-                        if (Volatile.Read(ref delivered) == before)
-                            break;
-                    }
+                {
+                    _ = countOf();
+                    settle();
+                }
                 right = isRight();
                 if (!right)
                     Thread.Sleep(10);
@@ -1060,13 +1093,14 @@ public static class InterruptedPlays
             ownedContext?.Dispose();
             var wrong = (changerInterrupted ?? "") + (leftSet != 0 ? "a thread of the pool was left interrupted, " : "") + (seen != (isOwnersThread ? 1 : 0) ? $"the context's thread saw the interrupt {seen} times, " : "") + (escaped != 0 ? $"{escaped} escaped what was handed to the context, " : "") + (right ? "" : "the query is behind its source, ");
             lock (reports)
-                if ((isUnserialized ? reports.Count > 1 : reports.Count != (isOwnersThread ? 0 : 1)) || reports.Any(report => report.Kind != ObserverFaultKind.Interrupt))
+                if (reports.Count != (isOwnersThread ? 0 : 1) || reports.Any(report => report.Kind != ObserverFaultKind.Interrupt))
                     wrong += $"{reports.Count} reported{(reports.Count == 0 ? "" : $" ({reports[0].Kind}: {reports[0].Exception.Message})")}, ";
             return (true, wrong.Length == 0 ? null : $"{wrong}interrupted at {where}");
         }
         finally
         {
             setReached(null);
+            settle();
         }
     }
 
