@@ -70,14 +70,15 @@ public class InterruptsAtEveryWait
             var reach = new Mono.Cecil.MethodDefinition("Reach", Mono.Cecil.MethodAttributes.Public | Mono.Cecil.MethodAttributes.Static, module.TypeSystem.Boolean);
             reach.Parameters.Add(new(module.TypeSystem.String));
             var il = reach.Body.GetILProcessor();
-            var nothing = il.Create(Mono.Cecil.Cil.OpCodes.Ldc_I4_0);
+            var nothing = il.Create(Mono.Cecil.Cil.OpCodes.Pop);
             il.Emit(Mono.Cecil.Cil.OpCodes.Ldsfld, reached);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Dup);
             il.Emit(Mono.Cecil.Cil.OpCodes.Brfalse, nothing);
-            il.Emit(Mono.Cecil.Cil.OpCodes.Ldsfld, reached);
             il.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_0);
             il.Emit(Mono.Cecil.Cil.OpCodes.Callvirt, module.ImportReference(typeof(Func<string, bool>).GetMethod(nameof(Func<string, bool>.Invoke))));
             il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
             il.Append(nothing);
+            il.Emit(Mono.Cecil.Cil.OpCodes.Ldc_I4_0);
             il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
             points.Methods.Add(reach);
             module.Types.Add(points);
