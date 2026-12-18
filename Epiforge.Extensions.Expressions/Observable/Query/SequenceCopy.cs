@@ -107,6 +107,12 @@ sealed class SequenceCopy<TElement>(ObservableQuery owner, IEnumerable sequence)
         isStale = true;
 
     /// <summary>
+    /// Gets whether the sequence is a query of this library, which is read under its own locks and so may be read by any thread
+    /// </summary>
+    internal bool IsOfQuery =>
+        takenUp.IsOfQuery;
+
+    /// <summary>
     /// Reads the sequence again
     /// </summary>
     internal List<TElement> ReadAfresh() =>

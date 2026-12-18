@@ -470,10 +470,13 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     }
 
     /// <summary>
-    /// Owes the change of a sequence which an interrupt kept from being followed, apart from where changes are followed so that what it captures is made only for an interrupt
+    /// Owes the thread the interrupt which kept a change of a sequence from being followed, leaving the copy stale, so that the sequence is read afresh as its next change is announced, on the thread announcing it, which may read it then; only a query of this library, which is read under its own locks, is read again sooner, when the engine is next used, apart from where changes are followed so that what that captures is made only for an interrupt
     /// </summary>
+    /// <remarks>
+    /// Any other thread may be using the engine while the sequence's owner changes it, and reading a sequence of the consumer's then could read it torn; until the sequence next changes, the query holds what it held before the change it missed
+    /// </remarks>
     bool OweStale(SequenceCopy<TElement> copy, Exception exception) =>
-        OweAgain(exception, () => FollowStale(copy));
+        copy.IsOfQuery ? OweAgain(exception, () => FollowStale(copy)) : OwedInterrupts.Owe(exception);
 
     /// <summary>
     /// Reads a sequence again for a change of it an interrupt kept from being followed, unless a later change has had it read again since

@@ -68,7 +68,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
         {
             FollowCollectionChange(e);
         }
-        catch (ThreadInterruptedException ex) when (OweAgain(ex, Reconcile))
+        catch (ThreadInterruptedException ex) when (OweBehind(ex))
         {
         }
     }
@@ -116,6 +116,22 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
     }
 
     /// <summary>
+    /// Owes the thread the interrupt which cut short following a change of the dictionary, leaving the copy behind, so that all of the dictionary is read as its next change is announced, on the thread announcing it, which may read it then; only a dictionary of this library, which is read under its own locks, is read again sooner, when the engine is next used
+    /// </summary>
+    /// <remarks>
+    /// Any other thread may be using the engine while the dictionary's owner changes it, and reading a dictionary of the consumer's then could read it torn; until the dictionary next changes, the query holds what it held before the change it missed
+    /// </remarks>
+    bool OweBehind(Exception exception)
+    {
+        if (ReadOnlyDictionary is IObservableQuery)
+            return OweAgain(exception, Reconcile);
+        if (!OwedInterrupts.Owe(exception))
+            return false;
+        isBehind = true;
+        return true;
+    }
+
+    /// <summary>
     /// Yields the keys a change the dictionary announced as a collection does names, or nothing where it names something which is none of the dictionary's pairs
     /// </summary>
     static List<TKey>? KeysNamed(NotifyCollectionChangedEventArgs e)
@@ -153,7 +169,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
         {
             FollowDictionaryChange(e);
         }
-        catch (ThreadInterruptedException ex) when (OweAgain(ex, Reconcile))
+        catch (ThreadInterruptedException ex) when (OweBehind(ex))
         {
         }
     }
@@ -199,7 +215,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
         {
             FollowBoxedChange(e);
         }
-        catch (ThreadInterruptedException ex) when (OweAgain(ex, Reconcile))
+        catch (ThreadInterruptedException ex) when (OweBehind(ex))
         {
         }
     }

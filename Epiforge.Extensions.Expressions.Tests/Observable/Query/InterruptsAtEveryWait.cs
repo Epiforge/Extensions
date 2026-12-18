@@ -153,6 +153,7 @@ public class InterruptsAtEveryWait
             playDisposals = (Func<string, int, Action<Func<string, bool>?>, (bool, string?)>)Named(typeof(InterruptsAtEveryWait).Assembly.GetName().Name!).GetType(typeof(InterruptedPlays).FullName!)!.GetMethod(nameof(InterruptedPlays.PlayDisposals))!.CreateDelegate(typeof(Func<string, int, Action<Func<string, bool>?>, (bool, string?)>));
             playDisposalBeforeAUse = (Func<string, string, int, Action<Func<string, bool>?>, (bool, string?)>)Named(typeof(InterruptsAtEveryWait).Assembly.GetName().Name!).GetType(typeof(InterruptedPlays).FullName!)!.GetMethod(nameof(InterruptedPlays.PlayDisposalBeforeAUse))!.CreateDelegate(typeof(Func<string, string, int, Action<Func<string, bool>?>, (bool, string?)>));
             playHandedOffWork = (Func<string, int, Action<Func<string, bool>?>, (bool, string?)>)Named(typeof(InterruptsAtEveryWait).Assembly.GetName().Name!).GetType(typeof(InterruptedPlays).FullName!)!.GetMethod(nameof(InterruptedPlays.PlayHandedOffWork))!.CreateDelegate(typeof(Func<string, int, Action<Func<string, bool>?>, (bool, string?)>));
+            playRootChangedAsAnotherReads = (Func<string, int, int, Action<Func<string, bool>?>, (int, string?)>)Named(typeof(InterruptsAtEveryWait).Assembly.GetName().Name!).GetType(typeof(InterruptedPlays).FullName!)!.GetMethod(nameof(InterruptedPlays.PlayRootChangedAsAnotherReads))!.CreateDelegate(typeof(Func<string, int, int, Action<Func<string, bool>?>, (int, string?)>));
             setReached = reached =>
             {
                 foreach (var point in points)
@@ -163,6 +164,7 @@ public class InterruptsAtEveryWait
         readonly Func<string, bool, int, Action<Func<string, bool>?>, (bool, string?)> play;
         readonly Func<string, int, Action<Func<string, bool>?>, (bool, string?)> playDisposals;
         readonly Func<string, string, int, Action<Func<string, bool>?>, (bool, string?)> playDisposalBeforeAUse;
+        readonly Func<string, int, int, Action<Func<string, bool>?>, (int, string?)> playRootChangedAsAnotherReads;
         readonly Func<string, int, Action<Func<string, bool>?>, (bool, string?)> playHandedOffWork;
         readonly Action<Func<string, bool>?> setReached;
 
@@ -193,6 +195,9 @@ public class InterruptsAtEveryWait
         public (bool Interrupted, string? Wrong) PlayDisposalBeforeAUse(string path, string use, int point) =>
             playDisposalBeforeAUse(path, use, point, setReached);
 
+        public (int Interrupts, string? Wrong) PlayRootChangedAsAnotherReads(string reading, int seed, int perMille) =>
+            playRootChangedAsAnotherReads(reading, seed, perMille, setReached);
+
         public (bool Interrupted, string? Wrong) PlayHandedOffWork(string handOff, int point) =>
             playHandedOffWork(handOff, point, setReached);
     }
@@ -222,7 +227,7 @@ public class InterruptsAtEveryWait
     }
 
     /// <summary>
-    /// Once the copy has done everything before; a query kept by a synchronization callback shows, until its source changes again, either all it did before the change or all its source holds
+    /// Once the copy has done everything before; every query is right after the source's next change. Until then, one kept by a synchronization callback shows either all it did before the change or all its source holds, and so does every query over a source whose change the query reading it was kept from taking
     /// </summary>
     [TestMethod]
     [DynamicData(nameof(Plays))]
@@ -298,6 +303,34 @@ public class InterruptsAtEveryWait
         }
         AssertRight(point => copy.PlayHandedOffWork(handOff, point));
         copy.Unload();
+    }
+
+    static IEnumerable<object[]> Readings =>
+        InterruptedPlays.Readings.Select(reading => new object[] { reading });
+
+    /// <summary>
+    /// A root query whose source is changed by threads interrupted at random, as another thread reads or changes as specified, 600 times, a copy of its source each time once the source has changed once more with no interrupt; owed work never reads a source on a thread which may not read it then
+    /// </summary>
+    /// <remarks>
+    /// Where owed work read a source on any thread, two writers sharing a lock were wrong in one play of some thousands, so that reading passing once says little; with nothing else, no play ever was, which makes that one a control
+    /// </remarks>
+    [TestMethod]
+    [DynamicData(nameof(Readings))]
+    public void ARootChangedByInterruptedThreadsIsACopyOfItsSourceAfterItsNextChange(string reading)
+    {
+        var copy = new Copy();
+        var wrong = new List<string>();
+        var interrupts = 0;
+        for (var seed = 0; seed < 600; ++seed)
+        {
+            var (had, found) = copy.PlayRootChangedAsAnotherReads(reading, seed, new[] { 5, 20, 60 }[seed % 3]);
+            interrupts += had;
+            if (found is not null)
+                wrong.Add($"seed {seed}: {found}");
+        }
+        copy.Unload();
+        Assert.AreNotEqual(0, interrupts, "nothing was interrupted, so this row does not try what it is for");
+        Assert.AreEqual(0, wrong.Count, $"wrong in {wrong.Count} of 600 plays: {string.Join(Environment.NewLine, wrong.Take(10))}");
     }
 
     /// <summary>

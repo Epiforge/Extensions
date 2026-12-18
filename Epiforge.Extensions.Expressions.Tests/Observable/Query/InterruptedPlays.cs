@@ -398,6 +398,18 @@ public static class InterruptedPlays
         var numbers = new ObservableDictionary<int, int> { [1] = 1, [3] = 3, [5] = 5 };
         var queries = name == "building" ? [] : Queries(observer, source, limit, made, numbers);
         var before = ShownByTheCallback(queries);
+        var changesSource = name is "an addition" or "additions" or "a removal" or "a replacement" or "a move" or "a reset" or "a dictionary" or "a reset of a dictionary";
+        var all = changesSource ? queries.ToDictionary(query => query.Name, query => query.Shows()) : before;
+        Func<string> rootsShow = () => "";
+        if (changesSource)
+        {
+            var root = observer.ObserveReadOnlyList(source);
+            var dictionaryRoot = observer.ObserveReadOnlyDictionary(numbers);
+            made.Add(root);
+            made.Add(dictionaryRoot);
+            rootsShow = () => $"{Shown(root.Select(item => item.Rank))}; {Shown(dictionaryRoot.OrderBy(pair => pair.Key))}";
+        }
+        var rootsShowed = rootsShow();
         var changing = 0;
         var reached = 0;
         var interrupted = false;
@@ -481,7 +493,7 @@ public static class InterruptedPlays
                 return (interrupted, $"{threw.GetType().Name} {threw.Message} {threw.InnerException?.GetType().Name} was thrown for an interrupt at {where}");
             if (queries.Count == 0)
                 queries = Queries(observer, source, limit, made, numbers);
-            AssertShowRight(queries, $"interrupted at {where}", before);
+            AssertShowRight(queries, $"interrupted at {where}", rootsShow() == rootsShowed ? all : before);
             source.Insert(0, new Item(9));
             items[2].Rank = 4;
             limit.Rank = 4;
@@ -1102,6 +1114,226 @@ public static class InterruptedPlays
             setReached(null);
             settle();
         }
+    }
+
+    /// <summary>
+    /// The ways a root query's source is changed and something else is read as interrupts of the changing threads are had at random: no other thread; another thread reading an unrelated query of the same observer; another thread reading a query kept eventually consistent under a lock, holding the lock; or two threads changing the source under one lock of theirs, the one interrupted then reading an unrelated query outside that lock as the other changes the source; the source being a list, or a dictionary announcing its changes in each of the ways a root query hears one
+    /// </summary>
+    internal static readonly string[] Readings = ["nothing else", "an unrelated query read", "a synchronized query read under its lock", "two writers sharing a lock", "an unrelated query read, the source a dictionary", "an unrelated query read, the source a dictionary announcing boxed changes", "an unrelated query read, the source a dictionary announcing changes as a collection does"];
+
+    /// <summary>
+    /// A dictionary which announces its changes in one way only, as a base of those which announce them in each of the ways which are not the generic one
+    /// </summary>
+    class AnnouncingOneWay(ObservableDictionary<int, int> dictionary) :
+        IReadOnlyDictionary<int, int>
+    {
+        protected ObservableDictionary<int, int> Dictionary { get; } = dictionary;
+
+        public int this[int key] =>
+            Dictionary[key];
+
+        public int Count =>
+            Dictionary.Count;
+
+        public IEnumerable<int> Keys =>
+            Dictionary.Keys;
+
+        public IEnumerable<int> Values =>
+            Dictionary.Values;
+
+        public bool ContainsKey(int key) =>
+            Dictionary.ContainsKey(key);
+
+        public IEnumerator<KeyValuePair<int, int>> GetEnumerator() =>
+            Dictionary.GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() =>
+            GetEnumerator();
+
+        public bool TryGetValue(int key, out int value) =>
+            Dictionary.TryGetValue(key, out value);
+    }
+
+    sealed class AnnouncingBoxed(ObservableDictionary<int, int> dictionary) :
+        AnnouncingOneWay(dictionary),
+        INotifyDictionaryChanged
+    {
+        public event EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>>? DictionaryChanged
+        {
+            add => ((INotifyDictionaryChanged)Dictionary).DictionaryChanged += value;
+            remove => ((INotifyDictionaryChanged)Dictionary).DictionaryChanged -= value;
+        }
+    }
+
+    sealed class AnnouncingAsACollection(ObservableDictionary<int, int> dictionary) :
+        AnnouncingOneWay(dictionary),
+        INotifyCollectionChanged
+    {
+        public event NotifyCollectionChangedEventHandler? CollectionChanged
+        {
+            add => ((INotifyCollectionChanged)Dictionary).CollectionChanged += value;
+            remove => ((INotifyCollectionChanged)Dictionary).CollectionChanged -= value;
+        }
+    }
+
+    /// <summary>
+    /// The source of a root query changed sixty times by a thread interrupted at random, at the rate per thousand points specified, with what else is done as specified, after which, once the source has changed once more with no interrupt, the root query is a copy of it, yielding how many interrupts were had and what was wrong
+    /// </summary>
+    public static (int Interrupts, string? Wrong) PlayRootChangedAsAnotherReads(string reading, int seed, int perMille, Action<Func<string, bool>?> setReached)
+    {
+        var reports = new List<Exception>();
+        var observer = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions()));
+        observer.UnhandledException += (_, e) =>
+        {
+            e.Handled = true;
+            lock (reports)
+                reports.Add(e.Exception);
+        };
+        var source = new ObservableRangeCollection<int>([1, 2, 3]);
+        var root = observer.ObserveReadOnlyList(source);
+        var dictionary = new ObservableDictionary<int, int>(Enumerable.Range(0, 300).ToDictionary(key => key));
+        var isDictionary = reading.Contains("the source a dictionary", StringComparison.Ordinal);
+        using var dictionaryRoot = isDictionary ? observer.ObserveReadOnlyDictionary(reading.EndsWith("boxed changes", StringComparison.Ordinal) ? new AnnouncingBoxed(dictionary) : reading.EndsWith("a collection does", StringComparison.Ordinal) ? new AnnouncingAsACollection(dictionary) : (IReadOnlyDictionary<int, int>)dictionary) : null;
+        var access = new object();
+        using var synchronized = reading == "a synchronized query read under its lock" ? root.ObserveUsingSyncRootEventually(access) : null;
+        var other = observer.ObserveReadOnlyList<int>([1, 2]);
+        var changer = 0;
+        var interrupts = 0;
+        var isContended = false;
+        var armed = true;
+        var done = false;
+        var random = new Random(seed);
+        setReached(call =>
+        {
+            if (Environment.CurrentManagedThreadId != Volatile.Read(ref changer) || !isContended && (!armed || random.Next(1000) >= perMille))
+                return false;
+            if (call == Contended)
+            {
+                isContended = true;
+                return true;
+            }
+            isContended = false;
+            ++interrupts;
+            Thread.CurrentThread.Interrupt();
+            Thread.Sleep(Timeout.Infinite);
+            return false;
+        });
+        void changeDictionary(Random choices, int i)
+        {
+            switch (choices.Next(4))
+            {
+                case 0:
+                    dictionary.Reset(Enumerable.Range(i, 300).ToDictionary(key => key));
+                    break;
+                case 1 when dictionary.Count > 1:
+                    dictionary.Remove(dictionary.Keys.First());
+                    break;
+                case 2 when dictionary.Count > 0:
+                    dictionary[dictionary.Keys.First()] = 100 + i;
+                    break;
+                default:
+                    dictionary[1000 + i] = i;
+                    break;
+            }
+        }
+        void change(Random choices, int i)
+        {
+            if (isDictionary)
+            {
+                changeDictionary(choices, i);
+                return;
+            }
+            switch (choices.Next(6))
+            {
+                case 0:
+                    source.Reset(Enumerable.Range(i, 4));
+                    break;
+                case 1 when source.Count > 1:
+                    source.RemoveAt(choices.Next(source.Count));
+                    break;
+                case 2 when source.Count > 1:
+                    source.Move(0, source.Count - 1);
+                    break;
+                case 3 when source.Count > 1:
+                    source[choices.Next(source.Count)] = 100 + i;
+                    break;
+                default:
+                    source.Insert(choices.Next(source.Count + 1), i);
+                    break;
+            }
+        }
+        Thread? reader = reading switch
+        {
+            _ when reading.StartsWith("an unrelated query read", StringComparison.Ordinal) => new(() =>
+            {
+                while (!Volatile.Read(ref done))
+                    _ = other.Count;
+            }),
+            "a synchronized query read under its lock" => new(() =>
+            {
+                while (!Volatile.Read(ref done))
+                    lock (access)
+                        _ = synchronized!.ToList();
+            }),
+            "two writers sharing a lock" => new(() =>
+            {
+                var choices = new Random(seed + 1);
+                for (var i = 0; !Volatile.Read(ref done); ++i)
+                    lock (access)
+                        change(choices, 1000 + i);
+            }),
+            _ => null
+        };
+        if (reader is not null)
+        {
+            reader.IsBackground = true;
+            reader.Start();
+        }
+        OnAThread(() =>
+        {
+            Volatile.Write(ref changer, Environment.CurrentManagedThreadId);
+            var choices = new Random(seed);
+            for (var i = 0; i < 60; ++i)
+            {
+                try
+                {
+                    if (reading == "two writers sharing a lock")
+                        lock (access)
+                            change(choices, i);
+                    else
+                        change(choices, i);
+                }
+                catch (ThreadInterruptedException)
+                {
+                }
+                if (reading == "two writers sharing a lock")
+                    try
+                    {
+                        _ = other.Count;
+                    }
+                    catch (ThreadInterruptedException)
+                    {
+                    }
+            }
+            armed = false;
+        });
+        Volatile.Write(ref done, true);
+        reader?.Join(5000);
+        setReached(null);
+        OnAThread(() =>
+        {
+            lock (access)
+            {
+                source.Add(999);
+                dictionary[9999] = 9999;
+            }
+        });
+        string shown;
+        string right;
+        lock (access)
+            (shown, right) = dictionaryRoot is null ? (string.Join(",", root), string.Join(",", source)) : (string.Join(",", dictionaryRoot.OrderBy(entry => entry.Key)), string.Join(",", dictionary.OrderBy(entry => entry.Key)));
+        lock (reports)
+            return (interrupts, shown != right ? $"the root holds {shown} where its source holds {right}, with {reports.Count} reported" : reports.Count == 0 ? null : $"{reports.Count} reported: {reports[0]}");
     }
 
     /// <summary>
