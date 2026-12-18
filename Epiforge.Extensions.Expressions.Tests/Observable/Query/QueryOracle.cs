@@ -14,9 +14,9 @@ interface IOracleSubject<T> :
 }
 
 /// <summary>
-/// One state of the source during a step, with what the query is owed in it: its contents, each unit's contribution, its faults as one entry for each faulting occurrence, where contents other than those may be right a test of them, the source's occurrences by number, and how many occurrences each element unit has
+/// One state of the source during a step, with what the query is owed in it: its contents, each unit's contribution, its faults as one entry for each faulting occurrence, where contents other than those may be right a test of them, the source's occurrences by number, how many occurrences each element unit has, and, for an ordering, where in the source each element first occurs
 /// </summary>
-sealed record OracleState<T>(IReadOnlyList<T> Contents, IReadOnlyDictionary<object, object?> Contributions, IReadOnlyList<object> FaultedElements, Func<IReadOnlyList<T>, bool>? Accepts = null, IReadOnlyList<int>? Occurrences = null, IReadOnlyDictionary<object, int>? Multiplicity = null);
+sealed record OracleState<T>(IReadOnlyList<T> Contents, IReadOnlyDictionary<object, object?> Contributions, IReadOnlyList<object> FaultedElements, Func<IReadOnlyList<T>, bool>? Accepts = null, IReadOnlyList<int>? Occurrences = null, IReadOnlyDictionary<object, int>? Multiplicity = null, IReadOnlyDictionary<object, int>? FirstOccurrences = null);
 
 /// <summary>
 /// An expected fault: the element, the type and message of what its evaluation threw, and whether the element may as well not be faulted, because it faults under some values an ignored member has held since its last required evaluation and not under others
@@ -89,6 +89,7 @@ sealed class QueryOracle<T>
     readonly IComparer<object?>? keyOrder;
     int lastCount;
     Exception? lastFault;
+    readonly Dictionary<object, int> joined = new(UnitComparer.Instance);
     readonly List<T> mirror;
     readonly List<int> occurrences;
     readonly bool recoversWithReset;
@@ -112,6 +113,16 @@ sealed class QueryOracle<T>
         failures;
 
     /// <summary>
+    /// How many units an ordering has announced as joining others already tied with them
+    /// </summary>
+    public int JoinedTies { get; private set; }
+
+    /// <summary>
+    /// How many pairs of units tied with one another an ordering held before and after a reset
+    /// </summary>
+    public int KeptTies { get; private set; }
+
+    /// <summary>
     /// Whether a step whose source replaced an element, in which the subject announced nothing at the replaced index and holds as many items as at the step's start, gives that index the arriving element's occurrence, as an announced replacement does; a projection, whose indices are its source's, announces nothing where the new result is equal to the one it publishes (Daniel, 13 Dec)
     /// </summary>
     public bool TakesSilentEqualReplacements { get; init; }
@@ -129,6 +140,7 @@ sealed class QueryOracle<T>
         states.Add(initial);
         touches.Clear();
         reached.Clear();
+        joined.Clear();
         resets = 0;
         arrivingTaken = 0;
         replaceTaken = false;
@@ -177,6 +189,7 @@ sealed class QueryOracle<T>
             Fail("rest: count notice", $"Count went from {stepStartCount} to {subject.Count} with {countNotices} notices, the last reading {lastCount}");
         if (!DescribeTheSame(subject.OperationFault, stepStartFault) && (faultNotices == 0 || !DescribeTheSame(lastFault, subject.OperationFault)))
             Fail("rest: fault notice", "OperationFault changed without a notice reading it");
+        CheckSilentJoins(final);
         CheckInstances("rest");
         CheckDisposal("rest");
     }
@@ -413,6 +426,7 @@ sealed class QueryOracle<T>
     void SubjectCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         Log.Append(Announced(e)).Append(' ');
+        var orderBefore = keyOrder is null ? null : mirror.Select(item => unitOf!(item)!).ToList();
         Replay(e);
         if (!mirror.SequenceEqual(subject, equality))
             Fail("handler: state", $"after {e.Action} the mirror holds [{Show(mirror)}] and the query [{Show(subject)}]");
@@ -420,6 +434,13 @@ sealed class QueryOracle<T>
             Fail("handler: count", $"after {e.Action} Count is {subject.Count} and the mirror holds {mirror.Count}");
         CheckFaultsInStep();
         CheckGlitch(e.Action);
+        if (orderBefore is not null)
+        {
+            if (e.Action is NotifyCollectionChangedAction.Reset)
+                CheckTiesThroughReset(orderBefore);
+            else
+                CheckJoins(e, orderBefore.ToHashSet(UnitComparer.Instance));
+        }
         CheckInstances("handler");
         CheckDisposal("handler");
     }
@@ -493,6 +514,140 @@ sealed class QueryOracle<T>
         }
     }
 
+    /// <summary>
+    /// An ordering as it was built must hold each unit's occurrences together and units tied with one another in the order they first occur in the source
+    /// </summary>
+    public void CheckBuilt(OracleState<T> state)
+    {
+        CheckTogether();
+        var order = mirror.Select(item => unitOf!(item)!).ToList();
+        if (!OracleSorting.Feasible(order.Select(unit => (IReadOnlyList<object?>)Keys(state.Contributions.GetValueOrDefault(unit)).ToList()).ToList(), keyOrder!, i => i > 0 && !IsFirst(state, order[i - 1], order[i])))
+            Fail("build: ties", $"the ordering was built as [{Show(mirror)}], which does not hold units tied with one another in the order the source does");
+    }
+
+    /// <summary>
+    /// Each unit an ordering announces as arriving or moving must stand after every unit tied with it, and units arriving in one addition which are tied with one another in the order they first occur in the source; a unit another occurrence of which was already held joins nothing, and must stand with it
+    /// </summary>
+    void CheckJoins(NotifyCollectionChangedEventArgs e, HashSet<object> heldBefore)
+    {
+        CheckTogether();
+        var order = mirror.Select(item => unitOf!(item)!).ToList();
+        var held = order.ToHashSet(UnitComparer.Instance);
+        var named = (e.NewItems ?? e.OldItems)!.Cast<T>().Select(item => unitOf!(item)!).Distinct(UnitComparer.Instance);
+        var placed = named.Where(unit => e.Action is NotifyCollectionChangedAction.Move || !heldBefore.Contains(unit) || !held.Contains(unit)).ToHashSet(UnitComparer.Instance);
+        foreach (var unit in placed)
+            joined[unit] = NextChangeOfKey(unit, joined.GetValueOrDefault(unit));
+        if (e.Action is not (NotifyCollectionChangedAction.Add or NotifyCollectionChangedAction.Move))
+            return;
+        bool mustFollow(int i) =>
+            i > 0 && !UnitComparer.Instance.Equals(order[i - 1], order[i]) && placed.Contains(order[i - 1]) && !(e.Action is NotifyCollectionChangedAction.Add && placed.Contains(order[i]) && states.Any(state => IsFirst(state, order[i - 1], order[i])));
+        if (!OracleSorting.Feasible(order.Select(KeysSinceJoined).ToList(), keyOrder!, mustFollow) && OracleSorting.Feasible(order.Select(KeysSinceJoined).ToList(), keyOrder!))
+            Fail("announcement: ties", $"{Announced(e)} leaves [{Show(mirror)}], where a unit it names stands before one already tied with it");
+        JoinedTies += Enumerable.Range(1, Math.Max(0, order.Count - 1)).Count(i => placed.Contains(order[i]) && !placed.Contains(order[i - 1]) && states[^1].Contributions.GetValueOrDefault(order[i - 1]) is OracleKey before && states[^1].Contributions.GetValueOrDefault(order[i]) is OracleKey after && keyOrder!.Compare(before, after) == 0);
+    }
+
+    /// <summary>
+    /// As an ordering announces a reset, units tied with one another which it held, and whose keys stayed as they were, must stand as they stood, and those it did not hold after them and, among themselves, in the order they first occur in the source
+    /// </summary>
+    void CheckTiesThroughReset(List<object> orderBefore)
+    {
+        CheckTogether();
+        var before = new Dictionary<object, int>(UnitComparer.Instance);
+        for (var i = 0; i < orderBefore.Count; ++i)
+            before.TryAdd(orderBefore[i], i);
+        bool isCertain(object unit)
+        {
+            var contributions = states.Where(state => state.Contributions.ContainsKey(unit)).Select(state => state.Contributions[unit]).ToList();
+            return contributions.Count > 0 && contributions.All(contribution => contribution is OracleKey && AreAlike(contributions[0], contribution)) && (!before.ContainsKey(unit) || contributions.Count == states.Count);
+        }
+        var order = mirror.Select(item => unitOf!(item)!).Distinct(UnitComparer.Instance).Where(isCertain).ToList();
+        object? key(object unit) =>
+            states.First(state => state.Contributions.ContainsKey(unit)).Contributions[unit];
+        for (var i = 1; i < order.Count; ++i)
+            for (var j = i - 1; j >= 0 && keyOrder!.Compare(key(order[j]), key(order[i])) == 0; --j)
+            {
+                var (isHeld, wasHeld) = (before.TryGetValue(order[i], out var at), before.TryGetValue(order[j], out var earlierAt));
+                if (isHeld && wasHeld)
+                    ++KeptTies;
+                if (isHeld ? !wasHeld || earlierAt > at : !wasHeld && states.Any(state => IsFirst(state, order[i], order[j])) && !states.Any(state => IsFirst(state, order[j], order[i])))
+                {
+                    Fail("announcement: reset ties", $"the reset leaves [{Show(mirror)}], where {order[j]} stands before {order[i]}, which it held as [{string.Join(", ", orderBefore)}]");
+                    return;
+                }
+            }
+    }
+
+    /// <summary>
+    /// A unit whose key changed into a tie in a step which announced nothing of it must not stand before a unit which was in that tie throughout
+    /// </summary>
+    void CheckSilentJoins(OracleState<T> final)
+    {
+        if (keyOrder is null || resets != 0)
+            return;
+        var order = mirror.Select(item => unitOf!(item)!).Distinct(UnitComparer.Instance).ToList();
+        var heldAtStart = stepStart.Select(item => unitOf!(item)!).ToHashSet(UnitComparer.Instance);
+        var silent = order.Where(unit => heldAtStart.Contains(unit) && !touches.ContainsKey(unit) && states.All(state => state.Contributions.GetValueOrDefault(unit) is OracleKey)).ToList();
+        for (var i = 0; i < silent.Count; ++i)
+        {
+            var key = final.Contributions[silent[i]];
+            if (keyOrder.Compare(states[0].Contributions[silent[i]], key) == 0)
+                continue;
+            for (var j = i + 1; j < silent.Count; ++j)
+                if (states.All(state => keyOrder.Compare(state.Contributions[silent[j]], key) == 0))
+                {
+                    Fail("rest: ties", $"{silent[i]} came to share the key of {silent[j]} and stands before it, with nothing announced");
+                    return;
+                }
+        }
+    }
+
+    /// <summary>
+    /// An ordering must hold the occurrences of one unit next to one another
+    /// </summary>
+    void CheckTogether()
+    {
+        var order = mirror.Select(item => unitOf!(item)!).ToList();
+        var ended = new HashSet<object>(UnitComparer.Instance);
+        for (var i = 1; i < order.Count; ++i)
+            if (!UnitComparer.Instance.Equals(order[i - 1], order[i]))
+            {
+                ended.Add(order[i - 1]);
+                if (ended.Contains(order[i]))
+                {
+                    Fail("handler: together", $"[{Show(mirror)}] holds the occurrences of {order[i]} apart");
+                    return;
+                }
+            }
+    }
+
+    static bool IsFirst(OracleState<T> state, object unit, object other) =>
+        UnitComparer.Instance.Equals(unit, other) || state.FirstOccurrences is { } first && first.TryGetValue(unit, out var at) && first.TryGetValue(other, out var otherAt) && at < otherAt;
+
+    /// <summary>
+    /// The keys a unit may stand by: those of the states from the earliest at which what was last announced of it can have been decided
+    /// </summary>
+    IReadOnlyList<object?> KeysSinceJoined(object unit) =>
+        [.. states.Skip(Math.Max(joined.GetValueOrDefault(unit), reached.GetValueOrDefault(unit))).SelectMany(state => Keys(state.Contributions.GetValueOrDefault(unit))).Where(key => key is not null)];
+
+    /// <summary>
+    /// The first state after another in which a unit's key is not what it was, each announcement of a unit in an ordering coming of such a change, or the same state where its key may already be any of several or never changes
+    /// </summary>
+    int NextChangeOfKey(object unit, int from)
+    {
+        if (states[from].Contributions.GetValueOrDefault(unit) is OracleChoices)
+            return from;
+        for (var i = from + 1; i < states.Count; ++i)
+            if (!AreAlike(states[i - 1].Contributions.GetValueOrDefault(unit), states[i].Contributions.GetValueOrDefault(unit)))
+                return i;
+        return from;
+    }
+
+    /// <summary>
+    /// Whether two contributions are the same to the query, which for an ordering's keys is whether they compare equal
+    /// </summary>
+    bool AreAlike(object? contribution, object? other) =>
+        contribution is not OracleChoices && other is not OracleChoices && (keyOrder is not null && contribution is OracleKey && other is OracleKey ? keyOrder.Compare(contribution, other) == 0 : Equals(contribution, other));
+
     static IEnumerable<object?> Keys(object? contribution) =>
         contribution is OracleChoices choices ? choices.Options.Where(option => option is not null) : [contribution];
 
@@ -518,7 +673,7 @@ sealed class QueryOracle<T>
             var after = Contribution(states[i], unit, occurrence);
             var occurrencesBefore = states[i - 1].Multiplicity?.GetValueOrDefault(unit) ?? 1;
             var occurrencesAfter = states[i].Multiplicity?.GetValueOrDefault(unit) ?? 1;
-            if (before is OracleChoices || after is OracleChoices || !Equals(before, after))
+            if (!AreAlike(before, after))
                 changes += Math.Max(1, Math.Max(occurrencesBefore, occurrencesAfter));
             else if (before is not null)
                 changes += Math.Abs(occurrencesAfter - occurrencesBefore);

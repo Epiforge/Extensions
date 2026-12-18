@@ -12,10 +12,10 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     IQueryTurnTaker<ObservableCollectionOrderByQuery<TElement>.TurnChange>
 {
     /// <summary>
-    /// Tells whether an element stands before where an element with a changed or new key belongs: one whose key it follows, or one whose key it equals where the element is new or moving earlier, since such an element goes after those whose keys equal its own and one moving later goes before them; the element itself stands before its destination only where it is moving later. Its new keys are read from a probe made for the search, so that the element keeps the keys it has until the move is committed
+    /// Tells whether an element stands before where an element with a changed or new key belongs: one whose key it follows or equals, since an element goes after every element already tied with it, whether it is new or moving; the element itself stands before its destination only where it is moving later. Its new keys are read from a probe made for the search, so that the element keeps the keys it has until the move is committed
     /// </summary>
     static readonly Func<(ObservableCollectionOrderingComparer<TElement> Comparer, ObservableCollectionOrderingComparer<TElement>.Entry Probe, ObservableCollectionOrderingComparer<TElement>.Entry? Self, bool IsMovingLater), ObservableCollectionOrderingComparer<TElement>.Entry, bool> precedesDestination = static (state, other) =>
-        ReferenceEquals(other, state.Self) ? state.IsMovingLater : state.IsMovingLater ? state.Comparer.Compare(state.Probe, other) > 0 : state.Comparer.Compare(state.Probe, other) >= 0;
+        ReferenceEquals(other, state.Self) ? state.IsMovingLater : state.Comparer.Compare(state.Probe, other) >= 0;
 
     /// <summary>
     /// Tells elements apart as the ordering keeps them, each object by itself where elements are references, so that two equal objects are held and followed apart as LINQ orders them, and by value where they are not
@@ -481,7 +481,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     }
 
     /// <summary>
-    /// Finds where an element whose key changed belongs, counting as though it were not in the order, by comparing the probe holding its new keys with its neighbors and then with elements one, two, four and eight places further on, before searching by halves whatever the last comparison left, or descending the order once where the element belongs further on than that; made with no lock held by the thread which has the turn, which alone moves anything in the order
+    /// Finds where an element whose key changed belongs, which is after every element whose key its own now equals, or where it stands if its new keys compare equal to those it has, counting as though it were not in the order, by comparing the probe holding its new keys with its neighbors and then with elements one, two, four and eight places further on, before searching by halves whatever the last comparison left, or descending the order once where the element belongs further on than that; made with no lock held by the thread which has the turn, which alone moves anything in the order
     /// </summary>
     int FindDestination(ObservableCollectionOrderingComparer<TElement>.Entry probe, ObservableCollectionOrderingComparer<TElement>.Entry self, PrefixWeightedSequenceNode<ObservableCollectionOrderingComparer<TElement>.Entry> node, int currentIndex)
     {
@@ -521,7 +521,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             return low;
         }
         var reducedCount = positions.Count - 1;
-        if (currentIndex < reducedCount && searchComparer.Compare(probe, EntryAtExcluding(currentIndex, currentIndex, ref finger, ref fingerIndex)) > 0)
+        if (currentIndex < reducedCount && searchComparer.Compare(probe, EntryAtExcluding(currentIndex, currentIndex, ref finger, ref fingerIndex)) is var comparison && (comparison > 0 || comparison == 0 && searchComparer.Compare(probe, self) != 0))
         {
             var low = currentIndex + 1;
             var high = reducedCount;
@@ -534,7 +534,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                     isBracketed = true;
                     break;
                 }
-                if (searchComparer.Compare(probe, EntryAtExcluding(probeIndex, currentIndex, ref finger, ref fingerIndex)) <= 0)
+                if (searchComparer.Compare(probe, EntryAtExcluding(probeIndex, currentIndex, ref finger, ref fingerIndex)) < 0)
                 {
                     high = probeIndex;
                     isBracketed = true;
@@ -547,7 +547,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             while (low < high)
             {
                 var middle = low + (high - low) / 2;
-                if (searchComparer.Compare(probe, EntryAtExcluding(middle, currentIndex, ref finger, ref fingerIndex)) <= 0)
+                if (searchComparer.Compare(probe, EntryAtExcluding(middle, currentIndex, ref finger, ref fingerIndex)) < 0)
                     high = middle;
                 else
                     low = middle + 1;
@@ -946,6 +946,97 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             OwedInterrupts.Owe(ex.InnerException ?? ex);
             return PlaceableOneAtATime(placeable);
         }
+    }
+
+    /// <summary>
+    /// Compares two entries, yielding nothing where a key refuses to be compared or an interrupt ends the comparison, which is owed
+    /// </summary>
+    int? CompareIfPossible(ObservableCollectionOrderingComparer<TElement>.Entry entry, ObservableCollectionOrderingComparer<TElement>.Entry other)
+    {
+        try
+        {
+            return searchComparer.Compare(entry, other);
+        }
+        catch (Exception ex) when (ex is not ThreadAbortException)
+        {
+            OwedInterrupts.Owe(ex);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Sorts the entries of the specified list which have every key, made as the source is read again, as <see cref="Placeable"/> does, save that each element which stands in the order, and whose keys compare equal to those it stands by, keeps its place among the others which do, every other going after those its keys tie with, in the order the list has them; where a key changed in place, so that those elements are no longer in order as they stand, they are sorted stably as they stand, so that no two whose keys did not change trade places, and an element whose key changed without notice stands in its new tie by its old place
+    /// </summary>
+    List<ObservableCollectionOrderingComparer<TElement>.Entry> PlaceableAfterKept(List<ObservableCollectionOrderingComparer<TElement>.Entry> arrived)
+    {
+        if (positions.Count == 0)
+            return Placeable(arrived);
+        var arrivedByPlace = new ObservableCollectionOrderingComparer<TElement>.Entry?[positions.Count];
+        foreach (var entry in arrived)
+            if (entry.FaultedKeys == 0 && entries.TryGetValue(entry.Element, out var held) && held.Node is { } node && CompareIfPossible(entry, held) == 0)
+                arrivedByPlace[positions.IndexOf(node)] = entry;
+        var kept = new List<ObservableCollectionOrderingComparer<TElement>.Entry>(arrived.Count);
+        foreach (var entry in arrivedByPlace)
+        {
+            if (entry is null)
+                continue;
+            var comparison = kept.Count == 0 ? 0 : CompareIfPossible(kept[^1], entry);
+            if (comparison > 0)
+            {
+                kept = Placeable([.. arrivedByPlace.OfType<ObservableCollectionOrderingComparer<TElement>.Entry>()]);
+                break;
+            }
+            if (comparison is not null)
+                kept.Add(entry);
+        }
+        if (kept.Count == arrived.Count)
+            return kept;
+        if (kept.Count == 0)
+            return Placeable(arrived);
+        var standing = new HashSet<ObservableCollectionOrderingComparer<TElement>.Entry>(kept, ReferenceEqualityComparer.Instance);
+        var joining = Placeable(arrived.FindAll(entry => !standing.Contains(entry)));
+        var placeable = new List<ObservableCollectionOrderingComparer<TElement>.Entry>(kept.Count + joining.Count);
+        var next = 0;
+        foreach (var entry in joining)
+        {
+            int destination;
+            try
+            {
+                destination = FindJoin(entry, kept, next);
+            }
+            catch (Exception ex) when (ex is not ThreadAbortException)
+            {
+                FaultByComparison(entry, ex);
+                continue;
+            }
+            placeable.AddRange(kept.GetRange(next, destination - next));
+            placeable.Add(entry);
+            next = destination;
+        }
+        placeable.AddRange(kept.GetRange(next, kept.Count - next));
+        return placeable;
+    }
+
+    /// <summary>
+    /// Finds where an entry belongs in a sorted list from the specified place on, which is after every entry its keys tie with, by comparing it with entries one, two, four and so on places further on and then searching by halves whatever the last comparison left
+    /// </summary>
+    int FindJoin(ObservableCollectionOrderingComparer<TElement>.Entry entry, List<ObservableCollectionOrderingComparer<TElement>.Entry> sorted, int low)
+    {
+        var high = sorted.Count;
+        for (var step = 1; low + step <= high; step *= 2)
+            if (searchComparer.Compare(entry, sorted[low + step - 1]) < 0)
+                high = low + step - 1;
+            else
+                low += step;
+        while (low < high)
+        {
+            var middle = low + (high - low) / 2;
+            if (searchComparer.Compare(entry, sorted[middle]) < 0)
+                high = middle;
+            else
+                low = middle + 1;
+        }
+        return low;
     }
 
     /// <summary>
@@ -1822,7 +1913,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     }
 
     /// <summary>
-    /// Takes a change of the source, or a copy of it the hearing thread made, one step at a time: the elements which leave go out in runs, each run a commit of its own, and the elements which arrive are observed and sorted with no lock held and then placed in runs, each a commit of its own, the occurrences an element already placed gains a commit of their own as well; a copy replaces what the query holds in one commit, the keys of what it held being let go of after it
+    /// Takes a change of the source, or a copy of it the hearing thread made, one step at a time: the elements which leave go out in runs, each run a commit of its own, and the elements which arrive are observed and sorted with no lock held and then placed in runs, each a commit of its own, the occurrences an element already placed gains a commit of their own as well; a copy replaces what the query holds in one commit, elements it held keeping their places among those their keys tie with (see <see cref="PlaceableAfterKept"/>), the keys of what it held being let go of after it
     /// </summary>
     void TakeSourceChange(NotifyCollectionChangedEventArgs e, TElement[]? copy)
     {
@@ -1833,7 +1924,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             unheard = null;
             owedUnits?.Clear();
             var (arrived, _) = ObserveArrivals(copy!, new ElementEntries<TElement, ObservableCollectionOrderingComparer<TElement>.Entry>(elementIdentity));
-            var placeable = Placeable(arrived);
+            var placeable = PlaceableAfterKept(arrived);
             using (BeginCommit())
             using (ObservedLock.Enter(access, this, LockKind.Access))
             {

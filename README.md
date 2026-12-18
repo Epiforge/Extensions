@@ -434,6 +434,10 @@ Groupings are ordered by when they were created and the elements of a grouping b
 This is deliberate: holding a grouping at the position of its key's first occurrence would mean moving that grouping every time an element was inserted ahead of it, announcing a change to something whose membership did not change, which is the opposite of what an Observable Query is for.
 Call `ObserveOrderBy` on the query, or on a grouping, when you want a defined order.
 
+Among elements whose keys compare equal, `ObserveOrderBy` puts each one after those which were already there when it joined them, whether it was added or its key changed. An element whose key changes to one which compares equal to it stays where it is. Elements added together keep the order the source has them in. Where one change gives several elements the same key, the order they join in isn't specified.
+
+A reset of the source leaves those places as they are. Elements the ordering already holds stay where they stand among the elements their keys equal, and an element whose key changed, or which the reset brought, goes after them. The source's order therefore decides between equal keys only when the ordering is built and among elements which arrive together, so rearranging the source later doesn't rearrange the ordering; give `ObserveOrderBy` a second key to decide between them yourself. `ObserveGroupBy` differs here: on a reset, each grouping keeps its place, but its elements take the order the source then has them in.
+
 #### Enumerate Rather Than Index
 Reach for `foreach` rather than the indexer, because the difference between them is larger than it looks and grows with the collection.
 An enumeration takes the query's lock once and then walks a list, while the indexer takes that lock again for every element you ask for; on a large collection it must also find each one in a tree, because a query keeps its elements' positions in one so that a change repairs only what it touched.

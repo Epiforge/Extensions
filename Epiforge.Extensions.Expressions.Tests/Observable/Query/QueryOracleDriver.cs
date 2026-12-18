@@ -140,6 +140,16 @@ public sealed record OracleVerdict(string Subject, IReadOnlyList<string> Failure
     /// </summary>
     public int FirstOwedAsNow { get; init; } = -1;
 
+    /// <summary>
+    /// How many elements an ordering announced as joining others already tied with them
+    /// </summary>
+    public int JoinedTies { get; init; }
+
+    /// <summary>
+    /// How many pairs of elements tied with one another an ordering held through resets
+    /// </summary>
+    public int KeptTies { get; init; }
+
     public bool Failed(string check) =>
         Failures.Any(failure => failure.StartsWith(check + ":", StringComparison.Ordinal));
 
@@ -270,6 +280,8 @@ static class OracleDriver
                 model.NoteIgnored();
                 oracle.Record(Now());
             };
+            if (plan.Operator == OracleOperator.OrderBy)
+                oracle.CheckBuilt(Now());
             oracle.BeginStep(new(), Now());
             oracle.EndStep();
             Action? armedHandler = null;
@@ -354,7 +366,7 @@ static class OracleDriver
             }
             if (OraclePinKey.CalledWhileDeciding != 0)
                 extra.Add($"equality: a pinned key's equality ran {OraclePinKey.CalledWhileDeciding} times while the listener decided");
-            return new OracleVerdict(subjectName, [.. oracle.Failures, .. extra], thrown, oracle.Log.ToString(), played) { Handlers = handlers, FirstRelease = firstRelease, FirstOwedAsNow = firstOwedAsNow };
+            return new OracleVerdict(subjectName, [.. oracle.Failures, .. extra], thrown, oracle.Log.ToString(), played) { Handlers = handlers, FirstRelease = firstRelease, FirstOwedAsNow = firstOwedAsNow, JoinedTies = oracle.JoinedTies, KeptTies = oracle.KeptTies };
         }
         finally
         {

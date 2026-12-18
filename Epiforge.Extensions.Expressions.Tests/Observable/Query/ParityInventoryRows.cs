@@ -267,25 +267,25 @@ public class ParityInventoryRows
     [DataRow(false)]
     [DataRow(true)]
     public void ASharedChangeWhereAHandlerGivesAWaitingPlaceAFault(bool order) =>
-        AssertAlike(order ? "Move 1>4 [a]>[a] Move 1>3 [b]>[b] Move 1>2 [c]>[c] Remove 1>-1 [d]>[] fault e,c,b,a" : "Replace 0>0 [a:2]>[a:10] Replace 1>1 [b:2]>[b:10] Replace 2>2 [c:2]>[c:10] Replace 3>3 [d:2]>[] fault a:10,b:10,c:10,,e:0", direct => SharedAnnouncements(direct, order, true, 4, OnFirst(byLabel => byLabel["d"].Rank = 4)));
+        AssertAlike(order ? "Move 1>4 [a]>[a] Move 1>4 [b]>[b] Move 1>4 [c]>[c] Remove 1>-1 [d]>[] fault e,a,b,c" : "Replace 0>0 [a:2]>[a:10] Replace 1>1 [b:2]>[b:10] Replace 2>2 [c:2]>[c:10] Replace 3>3 [d:2]>[] fault a:10,b:10,c:10,,e:0", direct => SharedAnnouncements(direct, order, true, 4, OnFirst(byLabel => byLabel["d"].Rank = 4)));
 
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void ASharedChangeWhereAHandlerChangesAPlaceWhoseTurnHasPassed(bool order) =>
-        AssertAlike(order ? "Move 0>4 [a]>[a] Move 0>3 [b]>[b] Move 0>2 [c]>[c] Move 0>1 [d]>[d] Move 4>1 [a]>[a] no fault e,a,d,c,b" : "Replace 0>0 [a:1]>[a:0] Replace 1>1 [b:1]>[b:0] Replace 2>2 [c:1]>[c:0] Replace 3>3 [d:1]>[d:0] Replace 0>0 [a:0]>[a:1] no fault a:1,b:0,c:0,d:0,e:1", direct => SharedAnnouncements(direct, order, false, 6, OnThird(byLabel => byLabel["a"].Rank = 10)));
+        AssertAlike(order ? "Move 0>4 [a]>[a] Move 0>4 [b]>[b] Move 0>4 [c]>[c] Move 0>4 [d]>[d] no fault e,a,b,c,d" : "Replace 0>0 [a:1]>[a:0] Replace 1>1 [b:1]>[b:0] Replace 2>2 [c:1]>[c:0] Replace 3>3 [d:1]>[d:0] Replace 0>0 [a:0]>[a:1] no fault a:1,b:0,c:0,d:0,e:1", direct => SharedAnnouncements(direct, order, false, 6, OnThird(byLabel => byLabel["a"].Rank = 10)));
 
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void ASharedChangeWhereAHandlerChangesAPlaceTheChangeLeftAsItWas(bool order) =>
-        AssertAlike(order ? "Move 0>4 [a]>[a] Move 0>3 [b]>[b] Move 0>2 [c]>[c] Move 0>1 [d]>[d] no fault e,d,c,b,a" : "Replace 0>0 [a:1]>[a:0] Replace 1>1 [b:1]>[b:0] Replace 2>2 [c:1]>[c:0] Replace 3>3 [d:1]>[d:0] Replace 4>4 [e:1]>[e:0] no fault a:0,b:0,c:0,d:0,e:0", direct => SharedAnnouncements(direct, order, false, 6, OnFirst(byLabel => byLabel["e"].Rank = 1)));
+        AssertAlike(order ? "Move 0>4 [a]>[a] Move 0>4 [b]>[b] Move 0>4 [c]>[c] Move 0>4 [d]>[d] Move 0>4 [e]>[e] no fault a,b,c,d,e" : "Replace 0>0 [a:1]>[a:0] Replace 1>1 [b:1]>[b:0] Replace 2>2 [c:1]>[c:0] Replace 3>3 [d:1]>[d:0] Replace 4>4 [e:1]>[e:0] no fault a:0,b:0,c:0,d:0,e:0", direct => SharedAnnouncements(direct, order, false, 6, OnFirst(byLabel => byLabel["e"].Rank = 1)));
 
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void ASharedChangeWhereAGetterChangesAPlaceItLeftAsItWas(bool order) =>
-        AssertAlike(order ? "Move 0>4 [a]>[a] Move 0>3 [b]>[b] Move 0>2 [c]>[c] Move 0>1 [d]>[d] no fault e,d,c,b,a" : "Replace 0>0 [a:1]>[a:0] Replace 1>1 [b:1]>[b:0] Replace 2>2 [c:1]>[c:0] Replace 3>3 [d:1]>[d:0] Replace 4>4 [e:1]>[e:0] no fault a:0,b:0,c:0,d:0,e:0", direct => SharedAnnouncements(direct, order, false, 6, (_, _) => { }, byLabel => byLabel["b"].OnNextRankRead(() => byLabel["e"].Rank = 1)));
+        AssertAlike(order ? "Move 0>4 [a]>[a] Move 0>4 [b]>[b] Move 0>4 [c]>[c] Move 0>4 [d]>[d] Move 0>4 [e]>[e] no fault a,b,c,d,e" : "Replace 0>0 [a:1]>[a:0] Replace 1>1 [b:1]>[b:0] Replace 2>2 [c:1]>[c:0] Replace 3>3 [d:1]>[d:0] Replace 4>4 [e:1]>[e:0] no fault a:0,b:0,c:0,d:0,e:0", direct => SharedAnnouncements(direct, order, false, 6, (_, _) => { }, byLabel => byLabel["b"].OnNextRankRead(() => byLabel["e"].Rank = 1)));
 
     [TestMethod]
     [DataRow(false)]

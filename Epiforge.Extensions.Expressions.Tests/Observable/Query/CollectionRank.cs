@@ -66,7 +66,7 @@ public class CollectionRank
     }
 
     /// <summary>
-    /// Keys 1, 2 and 3; the 2 becomes a 3, which moves nothing in the ordering and makes the last two level with each other
+    /// Keys 1, 2 and 3; the 3 becomes a 2, which moves nothing in the ordering and makes the last two level with each other
     /// </summary>
     [TestMethod]
     public void AKeyChangeWhichMovesNothingStillChangesTheTies()
@@ -89,7 +89,7 @@ public class CollectionRank
             };
             Assert.AreEqual((1, 1), twoRank.Evaluation.Result);
             Assert.AreEqual((2, 1), threeRank.Evaluation.Result);
-            two.Hours = 3;
+            three.Hours = 2;
             Assert.AreEqual(0, moves, "the ordering moved an element, so this does not test what it is named for");
             Assert.AreEqual((1, 2), twoRank.Evaluation.Result, "the changed element's tie count did not follow its key");
             Assert.AreEqual((1, 2), threeRank.Evaluation.Result, "the unchanged element's tie count did not follow its neighbor's key");

@@ -862,7 +862,10 @@ sealed class OracleModel<TElement>
             var keyed = contents.Select((item, index) => (Item: item, Index: index, Key: owed[(TElement)(object)item!] is OracleKey key ? key : (OracleKey?)((OracleChoices)owed[(TElement)(object)item!]!).Options[0])).ToList();
             keyed.Sort((x, y) => KeyOrder.Compare(x.Key, y.Key) is var comparison && comparison != 0 ? comparison : x.Index.CompareTo(y.Index));
             contents = [.. keyed.Select(entry => entry.Item)];
-            return new OracleState<TItem>(contents, contributions, faulted, actual => Ordered(actual, source, owed), occurrences, multiplicity);
+            var firstOccurrences = new Dictionary<object, int>(ReferenceEqualityComparer.Instance);
+            for (var i = 0; i < source.Count; ++i)
+                firstOccurrences.TryAdd(source[i], i);
+            return new OracleState<TItem>(contents, contributions, faulted, actual => Ordered(actual, source, owed), occurrences, multiplicity, firstOccurrences);
         }
         Func<IReadOnlyList<TItem>, bool>? accepts = null;
         if (choices)
@@ -946,18 +949,20 @@ sealed class OracleModel<TElement>
 }
 
 /// <summary>
-/// Whether a sequence can be in order when each place may take any of its candidate keys
+/// Whether a sequence can be in order when each place may take any of its candidate keys, and, where asked, when a place's key must follow the key before it rather than equal it
 /// </summary>
 static class OracleSorting
 {
-    public static bool Feasible(IReadOnlyList<IReadOnlyList<object?>> candidates, IComparer<object?> order)
+    public static bool Feasible(IReadOnlyList<IReadOnlyList<object?>> candidates, IComparer<object?> order, Func<int, bool>? mustFollow = null)
     {
         List<object?>? reachable = null;
-        foreach (var keys in candidates)
+        for (var i = 0; i < candidates.Count; ++i)
         {
+            var keys = candidates[i];
+            var most = mustFollow?.Invoke(i) is true ? -1 : 0;
             var next = new List<object?>();
             foreach (var key in keys)
-                if (reachable is null || reachable.Any(previous => order.Compare(previous, key) <= 0))
+                if (reachable is null || reachable.Any(previous => Math.Sign(order.Compare(previous, key)) <= most))
                     next.Add(key);
             if (next.Count == 0)
                 return false;
