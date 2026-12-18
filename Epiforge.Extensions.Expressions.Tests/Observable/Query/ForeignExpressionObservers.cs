@@ -174,7 +174,8 @@ public class ForeignExpressionObservers
         var engine = Field(collectionObserver, "Engine")!;
         Assert.AreEqual(0, Count(Field(engine, "compiledLambdas")!), "the engine compiled a lambda");
         Assert.AreEqual(0, Count(Field(engine, "compiledOptimizedLambdas")!), "the engine compiled an optimized lambda");
-        Assert.AreEqual(0, Count(Field(engine, "elementListeners")!), "the engine knows a listener of an element");
+        Assert.AreEqual(0, Count(Field(Field(engine, "DirectSubscriptions")!, "registrations")!), "the engine registered a handler with an object's event");
+        Assert.AreEqual(0, Count(Field(Field(engine, "SourceNotifications")!, "owners")!), "the engine attached a node to an object's notifications");
         Assert.IsNull(Field(engine, "directSubscriptionAnalyzer"), "the engine made an analyzer");
     }
 }

@@ -5,6 +5,7 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
     IObservableExpressionDependent
 {
     SourceNotificationAttachment? contentsAttachment;
+    readonly bool couldHandBack = MadeInstance.CouldHandBack(memberExpression);
     bool doNotListenForPropertyChanges;
     FieldInfo? field;
     MethodInfo? getMethod;
@@ -27,6 +28,13 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
         return removedFromCache;
     }
 
+    internal override void GatherRefused(RefusedRecords gathered)
+    {
+        observableExpression?.GatherRefused(gathered);
+        gathered.Gather(Volatile.Read(ref propertyAttachment));
+        gathered.Gather(Volatile.Read(ref contentsAttachment));
+    }
+
     private protected override void TearDown()
     {
         ExceptionDispatchInfo? thrown = null;
@@ -40,7 +48,7 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         ReleaseOperand(observableExpression, observableExpressionSubscription, ref thrown);
         RemovedFromCache();
@@ -74,6 +82,8 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
                 else
                 {
                     var value = getMethodInvoker!.Invoke(observableExpressionResult);
+                    if (couldHandBack)
+                        value = MadeInstance.HandedBack(value, observableExpressionResult);
                     Evaluation = (null, value);
                     observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{MemberExpression} evaluated: {Value}", MemberExpression, value);
                 }
@@ -99,7 +109,7 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
         }
         catch (Exception ex)
         {
-            Evaluation = (ex, defaultResult);
+            Evaluation = (SourceIdentityException.Unwrap(ex), defaultResult);
             observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, ex, "{MemberExpression} faulted: {Fault}", MemberExpression, ex);
         }
     }
@@ -118,12 +128,8 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
     }
 
     /// <summary>
-    /// Evaluates a fixed member read even when evaluation is deferred, so that what it reads through is pinned when the observation is built rather than whenever a branch first reaches it
+    /// Reads the member as the operand it is in is first evaluated: a fixed member read in a branch not yet taken is read, and what it reads through attached to, when the branch is first reached, which is when direct subscription reads it too
     /// </summary>
-    /// <remarks>
-    /// Left deferred, a branch not taken until later reads whatever the field has been reassigned to in the meantime, while direct subscription resolves the same subexpression when the observation is constructed, and the two report different objects. Fixedness is asked of the analyzer rather than decided again here, so that one definition governs both mechanisms.
-    /// A field of a compiler generated type is excluded, and the exclusion is the whole reason this is narrow: evaluating such a field also attaches a subscription to its value's contents, which a branch not yet taken must not take. Pinning those requires separating a field read's evaluation from that attachment, which this does not do, so a captured local read only inside a deferred branch is not yet pinned
-    /// </remarks>
     protected override void OnInitialization()
     {
         try
@@ -149,23 +155,17 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
                     break;
             }
             EvaluateIfNotDeferred();
-            if (this.field is not null && !isFieldOfCompilerGeneratedType && DirectSubscriptionAnalyzer.IsFixed(MemberExpression))
-                EvaluateIfDeferred();
         }
         catch (Exception ex)
         {
+            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
             DisposeValueIfNecessaryAndPossible();
             if (getMethod is not null)
                 UnsubscribeFromExpressionValueNotifications();
             else if (field is not null)
                 UnsubscribeFromValueNotifications();
-            if (observableExpression is not null)
-            {
-                if (observableExpressionSubscription is { } observableExpressionDependency)
-                    observableExpression.UnsubscribeDependent(observableExpressionDependency);
-                observableExpression.Release();
-            }
-            ExceptionDispatchInfo.Capture(ex).Throw();
+            ReleaseOperand(observableExpression, observableExpressionSubscription, ref thrown);
+            thrown?.Throw();
         }
     }
 
@@ -174,7 +174,7 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
         if (doNotListenForPropertyChanges)
             return;
         if (observableExpressionResult is INotifyPropertyChanged)
-            propertyAttachment = observer.SourceNotifications.Attach(observableExpressionResult, SourceNotificationKind.PropertyChanged, ObservableExpressionValuePropertyChanged);
+            propertyAttachment = observer.SourceNotifications.Attach(observableExpressionResult, SourceNotificationKind.PropertyChanged, ObservableExpressionValuePropertyChanged, this);
     }
 
     void SubscribeToValueNotifications()
@@ -182,9 +182,9 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
         if (isFieldOfCompilerGeneratedType && Evaluation.Result is { } value)
         {
             if (observer.MemberExpressionsListenToGeneratedTypesFieldValuesForDictionaryChanged && value is INotifyDictionaryChanged)
-                contentsAttachment = observer.SourceNotifications.Attach(value, SourceNotificationKind.DictionaryChanged, ValueChanged);
+                contentsAttachment = observer.SourceNotifications.Attach(value, SourceNotificationKind.DictionaryChanged, ValueChanged, this);
             else if (observer.MemberExpressionsListenToGeneratedTypesFieldValuesForCollectionChanged && value is INotifyCollectionChanged)
-                contentsAttachment = observer.SourceNotifications.Attach(value, SourceNotificationKind.CollectionChanged, ValueChanged);
+                contentsAttachment = observer.SourceNotifications.Attach(value, SourceNotificationKind.CollectionChanged, ValueChanged, this);
         }
     }
 

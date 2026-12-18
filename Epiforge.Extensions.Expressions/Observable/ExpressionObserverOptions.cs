@@ -50,11 +50,17 @@ public class ExpressionObserverOptions
     /// <summary>
     /// Gets/sets whether the expression observer will dispose of objects it has constructed when the objects are replaced or otherwise discarded; the default is <c>true</c>
     /// </summary>
+    /// <remarks>
+    /// An object the observer is to dispose of, whether it constructed it or received it from a method or a property, is disposed of once no thread is changing, reading or handling a change of what this observer, or any other which reads what this one's observations and queries hold, observes. A handler which does not return therefore holds back what its own observer discards and what every observer that one reads discards, and so do threads which keep changing what any of them observe with no instant between at which none is, for as long as that goes on
+    /// </remarks>
     public bool DisposeConstructedObjects { get; set; } = true;
 
     /// <summary>
     /// Gets/sets whether the expression observer will dispose of objects it has received as a result of invoking static (Shared in Visual Basic) methods when the objects are replaced or otherwise discarded; the default is <c>true</c>
     /// </summary>
+    /// <remarks>
+    /// A disposable structure which a method was given and hands back, as it is or boxed, is the one structure, and is disposed of once. A structure has no identity of its own, though, so one a method keeps and hands out more than once, to two elements or to two observations, is taken for a new one each time and disposed of each time. Have such a method hand out a class instead, or set this to <c>false</c>
+    /// </remarks>
     public bool DisposeStaticMethodReturnValues { get; set; } = true;
 
     /// <summary>

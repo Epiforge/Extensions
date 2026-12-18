@@ -9,6 +9,17 @@ public class ProjectionTakes
     static void AssertAlike(Func<bool, string> announcements) =>
         Assert.AreEqual(announcements(false), announcements(true), "observing its elements itself, the projection did not announce what one observing each element announces, in its order");
 
+    static void AssertAlike(string? announcedDirectly, Func<bool, string> announcements)
+    {
+        if (announcedDirectly is null)
+        {
+            AssertAlike(announcements);
+            return;
+        }
+        announcements(false);
+        Assert.AreEqual(announcedDirectly, announcements(true), "observing its elements itself, the projection did not announce, in its order, what it announces taking each change at its turn");
+    }
+
     /// <summary>
     /// What a projection of elements to a new row each time announces, in order, as an element occurring twice changes its rank and a handler of the first announcement does what is specified, followed by what it holds
     /// </summary>
@@ -47,11 +58,16 @@ public class ProjectionTakes
     [DataRow(7)]
     [DataRow(10)]
     public void AHandlersChangeWithinTheAnnouncementOfAnElementOccurringTwiceIsAnnouncedAsAProjectionObservingEachElementAnnouncesIt(int changedRank) =>
-        AssertAlike(direct => TwiceAnnouncements(direct, byLabel => byLabel["m"].Rank = changedRank));
+        AssertAlike(changedRank switch
+        {
+            10 => "Replace 1>1 [m:5]>[m:10] Replace 3>3 [m:5]>[m:10] Replace 1>1 [m:10]>[m:10] Replace 3>3 [m:10]>[m:10] a:3,m:10,b:9,m:10",
+            7 => "Replace 1>1 [m:5]>[m:10] Replace 3>3 [m:5]>[m:10] Replace 1>1 [m:10]>[m:7] Replace 3>3 [m:10]>[m:7] a:3,m:7,b:9,m:7",
+            _ => null
+        }, direct => TwiceAnnouncements(direct, byLabel => byLabel["m"].Rank = changedRank));
 
     [TestMethod]
     public void AHandlersChangeOfAnotherElementWithinTheAnnouncementOfAnElementOccurringTwiceIsAnnouncedAsAProjectionObservingEachElementAnnouncesIt() =>
-        AssertAlike(direct => TwiceAnnouncements(direct, byLabel => byLabel["b"].Rank = 1));
+        AssertAlike("Replace 1>1 [m:5]>[m:10] Replace 3>3 [m:5]>[m:10] Replace 2>2 [b:9]>[b:1] a:3,m:10,b:1,m:10", direct => TwiceAnnouncements(direct, byLabel => byLabel["b"].Rank = 1));
 
     /// <summary>
     /// What a projection of labeled elements to whether their rank passes a shared rank announces, in order, as the shared rank changes and a handler of the first announcement and a getter do what is specified, followed by what it holds
@@ -93,7 +109,11 @@ public class ProjectionTakes
     [DataRow(4)]
     [DataRow(10)]
     public void AHandlersChangeOfAnElementOccurringTwiceInASharedChangeIsAnnouncedAsAProjectionObservingEachElementAnnouncesIt(int changedRank) =>
-        AssertAlike(direct => SharedAnnouncements(direct, ["a", "m", "b", "m", "c"], byLabel => byLabel["m"].Rank = changedRank));
+        AssertAlike(changedRank switch
+        {
+            4 => "Replace 0>0 [a:1]>[a:0] Replace 1>1 [m:1]>[m:0] Replace 3>3 [m:1]>[m:0] Replace 2>2 [b:1]>[b:0] Replace 4>4 [c:1]>[c:0] no fault a:0,m:0,b:0,m:0,c:0",
+            _ => null
+        }, direct => SharedAnnouncements(direct, ["a", "m", "b", "m", "c"], byLabel => byLabel["m"].Rank = changedRank));
 
     [TestMethod]
     [DataRow(1)]
@@ -118,7 +138,7 @@ public class ProjectionTakes
         twice.Rank = 5;
         var asked = tally.Asked - askedBefore;
         Assert.AreEqual("1,5,3,5", string.Join(",", query.Select(result => result.Value)), "the projection did not take the change");
-        Assert.AreEqual(2, asked, "the projection did not ask once for each occurrence whether its result is the one it has");
+        Assert.AreEqual(1, asked, "the projection did not ask once for the element whether its result is the one it has");
     }
 
     [TestMethod]
@@ -170,7 +190,7 @@ public class ProjectionTakes
 
     [TestMethod]
     [DataRow(false, "Replace 0>0 [a:5]>[a:-1] Add -1>4 []>[e:-1,e:-1] Replace 2>2 [g:5]>[g:-3] Replace 4>4 [e:-1]>[e:14] Replace 5>5 [e:-1]>[e:14] Replace 1>1 [b:5]>[b:-1] Replace 3>3 [c:5]>[c:-1] a:-1,b:-1,g:-3,c:-1,e:14,e:14")]
-    [DataRow(true, "Replace 0>0 [a:5]>[a:-1] Add -1>4 []>[e:-1,e:-1] Replace 4>4 [e:-1]>[e:14] Replace 5>5 [e:-1]>[e:14] Replace 1>1 [b:5]>[b:-1] Replace 2>2 [g:5]>[g:-3] Replace 3>3 [c:5]>[c:-1] a:-1,b:-1,g:-3,c:-1,e:14,e:14")]
+    [DataRow(true, "Replace 0>0 [a:5]>[a:-1] Replace 1>1 [b:5]>[b:-1] Replace 2>2 [g:5]>[g:-1] Replace 3>3 [c:5]>[c:-1] Add -1>4 []>[e:14,e:14] Replace 2>2 [g:-1]>[g:-3] a:-1,b:-1,g:-3,c:-1,e:14,e:14")]
     public void AChangeOfAWaitingPlaceMadeWithinATakeAHandlerOfASharedChangeBeganIsAnnouncedAtOnceByAnObservationOfEachElementAndAtItsTurnObservingElementsDirectlyAsTheExceptionForCodeOutsideTheTakeAllows(bool observesElementsDirectly, string announced) =>
         Assert.AreEqual(announced, NestedTakeAnnouncements(observesElementsDirectly), "a change of a place a shared change has waiting, made by a getter within a take of an element a handler of that change began, was not announced at once by an observation of each element, or at its turn observing elements directly, as the exception for code outside the take allows");
 

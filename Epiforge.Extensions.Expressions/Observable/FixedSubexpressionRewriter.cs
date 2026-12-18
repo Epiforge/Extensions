@@ -1,7 +1,7 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable;
 
 /// <summary>
-/// Replaces every closure field chain in a lambda with a read from the state of an observation of values resolved when it is constructed, so that a fast path evaluates the same frozen inputs the graph caches in its nodes rather than dereferencing the closure afresh every time
+/// Replaces every closure field chain in a lambda with a read from the state of an observation of values resolved when an evaluation first reaches them, so that a fast path evaluates the same frozen inputs the graph caches in its nodes rather than dereferencing the closure afresh every time, and reads none of them before the graph would
 /// </summary>
 /// <remarks>
 /// Each operand whose evaluation the expression defers is also wrapped so that reaching it records the fact in that state, which the observation reads once the evaluation has returned, which is how the fast path learns to attach the subscriptions it planned for that operand. A property read on a value type other than a primitive, and an operator whose method takes its operands by reference, reads what contains a try from a temporary, whether the try is the expression's own or the one a held subexpression is resolved inside, because the compiler refuses to move such an operand into a temporary itself when one is evaluated after another
@@ -12,6 +12,75 @@
 sealed class FixedSubexpressionRewriter :
     ExpressionVisitor
 {
+    /// <summary>
+    /// Counts the arms of the branches of an expression: two for a conditional, one for the right operand of a short-circuiting operator or a coalescence, and one for each handler of a try
+    /// </summary>
+    sealed class ArmCounter :
+        ExpressionVisitor
+    {
+        internal int Count;
+
+        protected override Expression VisitBinary(BinaryExpression node)
+        {
+            if (node.NodeType is ExpressionType.AndAlso or ExpressionType.OrElse or ExpressionType.Coalesce)
+                ++Count;
+            return base.VisitBinary(node);
+        }
+
+        protected override Expression VisitConditional(ConditionalExpression node)
+        {
+            Count += 2;
+            return base.VisitConditional(node);
+        }
+
+        protected override Expression VisitTry(TryExpression node)
+        {
+            Count += node.Handlers.Count;
+            return base.VisitTry(node);
+        }
+    }
+
+    /// <summary>
+    /// Takes out the marks of the arms which no slot of the record lies in, leaving what each mark wrapped as it was
+    /// </summary>
+    sealed class ArmMarkRemover(Dictionary<Expression, (Expression Inner, int[] Arms)> wrappers, HashSet<int> used) :
+        ExpressionVisitor
+    {
+        public override Expression? Visit(Expression? node)
+        {
+            if (node is not null && wrappers.TryGetValue(node, out var wrapper) && !Array.Exists(wrapper.Arms, used.Contains))
+                return Visit(wrapper.Inner);
+            return base.Visit(node);
+        }
+    }
+
+    /// <summary>
+    /// Finds whether an expression reads anything nothing announces or anything shared, without which no slot of an evaluation's state lies in a branch for a mark of an arm to say anything of
+    /// </summary>
+    sealed class FixedReadFinder :
+        ExpressionVisitor
+    {
+        bool found;
+
+        internal bool Finds(Expression body)
+        {
+            Visit(body);
+            return found;
+        }
+
+        public override Expression? Visit(Expression? node)
+        {
+            if (found || node is null)
+                return node;
+            if (node is MemberExpression memberExpression && DirectSubscriptionAnalyzer.IsFixed(memberExpression) || node is MethodCallExpression methodCallExpression && SharedSubexpression.IsPlaceholder(methodCallExpression))
+            {
+                found = true;
+                return node;
+            }
+            return base.Visit(node);
+        }
+    }
+
     sealed class Containment(IReadOnlyList<Expression> candidates) :
         ExpressionVisitor
     {
@@ -73,15 +142,26 @@ sealed class FixedSubexpressionRewriter :
             !bound.Contains(node) && arguments.TryGetValue(node, out var argument) ? Visit(argument)! : node;
     }
 
-    static readonly ConstructorInfo slotFaultConstructor = typeof(DirectSlotFault).GetConstructor([typeof(Exception)])!;
-    static readonly MethodInfo unwrapMethod = typeof(DirectObservableExpression).GetMethod(nameof(DirectObservableExpression.Unwrap), BindingFlags.NonPublic | BindingFlags.Static)!;
-    static readonly ConstantExpression unresolved = Expression.Constant(DirectObservableExpression.Unresolved, typeof(object));
+    static readonly MethodInfo oweMethod = OwedInterrupts.Once(static () => typeof(OwedInterrupts).GetMethod(nameof(OwedInterrupts.Owe), BindingFlags.NonPublic | BindingFlags.Static, [typeof(Exception)])!);
+    static readonly MethodInfo slotFaultOfMethod = OwedInterrupts.Once(static () => typeof(DirectSlotFault).GetMethod(nameof(DirectSlotFault.Of), BindingFlags.NonPublic | BindingFlags.Static)!);
+    static readonly MethodInfo handedBackMethod = OwedInterrupts.Once(static () => typeof(MadeInstance).GetMethod(nameof(MadeInstance.HandedBack), BindingFlags.NonPublic | BindingFlags.Static, [typeof(object), typeof(object)])!);
+    static readonly MethodInfo holdMethod = OwedInterrupts.Once(static () => typeof(HeldValues).GetMethod(nameof(HeldValues.Hold), BindingFlags.NonPublic | BindingFlags.Static)!);
+    static readonly MethodInfo judgeDisposedMethod = OwedInterrupts.Once(static () => typeof(DirectRemake).GetMethod(nameof(DirectRemake.JudgeDisposed), BindingFlags.NonPublic | BindingFlags.Static)!);
+    static readonly MethodInfo judgeMethod = OwedInterrupts.Once(static () => typeof(DirectRemake).GetMethod(nameof(DirectRemake.Judge), BindingFlags.NonPublic | BindingFlags.Static)!);
+    static readonly MethodInfo remakeFaultedMethod = OwedInterrupts.Once(static () => typeof(DirectRemake).GetMethod(nameof(DirectRemake.Faulted), BindingFlags.NonPublic | BindingFlags.Static)!);
+    static readonly MethodInfo takeEqualReadMethod = OwedInterrupts.Once(static () => typeof(SharedSubexpression.OwnEqualReads).GetMethod(nameof(SharedSubexpression.OwnEqualReads.Take), BindingFlags.NonPublic | BindingFlags.Instance)!);
+    static readonly MethodInfo unwrapMethod = OwedInterrupts.Once(static () => typeof(DirectObservableExpression).GetMethod(nameof(DirectObservableExpression.Unwrap), BindingFlags.NonPublic | BindingFlags.Static)!);
+    static readonly ConstantExpression unresolved = OwedInterrupts.Once(static () => Expression.Constant(DirectObservableExpression.Unresolved, typeof(object)));
 
     /// <summary>
     /// Instantiates a rewriter over the state of an observation, whose held slots begin it and whose links, marks of deferred groups reached and resolved values begin where specified
     /// </summary>
-    internal FixedSubexpressionRewriter(ParameterExpression state, int linkOffset, int reachedOffset, int valueOffset, IReadOnlyList<Expression> deferredGroups, IReadOnlyList<Expression> linkTargets, IReadOnlyList<(Expression Expression, bool Disposed)> heldSubexpressions, IReadOnlyList<MemberExpression> recaptured, IReadOnlyList<SharedSubexpression> shared)
+    internal FixedSubexpressionRewriter(ParameterExpression state, int linkOffset, int reachedOffset, int valueOffset, IReadOnlyList<Expression> deferredGroups, IReadOnlyList<Expression> linkTargets, IReadOnlyList<(Expression Expression, bool Disposed)> heldSubexpressions, IReadOnlyList<MemberExpression> recaptured, IReadOnlyList<MemberExpression> unitPins, IReadOnlyList<SharedSubexpression> shared, int armOffset, int armCount, int[] remakeSlots, int waitingSlot)
     {
+        this.remakeSlots = remakeSlots;
+        this.waitingSlot = waitingSlot;
+        this.armCount = armCount;
+        this.armOffset = armOffset;
         this.deferredGroups = deferredGroups;
         this.heldSubexpressions = heldSubexpressions;
         this.linkOffset = linkOffset;
@@ -90,11 +170,46 @@ sealed class FixedSubexpressionRewriter :
         this.recaptured = recaptured;
         this.shared = shared;
         this.state = state;
+        this.unitPins = unitPins;
         this.valueOffset = valueOffset;
+        held = heldSubexpressions.Count + recaptured.Count + unitPins.Count == 0 ? state : Expression.Convert(Expression.ArrayIndex(state, Expression.Constant(DirectEvaluator.RecordSlot)), typeof(object[]));
     }
 
+    readonly int armCount;
+    readonly int armOffset;
+    /// <summary>
+    /// The held slots of the record made again when the contents of something they were made from announce a change, and the slot keeping what they replaced until it is disposed of
+    /// </summary>
+    readonly int[] remakeSlots;
+    readonly int waitingSlot;
+    /// <summary>
+    /// The arms of branches the expression being visited lies in, from the outermost
+    /// </summary>
+    readonly List<int> armPath = [];
+    /// <summary>
+    /// Each place a slot of the record is read: where the slot begins, how many slots it takes, and the arms of branches the place lies in
+    /// </summary>
+    readonly List<(int Slot, int Span, int[] Path)> armPositions = [];
+    /// <summary>
+    /// What each mark of an arm wraps, and the arms it marks, so that marks no slot needs can be taken out once every place a slot is read is known
+    /// </summary>
+    readonly Dictionary<Expression, (Expression Inner, int[] Arms)> armWrappers = new(ReferenceEqualityComparer.Instance);
+    int nextArm;
+    /// <summary>
+    /// Each place a shared subexpression is read: which one, and the arms of branches the place lies in
+    /// </summary>
+    readonly List<(int Part, int[] Path)> partPositions = [];
+    /// <summary>
+    /// Each place a value nothing announces which the lambda reads outside its parameter is read: which of the lambda's own pinned values it is, and the arms of branches the place lies in
+    /// </summary>
+    readonly List<(int Pin, int[] Path)> pinPositions = [];
+    bool settling;
     readonly IReadOnlyList<Expression> deferredGroups;
     readonly List<Expression> fixedSubexpressions = [];
+    /// <summary>
+    /// What the held slots are read from and written to: the record the state names in <see cref="DirectEvaluator.RecordSlot"/>, which is the state itself for a single observation and a unit's record for an element listener
+    /// </summary>
+    readonly Expression held;
     readonly IReadOnlyList<(Expression Expression, bool Disposed)> heldSubexpressions;
     readonly int linkOffset;
     readonly IReadOnlyList<Expression> linkTargets;
@@ -102,12 +217,21 @@ sealed class FixedSubexpressionRewriter :
     readonly IReadOnlyList<MemberExpression> recaptured;
     readonly IReadOnlyList<SharedSubexpression> shared;
     readonly ParameterExpression state;
+    /// <summary>
+    /// The values nothing announces which the lambda reads through its parameter, each pinned in the record after the held slots, so that each unit of an element listener pins its own
+    /// </summary>
+    readonly IReadOnlyList<MemberExpression> unitPins;
     readonly int valueOffset;
     int tries;
     Expression? wrapping;
 
     internal List<Expression> FixedSubexpressions =>
         fixedSubexpressions;
+
+    /// <summary>
+    /// The slots holding reads equal to each of the lambda's own reads nothing announces, made by the subexpressions it shares, for whoever lays those out to fill
+    /// </summary>
+    internal SharedSubexpression.OwnEqualReads OwnEqualReads { get; } = new();
 
     int GroupOf(Expression node)
     {
@@ -134,22 +258,106 @@ sealed class FixedSubexpressionRewriter :
     }
 
     /// <summary>
-    /// Yields the value of a subexpression the graph produces once and then holds, resolving it into a slot the first time an evaluation reads it and reading that slot on every evaluation after
+    /// Yields, where an expression unboxes a structure which could be disposed of from where the evaluation holds it, that very box
+    /// </summary>
+    static Expression? BoxOf(Expression expression) =>
+        expression switch
+        {
+            MethodCallExpression read when read.Method == unwrapMethod || SharedSubexpression.IsRead(read) => read,
+            UnaryExpression { NodeType: ExpressionType.Convert, Method: null } conversion when MadeInstance.CouldBeStructure(conversion.Type) && MadeInstance.CouldBeStructure(conversion.Operand.Type) && (conversion.Operand.Type == typeof(object) || conversion.Operand.Type.IsValueType && Nullable.GetUnderlyingType(conversion.Operand.Type) is null) => BoxOf(conversion.Operand),
+            _ => null
+        };
+
+    /// <summary>
+    /// Determines whether an operand passed by reference names a place the call could write to, which is then passed as it is
+    /// </summary>
+    static bool IsPlace(ParameterInfo parameter, Expression operand) =>
+        parameter.ParameterType.IsByRef && operand is ParameterExpression or MemberExpression or IndexExpression or BinaryExpression { NodeType: ExpressionType.ArrayIndex };
+
+    /// <summary>
+    /// Yields the value of a subexpression to be held and disposed of, boxed, which is, where the subexpression is a call which handed back a structure it was given, the box the evaluation holds that structure by
+    /// </summary>
+    /// <remarks>
+    /// What the call is given is put in variables ahead of it, but a place is passed as it is, so whatever is given after one is put in its variable as it is passed, which keeps the order the call has it evaluated in
+    /// </remarks>
+    static Expression HandingBack(Expression resolved)
+    {
+        if (resolved is not MethodCallExpression call || !MadeInstance.CouldHandBack(call))
+            return Expression.Convert(resolved, typeof(object));
+        var variables = new List<ParameterExpression>();
+        var statements = new List<Expression>();
+        var boxes = new List<ParameterExpression>();
+        var followsPlace = false;
+        Expression pass(Expression operand)
+        {
+            var box = BoxOf(operand);
+            var variable = Expression.Variable(box is null ? operand.Type : typeof(object));
+            variables.Add(variable);
+            var assigning = Expression.Assign(variable, box ?? operand);
+            if (!followsPlace)
+                statements.Add(assigning);
+            if (box is not null || !operand.Type.IsValueType && MadeInstance.CouldBeStructure(operand.Type))
+                boxes.Add(variable);
+            var passed = followsPlace ? (Expression)assigning : variable;
+            return variable.Type == operand.Type ? passed : Expression.Convert(passed, operand.Type);
+        }
+        var parameters = call.Method.GetParameters();
+        var target = call.Object is { } instance ? pass(instance) : null;
+        var arguments = new Expression[parameters.Length];
+        for (var i = 0; i < arguments.Length; ++i)
+        {
+            var argument = call.Arguments[i];
+            if (IsPlace(parameters[i], argument))
+            {
+                followsPlace = true;
+                arguments[i] = argument;
+            }
+            else
+                arguments[i] = pass(argument);
+        }
+        if (boxes.Count == 0)
+            return Expression.Convert(resolved, typeof(object));
+        Expression made = Expression.Convert(call.Update(target, arguments), typeof(object));
+        foreach (var box in boxes)
+            made = Expression.Call(handedBackMethod, made, box.Type == typeof(object) ? box : Expression.Convert(box, typeof(object)));
+        statements.Add(made);
+        return Expression.Block(typeof(object), variables, statements);
+    }
+
+    /// <summary>
+    /// Yields the value of a subexpression the graph produces once and then holds, resolving it into a slot the first time an evaluation reads it and reading that slot on every evaluation after; a slot the contents of something it was made from make again, once marked, is made again where an evaluation next reaches it and judged against the value it holds by <see cref="DirectRemake.Judge"/>
     /// </summary>
     /// <remarks>
     /// Resolution waits for the first read rather than happening when the observation is constructed, so that a held subexpression sitting in a branch which is not taken is not evaluated at all, which is where the graph's node for it would first be evaluated. A fault is put in the slot and thrown again on every later read, so that what is behind the slot happens exactly once whether it returned or threw, which is also what the graph's node does with a fault it has no reason to re-evaluate
     /// </remarks>
     Expression Hold(int slot, Expression resolved, Type type)
     {
+        NoteArmPosition(slot + 1, 1);
         ++tries;
-        var index = Expression.Constant(slot);
+        var index = Expression.Constant(slot + 1);
         var fault = Expression.Parameter(typeof(Exception), "fault");
+        var isDisposed = heldSubexpressions[slot].Disposed;
+        var making = isDisposed ? HandingBack(resolved) : Expression.Convert(resolved, typeof(object));
         var resolving = Expression.TryCatch
         (
-            Expression.Assign(Expression.ArrayAccess(state, index), Expression.Convert(resolved, typeof(object))),
-            Expression.Catch(fault, Expression.Block(typeof(object), Expression.Assign(Expression.ArrayAccess(state, index), Expression.New(slotFaultConstructor, fault)), Expression.Rethrow(typeof(object))))
+            Expression.Assign(Expression.ArrayAccess(held, index), isDisposed ? Expression.Call(holdMethod, making) : making),
+            Expression.Catch(fault, Expression.Block(typeof(object), Expression.Assign(Expression.ArrayAccess(held, index), Expression.Call(slotFaultOfMethod, fault)), Expression.Rethrow(typeof(object))))
         );
-        return Expression.Convert(Expression.Call(unwrapMethod, Expression.Condition(Expression.ReferenceEqual(Expression.ArrayIndex(state, index), unresolved), resolving, Expression.ArrayIndex(state, index), typeof(object))), type);
+        Expression holding = Expression.ArrayIndex(held, index);
+        if (Array.IndexOf(remakeSlots, slot + 1) >= 0)
+        {
+            var made = Expression.Variable(typeof(object), "made");
+            var remakeFault = Expression.Parameter(typeof(Exception), "remakeFault");
+            var remaking = Expression.Block
+            (
+                typeof(object),
+                [made],
+                Expression.Assign(made, Expression.TryCatch(making, Expression.Catch(remakeFault, Expression.Block(typeof(object), Expression.Call(remakeFaultedMethod, held, index, remakeFault, Expression.Constant(waitingSlot)), Expression.Rethrow(typeof(object)))))),
+                Expression.Call(isDisposed ? judgeDisposedMethod : judgeMethod, held, index, made, Expression.Constant(FastEqualityComparer.Get(type)), Expression.Constant(waitingSlot))
+            );
+            holding = Expression.Condition(Expression.TypeIs(Expression.ArrayIndex(held, index), typeof(DirectRemake)), remaking, holding, typeof(object));
+        }
+        return Expression.Convert(Expression.Call(unwrapMethod, Expression.Condition(Expression.ReferenceEqual(Expression.ArrayIndex(held, index), unresolved), resolving, holding, typeof(object))), type);
     }
 
     /// <summary>
@@ -160,19 +368,20 @@ sealed class FixedSubexpressionRewriter :
     /// </remarks>
     Expression Recapture(int read, MemberExpression memberExpression)
     {
+        NoteArmPosition(heldSubexpressions.Count + 2 * read + 1, 2);
         ++tries;
-        var valueIndex = Expression.Constant(heldSubexpressions.Count + 2 * read);
-        var targetIndex = Expression.Constant(heldSubexpressions.Count + 2 * read + 1);
+        var valueIndex = Expression.Constant(heldSubexpressions.Count + 2 * read + 1);
+        var targetIndex = Expression.Constant(heldSubexpressions.Count + 2 * read + 2);
         var target = Expression.Variable(memberExpression.Expression!.Type, "target");
         var fault = Expression.Parameter(typeof(Exception), "fault");
         var reading = Expression.Block
         (
             typeof(void),
-            Expression.Assign(Expression.ArrayAccess(state, targetIndex), Expression.Convert(target, typeof(object))),
+            Expression.Assign(Expression.ArrayAccess(held, targetIndex), Expression.Convert(target, typeof(object))),
             Expression.TryCatch
             (
-                Expression.Block(typeof(void), Expression.Assign(Expression.ArrayAccess(state, valueIndex), Expression.Convert(memberExpression.Update(target), typeof(object)))),
-                Expression.Catch(fault, Expression.Block(typeof(void), Expression.Assign(Expression.ArrayAccess(state, valueIndex), Expression.New(slotFaultConstructor, fault)), Expression.Rethrow()))
+                Expression.Block(typeof(void), Expression.Assign(Expression.ArrayAccess(held, valueIndex), Expression.Convert(memberExpression.Update(target), typeof(object)))),
+                Expression.Catch(fault, Expression.Block(typeof(void), Expression.Assign(Expression.ArrayAccess(held, valueIndex), Expression.Call(slotFaultOfMethod, fault)), Expression.Rethrow()))
             )
         );
         return Expression.Block
@@ -180,8 +389,8 @@ sealed class FixedSubexpressionRewriter :
             memberExpression.Type,
             [target],
             Expression.Assign(target, Visit(memberExpression.Expression)!),
-            Expression.IfThen(Expression.OrElse(Expression.ReferenceEqual(Expression.ArrayIndex(state, valueIndex), unresolved), Expression.ReferenceNotEqual(Expression.ArrayIndex(state, targetIndex), Expression.Convert(target, typeof(object)))), reading),
-            Expression.Convert(Expression.Call(unwrapMethod, Expression.ArrayIndex(state, valueIndex)), memberExpression.Type)
+            Expression.IfThen(Expression.OrElse(Expression.ReferenceEqual(Expression.ArrayIndex(held, valueIndex), unresolved), Expression.ReferenceNotEqual(Expression.ArrayIndex(held, targetIndex), Expression.Convert(target, typeof(object)))), reading),
+            Expression.Convert(Expression.Call(unwrapMethod, Expression.ArrayIndex(held, valueIndex)), memberExpression.Type)
         );
     }
 
@@ -258,6 +467,19 @@ sealed class FixedSubexpressionRewriter :
     /// </remarks>
     internal Expression Settle(Expression body, int[] linkGroups)
     {
+        settling = true;
+        try
+        {
+            return SettleLinks(body, linkGroups);
+        }
+        finally
+        {
+            settling = false;
+        }
+    }
+
+    Expression SettleLinks(Expression body, int[] linkGroups)
+    {
         var arguments = new Dictionary<ParameterExpression, Expression>();
         new LetArguments(arguments).Visit(body);
         var substitution = new LetSubstitution(arguments);
@@ -273,32 +495,272 @@ sealed class FixedSubexpressionRewriter :
             Expression unreached = Expression.ReferenceEqual(LinkRead(i), unresolved);
             if (group > 0)
                 unreached = Expression.AndAlso(unreached, Expression.ReferenceNotEqual(Expression.ArrayIndex(state, Expression.Constant(reachedOffset + group - 1)), Expression.Constant(null, typeof(object))));
-            settling.Add(Expression.IfThen(unreached, Expression.TryCatch(Expression.Block(typeof(void), settle), Expression.Catch(typeof(Exception), Expression.Empty()))));
+            var fault = Expression.Parameter(typeof(Exception), "fault");
+            settling.Add(Expression.IfThen(unreached, Expression.TryCatch(Expression.Block(typeof(void), settle), Expression.Catch(fault, Expression.Block(typeof(void), Expression.Call(oweMethod, fault))))));
         }
         settling.Add(Expression.Constant(null, typeof(object)));
         return Expression.Block(typeof(object), settling);
+    }
+
+    /// <summary>
+    /// Yields how many arms of branches an expression has, which is how many marks of arms its evaluation can make
+    /// </summary>
+    internal static int ArmsIn(Expression body)
+    {
+        var counter = new ArmCounter();
+        counter.Visit(body);
+        return counter.Count;
+    }
+
+    /// <summary>
+    /// Determines whether an expression reads anything nothing announces or anything shared, which an element listener's unit may let go of where it lies in a branch
+    /// </summary>
+    internal static bool ReadsFixedOrShared(Expression body) =>
+        new FixedReadFinder().Finds(body);
+
+    bool MarksArms =>
+        armCount > 0 && !settling;
+
+    int NextArm() =>
+        nextArm < armCount ? nextArm++ : -1;
+
+    void NoteArmPosition(int slot, int span)
+    {
+        if (MarksArms)
+            armPositions.Add((slot, span, [.. armPath]));
+    }
+
+    BinaryExpression MarkArm(int arm, object mark) =>
+        Expression.Assign(Expression.ArrayAccess(state, Expression.Constant(armOffset + arm)), Expression.Constant(mark, typeof(object)));
+
+    /// <summary>
+    /// Yields the evaluation of what a branch decides by, followed, once it has returned, by marking each of the branch's arms as decided, which entering one of them overwrites
+    /// </summary>
+    Expression DecideArms(Expression operand, int[] arms)
+    {
+        var visited = Visit(operand)!;
+        var statements = new List<Expression>();
+        BlockExpression decided;
+        if (visited.Type == typeof(void))
+        {
+            statements.Add(visited);
+            foreach (var arm in arms)
+                statements.Add(MarkArm(arm, DirectEvaluator.ArmDecided));
+            decided = Expression.Block(typeof(void), statements);
+        }
+        else
+        {
+            var value = Expression.Variable(visited.Type);
+            statements.Add(Expression.Assign(value, visited));
+            foreach (var arm in arms)
+                statements.Add(MarkArm(arm, DirectEvaluator.ArmDecided));
+            statements.Add(value);
+            decided = Expression.Block(visited.Type, [value], statements);
+        }
+        armWrappers[decided] = (visited, arms);
+        return decided;
+    }
+
+    /// <summary>
+    /// Yields an arm of a branch, marked as entered as the evaluation enters it, every place a slot of the record is read inside it lying in it
+    /// </summary>
+    Expression EnterArm(Expression operand, int arm)
+    {
+        armPath.Add(arm);
+        Expression visited;
+        try
+        {
+            visited = Visit(operand)!;
+        }
+        finally
+        {
+            armPath.RemoveAt(armPath.Count - 1);
+        }
+        var entered = Expression.Block(visited.Type, MarkArm(arm, DirectEvaluator.ArmEntered), visited);
+        armWrappers[entered] = (visited, [arm]);
+        return entered;
+    }
+
+    /// <summary>
+    /// Yields, of the places each of a set of things is read, the paths of arms of those read only inside branches, each path once, a thing read in some place outside every branch being kept for good and left out, and gathers the arms those paths name
+    /// </summary>
+    static (int Index, int[][] Paths)[] ReleasesOf(List<(int Index, int[] Path)> positions, HashSet<int> used)
+    {
+        var byIndex = new SortedDictionary<int, (List<int[]> Paths, bool Kept)>();
+        foreach (var (index, path) in positions)
+        {
+            var entry = byIndex.TryGetValue(index, out var found) ? found : ([], false);
+            if (path.Length == 0)
+                entry.Kept = true;
+            else if (!entry.Paths.Exists(one => one.AsSpan().SequenceEqual(path)))
+                entry.Paths.Add(path);
+            byIndex[index] = entry;
+        }
+        var releases = new List<(int Index, int[][] Paths)>();
+        foreach (var (index, entry) in byIndex)
+        {
+            if (entry.Kept)
+                continue;
+            releases.Add((index, [.. entry.Paths]));
+            foreach (var path in entry.Paths)
+                used.UnionWith(path);
+        }
+        return [.. releases];
+    }
+
+    /// <summary>
+    /// Takes the marks of the arms no slot of the record, pinned value or shared subexpression lies in out of the visited body, and yields with it the slots a unit lets go of once its evaluation decided against every branch they lie in, and likewise the lambda's own pinned values and its shared subexpressions an element listener's unit lets go of, each by its index; what is read in some place outside every branch is kept for good
+    /// </summary>
+    internal (Expression Body, (int Slot, int Span, int[][] Paths)[] Releases, (int Pin, int[][] Paths)[] PinReleases, (int Part, int[][] Paths)[] PartReleases) PlaceArmMarks(Expression body)
+    {
+        if (armCount == 0)
+            return (body, [], [], []);
+        var bySlot = new SortedDictionary<int, (int Span, List<int[]> Paths, bool Kept)>();
+        foreach (var (slot, span, path) in armPositions)
+        {
+            var entry = bySlot.TryGetValue(slot, out var found) ? found : (span, [], false);
+            if (path.Length == 0)
+                entry.Kept = true;
+            else if (!entry.Paths.Exists(one => one.AsSpan().SequenceEqual(path)))
+                entry.Paths.Add(path);
+            bySlot[slot] = entry;
+        }
+        var used = new HashSet<int>();
+        var releases = new List<(int Slot, int Span, int[][] Paths)>();
+        foreach (var (slot, entry) in bySlot)
+        {
+            if (entry.Kept)
+                continue;
+            releases.Add((slot, entry.Span, [.. entry.Paths]));
+            foreach (var path in entry.Paths)
+                used.UnionWith(path);
+        }
+        var pinReleases = ReleasesOf(pinPositions, used);
+        var partReleases = ReleasesOf(partPositions, used);
+        return (new ArmMarkRemover(armWrappers, used).Visit(body)!, [.. releases], pinReleases, partReleases);
+    }
+
+    protected override Expression VisitConditional(ConditionalExpression node)
+    {
+        if (!MarksArms)
+            return base.VisitConditional(node);
+        var whenTrue = NextArm();
+        var whenFalse = NextArm();
+        if (whenFalse < 0)
+            return base.VisitConditional(node);
+        return node.Update(DecideArms(node.Test, [whenTrue, whenFalse]), EnterArm(node.IfTrue, whenTrue), EnterArm(node.IfFalse, whenFalse));
     }
 
     Expression? Share(MethodCallExpression node)
     {
         for (int i = 0, ii = shared.Count; i < ii; ++i)
             if (shared[i].ReadFrom(state, node) is { } read)
+            {
+                if (MarksArms)
+                    partPositions.Add((i, [.. armPath]));
                 return read;
+            }
         return null;
     }
 
+    /// <summary>
+    /// Yields a read nothing announces, made when an evaluation first reaches it and kept in its slot from then on, so that it is pinned at its first read rather than when the observation is built, and a read the lambda never reaches is never made; a fault is kept in the slot as a held subexpression's is, and thrown again at every later read
+    /// </summary>
+    /// <remarks>
+    /// Equal reads share one slot, as the graph gives one node to an expression however many places name it, so that a read an evaluation first reaches after the value moved is not pinned apart from an equal one pinned before; a read equal to one a shared subexpression pins takes the value it holds, for the same reason. Whoever evaluates with a state that has the value already, as an element listener's base does, finds the slot resolved and reads it without the read
+    /// </remarks>
     UnaryExpression Substitute(MemberExpression memberExpression)
+    {
+        var array = (Expression)state;
+        Expression slot;
+        Expression unresolvedTest;
+        var unitPin = -1;
+        for (int i = 0, ii = unitPins.Count; i < ii; ++i)
+            if (ExpressionEqualityComparer.Default.Equals(unitPins[i], memberExpression))
+            {
+                unitPin = i;
+                break;
+            }
+        if (unitPin >= 0)
+        {
+            array = held;
+            NoteArmPosition(1 + heldSubexpressions.Count + 2 * recaptured.Count + unitPin, 1);
+            slot = Expression.Constant(1 + heldSubexpressions.Count + 2 * recaptured.Count + unitPin);
+            unresolvedTest = Expression.ReferenceEqual(Expression.ArrayIndex(array, slot), unresolved);
+        }
+        else
+        {
+            var pin = FixedIndexOf(memberExpression);
+            if (MarksArms)
+                pinPositions.Add((pin, [.. armPath]));
+            slot = Expression.Constant(valueOffset + pin);
+            unresolvedTest = Expression.ReferenceEqual(Expression.ArrayIndex(array, slot), unresolved);
+            if (shared.Count > 0)
+                unresolvedTest = Expression.AndAlso(unresolvedTest, Expression.Not(Expression.Call(Expression.Constant(OwnEqualReads), takeEqualReadMethod, state, Expression.Constant(pin), slot)));
+        }
+        ++tries;
+        var fault = Expression.Parameter(typeof(Exception), "fault");
+        var reading = Expression.TryCatch
+        (
+            Expression.Assign(Expression.ArrayAccess(array, slot), Expression.Convert(memberExpression, typeof(object))),
+            Expression.Catch(fault, Expression.Block(typeof(object), Expression.Assign(Expression.ArrayAccess(array, slot), Expression.Call(slotFaultOfMethod, fault)), Expression.Rethrow(typeof(object))))
+        );
+        return Expression.Convert(Expression.Call(unwrapMethod, Expression.Condition(unresolvedTest, reading, Expression.ArrayIndex(array, slot), typeof(object))), memberExpression.Type);
+    }
+
+    int FixedIndexOf(MemberExpression memberExpression)
     {
         var index = fixedSubexpressions.Count;
         for (var i = 0; i < index; ++i)
-            if (ReferenceEquals(fixedSubexpressions[i], memberExpression))
+            if (ExpressionEqualityComparer.Default.Equals(fixedSubexpressions[i], memberExpression))
             {
                 index = i;
                 break;
             }
         if (index == fixedSubexpressions.Count)
             fixedSubexpressions.Add(memberExpression);
-        return Expression.Convert(Expression.ArrayIndex(state, Expression.Constant(valueOffset + index)), memberExpression.Type);
+        return index;
+    }
+
+    /// <summary>
+    /// Finds the reads nothing announces which a lambda makes through its parameter, each once however many places name it, as the rewriter reaches them, so that the record can be laid out before the lambda is rewritten; a read it finds which the rewriter does not reach leaves a slot unused, and none is missed, since the same test picks both
+    /// </summary>
+    internal static List<MemberExpression> UnitPinsOf(Expression body, ParameterExpression parameter)
+    {
+        var finder = new UnitPinFinder(parameter);
+        finder.Visit(body);
+        return finder.Found;
+    }
+
+    sealed class UnitPinFinder(ParameterExpression parameter) :
+        ExpressionVisitor
+    {
+        internal readonly List<MemberExpression> Found = [];
+
+        static Expression? RootOf(Expression? expression) =>
+            expression switch
+            {
+                MemberExpression memberExpression => RootOf(memberExpression.Expression),
+                UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } unaryExpression => RootOf(unaryExpression.Operand),
+                _ => expression
+            };
+
+        public override Expression? Visit(Expression? node)
+        {
+            switch (node)
+            {
+                case null:
+                    return null;
+                case UnaryExpression { NodeType: ExpressionType.Quote }:
+                    return node;
+                case MemberExpression memberExpression when DirectSubscriptionAnalyzer.IsFixed(memberExpression):
+                    if (ReferenceEquals(RootOf(memberExpression), parameter) && !Found.Exists(found => ExpressionEqualityComparer.Default.Equals(found, memberExpression)))
+                        Found.Add(memberExpression);
+                    return node;
+                default:
+                    return base.Visit(node);
+            }
+        }
     }
 
     public override Expression? Visit(Expression? node)
@@ -329,6 +791,8 @@ sealed class FixedSubexpressionRewriter :
 
     protected override Expression VisitBinary(BinaryExpression node)
     {
+        if (MarksArms && node.NodeType is ExpressionType.AndAlso or ExpressionType.OrElse or ExpressionType.Coalesce && NextArm() is var arm && arm >= 0)
+            return node.Update(DecideArms(node.Left, [arm]), VisitAndConvert(node.Conversion, nameof(VisitBinary)), EnterArm(node.Right, arm));
         var tried = tries;
         var visited = base.VisitBinary(node);
         if (tries == tried || visited is not BinaryExpression { Method: { } method, NodeType: not (ExpressionType.AndAlso or ExpressionType.OrElse or ExpressionType.Coalesce) } binaryExpression || !HasParameterByReference(method))
@@ -386,13 +850,28 @@ sealed class FixedSubexpressionRewriter :
     protected override Expression VisitTry(TryExpression node)
     {
         ++tries;
-        return base.VisitTry(node);
+        if (!MarksArms || node.Handlers.Count == 0)
+            return base.VisitTry(node);
+        var arms = new int[node.Handlers.Count];
+        for (var i = 0; i < arms.Length; ++i)
+            if ((arms[i] = NextArm()) < 0)
+                return base.VisitTry(node);
+        var body = DecideArms(node.Body, arms);
+        var handlers = new CatchBlock[arms.Length];
+        for (var i = 0; i < arms.Length; ++i)
+        {
+            var handler = node.Handlers[i];
+            handlers[i] = handler.Update(VisitAndConvert(handler.Variable, nameof(VisitTry)), Visit(handler.Filter), EnterArm(handler.Body, arms[i]));
+        }
+        return node.Update(body, handlers, Visit(node.Finally), Visit(node.Fault));
     }
 
     protected override Expression VisitUnary(UnaryExpression node)
     {
         var tried = tries;
         var visited = base.VisitUnary(node);
+        if (!visited.Type.IsValueType && visited is UnaryExpression { NodeType: ExpressionType.Convert, Operand.Type.IsValueType: true } && BoxOf(visited) is { } box)
+            return visited.Type == typeof(object) ? box : Expression.Convert(box, visited.Type);
         if (tries == tried || visited is not UnaryExpression { Method: { } method } unaryExpression || !HasParameterByReference(method))
             return visited;
         var operand = Expression.Variable(unaryExpression.Operand.Type);

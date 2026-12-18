@@ -37,13 +37,15 @@ public class EqualRemadeValues
             return cached;
         }
 
-        public static bool ThrowsOnDispose { get; set; }
+        internal static ThrownOnPurpose? ThrowsOnDispose { get; set; }
 
         public void Dispose()
         {
             Interlocked.Increment(ref disposed);
-            if (ThrowsOnDispose)
-                throw new InvalidOperationException("the value threw as it was disposed of");
+            if (ThrowsOnDispose is { } onPurpose)
+            {
+                throw onPurpose.Keep(new InvalidOperationException("the value threw as it was disposed of"), this);
+            }
         }
 
         public override bool Equals(object? obj) =>
@@ -174,7 +176,9 @@ public class EqualRemadeValues
         using var observation = Graph().Observe(ranked => new Banded(ranked.Rank), ranked);
         var held = observation.Evaluation.Result!;
         Exception? thrown = null;
-        Banded.ThrowsOnDispose = true;
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ValueDisposal);
+        using var reported = onPurpose.Expect();
+        Banded.ThrowsOnDispose = onPurpose;
         try
         {
             ranked.Rank = 12;
@@ -185,9 +189,9 @@ public class EqualRemadeValues
         }
         finally
         {
-            Banded.ThrowsOnDispose = false;
+            Banded.ThrowsOnDispose = null;
         }
-        Assert.IsNotNull(thrown, "what disposing the value made again threw did not reach the change");
+        onPurpose.AssertReported(reported, thrown, "the change", 1);
         Assert.IsNull(observation.Evaluation.Fault, "the observation took what disposing the value made again threw for its own fault");
         Assert.AreSame(held, observation.Evaluation.Result, "the observation does not hold the value it held");
     }

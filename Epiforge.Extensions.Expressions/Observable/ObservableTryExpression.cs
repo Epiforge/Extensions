@@ -30,6 +30,14 @@ sealed class ObservableTryExpression(ExpressionObserver observer, TryExpression 
         return removedFromCache;
     }
 
+    internal override void GatherRefused(RefusedRecords gathered)
+    {
+        body?.GatherRefused(gathered);
+        if (handlers is { } operands)
+            foreach (var operand in operands)
+                operand?.GatherRefused(gathered);
+    }
+
     private protected override void TearDown()
     {
         try

@@ -49,8 +49,21 @@ public class ForeignSenders
     {
         PropertyChangedEventHandler? handlers;
         int rank = rank;
+        readonly List<InvalidOperationException> refusals = [];
 
         public string Name { get; } = name;
+
+        /// <summary>
+        /// Gets what the element threw each time it refused to take or let go of a handler, in order
+        /// </summary>
+        public IReadOnlyList<InvalidOperationException> Refusals
+        {
+            get
+            {
+                lock (refusals)
+                    return [.. refusals];
+            }
+        }
 
         public int Rank
         {
@@ -71,15 +84,23 @@ public class ForeignSenders
             add
             {
                 if (RefusesSecondHandler && handlers is not null)
-                    throw new InvalidOperationException($"{Name} refuses a second handler");
+                    throw Refuse($"{Name} refuses a second handler");
                 handlers += value;
             }
             remove
             {
                 if (RefusesRemoval)
-                    throw new InvalidOperationException($"{Name} refuses to let go of a handler");
+                    throw Refuse($"{Name} refuses to let go of a handler");
                 handlers -= value;
             }
+        }
+
+        InvalidOperationException Refuse(string message)
+        {
+            var refusal = new InvalidOperationException(message);
+            lock (refusals)
+                refusals.Add(refusal);
+            return refusal;
         }
 
         public override string ToString() =>
@@ -116,6 +137,12 @@ public class ForeignSenders
         var actual = query.Cast<object>().ToList();
         CollectionAssert.AreEqual(expected, actual, $"{when}: expected [{string.Join(", ", expected)}], held [{string.Join(", ", actual)}]");
     }
+
+    /// <summary>
+    /// Declares that the row expects every refusal by <paramref name="refusing"/> to be reported as what an event accessor threw, with the element as its subject
+    /// </summary>
+    static UnhandledReports.Expectation ExpectRefusals(Refusing refusing) =>
+        UnhandledReports.Expect(report => report.Kind == ObserverFaultKind.EventAccessor && ReferenceEquals(report.Subject, refusing) && refusing.Refusals.Contains(report.Exception));
 
     static (CollectionObserver Observer, RecordingLogger Logger) Observer(bool observesElementsDirectly)
     {
@@ -218,6 +245,7 @@ public class ForeignSenders
             _ => (IDisposable)sourceQuery.ObserveOrderBy((element => element.Rank, false), (element => element.Rank % 2, true))
         };
         refusing.RefusesRemoval = true;
+        using var reported = ExpectRefusals(refusing);
         try
         {
             if (departure == "removal")
@@ -243,6 +271,7 @@ public class ForeignSenders
         using var sourceQuery = observer.ObserveReadOnlyList(source);
         using var query = sourceQuery.ObserveOrderBy((element => element.Rank, false), (element => element.Rank % 2, true));
         var refusing = new Refusing("refusing", 5) { RefusesRemoval = true, RefusesSecondHandler = true };
+        using var reported = ExpectRefusals(refusing);
         try
         {
             source.Add(refusing);

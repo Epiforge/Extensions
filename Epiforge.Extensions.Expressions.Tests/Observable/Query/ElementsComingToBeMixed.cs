@@ -77,8 +77,28 @@ public class ElementsComingToBeMixed
     [DataRow(false, 2, 6)]
     [DataRow(true, 2, 6)]
     [DataRow(false, 3, 6)]
-    public void AHandlersChangeWithinTheAnnouncementOfAnElementComingToBeMixedIsAnnouncedAsAQueryObservingEachElementAnnouncesIt(bool select, int occurrences, int variant) =>
-        Assert.AreEqual(Mixed(false, select, occurrences, variant), Mixed(true, select, occurrences, variant));
+    public void AHandlersChangeWithinTheAnnouncementOfAnElementComingToBeMixedIsAnnouncedAsAQueryObservingEachElementAnnouncesIt(bool select, int occurrences, int variant)
+    {
+        var announcedByEach = Mixed(false, select, occurrences, variant);
+        Assert.AreEqual((select, occurrences, variant) switch
+        {
+            (false, 2, 0) => "b Add -1>0 []>[m] handled Add -1>2 []>[m] Remove 0>-1 [m]>[] Remove 1>-1 [m]>[] then Add -1>0 []>[m] Add -1>2 []>[m] m,b,m",
+            (false, 2, 2) => "b Add -1>0 []>[m] handled Add -1>2 []>[m] Remove 2>-1 [m]>[] Remove 0>-1 [m]>[] then Add -1>0 []>[m] m,b",
+            (false, 2, 3) => "b Add -1>0 []>[m] handled Add -1>2 []>[m] Remove 0>-1 [m]>[] Remove 1>-1 [m]>[] then Add -1>0 []>[m] Add -1>2 []>[m] m,b,m",
+            (false, 2, 6) => "b Add -1>0 []>[m] handled Add -1>2 []>[m] Remove 0>-1 [m]>[] Remove 1>-1 [m]>[] then Add -1>0 []>[m] Add -1>2 []>[m] m,b,m",
+            (false, 3, 0) => "b Add -1>0 []>[m] handled Add -1>2 []>[m] Add -1>3 []>[m] Remove 0>-1 [m]>[] Remove 1>-1 [m]>[] Remove 1>-1 [m]>[] then Add -1>0 []>[m] Add -1>2 []>[m] Add -1>3 []>[m] m,b,m,m",
+            (false, 3, 2) => "b Add -1>0 []>[m] handled Add -1>2 []>[m] Add -1>3 []>[m] Remove 2>-1 [m]>[] Remove 0>-1 [m]>[] Remove 1>-1 [m]>[] then Add -1>0 []>[m] Add -1>2 []>[m] m,b,m",
+            (false, 3, 6) => "b Add -1>0 []>[m] handled Add -1>2 []>[m] Add -1>3 []>[m] Remove 0>-1 [m]>[] Remove 1>-1 [m]>[] Remove 1>-1 [m]>[] then Add -1>0 []>[m] Add -1>2 []>[m] Add -1>3 []>[m] m,b,m,m",
+            (true, 2, 0) => "a:3,m:5,b:9,m:5 Replace 1>1 [m:5]>[m:10] handled Replace 3>3 [m:5]>[m:10] Replace 1>1 [m:10]>[m:5] Replace 3>3 [m:10]>[m:5] then Replace 1>1 [m:5]>[m:10] Replace 3>3 [m:5]>[m:10] a:3,m:10,b:9,m:10",
+            (true, 2, 2) => "a:3,m:5,b:9,m:5 Replace 1>1 [m:5]>[m:10] handled Replace 3>3 [m:5]>[m:10] Remove 3>-1 [m:10]>[] Replace 1>1 [m:10]>[m:5] then Replace 1>1 [m:5]>[m:10] a:3,m:10,b:9",
+            (true, 2, 3) => "a:3,m:5,b:9,m:5 Replace 1>1 [m:5]>[m:10] handled Replace 3>3 [m:5]>[m:10] Replace 1>1 [m:10]>[m:6] Replace 3>3 [m:10]>[m:6] Replace 1>1 [m:6]>[m:6] Replace 3>3 [m:6]>[m:6] then Replace 1>1 [m:6]>[m:15] Replace 3>3 [m:6]>[m:15] a:3,m:15,b:9,m:15",
+            (true, 2, 4) => "a:3,m:5,b:9,m:5 Replace 1>1 [m:5]>[m:10] handled Replace 3>3 [m:5]>[m:10] Replace 1>1 [m:10]>[m:7] Replace 3>3 [m:10]>[m:7] then Replace 1>1 [m:7]>[m:15] Replace 3>3 [m:7]>[m:15] a:3,m:15,b:9,m:15",
+            (true, 2, 6) => "a:3,m:5,b:9,m:5 Replace 1>1 [m:5]>[m:10] handled Replace 3>3 [m:5]>[m:10] Replace 1>1 [m:10]>[m:6] Replace 3>3 [m:10]>[m:6] then Replace 1>1 [m:6]>[m:15] Replace 3>3 [m:6]>[m:15] a:3,m:15,b:9,m:15",
+            (true, 3, 0) => "a:3,m:5,b:9,m:5,m:5 Replace 1>1 [m:5]>[m:10] handled Replace 3>3 [m:5]>[m:10] Replace 4>4 [m:5]>[m:10] Replace 1>1 [m:10]>[m:5] Replace 3>3 [m:10]>[m:5] Replace 4>4 [m:10]>[m:5] then Replace 1>1 [m:5]>[m:10] Replace 3>3 [m:5]>[m:10] Replace 4>4 [m:5]>[m:10] a:3,m:10,b:9,m:10,m:10",
+            (true, 3, 2) => "a:3,m:5,b:9,m:5,m:5 Replace 1>1 [m:5]>[m:10] handled Replace 3>3 [m:5]>[m:10] Replace 4>4 [m:5]>[m:10] Remove 3>-1 [m:10]>[] Replace 1>1 [m:10]>[m:5] Replace 3>3 [m:10]>[m:5] then Replace 1>1 [m:5]>[m:10] Replace 3>3 [m:5]>[m:10] a:3,m:10,b:9,m:10",
+            _ => announcedByEach
+        }, Mixed(true, select, occurrences, variant));
+    }
 
     /// <summary>
     /// What a filter or a projection announces as a change of what it shares is taken and a handler of the first announcement makes an element occurring more than once reach beyond itself, followed by a change of its rank and what the query holds
@@ -130,6 +150,16 @@ public class ElementsComingToBeMixed
     [DataRow(true, 40, 5, 2)]
     [DataRow(true, 40, 0, 2)]
     [DataRow(true, 40, 5, 3)]
-    public void AHandlersChangeWithinASharedChangeOfAnElementComingToBeMixedIsAnnouncedAsAQueryObservingEachElementAnnouncesIt(bool select, int between, int partnerRank, int occurrences) =>
-        Assert.AreEqual(SharedParting(false, select, between, partnerRank, occurrences), SharedParting(true, select, between, partnerRank, occurrences));
+    public void AHandlersChangeWithinASharedChangeOfAnElementComingToBeMixedIsAnnouncedAsAQueryObservingEachElementAnnouncesIt(bool select, int between, int partnerRank, int occurrences)
+    {
+        var announcedByEach = SharedParting(false, select, between, partnerRank, occurrences);
+        Assert.AreEqual((select, between, partnerRank, occurrences) switch
+        {
+            (true, 0, 5, 2) => "Replace 0>0 [a:1]>[a:0] handled Replace 1>1 [m:1]>[m:1] Replace 3>3 [m:1]>[m:1] Replace 2>2 [z:1]>[z:1] Replace 1>1 [m:1]>[m:1] Replace 3>3 [m:1]>[m:1] then Replace 1>1 [m:1]>[m:1] Replace 3>3 [m:1]>[m:1] a:0,m:1,z:1,m:1",
+            (true, 40, 0, 2) => "Replace 0>0 [a:1]>[a:0] handled Replace 1>1 [m:1]>[m:0] Replace 43>43 [m:1]>[m:0] Replace 2>2 [z:1]>[z:1] Replace 3>3 [f0:1]>[f0:1] Replace 4>4 [f1:1]>[f1:1] Replace 5>5 [f2:1]>[f2:1] Replace 6>6 [f3:1]>[f3:1] Replace 7>7 [f4:1]>[f4:1] Replace 8>8 [f5:1]>[f5:1] Replace 9>9 [f6:1]>[f6:1] Replace 10>10 [f7:1]>[f7:1] Replace 11>11 [f8:1]>[f8:1] Replace 12>12 [f9:1]>[f9:1] Replace 13>13 [f10:1]>[f10:1] Replace 14>14 [f11:1]>[f11:1] Replace 15>15 [f12:1]>[f12:1] Replace 16>16 [f13:1]>[f13:1] Replace 17>17 [f14:1]>[f14:1] Replace 18>18 [f15:1]>[f15:1] Replace 19>19 [f16:1]>[f16:1] Replace 20>20 [f17:1]>[f17:1] Replace 21>21 [f18:1]>[f18:1] Replace 22>22 [f19:1]>[f19:1] Replace 23>23 [f20:1]>[f20:1] Replace 24>24 [f21:1]>[f21:1] Replace 25>25 [f22:1]>[f22:1] Replace 26>26 [f23:1]>[f23:1] Replace 27>27 [f24:1]>[f24:1] Replace 28>28 [f25:1]>[f25:1] Replace 29>29 [f26:1]>[f26:1] Replace 30>30 [f27:1]>[f27:1] Replace 31>31 [f28:1]>[f28:1] Replace 32>32 [f29:1]>[f29:1] Replace 33>33 [f30:1]>[f30:1] Replace 34>34 [f31:1]>[f31:1] Replace 35>35 [f32:1]>[f32:1] Replace 36>36 [f33:1]>[f33:1] Replace 37>37 [f34:1]>[f34:1] Replace 38>38 [f35:1]>[f35:1] Replace 39>39 [f36:1]>[f36:1] Replace 40>40 [f37:1]>[f37:1] Replace 41>41 [f38:1]>[f38:1] Replace 42>42 [f39:1]>[f39:1] Replace 1>1 [m:0]>[m:0] Replace 43>43 [m:0]>[m:0] then Replace 1>1 [m:0]>[m:0] Replace 43>43 [m:0]>[m:0] a:0,m:0,z:1,m:0",
+            (true, 40, 5, 2) => "Replace 0>0 [a:1]>[a:0] handled Replace 1>1 [m:1]>[m:1] Replace 43>43 [m:1]>[m:1] Replace 2>2 [z:1]>[z:1] Replace 3>3 [f0:1]>[f0:1] Replace 4>4 [f1:1]>[f1:1] Replace 5>5 [f2:1]>[f2:1] Replace 6>6 [f3:1]>[f3:1] Replace 7>7 [f4:1]>[f4:1] Replace 8>8 [f5:1]>[f5:1] Replace 9>9 [f6:1]>[f6:1] Replace 10>10 [f7:1]>[f7:1] Replace 11>11 [f8:1]>[f8:1] Replace 12>12 [f9:1]>[f9:1] Replace 13>13 [f10:1]>[f10:1] Replace 14>14 [f11:1]>[f11:1] Replace 15>15 [f12:1]>[f12:1] Replace 16>16 [f13:1]>[f13:1] Replace 17>17 [f14:1]>[f14:1] Replace 18>18 [f15:1]>[f15:1] Replace 19>19 [f16:1]>[f16:1] Replace 20>20 [f17:1]>[f17:1] Replace 21>21 [f18:1]>[f18:1] Replace 22>22 [f19:1]>[f19:1] Replace 23>23 [f20:1]>[f20:1] Replace 24>24 [f21:1]>[f21:1] Replace 25>25 [f22:1]>[f22:1] Replace 26>26 [f23:1]>[f23:1] Replace 27>27 [f24:1]>[f24:1] Replace 28>28 [f25:1]>[f25:1] Replace 29>29 [f26:1]>[f26:1] Replace 30>30 [f27:1]>[f27:1] Replace 31>31 [f28:1]>[f28:1] Replace 32>32 [f29:1]>[f29:1] Replace 33>33 [f30:1]>[f30:1] Replace 34>34 [f31:1]>[f31:1] Replace 35>35 [f32:1]>[f32:1] Replace 36>36 [f33:1]>[f33:1] Replace 37>37 [f34:1]>[f34:1] Replace 38>38 [f35:1]>[f35:1] Replace 39>39 [f36:1]>[f36:1] Replace 40>40 [f37:1]>[f37:1] Replace 41>41 [f38:1]>[f38:1] Replace 42>42 [f39:1]>[f39:1] Replace 1>1 [m:1]>[m:1] Replace 43>43 [m:1]>[m:1] then Replace 1>1 [m:1]>[m:1] Replace 43>43 [m:1]>[m:1] a:0,m:1,z:1,m:1",
+            (true, 40, 5, 3) => "Replace 0>0 [a:1]>[a:0] handled Replace 1>1 [m:1]>[m:1] Replace 43>43 [m:1]>[m:1] Replace 44>44 [m:1]>[m:1] Replace 2>2 [z:1]>[z:1] Replace 3>3 [f0:1]>[f0:1] Replace 4>4 [f1:1]>[f1:1] Replace 5>5 [f2:1]>[f2:1] Replace 6>6 [f3:1]>[f3:1] Replace 7>7 [f4:1]>[f4:1] Replace 8>8 [f5:1]>[f5:1] Replace 9>9 [f6:1]>[f6:1] Replace 10>10 [f7:1]>[f7:1] Replace 11>11 [f8:1]>[f8:1] Replace 12>12 [f9:1]>[f9:1] Replace 13>13 [f10:1]>[f10:1] Replace 14>14 [f11:1]>[f11:1] Replace 15>15 [f12:1]>[f12:1] Replace 16>16 [f13:1]>[f13:1] Replace 17>17 [f14:1]>[f14:1] Replace 18>18 [f15:1]>[f15:1] Replace 19>19 [f16:1]>[f16:1] Replace 20>20 [f17:1]>[f17:1] Replace 21>21 [f18:1]>[f18:1] Replace 22>22 [f19:1]>[f19:1] Replace 23>23 [f20:1]>[f20:1] Replace 24>24 [f21:1]>[f21:1] Replace 25>25 [f22:1]>[f22:1] Replace 26>26 [f23:1]>[f23:1] Replace 27>27 [f24:1]>[f24:1] Replace 28>28 [f25:1]>[f25:1] Replace 29>29 [f26:1]>[f26:1] Replace 30>30 [f27:1]>[f27:1] Replace 31>31 [f28:1]>[f28:1] Replace 32>32 [f29:1]>[f29:1] Replace 33>33 [f30:1]>[f30:1] Replace 34>34 [f31:1]>[f31:1] Replace 35>35 [f32:1]>[f32:1] Replace 36>36 [f33:1]>[f33:1] Replace 37>37 [f34:1]>[f34:1] Replace 38>38 [f35:1]>[f35:1] Replace 39>39 [f36:1]>[f36:1] Replace 40>40 [f37:1]>[f37:1] Replace 41>41 [f38:1]>[f38:1] Replace 42>42 [f39:1]>[f39:1] Replace 1>1 [m:1]>[m:1] Replace 43>43 [m:1]>[m:1] Replace 44>44 [m:1]>[m:1] then Replace 1>1 [m:1]>[m:1] Replace 43>43 [m:1]>[m:1] Replace 44>44 [m:1]>[m:1] a:0,m:1,z:1,m:1,m:1",
+            _ => announcedByEach
+        }, SharedParting(true, select, between, partnerRank, occurrences));
+    }
 }

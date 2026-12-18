@@ -29,7 +29,7 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
             {
                 if (select is not null)
                 {
-                    Unscoped(select).UnsubscribeDependent(selectSubscription!);
+                    Unscoped(select).UnsubscribeDependent(selectSubscription);
                     select.Dispose();
                 }
                 RemovedFromCache();
@@ -57,7 +57,7 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
             Evaluation = (selectFault, default)!;
         else
         {
-            var count = select.Count;
+            var count = ((ObservableCollectionQuery<TResult>)Unscoped(select)).HeldCount;
             Evaluation = count > 0 ? (null, divide!(sum, CountAsResult(count))) : (OwnFault(ExceptionHelper.SequenceContainsNoElements), default!);
         }
     }

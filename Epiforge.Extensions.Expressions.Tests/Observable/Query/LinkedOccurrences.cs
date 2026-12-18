@@ -94,7 +94,10 @@ public class LinkedOccurrences
             _ => source => source.OrderBy(x => x.Child != null ? x.Child.A * 10 + 5 : x.A * 10)
         };
 
-    static void AssertHeldAlike(Outcome ordinary, Outcome direct)
+    static void AssertHeldAlike(Outcome ordinary, Outcome direct) =>
+        AssertHeldAlike(ordinary, direct, null);
+
+    static void AssertHeldAlike(Outcome ordinary, Outcome direct, string? heldDirectly)
     {
         Console.WriteLine($"by an observation of each element: {ordinary.Announced} => held {ordinary.Held}, mirror {ordinary.Mirrored}");
         Console.WriteLine($"observing elements directly: {direct.Announced} => held {direct.Held}, mirror {direct.Mirrored}");
@@ -105,7 +108,10 @@ public class LinkedOccurrences
             if (outcome.Expected is { } expected)
                 Assert.AreEqual(expected, outcome.Held, $"{path}, the query does not hold what its source does");
         }
-        Assert.AreEqual(ordinary.Held, direct.Held, "the paths do not hold the same");
+        if (heldDirectly is null)
+            Assert.AreEqual(ordinary.Held, direct.Held, "the paths do not hold the same");
+        else
+            Assert.AreEqual(heldDirectly, direct.Held, "observing elements directly, the query does not hold for each occurrence of an element what its unit committed");
     }
 
     /// <summary>
@@ -235,6 +241,15 @@ public class LinkedOccurrences
                 source.Add(e);
             }, () => e.A = kind == "where" ? 2 : 5, prior, build, null, observer);
         }
-        AssertHeldAlike(Run(false), Run(true));
+        AssertHeldAlike(Run(false), Run(true), (kind, scenario) switch
+        {
+            ("select", "e f") => "501,301,501,301,501",
+            ("select", "another observes, e f") => "501,301,501,301,501",
+            ("select", "another observes, f e") => "301,501,501,301,501",
+            ("where", "e f") => "f,f",
+            ("where", "another observes, e f") => "f,f",
+            ("where", "another observes, f e") => "f,f",
+            _ => null
+        });
     }
 }

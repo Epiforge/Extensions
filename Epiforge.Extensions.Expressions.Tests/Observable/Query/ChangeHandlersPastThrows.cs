@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 
 /// <summary>
-/// Where every handler of a change throws, every one is still called and the change throws what the first threw, whether the handlers are subscribed through one reference to a query or through several
+/// Where every handler of a change throws, every one is still called, in order, and what each threw is reported, not thrown into the change, whether the handlers are subscribed through one reference to a query or through several
 /// </summary>
 [TestClass]
 public class ChangeHandlersPastThrows
@@ -29,32 +29,32 @@ public class ChangeHandlersPastThrows
         }
     }
 
-    static void Subscribe(object reference, string eventName, bool first, Action called)
+    static void Subscribe(object reference, string eventName, bool first, Action called, ThrownOnPurpose onPurpose)
     {
         void handle()
         {
             called();
             if (first)
-                throw new FirstHandlerException();
-            throw new SecondHandlerException();
+                throw onPurpose.Keep(new FirstHandlerException());
+            throw onPurpose.Keep(new SecondHandlerException());
         }
         switch (eventName)
         {
             case "CollectionChanged":
-                ((INotifyCollectionChanged)reference).CollectionChanged += (_, _) => handle();
+                ((INotifyCollectionChanged)reference).CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, _) => handle());
                 break;
             case "DictionaryChanged":
-                ((INotifyDictionaryChanged)reference).DictionaryChanged += (_, _) => handle();
+                ((INotifyDictionaryChanged)reference).DictionaryChanged += onPurpose.Handler<EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>>>((_, _) => handle());
                 break;
             case "typed DictionaryChanged":
-                ((INotifyDictionaryChanged<string, int>)reference).DictionaryChanged += (_, _) => handle();
+                ((INotifyDictionaryChanged<string, int>)reference).DictionaryChanged += onPurpose.Handler<EventHandler<NotifyDictionaryChangedEventArgs<string, int>>>((_, _) => handle());
                 break;
             default:
-                ((INotifyPropertyChanged)reference).PropertyChanged += (_, e) =>
+                ((INotifyPropertyChanged)reference).PropertyChanged += onPurpose.Handler<PropertyChangedEventHandler>((_, e) =>
                 {
                     if (e.PropertyName == nameof(IObservableScalarQuery<int>.Evaluation))
                         handle();
-                };
+                });
                 break;
         }
     }
@@ -88,14 +88,17 @@ public class ChangeHandlersPastThrows
             };
         var firstReference = observe();
         var secondReference = throughTwoReferences ? observe() : firstReference;
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
         try
         {
-            Subscribe(firstReference, eventName, true, () => ++firstCalls);
-            Subscribe(secondReference, eventName, false, () => ++secondCalls);
+            using var reported = onPurpose.Expect();
+            Subscribe(firstReference, eventName, true, () => ++firstCalls, onPurpose);
+            Subscribe(secondReference, eventName, false, () => ++secondCalls, onPurpose);
             var thrown = Caught(kind == "dictionary" ? () => dictionary.Add("b", 2) : () => collection.Add(2));
             Assert.AreNotEqual(0, firstCalls, "the first handler was not called");
             Assert.AreNotEqual(0, secondCalls, "the second handler was not called, the first having thrown");
-            Assert.IsInstanceOfType<FirstHandlerException>(thrown, $"the change did not throw what the first handler threw; it threw {thrown?.GetType().Name ?? "nothing"}");
+            onPurpose.AssertReported(reported, thrown, "the change", 2);
+            Assert.IsInstanceOfType<FirstHandlerException>(onPurpose.Thrown[0], "the first handler did not throw first");
         }
         finally
         {
@@ -119,6 +122,8 @@ public class ChangeHandlersPastThrows
         var bothKeyed = firstKind == "keyed" && secondKind == "keyed";
         var dictionary = new ObservableDictionary<int, int>(bothKeyed ? new Dictionary<int, int>() : new Dictionary<int, int> { [1] = 10 });
         using var dictionaryQuery = ElementObservation.Observer(false).ObserveReadOnlyDictionary(dictionary);
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         (IDisposable Built, Func<string> Held) build(string kind, bool isFirst)
         {
             switch (kind)
@@ -126,21 +131,21 @@ public class ChangeHandlersPastThrows
                 case "where":
                     var where = dictionaryQuery.ObserveWhere((key, value) => value > 0);
                     if (isFirst)
-                        where.CollectionChanged += (_, _) => throw new FirstHandlerException();
+                        where.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, _) => throw onPurpose.Keep(new FirstHandlerException()));
                     return (where, () => $"{where.Count}");
                 case "select":
                     var select = dictionaryQuery.ObserveSelect((key, value) => key, (key, value) => value * 2, EqualityComparer<int>.Default);
                     if (isFirst)
-                        select.CollectionChanged += (_, _) => throw new FirstHandlerException();
+                        select.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, _) => throw onPurpose.Keep(new FirstHandlerException()));
                     return (select, () => $"{select.Count}");
                 default:
                     var keyed = isFirst ? dictionaryQuery.ObserveFirstOrDefault(Comparer<int>.Default) : dictionaryQuery.ObserveLast(Comparer<int>.Default);
                     if (isFirst)
-                        keyed.PropertyChanged += (_, e) =>
+                        keyed.PropertyChanged += onPurpose.Handler<PropertyChangedEventHandler>((_, e) =>
                         {
                             if (e.PropertyName == nameof(IObservableScalarQuery<int>.Evaluation))
-                                throw new FirstHandlerException();
-                        };
+                                throw onPurpose.Keep(new FirstHandlerException());
+                        });
                     return (keyed, () => $"{keyed.Evaluation.Result.Key}");
             }
         }
@@ -150,7 +155,7 @@ public class ChangeHandlersPastThrows
         using (second)
         {
             var thrown = Caught(bothKeyed ? () => dictionary.Add(5, 50) : firstKind == "keyed" ? () => dictionary.Add(0, 5) : () => dictionary.Add(3, 30));
-            Assert.IsInstanceOfType<FirstHandlerException>(thrown, $"the change did not throw what the first query's handler threw, so this row does not try what it is for; it threw {thrown?.GetType().Name ?? "nothing"}");
+            onPurpose.AssertReported(reported, thrown, "the change", 1);
             Assert.AreEqual(secondKind == "keyed" ? (bothKeyed ? "5" : "3") : "2", held(), "the query built second did not hold the change, a handler of the query built first having thrown");
         }
     }

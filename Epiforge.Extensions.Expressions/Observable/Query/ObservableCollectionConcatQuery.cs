@@ -1,19 +1,18 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
+/// <summary>
+/// The elements of two sequences, those of the first followed by those of the second, of which it keeps none, so that what it occupies doesn't grow with them
+/// </summary>
 sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> first, IObservableCollectionQuery<TElement> second) :
-    ObservableCollectionQuery<TElement>(collectionObserver),
+    ObservableCollectionReadThroughQuery<TElement>(collectionObserver),
     IObservableQueryDependent
 {
-#if IS_NET_9_0_OR_GREATER
-    readonly Lock access = new();
-#else
-    readonly object access = new();
-#endif
     int count;
-    int firstCount;
+    OperandPosition firstPosition;
     ObservableQuerySubscription? firstSubscription;
     ObservableCollectionQueryReadOnlyList<TElement>? observedSecond;
-    int secondCount;
+    bool released;
+    OperandPosition secondPosition;
     ObservableQuerySubscription? secondSubscription;
 
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
@@ -23,42 +22,36 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
     {
         get
         {
-            int offset;
-            using (ObservedLock.Enter(access, this, LockKind.Access))
-                offset = firstCount;
-            return index >= offset ? SecondContents[index - offset] : first[index];
+            var offset = IsBehindWhatItReads ? first.ShownCount : Volatile.Read(ref firstPosition.Count);
+            try
+            {
+                return index < offset ? first[index] : SecondQuery[index - offset];
+            }
+            finally
+            {
+                NoteShown(first, ref firstPosition);
+                NoteShown(SecondQuery, ref secondPosition);
+            }
         }
     }
 
     private protected override int CurrentCount =>
-        count;
+        Volatile.Read(ref count);
 
-    internal override bool ChangesThroughOthers =>
-        true;
+    private protected override bool HasShownMore =>
+        firstPosition.HasShownMore || secondPosition.HasShownMore;
 
-    internal override bool HasIndexerPenalty =>
-        true;
+    internal override bool IsBehindWhatItReads =>
+        IsBehind(first, ref firstPosition) || IsBehind(SecondQuery, ref secondPosition);
 
     /// <summary>
     /// Gets what this query reads of its second operand, which is its observation of that operand where the operand is not a query of this library
     /// </summary>
-    IReadOnlyList<TElement> SecondContents =>
-        (IReadOnlyList<TElement>?)observedSecond ?? Second;
+    ObservableCollectionQuery<TElement> SecondQuery =>
+        Second as ObservableCollectionQuery<TElement> ?? observedSecond!;
 
-    ObservableQuery? SecondQuery =>
-        Second switch
-        {
-            ObservableQuery query => query,
-            ScopedObservableCollectionQuery<TElement> scoped => scoped.query,
-            _ => observedSecond
-        };
-
-    internal override void CollectChangeLocks(List<ObservableQuery> queries)
-    {
-        first.CollectChangeLocks(queries);
-        SecondQuery?.CollectChangeLocks(queries);
-        queries.Add(this);
-    }
+    internal override int ShownCount =>
+        IsBehindWhatItReads ? first.ShownCount + SecondQuery.ShownCount : CurrentCount;
 
     protected override bool Dispose(bool disposing)
     {
@@ -66,49 +59,45 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
         {
             var removedFromCache = first.QueryDisposed(this);
             if (removedFromCache)
-            {
-                first.UnsubscribeDependent(firstSubscription!);
-                if (observedSecond is { } observed)
-                {
-                    observed.UnsubscribeDependent(secondSubscription!);
-                    Second.PropertyChanged -= SecondPropertyChanged;
-                    observed.Dispose();
-                }
-                else
-                    ((ObservableQuery)Second).UnsubscribeDependent(secondSubscription!);
-                RemovedFromCache();
-            }
+                TearDown();
             return removedFromCache;
         }
         return true;
     }
 
-    void FirstCollectionChanged(NotifyCollectionChangedEventArgs e)
+    public override IEnumerator<TElement> GetEnumerator()
     {
-        using (ObservedLock.Enter(access, this, LockKind.Access))
+        var firstEnumerator = first.GetEnumerator();
+        IEnumerator<TElement> secondEnumerator;
+        try
         {
-            if (e.Action is NotifyCollectionChangedAction.Reset)
-                firstCount = first.Count;
-            else
-                firstCount += (e.NewItems?.Count ?? 0) - (e.OldItems?.Count ?? 0);
-            if (e.Action is not NotifyCollectionChangedAction.Move)
-                count = firstCount + secondCount;
-            OnCollectionChanged(e);
+            secondEnumerator = SecondQuery.GetEnumerator();
         }
+        catch
+        {
+            firstEnumerator.Dispose();
+            throw;
+        }
+        var enumerator = new ReadThroughEnumerator<TElement>(firstEnumerator, secondEnumerator);
+        NoteShown(first, ref firstPosition);
+        NoteShown(SecondQuery, ref secondPosition);
+        return enumerator;
     }
-
-    public override IEnumerator<TElement> GetEnumerator() =>
-        first.Concat(SecondContents).GetEnumerator();
 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
-        using var changeHold = HoldOwnChanges();
+        var number = DeliveringNumber;
+        using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
-            if (subscription == firstSubscription)
-                FirstCollectionChanged(e);
-            else
-                SecondCollectionChanged(e);
+            if (released)
+                return;
+            var announcement = subscription == firstSubscription ? TakeWithAccess(first, number, ref firstPosition, 0, e) : TakeWithAccess(SecondQuery, number, ref secondPosition, firstPosition.Count, e);
+            if (announcement is null)
+                return;
+            Volatile.Write(ref count, firstPosition.Count + secondPosition.Count);
+            ObservableQuerySeams.Numbering?.Invoke(this);
+            OnCollectionChanged(announcement);
         }
     }
 
@@ -123,40 +112,18 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
 
     protected override void OnInitialization()
     {
-        if (Second is not ObservableQuery)
+        if (Second is not ObservableCollectionQuery<TElement>)
             observedSecond = collectionObserver.GetObservableCollectionQuery(Second);
         using var changeHold = HoldChangesOf(first, SecondQuery);
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
-            firstCount = first.Count;
-            secondCount = SecondContents.Count;
-            count = firstCount + secondCount;
+            Begin(first, ref firstPosition);
+            Begin(SecondQuery, ref secondPosition);
+            count = firstPosition.Count + secondPosition.Count;
             firstSubscription = first.SubscribeDependent(this);
-            secondSubscription = SecondQuery!.SubscribeDependent(this);
+            secondSubscription = SecondQuery.SubscribeDependent(this);
             if (observedSecond is not null)
                 Second.PropertyChanged += SecondPropertyChanged;
-        }
-    }
-
-    void SecondCollectionChanged(NotifyCollectionChangedEventArgs e)
-    {
-        using (ObservedLock.Enter(access, this, LockKind.Access))
-        {
-            if (e.Action is NotifyCollectionChangedAction.Reset)
-                secondCount = SecondContents.Count;
-            else
-                secondCount += (e.NewItems?.Count ?? 0) - (e.OldItems?.Count ?? 0);
-            if (e.Action is not NotifyCollectionChangedAction.Move)
-                count = firstCount + secondCount;
-            OnCollectionChanged(e.Action switch
-            {
-                NotifyCollectionChangedAction.Add => new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, e.NewItems, firstCount + e.NewStartingIndex),
-                NotifyCollectionChangedAction.Move => new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Move, e.NewItems, firstCount + e.NewStartingIndex, firstCount + e.OldStartingIndex),
-                NotifyCollectionChangedAction.Remove => new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, e.OldItems, firstCount + e.OldStartingIndex),
-                NotifyCollectionChangedAction.Replace => new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Replace, e.NewItems!, e.OldItems!, firstCount + e.NewStartingIndex),
-                NotifyCollectionChangedAction.Reset => new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset),
-                _ => throw new NotSupportedException($"collection changed action {e.Action} is not supported"),
-            });
         }
     }
 
@@ -175,6 +142,57 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
         faultList.Check(first);
         faultList.Check(Second);
         OperationFault = faultList.Fault;
+    }
+
+    internal override bool TryReadRange(int start, int end, List<TElement> elements)
+    {
+        var offset = IsBehindWhatItReads ? first.ShownCount : Volatile.Read(ref firstPosition.Count);
+        var isWhole = (start >= offset || first.TryReadRange(start, Math.Min(end, offset), elements)) & (end <= offset || SecondQuery.TryReadRange(Math.Max(0, start - offset), end - offset, elements));
+        NoteShown(first, ref firstPosition);
+        NoteShown(SecondQuery, ref secondPosition);
+        return isWhole;
+    }
+
+    /// <summary>
+    /// Takes the query's handler off a second operand which is not a query of this library, going past what that throws, and owing it where an interrupt of the thread kept the operand from doing it
+    /// </summary>
+    void StopHearingSecond(ref ExceptionDispatchInfo? thrown)
+    {
+        try
+        {
+            Second.PropertyChanged -= SecondPropertyChanged;
+        }
+        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
+        {
+            OweLettingGo(() => Second.PropertyChanged -= SecondPropertyChanged);
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, Second))
+        {
+        }
+        catch (Exception ex)
+        {
+            Keep(ref thrown, ex);
+        }
+    }
+
+    private protected override void TearDown()
+    {
+        if (!TryEnterToTearDown(access, out var entered))
+            return;
+        using (entered)
+        {
+            released = true;
+            first.UnsubscribeDependent(firstSubscription);
+            SecondQuery.UnsubscribeDependent(secondSubscription);
+        }
+        ExceptionDispatchInfo? thrown = null;
+        if (observedSecond is { } observed)
+        {
+            StopHearingSecond(ref thrown);
+            observed.Dispose();
+        }
+        RemovedFromCache();
+        thrown?.Throw();
     }
 
     public override string ToString() =>

@@ -20,9 +20,13 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
     /// </summary>
     bool followingSourceChange;
     /// <summary>
-    /// The changes the source announced while this query was following another, in the order they were announced, made with the first of them
+    /// The number of the last change of the source taken or read, by which a change delivered out of the order the source made it is found
     /// </summary>
-    Queue<NotifyCollectionChangedEventArgs>? pendingSourceChanges;
+    long heardNumber;
+    /// <summary>
+    /// The changes the source announced while this query was following another, in the order they were announced, made with the first of them, each with the number it was delivered with
+    /// </summary>
+    Queue<(NotifyCollectionChangedEventArgs Change, long Number)>? pendingSourceChanges;
     readonly ObservableCollectionQuery<TElement> source;
     ObservableQuerySubscription? sourceSubscription;
 
@@ -56,7 +60,7 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
             {
                 elements.CollectionChanged -= ElementsCollectionChanged;
                 ((INotifyPropertyChanged)elements).PropertyChanged -= ElementsPropertyChanged;
-                source.UnsubscribeDependent(sourceSubscription!);
+                source.UnsubscribeDependent(sourceSubscription);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -73,10 +77,11 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
-        elements.Reset(source);
+        elements.Reset(source.ReadHeld());
         elements.CollectionChanged += ElementsCollectionChanged;
         ((INotifyPropertyChanged)elements).PropertyChanged += ElementsPropertyChanged;
         InheritOperationFault(source.OperationFault);
+        heardNumber = source.ContentsNumber;
         sourceSubscription = source.SubscribeDependent(this);
     }
 
@@ -94,8 +99,7 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
-            using (ObservedLock.Enter(access, this, LockKind.Access))
-                InheritOperationFault(source.OperationFault);
+            InheritOperationFault(source.OperationFault);
         }
     }
 
@@ -109,7 +113,7 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
             using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 pendingSourceChanges?.Clear();
-                elements.Reset(source);
+                elements.Reset(source.ReadHeld());
             }
         else if (e.Action is NotifyCollectionChangedAction.Move)
         {
@@ -172,20 +176,35 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
         }
     }
 
+    /// <summary>
+    /// Follows a change of the source in the order the source made it, as it is taken rather than as it is heard, so that a reset reads the source's contents as they stand when it is taken (see <see cref="ObservableQuery.PlaceSourceChange"/>)
+    /// </summary>
+    void TakeSourceChange(NotifyCollectionChangedEventArgs e, long number)
+    {
+        if (PlaceSourceChange(source, number, ref heardNumber, ref e))
+            FollowSourceChange(e);
+    }
+
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
+        var number = DeliveringNumber;
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
+        if (e.Action != NotifyCollectionChangedAction.Reset && !NamesItsIndices(e))
+            e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
         if (followingSourceChange)
         {
-            (pendingSourceChanges ??= new()).Enqueue(e);
+            (pendingSourceChanges ??= new()).Enqueue((e, number));
             return;
         }
         followingSourceChange = true;
         try
         {
-            FollowSourceChange(e);
+            TakeSourceChange(e, number);
             while (pendingSourceChanges is { Count: > 0 } pending)
-                FollowSourceChange(pending.Dequeue());
+            {
+                var (change, changeNumber) = pending.Dequeue();
+                TakeSourceChange(change, changeNumber);
+            }
         }
         finally
         {

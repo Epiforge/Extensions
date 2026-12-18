@@ -234,7 +234,7 @@ public sealed class ExpressionEqualityComparer :
         if (cachedShapes.TryGetValue(expression, out var cachedShape))
             return cachedShape;
         var shape = new Shape(ComposeHash(expression));
-        cachedShapes.AddOrUpdate(expression, shape);
+        Observable.OwedInterrupts.Leaf((expression, shape), static caching => cachedShapes.AddOrUpdate(caching.expression, caching.shape));
         return shape;
     }
 

@@ -16,7 +16,7 @@ sealed class ObservableCollectionIndexQuery<TElement>(CollectionObserver collect
             var removedFromCache = observableCollectionQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                observableCollectionQuery.UnsubscribeDependent(observableCollectionQuerySubscription!);
+                observableCollectionQuery.UnsubscribeDependent(observableCollectionQuerySubscription);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -37,31 +37,31 @@ sealed class ObservableCollectionIndexQuery<TElement>(CollectionObserver collect
                 {
                     if (observableCollectionQuery.HasIndexerPenalty && (!index.IsFromEnd || index.Value == 1))
                     {
-                        var count = observableCollectionQuery.Count;
+                        var count = observableCollectionQuery.ShownCount;
                         if (index.IsFromEnd)
-                            Evaluation = count == 0 ? (OutOfRangeIsDefault ? null : OwnFault(ExceptionHelper.SequenceContainsNoElements), default!) : (null, observableCollectionQuery.Last());
+                            Evaluation = count == 0 ? (OutOfRangeIsDefault ? null : OwnFault(ExceptionHelper.SequenceContainsNoElements), default!) : (null, observableCollectionQuery[count - 1]);
                         else
                             Evaluation = index.Value >= count ? (OutOfRangeIsDefault ? null : OwnFault(ExceptionHelper.IndexArgumentWasOutOfRange), default!) : (null, observableCollectionQuery.ElementAt(index.Value));
                     }
                     else
                     {
-                        var offset = index.GetOffset(observableCollectionQuery.Count);
-                        if (offset < 0 || offset >= observableCollectionQuery.Count)
+                        var offset = index.GetOffset(observableCollectionQuery.ShownCount);
+                        if (offset < 0 || offset >= observableCollectionQuery.ShownCount)
                             Evaluation = OutOfRangeIsDefault ? (null, default!) : (OwnFault(new IndexOutOfRangeException()), default!);
                         else
                             Evaluation = (null, observableCollectionQuery[offset]);
                     }
                 }
                 else
-                    Evaluation = observableCollectionQuery.Count switch
+                    Evaluation = observableCollectionQuery.ShownCount switch
                     {
                         0 when OutOfRangeIsDefault => (null, default!),
                         0 => (OwnFault(ExceptionHelper.SequenceContainsNoElements), default!),
-                        1 => (null, observableCollectionQuery.HasIndexerPenalty ? observableCollectionQuery.First() : observableCollectionQuery[0]),
+                        1 => (null, observableCollectionQuery[0]),
                         _ => (OwnFault(ExceptionHelper.SequenceContainsMoreThanOneElement), default!)
                     };
             }
-            catch (Exception ex)
+            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
             {
                 Evaluation = (ex, default!);
             }

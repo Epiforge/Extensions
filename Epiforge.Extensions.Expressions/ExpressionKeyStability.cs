@@ -9,7 +9,7 @@ static class ExpressionKeyStability
 
         protected override Expression VisitConstant(ConstantExpression node)
         {
-            if (Stable && node.Value is { } value && !typesWithValueEquality.GetOrAdd(value.GetType(), HasValueEquality))
+            if (Stable && node.Value is { } value && !Observable.OwedInterrupts.LeafOf(value.GetType(), static type => typesWithValueEquality.GetOrAdd(type, HasValueEquality)))
                 Stable = false;
             return node;
         }

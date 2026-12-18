@@ -110,7 +110,8 @@ public class ElementObservationEligibility
         Unannounced.Threshold = 7;
         var movedValue = new WatchedMember("arriving after the value moved", 4);
         source.Add(movedValue);
-        Assert.IsTrue(movedValue.Subscribers.Contains("DirectSubscriptionAttachment"), $"an element arriving after the value moved had no observation of its own; its subscribers were [{string.Join(", ", movedValue.Subscribers)}]");
+        Assert.IsTrue(ElementObservation.IsObservedDirectly(movedValue), $"an element arriving after the value moved was not observed by the query itself; its subscribers were [{string.Join(", ", movedValue.Subscribers)}]");
+        Assert.IsFalse(movedValue.Subscribers.Contains("DirectSubscriptionAttachment"), $"an element arriving after the value moved had an observation of its own; its subscribers were [{string.Join(", ", movedValue.Subscribers)}]");
     }
 
     [TestMethod]
@@ -129,7 +130,8 @@ public class ElementObservationEligibility
             "select" => sourceQuery.ObserveSelect(member => member.Partner != null ? member.Partner.Rank : member.Rank),
             _ => sourceQuery.ObserveOrderBy(member => (IComparable)(member.Partner != null ? member.Partner.Rank : member.Rank))
         };
-        Assert.IsTrue(element.Subscribers.Contains("DirectSubscriptionAttachment"), $"the element with a partner had no observation of its own; its subscribers were [{string.Join(", ", element.Subscribers)}]");
+        Assert.IsTrue(ElementObservation.IsObservedDirectly(element), $"the element with a partner was not followed by the query itself; its subscribers were [{string.Join(", ", element.Subscribers)}]");
+        Assert.IsFalse(element.Subscribers.Contains("DirectSubscriptionAttachment"), $"the element with a partner had an observation of its own; its subscribers were [{string.Join(", ", element.Subscribers)}]");
         Assert.IsTrue(ElementObservation.IsObservedDirectly(alone), $"the element with no partner was not observed by the query itself; its subscribers were [{string.Join(", ", alone.Subscribers)}]");
     }
 }

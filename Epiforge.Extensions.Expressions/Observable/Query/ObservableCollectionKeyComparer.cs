@@ -9,7 +9,7 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 sealed class ObservableCollectionKeyComparer<TElement, TKey>(IComparer<TKey> keyComparer) :
     IComparer<(TElement, TKey)>
 {
-    internal static readonly Expression<Func<(TElement, TKey), TElement>> ElementOf = keyed => keyed.Item1;
+    internal static readonly Expression<Func<(TElement, TKey), TElement>> ElementOf = OwedInterrupts.Once<Expression<Func<(TElement, TKey), TElement>>>(static () => keyed => keyed.Item1);
 
     readonly IComparer<TKey> keyComparer = keyComparer;
 

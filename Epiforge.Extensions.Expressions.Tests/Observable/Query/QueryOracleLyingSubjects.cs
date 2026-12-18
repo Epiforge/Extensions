@@ -216,6 +216,40 @@ public class QueryOracleLyingSubjects
         Assert.AreEqual(1, oracle.Failures.Count, string.Join(" | ", oracle.Failures));
     }
 
+    /// <summary>
+    /// A replacement the source announced with no index allows one Reset, and a second in the same step is needless
+    /// </summary>
+    [TestMethod]
+    public void AReplacementWithNoIndexAllowsOneResetAndNoMore()
+    {
+        var (subject, oracle) = Filtering(a);
+        oracle.BeginStep(new(), Filter([a]));
+        oracle.Record(Filter([b]));
+        oracle.NoteIndexlessSourceChange();
+        subject.Items.Clear();
+        subject.Items.Add(b);
+        subject.Raise(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        Assert.AreEqual(0, oracle.Failures.Count, string.Join(" | ", oracle.Failures));
+        subject.Raise(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        oracle.EndStep();
+        AssertFailed(oracle, "announcement: reset");
+        Assert.AreEqual(1, oracle.Failures.Count, string.Join(" | ", oracle.Failures));
+    }
+
+    [TestMethod]
+    public void AnAllowedResetShowingAStateRecordedEarlierInTheStepIsRight()
+    {
+        var (subject, oracle) = Filtering(a);
+        oracle.BeginStep(new(SourceResets: 1), Filter([a]));
+        oracle.Record(Filter([a, b]));
+        subject.Raise(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        subject.Items.Add(b);
+        subject.Notice(nameof(subject.Count));
+        subject.Raise(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, b, 1));
+        oracle.EndStep();
+        Assert.AreEqual(0, oracle.Failures.Count, string.Join(" | ", oracle.Failures));
+    }
+
     [TestMethod]
     public void AWrongStateBehindAnAllowedResetIsWrong()
     {

@@ -20,13 +20,10 @@ sealed class ObservableConstantExpression(ExpressionObserver observer, ConstantE
 
     private protected override void TearDown()
     {
-        var value = Evaluation.Result;
         try
         {
-            if (observer.ConstantExpressionsListenForDictionaryChanged && value is INotifyDictionaryChanged dictionaryChanged)
-                dictionaryChanged.DictionaryChanged -= ValueChanged;
-            else if (observer.ConstantExpressionsListenForCollectionChanged && value is INotifyCollectionChanged collectionChanged)
-                collectionChanged.CollectionChanged -= ValueChanged;
+            if (valueNotifies)
+                LetGo(LastingReporter);
         }
         finally
         {
@@ -38,21 +35,99 @@ sealed class ObservableConstantExpression(ExpressionObserver observer, ConstantE
     {
         var value = ConstantExpression.Value;
         Evaluation = (null, value);
-        if (observer.ConstantExpressionsListenForDictionaryChanged && value is INotifyDictionaryChanged dictionaryChanged)
+        valueNotifies = observer.ConstantExpressionsListenForDictionaryChanged && value is INotifyDictionaryChanged || observer.ConstantExpressionsListenForCollectionChanged && value is INotifyCollectionChanged;
+        if (!valueNotifies)
+            return;
+        try
         {
-            dictionaryChanged.DictionaryChanged += ValueChanged;
-            valueNotifies = true;
+            Hear();
         }
-        else if (observer.ConstantExpressionsListenForCollectionChanged && value is INotifyCollectionChanged collectionChanged)
+        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
         {
-            collectionChanged.CollectionChanged += ValueChanged;
-            valueNotifies = true;
+            observer.Owed.Owe(this, HearAgain);
+        }
+        catch
+        {
+            valueNotifies = false;
+            throw;
+        }
+        if (observer.IsThreadSafe)
+            Interlocked.MemoryBarrierProcessWide();
+    }
+
+    void Hear()
+    {
+        var value = ConstantExpression.Value;
+        try
+        {
+            if (observer.ConstantExpressionsListenForDictionaryChanged && value is INotifyDictionaryChanged dictionaryChanged)
+                dictionaryChanged.DictionaryChanged += ValueChanged;
+            else
+                ((INotifyCollectionChanged)value!).CollectionChanged += ValueChanged;
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, value))
+        {
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Listens to the value where an interrupt of the thread kept it from being listened to, taking the handler off first, since the value may have it all the same, and tells what reads it that it may have changed meanwhile
+    /// </summary>
+    void HearAgain()
+    {
+        try
+        {
+            Unhear();
+            Hear();
+        }
+        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
+        {
+            observer.Owed.Owe(this, HearAgain);
+            return;
+        }
+        if (IsRetired)
+            LetGo(LastingReporter);
+        else
+            ValueChanged(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Stops listening to the value, which is done again later where an interrupt of the thread kept it from being done
+    /// </summary>
+    void LetGo(IHousekeepingReporter reporter)
+    {
+        try
+        {
+            Unhear();
+        }
+        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
+        {
+            observer.Owed.Owe(reporter, () => LetGo(reporter));
+        }
+    }
+
+    void Unhear()
+    {
+        var value = ConstantExpression.Value;
+        try
+        {
+            if (observer.ConstantExpressionsListenForDictionaryChanged && value is INotifyDictionaryChanged dictionaryChanged)
+                dictionaryChanged.DictionaryChanged -= ValueChanged;
+            else
+                ((INotifyCollectionChanged)value!).CollectionChanged -= ValueChanged;
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, value))
+        {
+            throw;
         }
     }
 
     void ValueChanged(object? sender, EventArgs e)
     {
-        using var propagation = new PropagationScope();
-        NotifyDependentsOfValueContentsChanged();
+        using var call = OwedInterrupts.MayThrow(this, "a change of a source");
+        using (new PropagationScope(Engine.Values))
+            NotifyDependentsOfValueContentsChanged();
+        call.Done();
     }
 }

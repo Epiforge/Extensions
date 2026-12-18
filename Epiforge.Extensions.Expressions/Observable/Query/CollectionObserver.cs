@@ -3,6 +3,8 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 /// <inheritdoc/>
 public class CollectionObserver :
     ICollectionObserver,
+    IHandlerFaultReporter,
+    IHousekeepingReporter,
     ILockOwner
 {
     /// <summary>
@@ -41,13 +43,58 @@ public class CollectionObserver :
     CollectionObserver? ILockOwner.DeadlockObserver =>
         this;
 
+    bool ILockOwner.WaitsPastInterrupts =>
+        false;
+
     /// <summary>
     /// Occurs when threads are found waiting in a cycle for locks of the library, at least one of them a lock of a query this observer made, each thread holding the lock the one before it waits for; it is raised on the thread pool, once for each such cycle, while the threads in it go on waiting, since the library cannot free them without leaving what they were doing half done
     /// </summary>
-    public event EventHandler<QueriesDeadlockedEventArgs>? QueriesDeadlocked;
+    /// <remarks>
+    /// Every handler is called whatever one of them throws, and what a handler throws is reported on <see cref="UnhandledException"/> as <see cref="ObserverFaultKind.ConsumerHandler"/>, naming no query
+    /// </remarks>
+    public event EventHandler<QueriesDeadlockedEventArgs>? QueriesDeadlocked
+    {
+        add => EventHandlers.Add(ref queriesDeadlocked, value);
+        remove => EventHandlers.Remove(ref queriesDeadlocked, value);
+    }
 
-    internal void OnQueriesDeadlocked(QueriesDeadlockedEventArgs e) =>
-        QueriesDeadlocked?.Invoke(this, e);
+    EventHandler<QueriesDeadlockedEventArgs>[]? queriesDeadlocked;
+
+    internal void OnQueriesDeadlocked(QueriesDeadlockedEventArgs e)
+    {
+        if (Volatile.Read(ref queriesDeadlocked) is not { } handlers)
+            return;
+        foreach (var handler in handlers)
+            try
+            {
+                using (OwedInterrupts.BeginConsumersCode())
+                    handler(this, e);
+            }
+            catch (Exception ex) when (ex is not ThreadAbortException)
+            {
+                Report(ex, ObserverFaultKind.ConsumerHandler, handler.Target, null);
+            }
+    }
+
+    void IHandlerFaultReporter.ReportHandlerFault(Exception exception, Delegate handler) =>
+        Report(exception, ObserverFaultKind.ConsumerHandler, handler.Target, null);
+
+    /// <summary>
+    /// Occurs when a query this observer made, or this observer, catches an exception rather than let it leave a change, or makes one to report a condition: a handler of the query's events which threw, or of <see cref="QueriesDeadlocked"/>, whose report names no query; the disposal of a value it let go of; an event accessor of an object it listens to; the synchronization context or callback a synchronizing query was given, which threw as the query delivered to it; a defect of the library; the query out of step with its source; or a chain of handlers' changes past the library's bound, each reported as its <see cref="ObserverFaultKind"/>; it is raised once for each exception, once the call into the library on which it arose has returned, and an exception no handler marks as handled is thrown on the thread pool
+    /// </summary>
+    public event EventHandler<CollectionObserverUnhandledExceptionEventArgs>? UnhandledException;
+
+    internal void OnUnhandledException(CollectionObserverUnhandledExceptionEventArgs e) =>
+        UnhandledException?.Invoke(this, e);
+
+    /// <summary>
+    /// Reports an exception a query of this observer caught rather than let it leave a change
+    /// </summary>
+    internal void Report(Exception exception, ObserverFaultKind kind, object? subject, IObservableQuery? query, bool ownsQuery = false) =>
+        ObserverReports.Report(new CollectionObserverUnhandledExceptionEventArgs(this, exception, kind, subject, query, ownsQuery));
+
+    void IHousekeepingReporter.ReportHousekeeping(Exception exception, ObserverFaultKind kind, object? subject) =>
+        Report(exception, kind, subject, null);
 
     readonly Dictionary<IEnumerable, ObservableQuery> cachedEnumerableObservableCollections = new(ReferenceEqualityComparer.Instance);
     readonly Dictionary<IEnumerable, ObservableQuery> cachedGenericEnumerableObservableCollections = new(ReferenceEqualityComparer.Instance);
@@ -116,9 +163,9 @@ public class CollectionObserver :
             ineligibility = $"{lambdaExpression} cannot be observed by subscribing directly to its change sources";
             return null;
         }
-        if (evaluator.HeldCount != 0 || evaluator.DefersShared)
+        if (evaluator.RecordCanDrift && (evaluator.FixedSubexpressions.Length != 0 || evaluator.LinkCount != 0 || !Array.TrueForAll(sites, site => site.IsOfArgumentAlone)))
         {
-            ineligibility = $"{lambdaExpression} makes values which must be held, or shares a subexpression it does not always evaluate";
+            ineligibility = $"{lambdaExpression} reads a value nothing announces a change to through its element, or makes a value it must hold, which each occurrence of an element would read or make again";
             return null;
         }
         var observesApart = !typeof(TArgument).IsValueType;
@@ -133,7 +180,7 @@ public class CollectionObserver :
             return null;
         }
         for (var i = 0; i < sites.Length; ++i)
-            if (!sites[i].IsOfArgumentAlone && !(observesApart && (sites[i].Link >= 0 || sites[i].DeferredGroup != 0)))
+            if (!sites[i].IsOfArgumentAlone && !(observesApart && (sites[i].Link >= 0 || sites[i].DeferredGroup != 0)) && !(sites[i].IsContentsOfPin && sites[i].DeferredGroup == 0) && !sites[i].IsContentsOfConstant)
             {
                 ineligibility = $"{lambdaExpression} reads something other than members of its element and subexpressions which read nothing of its element";
                 return null;
@@ -159,13 +206,15 @@ public class CollectionObserver :
         comparing ??= Engine.CompiledLambda(expression, false) is DirectEvaluator<TArgument, TResult> { Sites: not null } compiled ? compiled.ComparingBy(resultComparer) : DirectEvaluator.Ineligible;
         if (comparing.Sites is null)
             return ExpressionObserver.ObserveWithoutOptimization(expression, argument);
-        return Engine.ObserveComparing<TArgument, TResult>(comparing, argument);
+        using (new BuildingObservation())
+            return Engine.ObserveComparing<TArgument, TResult>(comparing, argument);
     }
 
     /// <inheritdoc/>
     public IObservableCollectionQuery<object?> ObserveEnumerable(IEnumerable enumerable)
     {
         ArgumentNullException.ThrowIfNull(enumerable);
+        using var call = OwedInterrupts.ThrowFree(this, "a make");
         ObservableCollectionQueryEnumerable enumerableObservableCollection;
         using (ObservedLock.Enter(cachedEnumerableObservableCollectionsAccess, this, LockKind.Cache))
         {
@@ -179,7 +228,7 @@ public class CollectionObserver :
         var built = new ObservableCollectionQueryEnumerable(this, enumerable);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(cachedEnumerableObservableCollectionsAccess, this, LockKind.Cache))
+        using (ObservedLock.EnterPastInterrupts(cachedEnumerableObservableCollectionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedEnumerableObservableCollections, enumerable, out var exists);
             if (!exists)
@@ -198,6 +247,7 @@ public class CollectionObserver :
     public IObservableCollectionQuery<object?> ObserveList(IList list)
     {
         ArgumentNullException.ThrowIfNull(list);
+        using var call = OwedInterrupts.ThrowFree(this, "a make");
         ObservableCollectionQueryList listObservableCollection;
         using (ObservedLock.Enter(cachedListObservableCollectionsAccess, this, LockKind.Cache))
         {
@@ -211,7 +261,7 @@ public class CollectionObserver :
         var built = new ObservableCollectionQueryList(this, list);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(cachedListObservableCollectionsAccess, this, LockKind.Cache))
+        using (ObservedLock.EnterPastInterrupts(cachedListObservableCollectionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedListObservableCollections, list, out var exists);
             if (!exists)
@@ -230,6 +280,7 @@ public class CollectionObserver :
     public IObservableCollectionQuery<TElement> ObserveEnumerable<TElement>(IEnumerable<TElement> enumerable)
     {
         ArgumentNullException.ThrowIfNull(enumerable);
+        using var call = OwedInterrupts.ThrowFree(this, "a make");
         ObservableCollectionQueryGenericEnumerable<TElement> enumerableObservableCollection;
         using (ObservedLock.Enter(cachedGenericEnumerableObservableCollectionsAccess, this, LockKind.Cache))
         {
@@ -243,7 +294,7 @@ public class CollectionObserver :
         var built = new ObservableCollectionQueryGenericEnumerable<TElement>(this, enumerable);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(cachedGenericEnumerableObservableCollectionsAccess, this, LockKind.Cache))
+        using (ObservedLock.EnterPastInterrupts(cachedGenericEnumerableObservableCollectionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedGenericEnumerableObservableCollections, enumerable, out var exists);
             if (!exists)
@@ -262,6 +313,7 @@ public class CollectionObserver :
     public IObservableCollectionQuery<TElement> ObserveList<TElement>(IList<TElement> list)
     {
         ArgumentNullException.ThrowIfNull(list);
+        using var call = OwedInterrupts.ThrowFree(this, "a make");
         ObservableCollectionQueryGenericList<TElement> listObservableCollection;
         using (ObservedLock.Enter(cachedGenericListObservableCollectionsAccess, this, LockKind.Cache))
         {
@@ -275,7 +327,7 @@ public class CollectionObserver :
         var built = new ObservableCollectionQueryGenericList<TElement>(this, list);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(cachedGenericListObservableCollectionsAccess, this, LockKind.Cache))
+        using (ObservedLock.EnterPastInterrupts(cachedGenericListObservableCollectionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedGenericListObservableCollections, list, out var exists);
             if (!exists)
@@ -306,7 +358,7 @@ public class CollectionObserver :
         var built = new ObservableCollectionQueryReadOnlyList<TElement>(this, readOnlyList, changeLockHolder);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(cachedReadOnlyListObservableCollectionsAccess, this, LockKind.Cache))
+        using (ObservedLock.EnterPastInterrupts(cachedReadOnlyListObservableCollectionsAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedReadOnlyListObservableCollections, readOnlyList, out var exists);
             if (!exists)
@@ -322,14 +374,18 @@ public class CollectionObserver :
     }
 
     /// <inheritdoc/>
-    public IObservableCollectionQuery<TElement> ObserveReadOnlyList<TElement>(IReadOnlyList<TElement> readOnlyList) =>
-        GetObservableCollectionQuery(readOnlyList).AsScoped();
+    public IObservableCollectionQuery<TElement> ObserveReadOnlyList<TElement>(IReadOnlyList<TElement> readOnlyList)
+    {
+        using var call = OwedInterrupts.ThrowFree(this, "a make");
+        return GetObservableCollectionQuery(readOnlyList).AsScoped();
+    }
 
     /// <inheritdoc/>
     public IObservableDictionaryQuery<TKey, TValue> ObserveReadOnlyDictionary<TKey, TValue>(IReadOnlyDictionary<TKey, TValue> dictionary)
         where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(dictionary);
+        using var call = OwedInterrupts.ThrowFree(this, "a make");
         ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue> readOnlyDictionaryObservableDictionary;
         using (ObservedLock.Enter(cachedReadOnlyDictionaryObservableDictionariesAccess, this, LockKind.Cache))
         {
@@ -343,7 +399,7 @@ public class CollectionObserver :
         var built = new ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(this, dictionary);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(cachedReadOnlyDictionaryObservableDictionariesAccess, this, LockKind.Cache))
+        using (ObservedLock.EnterPastInterrupts(cachedReadOnlyDictionaryObservableDictionariesAccess, this, LockKind.Cache))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedReadOnlyDictionaryObservableDictionaries, dictionary, out var exists);
             if (!exists)
@@ -360,7 +416,9 @@ public class CollectionObserver :
 
     internal bool QueryDisposed(ObservableCollectionQueryEnumerable enumerableObservableCollection)
     {
-        using (ObservedLock.Enter(cachedEnumerableObservableCollectionsAccess, this, LockKind.Cache))
+        if (!ObservedLock.TryEnterUninterrupted(cachedEnumerableObservableCollectionsAccess, this, LockKind.Cache, out var entered))
+            return enumerableObservableCollection.OweRelease();
+        using (entered)
         {
             var remaining = --enumerableObservableCollection.Observations;
             if (remaining < 0)
@@ -377,7 +435,9 @@ public class CollectionObserver :
 
     internal bool QueryDisposed(ObservableCollectionQueryList listObservableCollection)
     {
-        using (ObservedLock.Enter(cachedListObservableCollectionsAccess, this, LockKind.Cache))
+        if (!ObservedLock.TryEnterUninterrupted(cachedListObservableCollectionsAccess, this, LockKind.Cache, out var entered))
+            return listObservableCollection.OweRelease();
+        using (entered)
         {
             var remaining = --listObservableCollection.Observations;
             if (remaining < 0)
@@ -394,7 +454,9 @@ public class CollectionObserver :
 
     internal bool QueryDisposed<TElement>(ObservableCollectionQueryGenericEnumerable<TElement> enumerableObservableCollection)
     {
-        using (ObservedLock.Enter(cachedGenericEnumerableObservableCollectionsAccess, this, LockKind.Cache))
+        if (!ObservedLock.TryEnterUninterrupted(cachedGenericEnumerableObservableCollectionsAccess, this, LockKind.Cache, out var entered))
+            return enumerableObservableCollection.OweRelease();
+        using (entered)
         {
             var remaining = --enumerableObservableCollection.Observations;
             if (remaining < 0)
@@ -411,7 +473,9 @@ public class CollectionObserver :
 
     internal bool QueryDisposed<TElement>(ObservableCollectionQueryGenericList<TElement> listObservableCollection)
     {
-        using (ObservedLock.Enter(cachedGenericListObservableCollectionsAccess, this, LockKind.Cache))
+        if (!ObservedLock.TryEnterUninterrupted(cachedGenericListObservableCollectionsAccess, this, LockKind.Cache, out var entered))
+            return listObservableCollection.OweRelease();
+        using (entered)
         {
             var remaining = --listObservableCollection.Observations;
             if (remaining < 0)
@@ -428,7 +492,9 @@ public class CollectionObserver :
 
     internal bool QueryDisposed<TElement>(ObservableCollectionQueryReadOnlyList<TElement> readOnlyListObservableCollection)
     {
-        using (ObservedLock.Enter(cachedReadOnlyListObservableCollectionsAccess, this, LockKind.Cache))
+        if (!ObservedLock.TryEnterUninterrupted(cachedReadOnlyListObservableCollectionsAccess, this, LockKind.Cache, out var entered))
+            return readOnlyListObservableCollection.OweRelease();
+        using (entered)
         {
             var remaining = --readOnlyListObservableCollection.Observations;
             if (remaining < 0)
@@ -446,7 +512,9 @@ public class CollectionObserver :
     internal bool QueryDisposed<TKey, TValue>(ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue> readOnlyDictionaryObservableDictionary)
         where TKey : notnull
     {
-        using (ObservedLock.Enter(cachedReadOnlyDictionaryObservableDictionariesAccess, this, LockKind.Cache))
+        if (!ObservedLock.TryEnterUninterrupted(cachedReadOnlyDictionaryObservableDictionariesAccess, this, LockKind.Cache, out var entered))
+            return readOnlyDictionaryObservableDictionary.OweRelease();
+        using (entered)
         {
             var remaining = --readOnlyDictionaryObservableDictionary.Observations;
             if (remaining < 0)
@@ -466,6 +534,18 @@ public class CollectionObserver :
     /// </summary>
     internal void WarnElementsNotObservedDirectly(string query, string ineligibility) =>
         TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_QueryNotObservingElementsDirectly, "{Query} builds an observation of each element rather than observing its elements itself, as its observer's ObservesElementsDirectly asks, because {Ineligibility}", query, ineligibility);
+
+    /// <summary>
+    /// Warns that a chain of changes a query took, each made by a handler of the change before it, has passed the library's bound on generations
+    /// </summary>
+    internal void WarnHandlerLoop(string query, int generations) =>
+        TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_HandlerLoop, "{Query} has taken a chain of {Generations} changes, each made by a handler of the change before it; the chain goes on, and is reported again each time its length doubles", query, generations);
+
+    /// <summary>
+    /// Warns that a query found what it holds out of step with its source, which a defect of the library alone can cause; the query follows no change of its source until a copy of it puts the query right
+    /// </summary>
+    internal void WarnQueryOutOfStep(string query) =>
+        TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_QueryOutOfStep, "{Query} found what it holds out of step with its source, which only a defect of the library can cause; it follows its source again from a copy of it at the source's next change", query);
 
     /// <summary>
     /// Warns that a query observing its elements itself heard a change announced by an object which is not one of its elements, naming the query and the type of that object; the query evaluates every element again for each such change

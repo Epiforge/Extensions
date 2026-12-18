@@ -51,7 +51,6 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     int count;
     int cursorIndex = -1;
     PrefixWeightedSequenceNode<IObservableExpression<TElement, bool>>? cursorNode;
-    readonly IEqualityComparer<TElement> elementComparer = EqualityComparer<TElement>.Default;
     List<TElement>? enumerationSnapshot;
     UnheardLambda<TElement, bool>? unheardLambda;
     int enumerationSnapshotPatches;
@@ -128,19 +127,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         {
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
-            {
-                ExceptionDispatchInfo? thrown = null;
-                using (ObservedLock.Enter(access, this, LockKind.Access))
-                {
-                    released = true;
-                    ReleaseObservationsWithAccess(ref thrown);
-                    source.UnsubscribeDependent(sourceSubscription!);
-                    enumerationSnapshot = null;
-                    enumerationSnapshotShared = false;
-                }
-                RemovedFromCache();
-                thrown?.Throw();
-            }
+                TearDown();
             return removedFromCache;
         }
         return true;
@@ -195,6 +182,18 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
 
     void ObservableExpressionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        try
+        {
+            TakeObservationChange(sender, e);
+        }
+        catch (Exception ex) when (CutHearing(sourceSubscription, ex))
+        {
+            source.OweWhole(sourceSubscription!, ex);
+        }
+    }
+
+    void TakeObservationChange(object? sender, PropertyChangedEventArgs e)
+    {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<TElement, bool> observableExpression || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
@@ -223,7 +222,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         if (!ReferenceEquals(state.Fault, newFault))
         {
             states[observableExpression] = (nodes, newFault);
-            OperationFault = ExchangeOccurrenceFaults(observableExpression.Argument, state.Fault, newFault, nodes.Count);
+            OperationFault = ExchangeOccurrenceFaults(observableExpression.Argument, observableExpression, state.Fault, newFault, nodes.Count);
         }
         if (nodes.Count == 1)
             FlipMembershipWithAccess(nodes[0], newResult);
@@ -241,15 +240,15 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     /// <summary>
     /// Rebuilds the operation fault around a change of the fault of the occurrences an observation holds, an entry for each: as many entries for the element are taken out as the observation holds occurrences and as many wrapping its new fault put in, so that the element keeps an entry for each of its other occurrences, held by other observations
     /// </summary>
-    Exception? ExchangeOccurrenceFaults(TElement element, Exception? oldFault, Exception? newFault, int occurrences)
+    Exception? ExchangeOccurrenceFaults(TElement element, object occurrence, Exception? oldFault, Exception? newFault, int occurrences)
     {
         var faultList = new FaultList(OwnOperationFault);
         for (var i = 0; i < occurrences; ++i)
         {
             if (oldFault is not null)
-                faultList.RemoveElementOccurrence(element, elementComparer);
+                faultList.RemoveOccurrence(occurrence);
             if (newFault is not null)
-                faultList.Add(new EvaluationFaultException(element, newFault));
+                faultList.Add(new EvaluationFaultException(element, newFault, occurrence));
         }
         return faultList.Fault;
     }
@@ -330,7 +329,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         var (fault, result) = observableExpression.Evaluation;
         observed.Add(observableExpression, result ? 1 : 0, fault);
         if (fault is not null)
-            (faultList ??= new()).Add(new EvaluationFaultException(element, fault));
+            (faultList ??= new()).Add(new EvaluationFaultException(element, fault, observableExpression));
         if (result)
             ++runningCount;
     }
@@ -343,7 +342,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         IObservableExpression<TElement, bool> observableExpression;
         try
         {
-            observableExpression = collectionObserver.ExpressionObserver.ObserveWithoutOptimization(Predicate, element);
+            observableExpression = ObserveForThis(Predicate, element);
         }
         catch (Exception ex) when (element is not null)
         {
@@ -357,7 +356,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                 DisposeWhileMutating(observableExpression);
                 try
                 {
-                    observableExpression = collectionObserver.ExpressionObserver.ObserveWithoutOptimization(Predicate, element);
+                    observableExpression = ObserveForThis(Predicate, element);
                 }
                 catch (Exception ex)
                 {
@@ -400,7 +399,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         {
             foreach (var placeholder in placeholders)
                 if (heardAhead is null || !heardAhead.ContainsKey(placeholder))
-                    builtAhead.Add((placeholder, collectionObserver.ExpressionObserver.ObserveWithoutOptimization(Predicate, placeholder.Argument)));
+                    builtAhead.Add((placeholder, ObserveForThis(Predicate, placeholder.Argument)));
         }
         catch (Exception ex)
         {
@@ -422,6 +421,18 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     /// </summary>
     void HearUnheard(UnheardObservation<TElement, bool> placeholder)
     {
+        try
+        {
+            TakeUnheard(placeholder);
+        }
+        catch (Exception ex) when (CutHearing(sourceSubscription, ex))
+        {
+            source.OweWhole(sourceSubscription!, ex);
+        }
+    }
+
+    void TakeUnheard(UnheardObservation<TElement, bool> placeholder)
+    {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         using (ObservedLock.Enter(access, this, LockKind.Access))
             if (!released && !placeholder.IsDisposed)
@@ -433,6 +444,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     /// </summary>
     void ForgetUnheard(UnheardObservation<TElement, bool> placeholder)
     {
+        ElementObservationSeams.Changing?.Invoke(this);
         if (unheard is { } heldUnheard && placeholder.Argument is { } element && heldUnheard.TryGetValue(element, out var held) && held.Remove(placeholder) && held.Count == 0)
             heldUnheard.Remove(element);
     }
@@ -456,7 +468,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                 try
                 {
                     for (; built < observations.Length; ++built)
-                        observations[built] = heardAhead is { } ahead && ahead.Remove(placeholders[built], out var builtAhead) ? builtAhead : collectionObserver.ExpressionObserver.ObserveWithoutOptimization(Predicate, placeholders[built].Argument);
+                        observations[built] = heardAhead is { } ahead && ahead.Remove(placeholders[built], out var builtAhead) ? builtAhead : ObserveForThis(Predicate, placeholders[built].Argument);
                 }
                 catch (Exception ex)
                 {
@@ -473,6 +485,8 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                     for (int n = 0, nn = state.Nodes.Count; n < nn; ++n)
                         state.Nodes[n].ItemReference = observations[i];
                     states.Add(observations[i], state);
+                    if (state.Fault is not null)
+                        FaultList.Retarget(OwnOperationFault, placeholder, observations[i]);
                     observations[i].PropertyChanged += ObservableExpressionPropertyChangedHandler;
                 }
                 for (var i = 0; i < placeholders.Count; ++i)
@@ -557,7 +571,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     /// </summary>
     void ObserveSourceWithAccess(ref FaultList? faultList, ref int runningCount)
     {
-        var observed = new Observed(source.HasIndexerPenalty ? 0 : Math.Min(source.Count, placementChunk));
+        var observed = new Observed(source.HasIndexerPenalty ? 0 : Math.Min(source.HeldCount, placementChunk));
         try
         {
             ObserveSourceWithAccess(observed, ref faultList, ref runningCount);
@@ -578,7 +592,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     void ObserveSourceWithAccess(Observed observed, ref FaultList? faultList, ref int runningCount)
     {
         if (!source.HasIndexerPenalty)
-            for (int i = 0, ii = source.Count; i < ii; ++i)
+            for (int i = 0, ii = source.HeldCount; i < ii; ++i)
             {
                 ObserveElementWithAccess(source[i], observed, ref faultList, ref runningCount);
                 if (observed.Count == placementChunk)
@@ -618,6 +632,15 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                 state.Nodes.Add(node);
             }
         }
+    }
+
+    private protected override bool SharesElementObservations =>
+        true;
+
+    private protected override List<Exception>? LetGoOfHeldForOccurrences(List<IDisposable?> leaving)
+    {
+        using (ObservedLock.EnterPastInterrupts(access, this, LockKind.Access))
+            return LetGoOfHeldForOccurrencesWithAccess(leaving);
     }
 
     protected override void OnInitialization()
@@ -725,8 +748,9 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         {
             using var changeHold = HoldOwnChanges();
             using (ObservedLock.Enter(access, this, LockKind.Access))
-                if (!released)
-                    InheritOperationFault(source.OperationFault);
+                if (released)
+                    return;
+            InheritOperationFault(source.OperationFault);
         }
     }
 
@@ -750,7 +774,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            KeepFirst(ref thrown, ex);
         }
         thrown?.Throw();
     }
@@ -769,7 +793,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
             }
             catch (Exception ex)
             {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
+                KeepFirst(ref thrown, ex);
             }
         thrown?.Throw();
     }
@@ -835,7 +859,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
             }
             catch (Exception ex)
             {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
+                KeepFirst(ref thrown, ex);
             }
             if (pendingSourceChanges is not { Count: > 0 } pending)
                 break;
@@ -854,6 +878,8 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                 return;
             using var sourceTaking = new SourceTaking(this, false);
             cursorNode = null;
+            if (e.Action != NotifyCollectionChangedAction.Reset && !NamesItsIndices(e))
+                e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
             FaultList? faultList = null;
             NotifyCollectionChangedEventArgs? eventArgs = null;
             var newCount = 0;
@@ -899,7 +925,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                             if (fault is not null)
                             {
                                 faultList ??= new FaultList(OwnOperationFault);
-                                faultList.RemoveElementOccurrence(observableExpression.Argument, elementComparer);
+                                faultList.RemoveOccurrence(observableExpression);
                             }
                             if (node.Weight == 1)
                                 oldItems.Add(element);
@@ -1014,6 +1040,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                         }
                         resetStates.Clear();
                     }
+                    ShareAnewWithAccess();
                     memberships.Clear();
                     enumerationSnapshot = null;
                     enumerationSnapshotShared = false;
@@ -1033,6 +1060,23 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                 OnCollectionChanged(eventArgs);
             }
         }
+    }
+
+    private protected override void TearDown()
+    {
+        if (!TryEnterToTearDown(access, out var entered))
+            return;
+        ExceptionDispatchInfo? thrown = null;
+        using (entered)
+        {
+            released = true;
+            ReleaseObservationsWithAccess(ref thrown);
+            source.UnsubscribeDependent(sourceSubscription);
+            enumerationSnapshot = null;
+            enumerationSnapshotShared = false;
+        }
+        RemovedFromCache();
+        thrown?.Throw();
     }
 
     public override string ToString() =>

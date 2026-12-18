@@ -61,25 +61,18 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     /// </summary>
     static class PairProjections<TResultKey, TResultValue>
     {
-        static readonly ConditionalWeakTable<Expression<Func<TKey, TValue, TResultKey>>, ConditionalWeakTable<Expression<Func<TKey, TValue, TResultValue>>, Expression<Func<KeyValuePair<TKey, TValue>, KeyValuePair<TResultKey, TResultValue>>>>> byKeySelector = [];
-
-        static Expression<Func<KeyValuePair<TKey, TValue>, KeyValuePair<TResultKey, TResultValue>>> Add(ConditionalWeakTable<Expression<Func<TKey, TValue, TResultValue>>, Expression<Func<KeyValuePair<TKey, TValue>, KeyValuePair<TResultKey, TResultValue>>>> byValueSelector, Expression<Func<TKey, TValue, TResultKey>> keySelector, Expression<Func<TKey, TValue, TResultValue>> valueSelector) =>
-            byValueSelector.GetValue(valueSelector, _ =>
-            {
-                var sourceKeyValuePairParameter = Expression.Parameter(typeof(KeyValuePair<TKey, TValue>));
-                var sourceKeyExpression = Expression.Property(sourceKeyValuePairParameter, typeof(KeyValuePair<TKey, TValue>).GetProperty(nameof(KeyValuePair<,>.Key))!);
-                var sourceValueExpression = Expression.Property(sourceKeyValuePairParameter, typeof(KeyValuePair<TKey, TValue>).GetProperty(nameof(KeyValuePair<,>.Value))!);
-                var keyExpression = LambdaInvocationRewriter.Apply(keySelector, sourceKeyExpression, sourceValueExpression) ?? Expression.Invoke(keySelector, sourceKeyExpression, sourceValueExpression);
-                var valueExpression = LambdaInvocationRewriter.Apply(valueSelector, sourceKeyExpression, sourceValueExpression) ?? Expression.Invoke(valueSelector, sourceKeyExpression, sourceValueExpression);
-                var keyValuePairExpression = Expression.New(typeof(KeyValuePair<TResultKey, TResultValue>).GetConstructor([typeof(TResultKey), typeof(TResultValue)])!, keyExpression, valueExpression);
-                return Expression.Lambda<Func<KeyValuePair<TKey, TValue>, KeyValuePair<TResultKey, TResultValue>>>(keyValuePairExpression, sourceKeyValuePairParameter);
-            });
-
-        internal static Expression<Func<KeyValuePair<TKey, TValue>, KeyValuePair<TResultKey, TResultValue>>> For(Expression<Func<TKey, TValue, TResultKey>> keySelector, Expression<Func<TKey, TValue, TResultValue>> valueSelector)
+        static readonly PairedLambdas<Expression<Func<TKey, TValue, TResultKey>>, Expression<Func<TKey, TValue, TResultValue>>, Expression<Func<KeyValuePair<TKey, TValue>, KeyValuePair<TResultKey, TResultValue>>>> projections = new(static (keySelector, valueSelector) =>
         {
-            var byValueSelector = byKeySelector.GetValue(keySelector, static _ => new());
-            return byValueSelector.TryGetValue(valueSelector, out var projection) ? projection : Add(byValueSelector, keySelector, valueSelector);
-        }
+            var sourceKeyValuePairParameter = Expression.Parameter(typeof(KeyValuePair<TKey, TValue>));
+            var sourceKeyExpression = Expression.Property(sourceKeyValuePairParameter, typeof(KeyValuePair<TKey, TValue>).GetProperty(nameof(KeyValuePair<,>.Key))!);
+            var sourceValueExpression = Expression.Property(sourceKeyValuePairParameter, typeof(KeyValuePair<TKey, TValue>).GetProperty(nameof(KeyValuePair<,>.Value))!);
+            var (key, value) = (LambdaInvocationRewriter.Apply(keySelector, sourceKeyExpression, sourceValueExpression), LambdaInvocationRewriter.Apply(valueSelector, sourceKeyExpression, sourceValueExpression));
+            var keyValuePairExpression = Expression.New(typeof(KeyValuePair<TResultKey, TResultValue>).GetConstructor([typeof(TResultKey), typeof(TResultValue)])!, key ?? Expression.Invoke(keySelector, sourceKeyExpression, sourceValueExpression), value ?? Expression.Invoke(valueSelector, sourceKeyExpression, sourceValueExpression));
+            return (Expression.Lambda<Func<KeyValuePair<TKey, TValue>, KeyValuePair<TResultKey, TResultValue>>>(keyValuePairExpression, sourceKeyValuePairParameter), key is null || value is null);
+        });
+
+        internal static Expression<Func<KeyValuePair<TKey, TValue>, KeyValuePair<TResultKey, TResultValue>>> For(Expression<Func<TKey, TValue, TResultKey>> keySelector, Expression<Func<TKey, TValue, TResultValue>> valueSelector) =>
+            projections.For(keySelector, valueSelector);
     }
 
     /// <summary>
@@ -116,7 +109,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     /// </summary>
     static class ValueLambdas
     {
-        internal static readonly Expression<Func<TKey, TValue, TValue>> Selector = (key, value) => value;
+        internal static readonly Expression<Func<TKey, TValue, TValue>> Selector = OwedInterrupts.Once<Expression<Func<TKey, TValue, TValue>>>(static () => (key, value) => value);
     }
 
     /// <summary>
@@ -221,6 +214,12 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     private protected abstract int CurrentCount { get; }
 
     /// <summary>
+    /// Gets the number of key-value pairs this query holds now, by which the library sizes, bounds and indexes what it reads of this query, since <see cref="Count"/> reads what it was while it is announced as changing
+    /// </summary>
+    internal int HeldCount =>
+        CurrentCount;
+
+    /// <summary>
     /// Gets the number of key-value pairs this query holds as it finishes initializing, before anything but the initializing thread can reach it
     /// </summary>
     private protected virtual int CountAtInitialization =>
@@ -242,6 +241,17 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         EqualityComparer<TKey>.Default;
 
     public abstract IEnumerable<TKey> Keys { get; }
+
+    /// <summary>
+    /// Copies the key-value pairs this query holds now, which copying it as any other dictionary is copied does not do while its count is announced as changing
+    /// </summary>
+    internal Dictionary<TKey, TValue> ReadHeld()
+    {
+        var held = new Dictionary<TKey, TValue>(HeldCount);
+        foreach (var keyValuePair in this)
+            held.Add(keyValuePair.Key, keyValuePair.Value);
+        return held;
+    }
 
     ICollection<TKey> IDictionary<TKey, TValue>.Keys =>
         Keys.ToList().AsReadOnly();
@@ -295,6 +305,9 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     internal IObservableDictionaryQuery<TKey, TValue> AsScoped() =>
         new ScopedObservableDictionaryQuery<TKey, TValue>(this);
+
+    private protected override IObservableQuery MakeReportHandle() =>
+        new ScopedObservableDictionaryQuery<TKey, TValue>(this, false);
 
     public virtual object SyncRoot =>
         throw new NotSupportedException("The SyncRoot property may not be used for the synchronization of observable queries.");
@@ -414,7 +427,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            thrown = ExceptionDispatchInfo.Capture(ex);
         }
         try
         {
@@ -437,7 +450,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         try
         {
@@ -445,7 +458,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         thrown?.Throw();
     }
@@ -482,13 +495,17 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     protected virtual void OnCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        if (!DeferNotification(e))
+        if (DeferNotification(e))
+            return;
+        using (BoundDelivery())
             RaiseCollectionChanged(e);
     }
 
     protected virtual void OnDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
-        if (!DeferNotification(e))
+        if (DeferNotification(e))
+            return;
+        using (BoundDelivery())
             RaiseDictionaryChanged(e);
     }
 
@@ -538,7 +555,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            thrown = ExceptionDispatchInfo.Capture(ex);
         }
         finally
         {
@@ -550,7 +567,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         thrown?.Throw();
     }
@@ -564,7 +581,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            thrown = ExceptionDispatchInfo.Capture(ex);
         }
         var eventArgs = Logger?.IsEnabled(LogLevel.Trace) ?? false ? e.ToStringForLogging() : null;
         Logger.WhenTracing()?.LogTrace(Collections.EventIds.Epiforge_Extensions_Collections_RaisingCollectionChanged, "Raising CollectionChanged: {EventArgs}", eventArgs);
@@ -574,7 +591,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         try
         {
@@ -582,7 +599,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         thrown?.Throw();
         Logger.WhenTracing()?.LogTrace(Collections.EventIds.Epiforge_Extensions_Collections_RaisedCollectionChanged, "Raised CollectionChanged: {EventArgs}", eventArgs);
@@ -597,7 +614,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            thrown = ExceptionDispatchInfo.Capture(ex);
         }
         Logger.WhenTracing()?.LogTrace(Collections.EventIds.Epiforge_Extensions_Collections_RaisingDictionaryChanged, "Raising DictionaryChanged: {EventArgs}", e);
         try
@@ -606,7 +623,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         try
         {
@@ -614,7 +631,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         thrown?.Throw();
         Logger.WhenTracing()?.LogTrace(Collections.EventIds.Epiforge_Extensions_Collections_RaisedDictionaryChanged, "Raised DictionaryChanged: {EventArgs}", e);
@@ -629,7 +646,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            thrown = ExceptionDispatchInfo.Capture(ex);
         }
         try
         {
@@ -637,7 +654,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         try
         {
@@ -645,9 +662,32 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         thrown?.Throw();
+    }
+
+    private protected override void TellWhole(ObservableQuerySubscription subscription, ref ExceptionDispatchInfo? thrown)
+    {
+        TellOf(subscription, operationFaultPropertyChangingEventArgs, operationFaultPropertyChangedEventArgs, ref thrown);
+        KeepingThrown(() => subscription.Dependent.OnDependencyDictionaryChanged(subscription, new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Reset)), ref thrown);
+        if (subscription.IsHandle)
+        {
+            KeepingThrown(() => subscription.Dependent.OnDependencyDictionaryChangedBoxed(subscription, new NotifyDictionaryChangedEventArgs<object?, object?>(NotifyDictionaryChangedAction.Reset)), ref thrown);
+            KeepingThrown(() => subscription.Dependent.OnDependencyCollectionChanged(subscription, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset)), ref thrown);
+        }
+        if (announcedCount != -1)
+            TellOf(subscription, countPropertyChangingEventArgs, countPropertyChangedEventArgs, ref thrown);
+    }
+
+    private protected override void RaiseWhole(ref ExceptionDispatchInfo? thrown)
+    {
+        RaiseBothOf(operationFaultPropertyChangingEventArgs, operationFaultPropertyChangedEventArgs, ref thrown);
+        KeepingThrown(() => RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset)), ref thrown);
+        KeepingThrown(() => RaiseDictionaryChangedBoxed(new NotifyDictionaryChangedEventArgs<object?, object?>(NotifyDictionaryChangedAction.Reset)), ref thrown);
+        KeepingThrown(() => RaiseDictionaryChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Reset)), ref thrown);
+        if (announcedCount != -1)
+            RaiseBothOf(countPropertyChangingEventArgs, countPropertyChangedEventArgs, ref thrown);
     }
 
     private protected override void RaiseNotification(object eventArguments)
@@ -695,7 +735,12 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     /// </summary>
     internal void EndHandleObservation(ObservableDictionaryChangeObservation observation)
     {
-        using (ObservedLock.Enter(changeAccess, this, LockKind.Subscription))
+        if (!ObservedLock.TryEnterUninterrupted(changeAccess, this, LockKind.Subscription, out var entered))
+        {
+            OweEndingHandleObservation(observation);
+            return;
+        }
+        using (entered)
             switch (observation)
             {
                 case ObservableDictionaryChangeObservation.BoxedDictionary:
@@ -716,6 +761,12 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
             }
     }
 
+    void OweEndingHandleObservation(ObservableDictionaryChangeObservation observation) =>
+        OweLettingGo(() => EndHandleObservation(observation));
+
+    void OweUnsubscribingDictionaryDependent(ObservableQuerySubscription subscription) =>
+        OweLettingGo(() => UnsubscribeDictionaryDependent(subscription));
+
     /// <summary>
     /// Subscribes a query derived from this one to its changes, described as changes of a dictionary, which it will receive before any handler subscribed to this query's events; while it is subscribed this query describes its changes so whether or not anything else listens for them
     /// </summary>
@@ -735,9 +786,16 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     /// <summary>
     /// Ends what <see cref="SubscribeDictionaryDependent"/> began
     /// </summary>
-    internal void UnsubscribeDictionaryDependent(ObservableQuerySubscription subscription)
+    internal void UnsubscribeDictionaryDependent(ObservableQuerySubscription? subscription)
     {
-        using (ObservedLock.Enter(changeAccess, this, LockKind.Subscription))
+        if (subscription is null)
+            return;
+        if (!ObservedLock.TryEnterUninterrupted(changeAccess, this, LockKind.Subscription, out var entered))
+        {
+            OweUnsubscribingDictionaryDependent(subscription);
+            return;
+        }
+        using (entered)
         {
             if (subscription.IsRemoved)
                 return;
@@ -789,7 +847,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         var built = new ObservableDictionaryAggregateQuery<TKey, TValue, TAccumulate, TResult>(collectionObserver, this, seedFactory, func, resultSelector);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var key = (seedFactory, func, resultSelector);
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedAggregateQueries ??= [], key, out var exists);
@@ -824,7 +882,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         var built = new ObservableDictionaryAllQuery<TKey, TValue>(collectionObserver, this, key);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedAllQueries ??= new(ExpressionEqualityComparer.Default), key, out var exists);
             if (!exists)
@@ -854,7 +912,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         var built = new ObservableDictionaryAnyQuery<TKey, TValue>(collectionObserver, this);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             if (!(cachedAnyQueries ??= new(ExpressionEqualityComparer.Default!)).TryGetValue(null, out anyQuery!))
             {
@@ -886,7 +944,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         var built = new ObservableDictionaryAnyQuery<TKey, TValue>(collectionObserver, this, key);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             if (!(cachedAnyQueries ??= new(ExpressionEqualityComparer.Default!)).TryGetValue(key, out anyQuery!))
             {
@@ -940,7 +998,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         var built = new ObservableDictionaryConcurrentQuery<TKey, TValue>(collectionObserver, this);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             concurrentQuery = cachedConcurrentQuery;
             if (concurrentQuery is null)
@@ -969,7 +1027,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         var built = new ObservableDictionaryConversionQuery<TKey, TValue, TResult>(collectionObserver, this, isFilter);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             if (!(cachedConversionQueries ??= []).TryGetValue(key, out conversionQuery!))
             {
@@ -998,7 +1056,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         var built = new ObservableDictionaryCountQuery<TKey, TValue>(collectionObserver, this);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             countQuery = cachedCountQuery;
             if (countQuery is null)
@@ -1104,7 +1162,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         var built = new ObservableDictionaryKeyedQuery<TKey, TValue>(collectionObserver, this, keyComparer, notFoundIsDefault);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var key = (keyComparer, notFoundIsDefault);
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedKeyedQueries ??= [], key, out var exists);
@@ -1252,7 +1310,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         var built = new ObservableDictionarySelectQuery<TResultKey, TResultValue, TKey, TValue>(collectionObserver, this, key.keyValuePairSelector, key.equalityComparer);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedSelectQueries ??= new(CachedSelectQueryEqualityComparer.Default), key, out var exists);
             if (!exists)
@@ -1353,7 +1411,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         var built = new ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(collectionObserver, this, key);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedToCollectionQueries ??= new(ExpressionEqualityComparer.Default), key, out var exists);
             if (!exists)
@@ -1384,7 +1442,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         var built = new ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(collectionObserver, this, synchronizationContext);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedUsingSynchronizationContextQueries ??= [], synchronizationContext, out var exists);
             if (!exists)
@@ -1415,7 +1473,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         var built = new ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey, TValue>(collectionObserver, this, synchronizationContext);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedUsingSynchronizationContextEventuallyQueries ??= [], synchronizationContext, out var exists);
             if (!exists)
@@ -1455,7 +1513,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         var built = new ObservableDictionaryValueForQuery<TKey, TValue>(collectionObserver, this, key, notFoundIsDefault);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedValueForQueries ??= [], cacheKey, out var exists);
             if (!exists)
@@ -1489,7 +1547,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         var built = new ObservableDictionaryWhereQuery<TKey, TValue>(collectionObserver, this, key);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedWhereQueries ??= new(ExpressionEqualityComparer.Default), key, out var exists);
             if (!exists)
@@ -1510,7 +1568,9 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     internal bool QueryDisposed<TAccumulate, TResult>(ObservableDictionaryAggregateQuery<TKey, TValue, TAccumulate, TResult> aggregateQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return aggregateQuery.OweRelease();
+        using (entered)
         {
             var remaining = --aggregateQuery.Observations;
             if (remaining < 0)
@@ -1527,7 +1587,9 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     internal bool QueryDisposed(ObservableDictionaryAllQuery<TKey, TValue> query)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return query.OweRelease();
+        using (entered)
         {
             var remaining = --query.Observations;
             if (remaining < 0)
@@ -1544,7 +1606,9 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     internal bool QueryDisposed(ObservableDictionaryAnyQuery<TKey, TValue> query)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return query.OweRelease();
+        using (entered)
         {
             var remaining = --query.Observations;
             if (remaining < 0)
@@ -1561,7 +1625,9 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     internal bool QueryDisposed(ObservableDictionaryConcurrentQuery<TKey, TValue> query)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return query.OweRelease();
+        using (entered)
         {
             var remaining = --query.Observations;
             if (remaining < 0)
@@ -1578,7 +1644,9 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     internal bool QueryDisposed<TResult>(ObservableDictionaryConversionQuery<TKey, TValue, TResult> query)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return query.OweRelease();
+        using (entered)
         {
             var remaining = --query.Observations;
             if (remaining < 0)
@@ -1595,7 +1663,9 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     internal bool QueryDisposed(ObservableDictionaryCountQuery<TKey, TValue> query)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return query.OweRelease();
+        using (entered)
         {
             var remaining = --query.Observations;
             if (remaining < 0)
@@ -1612,7 +1682,9 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     internal bool QueryDisposed(ObservableDictionaryKeyedQuery<TKey, TValue> query)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return query.OweRelease();
+        using (entered)
         {
             var remaining = --query.Observations;
             if (remaining < 0)
@@ -1630,7 +1702,9 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     internal bool QueryDisposed<TResultKey, TResultValue>(ObservableDictionarySelectQuery<TResultKey, TResultValue, TKey, TValue> query)
         where TResultKey : notnull
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return query.OweRelease();
+        using (entered)
         {
             var remaining = --query.Observations;
             if (remaining < 0)
@@ -1647,7 +1721,9 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     internal bool QueryDisposed<TElement>(ObservableDictionaryToCollectionQuery<TElement, TKey, TValue> query)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return query.OweRelease();
+        using (entered)
         {
             var remaining = --query.Observations;
             if (remaining < 0)
@@ -1664,7 +1740,9 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     internal bool QueryDisposed(ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey, TValue> usingSynchronizationContextEventuallyQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return usingSynchronizationContextEventuallyQuery.OweRelease();
+        using (entered)
         {
             var remaining = --usingSynchronizationContextEventuallyQuery.Observations;
             if (remaining < 0)
@@ -1681,7 +1759,9 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     internal bool QueryDisposed(ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue> usingSynchronizationContextQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return usingSynchronizationContextQuery.OweRelease();
+        using (entered)
         {
             var remaining = --usingSynchronizationContextQuery.Observations;
             if (remaining < 0)
@@ -1698,7 +1778,9 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     internal bool QueryDisposed(ObservableDictionaryValueForQuery<TKey, TValue> query)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return query.OweRelease();
+        using (entered)
         {
             var remaining = --query.Observations;
             if (remaining < 0)
@@ -1715,7 +1797,9 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     internal bool QueryDisposed(ObservableDictionaryWhereQuery<TKey, TValue> query)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return query.OweRelease();
+        using (entered)
         {
             var remaining = --query.Observations;
             if (remaining < 0)

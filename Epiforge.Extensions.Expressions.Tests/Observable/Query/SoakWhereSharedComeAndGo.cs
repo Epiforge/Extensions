@@ -45,6 +45,8 @@ public class SoakWhereSharedComeAndGo
         ElementObservation.AssertObserves(query, observesElementsDirectly);
         using (query)
         {
+            var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+            using var reported = onPurpose.Expect();
             void handler(object? sender, NotifyCollectionChangedEventArgs e)
             {
                 var random = Random.Shared;
@@ -61,7 +63,7 @@ public class SoakWhereSharedComeAndGo
                     }
                 }
                 if (random.Next(8) == 0)
-                    throw new HandlerException();
+                    throw onPurpose.Keep(new HandlerException());
             }
             static void attempt(Action action)
             {
@@ -73,7 +75,7 @@ public class SoakWhereSharedComeAndGo
                 {
                 }
             }
-            query.CollectionChanged += handler;
+            query.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(handler);
             var coming = new Random(300);
             var sharedChanges = 0;
             var roles = 0;

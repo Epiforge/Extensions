@@ -29,6 +29,7 @@ class ObservableBinaryExpression(ExpressionObserver observer, BinaryExpression b
         return lambda.Compile();
     }
 
+    readonly bool couldHandBack = MadeInstance.CouldHandBack(binaryExpression);
     BinaryOperationDelegate? @delegate;
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     protected ObservableExpression? left;
@@ -45,6 +46,12 @@ class ObservableBinaryExpression(ExpressionObserver observer, BinaryExpression b
         if (removedFromCache)
             Retire();
         return removedFromCache;
+    }
+
+    internal override void GatherRefused(RefusedRecords gathered)
+    {
+        left?.GatherRefused(gathered);
+        right?.GatherRefused(gathered);
     }
 
     private protected override void TearDown()
@@ -78,6 +85,8 @@ class ObservableBinaryExpression(ExpressionObserver observer, BinaryExpression b
                 else
                 {
                     var value = @delegate?.Invoke(leftResult, rightResult);
+                    if (couldHandBack)
+                        value = MadeInstance.HandedBack(MadeInstance.HandedBack(value, rightResult), leftResult);
                     Evaluation = (null, value);
                     observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{BinaryExpression} evaluated: {Value}", BinaryExpression, value);
                 }
@@ -119,20 +128,11 @@ class ObservableBinaryExpression(ExpressionObserver observer, BinaryExpression b
         }
         catch (Exception ex)
         {
+            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
             DisposeValueIfNecessaryAndPossible();
-            if (left is not null)
-            {
-                if (leftSubscription is { } leftDependency)
-                    left.UnsubscribeDependent(leftDependency);
-                left.Release();
-            }
-            if (right is not null)
-            {
-                if (rightSubscription is { } rightDependency)
-                    right.UnsubscribeDependent(rightDependency);
-                right.Release();
-            }
-            ExceptionDispatchInfo.Capture(ex).Throw();
+            ReleaseOperand(left, leftSubscription, ref thrown);
+            ReleaseOperand(right, rightSubscription, ref thrown);
+            thrown?.Throw();
         }
     }
 

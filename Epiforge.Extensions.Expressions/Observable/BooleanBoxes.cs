@@ -8,8 +8,8 @@ static class BooleanBoxes
     internal static readonly object False = false;
     internal static readonly object True = true;
 
-    static readonly Expression FalseExpression = Expression.Field(null, typeof(BooleanBoxes), nameof(False));
-    static readonly Expression TrueExpression = Expression.Field(null, typeof(BooleanBoxes), nameof(True));
+    static readonly Expression FalseExpression = OwedInterrupts.Once(static () => Expression.Field(null, typeof(BooleanBoxes), nameof(False)));
+    static readonly Expression TrueExpression = OwedInterrupts.Once(static () => Expression.Field(null, typeof(BooleanBoxes), nameof(True)));
 
     internal static object Box(bool value) =>
         value ? True : False;

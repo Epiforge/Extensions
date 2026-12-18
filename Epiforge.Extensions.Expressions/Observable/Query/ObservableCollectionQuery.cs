@@ -139,8 +139,8 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     /// </summary>
     static class IdentityLambdas
     {
-        internal static readonly Expression<Func<IObservableGrouping<TElement, TElement>, TElement>> GroupingKey = grouping => grouping.Key;
-        internal static readonly Expression<Func<TElement, TElement>> Selector = element => element;
+        internal static readonly Expression<Func<IObservableGrouping<TElement, TElement>, TElement>> GroupingKey = OwedInterrupts.Once<Expression<Func<IObservableGrouping<TElement, TElement>, TElement>>>(static () => grouping => grouping.Key);
+        internal static readonly Expression<Func<TElement, TElement>> Selector = OwedInterrupts.Once<Expression<Func<TElement, TElement>>>(static () => element => element);
     }
 
     /// <summary>
@@ -162,6 +162,11 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     /// Stands among the deferred notifications for an announcement of the count, made for a change of which nothing is told in any other way
     /// </summary>
     static readonly object countAnnouncement = new();
+
+    /// <summary>
+    /// How many times a range is read by index, which a change made meanwhile spoils, before everything is read at once
+    /// </summary>
+    const int maximumRangeReadAttempts = 4;
     /// <summary>
     /// The name a collection gives its indexer when it announces that the elements it holds have changed
     /// </summary>
@@ -266,6 +271,24 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     private protected abstract int CurrentCount { get; }
 
     /// <summary>
+    /// Gets the number of elements this query holds now, by which the library sizes, bounds and indexes what it reads of this query, since <see cref="Count"/> reads what it was while it is announced as changing
+    /// </summary>
+    internal int HeldCount =>
+        CurrentCount;
+
+    /// <summary>
+    /// Gets the number of elements reading this query now shows, which is the number it holds unless it keeps none of its own
+    /// </summary>
+    internal virtual int ShownCount =>
+        CurrentCount;
+
+    /// <summary>
+    /// Gets whether the count is being announced as changing, during which it reads what it was
+    /// </summary>
+    private protected bool IsAnnouncingCount =>
+        Volatile.Read(ref announcedCount) < -1;
+
+    /// <summary>
     /// Gets the number of elements this query holds as it finishes initializing, before anything but the initializing thread can reach it
     /// </summary>
     private protected virtual int CountAtInitialization =>
@@ -297,6 +320,19 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     /// </summary>
     private protected Exception? OwnOperationFault =>
         ownOperationFault;
+
+    /// <summary>
+    /// Shows in this query's own fault a unit a defect left with no answer in place of what it showed for the unit before, or no longer shows the unit, with the lock held
+    /// </summary>
+    private protected void ExchangeOwedWithAccess(Exception? shown, Exception? made)
+    {
+        var faultList = new FaultList(OwnOperationFault);
+        if (shown is not null)
+            faultList.Remove(shown);
+        if (made is not null)
+            faultList.Add(made);
+        OperationFault = faultList.Fault;
+    }
 
     /// <summary>
     /// Takes on the fault of the query this one is built over, so that a view reports a fault arising anywhere beneath it
@@ -333,6 +369,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal IObservableCollectionQuery<TElement> AsScoped() =>
         new ScopedObservableCollectionQuery<TElement>(this);
+
+    private protected override IObservableQuery MakeReportHandle() =>
+        new ScopedObservableCollectionQuery<TElement>(this, false);
 
     bool IList.IsFixedSize =>
         false;
@@ -410,43 +449,137 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     }
 
     /// <summary>
-    /// Brings this query's copy of an observed sequence up to date with a change the sequence announced and then announces it, reading the whole sequence again where the announcement does not say precisely what changed
+    /// Brings this query's copy of an observed sequence up to date with a change the sequence announced and then announces it, reading the whole sequence again where the announcement does not say precisely what changed, or where the copy isn't as the sequence was before the change
     /// </summary>
-    private protected void FollowChange(ref List<TElement>? copy, NotifyCollectionChangedEventArgs e, IEnumerable sequence)
+    private protected void FollowChange(SequenceCopy<TElement> copy, NotifyCollectionChangedEventArgs e)
     {
-        var kept = copy!;
-        switch (e.Action)
+        var isMade = false;
+        try
         {
-            case NotifyCollectionChangedAction.Add when e.NewItems is { } newItems && e.NewStartingIndex >= 0 && e.NewStartingIndex <= kept.Count:
-                ListEdits.InsertAll(kept, e.NewStartingIndex, newItems);
-                break;
-            case NotifyCollectionChangedAction.Remove when e.OldItems is { } oldItems && e.OldStartingIndex >= 0 && e.OldStartingIndex + oldItems.Count <= kept.Count:
-                kept.RemoveRange(e.OldStartingIndex, oldItems.Count);
-                break;
-            case NotifyCollectionChangedAction.Replace when e.OldItems is { } replacedItems && e.NewItems is { } replacementItems && e.OldStartingIndex >= 0 && e.OldStartingIndex + replacedItems.Count <= kept.Count:
-                if (replacedItems.Count == replacementItems.Count)
-                    for (var i = 0; i < replacementItems.Count; ++i)
-                        kept[e.OldStartingIndex + i] = (TElement)replacementItems[i]!;
-                else
-                {
-                    kept.RemoveRange(e.OldStartingIndex, replacedItems.Count);
-                    ListEdits.InsertAll(kept, e.OldStartingIndex, replacementItems);
-                }
-                break;
-            case NotifyCollectionChangedAction.Move when e.OldItems is { } movedItems && e.OldStartingIndex >= 0 && e.NewStartingIndex >= 0 && e.OldStartingIndex + movedItems.Count <= kept.Count && e.NewStartingIndex + movedItems.Count <= kept.Count:
-                ListEdits.MoveRange(kept, e.OldStartingIndex, e.NewStartingIndex, movedItems.Count);
-                break;
-            default:
-                copy = sequence is IEnumerable<TElement> typedSequence ? new List<TElement>(typedSequence) : [.. sequence.Cast<TElement>()];
-                break;
+            FollowChange(copy, e, ref isMade);
         }
-        OnCollectionChanged(e);
+        catch (ThreadInterruptedException ex) when (!isMade && copy.Outdate())
+        {
+            if (!OweStale(copy, ex))
+                throw;
+        }
+        catch when (!isMade && copy.Outdate())
+        {
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Owes the change of a sequence which an interrupt kept from being followed, apart from where changes are followed so that what it captures is made only for an interrupt
+    /// </summary>
+    bool OweStale(SequenceCopy<TElement> copy, Exception exception) =>
+        OweAgain(exception, () => FollowStale(copy));
+
+    /// <summary>
+    /// Reads a sequence again for a change of it an interrupt kept from being followed, unless a later change has had it read again since
+    /// </summary>
+    void FollowStale(SequenceCopy<TElement> copy)
+    {
+        using var changeHold = HoldOwnChanges();
+        if (copy.IsStale)
+            FollowChange(copy, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+    }
+
+    void FollowChange(SequenceCopy<TElement> copy, NotifyCollectionChangedEventArgs e, ref bool isMade)
+    {
+        using var changeHold = HoldOwnChanges();
+        if (!copy.Place(ref e))
+            return;
+        if (copy.IsStale)
+            e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
+        ExceptionDispatchInfo? thrown = null;
+        try
+        {
+            e = copy.ReadDescription(e);
+        }
+        catch (Exception ex)
+        {
+            thrown = ExceptionDispatchInfo.Capture(ex);
+            e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
+        }
+        var afresh = copy.Describes(e) ? null : copy.ReadAfresh();
+        bool isDeferred;
+        using (ObservedLock.Enter(copy, this, LockKind.Access))
+            try
+            {
+                copy.FollowWithAccess(e, afresh);
+                isDeferred = DeferNumberedNotification(e);
+            }
+            catch (Exception ex)
+            {
+                thrown = ExceptionDispatchInfo.Capture(ex);
+                e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
+                copy.FollowWithAccess(e, copy.ReadAfresh());
+                isDeferred = DeferNumberedNotification(e);
+            }
+        isMade = true;
+        if (!isDeferred)
+            using (BoundDelivery())
+                RaiseCollectionChanged(e);
+        thrown?.Throw();
     }
 
     public abstract IEnumerator<TElement> GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() =>
         GetEnumerator();
+
+    /// <summary>
+    /// Copies the elements this query holds now, which copying it as any other collection is copied does not do while its count is announced as changing
+    /// </summary>
+    internal List<TElement> ReadHeld()
+    {
+        var held = new List<TElement>(HeldCount);
+        foreach (var element in this)
+            held.Add(element);
+        return held;
+    }
+
+    /// <summary>
+    /// Adds the elements this query shows from one position up to another to a list, reading no others, and yields whether it shows that many; what it adds is what it showed at one time, though another thread changes it meanwhile
+    /// </summary>
+    internal virtual bool TryReadRange(int start, int end, List<TElement> elements)
+    {
+        var began = elements.Count;
+        for (var attempt = 0; attempt < maximumRangeReadAttempts; ++attempt)
+        {
+            var number = ContentsNumber;
+            var available = Math.Min(end, HeldCount);
+            try
+            {
+                for (var position = start; position < available; ++position)
+                    elements.Add(this[position]);
+            }
+            catch (Exception) when (ContentsNumber != number)
+            {
+            }
+            if (ContentsNumber == number)
+                return available >= end;
+            elements.RemoveRange(began, elements.Count - began);
+        }
+        var held = ReadHeld();
+        for (int position = start, ii = Math.Min(end, held.Count); position < ii; ++position)
+            elements.Add(held[position]);
+        return held.Count >= end;
+    }
+
+    /// <summary>
+    /// Copies what a sequence holds, by enumerating it where it is a query of this library, whose count may be announced as changing
+    /// </summary>
+    internal static List<TElement> CopyOf(IEnumerable<TElement> sequence)
+    {
+        if (sequence is not IObservableQuery)
+            return new(sequence);
+        var copy = new List<TElement>();
+        foreach (var element in sequence)
+            copy.Add(element);
+        return copy;
+    }
 
     public IReadOnlyList<TElement> GetRange(int index, int count)
     {
@@ -514,8 +647,33 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     protected void OnCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
-        if (!DeferNotification(e))
+        if (DeferNumberedNotification(e))
+            return;
+        using (BoundDelivery())
             RaiseCollectionChanged(e);
+    }
+
+    /// <summary>
+    /// Passes on the description of a step the collection specified holding what this query holds has made, with the number and to the queries it had as the collection first announced anything of the step (see <see cref="ObservableQuery.NoteStepOfOwnCollection"/>)
+    /// </summary>
+    private protected void OnOwnCollectionChanged(NotifyCollectionChangedEventArgs e)
+    {
+        var (number, bound) = TakeStepOfOwnCollection();
+        if (DeferNotification(e, number))
+            return;
+        RaiseWithNumber(number);
+        using (BoundDelivery(bound))
+            RaiseCollectionChanged(e);
+    }
+
+    /// <summary>
+    /// Passes on a property change of the collection holding what this query holds, which announces one of its count or of its contents once it has made a step and before it describes it
+    /// </summary>
+    private protected void OnOwnCollectionPropertyChanged(PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(Count) or indexerPropertyName)
+            NoteStepOfOwnCollection();
+        OnPropertyChanged(e);
     }
 
     /// <summary>
@@ -571,7 +729,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            thrown = ExceptionDispatchInfo.Capture(ex);
         }
         finally
         {
@@ -583,42 +741,63 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         thrown?.Throw();
     }
 
     void RaiseCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
+        var number = TakeRaisingNumber();
         ExceptionDispatchInfo? thrown = null;
         try
         {
+            ObservableQuerySeams.Raising?.Invoke(this, "count");
             AnnounceCount();
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            thrown = ExceptionDispatchInfo.Capture(ex);
         }
         var eventArgs = Logger?.IsEnabled(LogLevel.Trace) ?? false ? e.ToStringForLogging() : null;
         Logger.WhenTracing()?.LogTrace(Collections.EventIds.Epiforge_Extensions_Collections_RaisingCollectionChanged, "Raising CollectionChanged: {EventArgs}", eventArgs);
         try
         {
-            NotifyDependents(e);
+            ObservableQuerySeams.Raising?.Invoke(this, "dependents");
+            NotifyDependents(e, number);
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         try
         {
+            ObservableQuerySeams.Raising?.Invoke(this, "event");
             CollectionChanged?.Invoke(this, e);
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         thrown?.Throw();
         Logger.WhenTracing()?.LogTrace(Collections.EventIds.Epiforge_Extensions_Collections_RaisedCollectionChanged, "Raised CollectionChanged: {EventArgs}", eventArgs);
+    }
+
+    private protected override void TellWhole(ObservableQuerySubscription subscription, ref ExceptionDispatchInfo? thrown)
+    {
+        TellOf(subscription, operationFaultPropertyChangingEventArgs, operationFaultPropertyChangedEventArgs, ref thrown);
+        KeepingThrown(() => subscription.Dependent.OnDependencyCollectionChanged(subscription, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset)), ref thrown);
+        if (announcedCount != -1)
+            TellOf(subscription, countPropertyChangingEventArgs, countPropertyChangedEventArgs, ref thrown);
+    }
+
+    private protected override void RaiseWhole(ref ExceptionDispatchInfo? thrown)
+    {
+        RaiseBothOf(operationFaultPropertyChangingEventArgs, operationFaultPropertyChangedEventArgs, ref thrown);
+        NumberRaising();
+        KeepingThrown(() => RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset)), ref thrown);
+        if (announcedCount != -1)
+            RaiseBothOf(countPropertyChangingEventArgs, countPropertyChangedEventArgs, ref thrown);
     }
 
     private protected override void RaiseNotification(object eventArguments)
@@ -688,7 +867,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionAggregateQuery<TElement, TAccumulate, TResult>(collectionObserver, this, seedFactory, func, resultSelector);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             var key = (seedFactory, func, resultSelector);
@@ -725,7 +904,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionAllQuery<TElement>(collectionObserver, this, key);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.AllQueries ??= new(ExpressionEqualityComparer.Default), key, out var exists);
@@ -757,7 +936,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionAnyQuery<TElement>(collectionObserver, this);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if (!(caches.AnyQueries ??= new(ExpressionEqualityComparer.Default!)).TryGetValue(null, out anyQuery!))
@@ -791,7 +970,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionAnyQuery<TElement>(collectionObserver, this, key);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if (!(caches.AnyQueries ??= new(ExpressionEqualityComparer.Default!)).TryGetValue(key, out anyQuery!))
@@ -825,7 +1004,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionAppendQuery<TElement>(collectionObserver, this, element);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if (!(caches.AppendQueries ??= []).TryGetValue(element, out appendQuery!))
@@ -859,7 +1038,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionAverageQuery<TElement, TResult>(collectionObserver, this, key);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.AverageQueries ??= new(ExpressionEqualityComparer.Default), key, out var exists);
@@ -891,7 +1070,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionCastQuery<TElement, TResult>(collectionObserver, this);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if (!(caches.CastQueries ??= []).TryGetValue(typeof(TResult), out castQuery!))
@@ -922,7 +1101,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionComparisonQuery<TElement>(collectionObserver, this, soughtComparison, comparer);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.ComparisonQueries ??= [], (soughtComparison, comparer), out var exists);
@@ -997,7 +1176,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionConcatQuery<TElement>(collectionObserver, this, second);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedConcatQueries ??= [], second, out var exists);
             if (!exists)
@@ -1028,7 +1207,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionCountQuery<TElement>(collectionObserver, this);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             countQuery = caches.CountQuery;
@@ -1082,7 +1261,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionDistinctQuery<TElement>(collectionObserver, this, comparer);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if (!(caches.DistinctQueries ??= []).TryGetValue(comparer, out distinctQuery!))
@@ -1118,7 +1297,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionIndexForCountQuery<TElement>(collectionObserver, this, indexForCount);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             caches.IndexForCountQueries ??= [];
@@ -1199,7 +1378,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionIndexQuery<TElement>(collectionObserver, this, index, outOfRangeIsDefault);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.IndexQueries ??= [], (index, outOfRangeIsDefault), out var exists);
@@ -1231,7 +1410,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionIndividualChangesQuery<TElement>(collectionObserver, this);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             individualChangesQuery = caches.IndividualChangeQuery;
@@ -1272,7 +1451,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionGroupByQuery<TKey, TElement>(collectionObserver, this, optimizedKeySelector, keyEqualityComparer);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.GroupByQueries ??= new(CachedGroupByQueryEqualityComparer.Default), key, out var exists);
@@ -1396,7 +1575,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionOfTypeQuery<TElement, TResult>(collectionObserver, this);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if (!(caches.OfTypeQueries ??= []).TryGetValue(typeof(TResult), out ofTypeQuery!))
@@ -1439,7 +1618,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         built.Observations = 1;
         built.Initialize();
         var isBuiltCached = false;
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.OrderByQueries ??= new(CachedOrderByQueryEqualityComparer.Default), key, out var exists);
@@ -1480,7 +1659,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionPrependQuery<TElement>(collectionObserver, this, element);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             if (!(caches.PrependQueries ??= []).TryGetValue(element, out prependQuery!))
@@ -1504,9 +1683,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var orderBy = ObserveOrderBy(selectorsAndDirections);
         try
         {
-            IObservableScalarQuery<(int Ahead, int Tied)> rank;
-            using (new QueryLockHold())
-                rank = ((ObservableCollectionOrderByQuery<TElement>)((ScopedObservableCollectionQuery<TElement>)orderBy).query).ObserveRank(element);
+            var rank = ((ObservableCollectionOrderByQuery<TElement>)((ScopedObservableCollectionQuery<TElement>)orderBy).query).ObserveRank(element);
             rank.Disposed += (_, _) => orderBy.Dispose();
             return rank;
         }
@@ -1533,6 +1710,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
                 return ((ObservableCollectionQuery<TResult>)selectQuery).AsScoped();
             }
         }
+        collectionObserver.Engine.Observable(key);
         ObservableCollectionQuery<TResult> built;
         var observesElementsDirectly = collectionObserver.Engine.ObservesElementsDirectly;
         string? ineligibility = null;
@@ -1547,7 +1725,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         built.Observations = 1;
         built.Initialize();
         var isBuiltCached = false;
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedSelectQueries ??= new(ExpressionEqualityComparer.Default), key, out var exists);
             if (!exists)
@@ -1590,7 +1768,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionSelectManyQuery<TElement, TResult>(collectionObserver, this, key);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedSelectManyQueries ??= new(ExpressionEqualityComparer.Default), key, out var exists);
             if (!exists)
@@ -1669,7 +1847,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionSliceQuery<TElement>(collectionObserver, this, range);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.SliceQueries ??= [], range, out var exists);
@@ -1709,7 +1887,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionSumQuery<TElement, TResult>(collectionObserver, this, key);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.SumQueries ??= new(ExpressionEqualityComparer.Default), key, out var exists);
@@ -1767,7 +1945,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(collectionObserver, this, key.keySelector, key.valueSelector, key.equalityComparer);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.ToDictionaryQueries ??= new(CachedToDictionaryQueryEqualityComparer.Default), key, out var exists);
@@ -1811,7 +1989,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionLookupQuery<TKey, TElement>(collectionObserver, this, optimizedKeySelector, keyEqualityComparer);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.ToLookupQueries ??= new(CachedLookupQueryEqualityComparer.Default), key, out var exists);
@@ -1846,7 +2024,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionUsingSynchronizationCallbackQuery<TElement>(collectionObserver, this, context, synchronizationCallback);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSynchronizationCallbackQueries ??= [], key, out var exists);
@@ -1881,7 +2059,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TElement>(collectionObserver, this, context, synchronizationCallback);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSynchronizationCallbackEventuallyQueries ??= [], key, out var exists);
@@ -1914,7 +2092,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionUsingSynchronizationContextQuery<TElement>(collectionObserver, this, synchronizationContext);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSynchronizationContextQueries ??= [], synchronizationContext, out var exists);
@@ -1947,7 +2125,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionUsingSynchronizationContextEventuallyQuery<TElement>(collectionObserver, this, synchronizationContext);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSynchronizationContextEventuallyQueries ??= [], synchronizationContext, out var exists);
@@ -1980,7 +2158,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionUsingSyncRootQuery<TElement>(collectionObserver, this, lockObject);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSyncRootQueries ??= [], lockObject, out var exists);
@@ -2013,7 +2191,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var built = new ObservableCollectionUsingSyncRootEventuallyQuery<TElement>(collectionObserver, this, lockObject);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSyncRootEventuallyQueries ??= [], lockObject, out var exists);
@@ -2037,6 +2215,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         var key = predicate;
         if (collectionObserver.ExpressionObserver.Optimizer is { } optimizer)
             key = (Expression<Func<TElement, bool>>)optimizer(key);
+        collectionObserver.Engine.Observable(key);
         var observesElementsDirectly = collectionObserver.Engine.ObservesElementsDirectly;
         string? ineligibility = null;
         if (observesElementsDirectly && collectionObserver.ElementSourcedEvaluator(key, out ineligibility) is { } elementEvaluator)
@@ -2053,7 +2232,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             var listening = new ObservableCollectionElementWhereQuery<TElement>(collectionObserver, this, key, elementEvaluator);
             listening.Observations = 1;
             listening.Initialize();
-            using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+            using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
             {
                 ref var cachedListening = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedElementWhereQueries ??= new(ExpressionEqualityComparer.Default), key, out var listeningExists);
                 if (!listeningExists)
@@ -2079,7 +2258,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         built.Observations = 1;
         built.Initialize();
         var isBuiltCached = false;
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedWhereQueries ??= new(ExpressionEqualityComparer.Default), key, out var exists);
             if (!exists)
@@ -2103,13 +2282,28 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         return ObservableQuery.ReleaseLosingBuild(built, whereQuery.AsScoped());
     }
 
+    /// <summary>
+    /// Determines whether a change of the source's contents names the index of every range it adds, removes, replaces or moves, which a change given no index does not, so that the query takes it as it takes a Reset, following the source again from what it holds and announcing a Reset
+    /// </summary>
+    private protected static bool NamesItsIndices(NotifyCollectionChangedEventArgs e) =>
+        e.Action switch
+        {
+            NotifyCollectionChangedAction.Add => e.NewStartingIndex >= 0,
+            NotifyCollectionChangedAction.Remove => e.OldStartingIndex >= 0,
+            NotifyCollectionChangedAction.Replace => e.OldStartingIndex >= 0 && e.NewStartingIndex == e.OldStartingIndex,
+            NotifyCollectionChangedAction.Move => e.OldStartingIndex >= 0 && e.NewStartingIndex >= 0,
+            _ => false
+        };
+
     #endregion Observation Methods
 
     #region Query Disposal Methods
 
     internal bool QueryDisposed<TAccumulate, TResult>(ObservableCollectionAggregateQuery<TElement, TAccumulate, TResult> aggregateQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return aggregateQuery.OweRelease();
+        using (entered)
         {
             var remaining = --aggregateQuery.Observations;
             if (remaining < 0)
@@ -2126,7 +2320,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionAllQuery<TElement> allQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return allQuery.OweRelease();
+        using (entered)
         {
             var remaining = --allQuery.Observations;
             if (remaining < 0)
@@ -2143,7 +2339,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionAnyQuery<TElement> anyQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return anyQuery.OweRelease();
+        using (entered)
         {
             var remaining = --anyQuery.Observations;
             if (remaining < 0)
@@ -2160,7 +2358,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionAppendQuery<TElement> appendQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return appendQuery.OweRelease();
+        using (entered)
         {
             var remaining = --appendQuery.Observations;
             if (remaining < 0)
@@ -2177,7 +2377,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed<TResult>(ObservableCollectionAverageQuery<TElement, TResult> averageQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return averageQuery.OweRelease();
+        using (entered)
         {
             var remaining = --averageQuery.Observations;
             if (remaining < 0)
@@ -2194,7 +2396,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionComparisonQuery<TElement> comparisonQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return comparisonQuery.OweRelease();
+        using (entered)
         {
             var remaining = --comparisonQuery.Observations;
             if (remaining < 0)
@@ -2211,7 +2415,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionConcatQuery<TElement> concatQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return concatQuery.OweRelease();
+        using (entered)
         {
             var remaining = --concatQuery.Observations;
             if (remaining < 0)
@@ -2228,7 +2434,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed<TKey>(ObservableCollectionGroupByQuery<TKey, TElement> groupByQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return groupByQuery.OweRelease();
+        using (entered)
         {
             var remaining = --groupByQuery.Observations;
             if (remaining < 0)
@@ -2245,7 +2453,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionCountQuery<TElement> countQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return countQuery.OweRelease();
+        using (entered)
         {
             var remaining = --countQuery.Observations;
             if (remaining < 0)
@@ -2262,7 +2472,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionIndexForCountQuery<TElement> indexForCountQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return indexForCountQuery.OweRelease();
+        using (entered)
         {
             var remaining = --indexForCountQuery.Observations;
             if (remaining < 0)
@@ -2279,7 +2491,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionIndexQuery<TElement> indexQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return indexQuery.OweRelease();
+        using (entered)
         {
             var remaining = --indexQuery.Observations;
             if (remaining < 0)
@@ -2296,7 +2510,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionIndividualChangesQuery<TElement> individualChangesQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return individualChangesQuery.OweRelease();
+        using (entered)
         {
             var remaining = --individualChangesQuery.Observations;
             if (remaining < 0)
@@ -2314,7 +2530,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     internal bool QueryDisposed<TKey>(ObservableCollectionLookupQuery<TKey, TElement> lookupQuery)
         where TKey : notnull
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return lookupQuery.OweRelease();
+        using (entered)
         {
             var remaining = --lookupQuery.Observations;
             if (remaining < 0)
@@ -2331,7 +2549,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed<TResult>(ObservableCollectionOfTypeQuery<TElement, TResult> ofTypeQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return ofTypeQuery.OweRelease();
+        using (entered)
         {
             var remaining = --ofTypeQuery.Observations;
             if (remaining < 0)
@@ -2348,7 +2568,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionOrderByQuery<TElement> orderByQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return orderByQuery.OweRelease();
+        using (entered)
         {
             var remaining = --orderByQuery.Observations;
             if (remaining < 0)
@@ -2365,7 +2587,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionPrependQuery<TElement> prependQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return prependQuery.OweRelease();
+        using (entered)
         {
             var remaining = --prependQuery.Observations;
             if (remaining < 0)
@@ -2382,7 +2606,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionDistinctQuery<TElement> distinctQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return distinctQuery.OweRelease();
+        using (entered)
         {
             var remaining = --distinctQuery.Observations;
             if (remaining < 0)
@@ -2399,7 +2625,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed<TResult>(ObservableCollectionCastQuery<TElement, TResult> castQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return castQuery.OweRelease();
+        using (entered)
         {
             var remaining = --castQuery.Observations;
             if (remaining < 0)
@@ -2416,7 +2644,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed<TResult>(ObservableCollectionElementSelectQuery<TElement, TResult> selectQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return selectQuery.OweRelease();
+        using (entered)
         {
             var remaining = --selectQuery.Observations;
             if (remaining < 0)
@@ -2433,7 +2663,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed<TResult>(ObservableCollectionSelectQuery<TElement, TResult> selectQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return selectQuery.OweRelease();
+        using (entered)
         {
             var remaining = --selectQuery.Observations;
             if (remaining < 0)
@@ -2450,7 +2682,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed<TResult>(ObservableCollectionSelectManyQuery<TElement, TResult> selectManyQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return selectManyQuery.OweRelease();
+        using (entered)
         {
             var remaining = --selectManyQuery.Observations;
             if (remaining < 0)
@@ -2467,7 +2701,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionSliceQuery<TElement> sliceQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return sliceQuery.OweRelease();
+        using (entered)
         {
             var remaining = --sliceQuery.Observations;
             if (remaining < 0)
@@ -2484,7 +2720,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed<TResult>(ObservableCollectionSumQuery<TElement, TResult> sumQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return sumQuery.OweRelease();
+        using (entered)
         {
             var remaining = --sumQuery.Observations;
             if (remaining < 0)
@@ -2502,7 +2740,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     internal bool QueryDisposed<TKey, TValue>(ObservableCollectionToDictionaryQuery<TElement, TKey, TValue> toDictionaryQuery)
         where TKey : notnull
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return toDictionaryQuery.OweRelease();
+        using (entered)
         {
             var remaining = --toDictionaryQuery.Observations;
             if (remaining < 0)
@@ -2519,7 +2759,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TElement> usingSynchronizationCallbackEventuallyQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return usingSynchronizationCallbackEventuallyQuery.OweRelease();
+        using (entered)
         {
             var remaining = --usingSynchronizationCallbackEventuallyQuery.Observations;
             if (remaining < 0)
@@ -2536,7 +2778,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionUsingSynchronizationCallbackQuery<TElement> usingSynchronizationCallbackQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return usingSynchronizationCallbackQuery.OweRelease();
+        using (entered)
         {
             var remaining = --usingSynchronizationCallbackQuery.Observations;
             if (remaining < 0)
@@ -2553,7 +2797,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionUsingSynchronizationContextEventuallyQuery<TElement> usingSynchronizationContextEventuallyQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return usingSynchronizationContextEventuallyQuery.OweRelease();
+        using (entered)
         {
             var remaining = --usingSynchronizationContextEventuallyQuery.Observations;
             if (remaining < 0)
@@ -2570,7 +2816,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionUsingSynchronizationContextQuery<TElement> usingSynchronizationContextQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return usingSynchronizationContextQuery.OweRelease();
+        using (entered)
         {
             var remaining = --usingSynchronizationContextQuery.Observations;
             if (remaining < 0)
@@ -2587,7 +2835,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionUsingSyncRootEventuallyQuery<TElement> usingSyncRootEventuallyQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return usingSyncRootEventuallyQuery.OweRelease();
+        using (entered)
         {
             var remaining = --usingSyncRootEventuallyQuery.Observations;
             if (remaining < 0)
@@ -2604,7 +2854,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionUsingSyncRootQuery<TElement> usingSyncRootQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return usingSyncRootQuery.OweRelease();
+        using (entered)
         {
             var remaining = --usingSyncRootQuery.Observations;
             if (remaining < 0)
@@ -2621,7 +2873,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionElementWhereQuery<TElement> elementWhereQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return elementWhereQuery.OweRelease();
+        using (entered)
         {
             var remaining = --elementWhereQuery.Observations;
             if (remaining < 0)
@@ -2638,7 +2892,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     internal bool QueryDisposed(ObservableCollectionWhereQuery<TElement> whereQuery)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return whereQuery.OweRelease();
+        using (entered)
         {
             var remaining = --whereQuery.Observations;
             if (remaining < 0)

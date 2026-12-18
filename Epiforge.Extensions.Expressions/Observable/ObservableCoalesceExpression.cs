@@ -3,29 +3,16 @@ namespace Epiforge.Extensions.Expressions.Observable;
 sealed class ObservableCoalesceExpression(ExpressionObserver observer, BinaryExpression binaryExpression, bool deferEvaluation) :
     ObservableBinaryExpression(observer, binaryExpression, deferEvaluation)
 {
-    #region Cache Comparers
-
-    class ConverterEqualityComparer :
-        IEqualityComparer<LambdaExpression>
-    {
-        public static ConverterEqualityComparer Default { get; } = new();
-
-        public bool Equals(LambdaExpression? x, LambdaExpression? y) =>
-            x?.Parameters[0].Type == y?.Parameters[0].Type && ExpressionEqualityComparer.Default.Equals(x?.Body, y?.Body);
-
-        public int GetHashCode(LambdaExpression obj) =>
-            HashCode.Combine(obj.Parameters[0].Type, obj.Body.Type);
-    }
-
-    #endregion Cache Comparers
-
     #region Delegates
 
     delegate object? UnaryOperationDelegate(object? operand);
 
     #endregion Delegates
 
-    static readonly ConcurrentDictionary<LambdaExpression, UnaryOperationDelegate> conversionDelegates = new(ConverterEqualityComparer.Default);
+    /// <summary>
+    /// The delegate compiled of each conversion, which every observation of the expression the conversion is in shares, weakly, so that what the conversion captured is let go of as the consumer lets go of the conversion
+    /// </summary>
+    static readonly ConditionalWeakTable<LambdaExpression, UnaryOperationDelegate> conversionDelegates = [];
 
     static UnaryOperationDelegate ConversionDelegatesFactory(LambdaExpression lambdaExpression)
     {
@@ -85,7 +72,7 @@ sealed class ObservableCoalesceExpression(ExpressionObserver observer, BinaryExp
     {
         base.OnInitialization();
         if (BinaryExpression.Conversion is { } conversion)
-            conversionDelegate = conversionDelegates.GetOrAdd(conversion, ConversionDelegatesFactory);
+            conversionDelegate = conversionDelegates.GetValue(conversion, ConversionDelegatesFactory);
         EvaluateIfNotDeferred();
     }
 }

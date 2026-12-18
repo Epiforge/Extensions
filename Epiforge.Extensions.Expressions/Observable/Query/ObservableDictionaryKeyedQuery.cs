@@ -18,7 +18,7 @@ sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver col
             var removedFromCache = observableDictionaryQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                observableDictionaryQuery.UnsubscribeDictionaryDependent(observableDictionaryQuerySubscription!);
+                observableDictionaryQuery.UnsubscribeDictionaryDependent(observableDictionaryQuerySubscription);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -31,7 +31,7 @@ sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver col
         var faultList = new FaultList();
         faultList.Check(observableDictionaryQuery);
         KeyValuePair<TKey, TValue> result = default;
-        var count = sortedDictionary?.Count ?? observableDictionaryQuery.Count;
+        var count = sortedDictionary?.Count ?? observableDictionaryQuery.HeldCount;
         if (count == 0)
         {
             if (!NotFoundIsDefault)
@@ -74,7 +74,7 @@ sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver col
                 foreach (var newKeyValuePair in newItems)
                     sortedDictionary!.Add(newKeyValuePair.Key, newKeyValuePair.Value);
             if (previousLeadingKeySet)
-                reevaluate = KeyComparer!.Compare(previousLeadingKey, sortedDictionary.First().Key) != 0;
+                reevaluate = KeyComparer!.Compare(previousLeadingKey, sortedDictionary.First().Key) != 0 || e.NewItems is { } named && named.Any(keyValuePair => KeyComparer.Compare(previousLeadingKey, keyValuePair.Key) == 0);
             if (reevaluate)
                 Evaluate();
         }

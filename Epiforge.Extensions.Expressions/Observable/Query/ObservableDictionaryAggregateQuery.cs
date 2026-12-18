@@ -18,7 +18,7 @@ sealed class ObservableDictionaryAggregateQuery<TKey, TValue, TAccumulate, TResu
             var removedFromCache = observableDictionaryQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                observableDictionaryQuery.UnsubscribeDictionaryDependent(observableDictionaryQuerySubscription!);
+                observableDictionaryQuery.UnsubscribeDictionaryDependent(observableDictionaryQuerySubscription);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -39,7 +39,7 @@ sealed class ObservableDictionaryAggregateQuery<TKey, TValue, TAccumulate, TResu
             {
                 Evaluation = (null, Enumerable.Aggregate(observableDictionaryQuery, SeedFactory(), AggregateFunc, ResultSelector));
             }
-            catch (Exception ex)
+            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
             {
                 Evaluation = (ex, default!);
             }

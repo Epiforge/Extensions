@@ -71,6 +71,7 @@ public class ExpressionObserver :
                 var instance = memberExpression.Expression is { } instanceExpression ? ReplaceParameters(parameterTranslation, instanceExpression) : null;
                 return ReferenceEquals(instance, memberExpression.Expression) ? memberExpression : Expression.MakeMemberAccess(instance, memberExpression.Member);
             case MemberInitExpression memberInitExpression:
+                ObservableMemberInitExpression.ThrowIfUnobservable(memberInitExpression);
                 var initialized = (NewExpression)ReplaceParameters(parameterTranslation, memberInitExpression.NewExpression)!;
                 var bindings = memberInitExpression.Bindings;
                 MemberBinding[]? replacedBindings = null;
@@ -202,6 +203,100 @@ public class ExpressionObserver :
     }
 
     /// <summary>
+    /// Throws what building an observation of a lambda throws where the observer refuses a part of it, whatever its arguments, so that a query can refuse a lambda as it is built rather than for each element: the lambda's parameters are replaced by placeholders as a build replaces them by arguments, and then each node is classified as a build classifies it, reaching what a build reaches, which is the operands each observation builds, both branches of a conditional, the body of every catch block but a rethrow, and the body of an invoked lambda over placeholders of its own, but not what a quote holds, which is observed as a constant
+    /// </summary>
+    internal static void ThrowIfUnobservable(LambdaExpression lambdaExpression)
+    {
+        var placeholders = new Dictionary<ParameterExpression, ConstantExpression>();
+        foreach (var parameter in lambdaExpression.Parameters)
+            placeholders.Add(parameter, InvocationReducer.Constant(Expression.Default(parameter.Type)));
+        ThrowIfUnobservableNode(ReplaceParameters(placeholders, lambdaExpression.Body));
+    }
+
+    static void ThrowIfUnobservableNode(Expression expression)
+    {
+        switch (ObservedAs(expression))
+        {
+            case BinaryExpression binaryExpression:
+                ThrowIfUnobservableNode(binaryExpression.Left);
+                ThrowIfUnobservableNode(binaryExpression.Right);
+                break;
+            case ConditionalExpression conditionalExpression:
+                ThrowIfUnobservableNode(conditionalExpression.Test);
+                ThrowIfUnobservableNode(conditionalExpression.IfTrue);
+                ThrowIfUnobservableNode(conditionalExpression.IfFalse);
+                break;
+            case IndexExpression indexExpression:
+                ThrowIfUnobservableNode(indexExpression.Object!);
+                ThrowIfUnobservableNodes(indexExpression.Arguments);
+                break;
+            case InvocationExpression invocationExpression:
+                ObservableInvocationExpression.ThrowIfUnobservable(invocationExpression);
+                if (invocationExpression.Expression is LambdaExpression invoked)
+                    ThrowIfUnobservable(invoked);
+                else
+                    ThrowIfUnobservableNode(invocationExpression.Expression);
+                ThrowIfUnobservableNodes(invocationExpression.Arguments);
+                break;
+            case MemberExpression { Expression: { } memberExpressionExpression }:
+                ThrowIfUnobservableNode(memberExpressionExpression);
+                break;
+            case MemberInitExpression memberInitExpression:
+                ObservableMemberInitExpression.ThrowIfUnobservable(memberInitExpression);
+                ThrowIfUnobservableNode(memberInitExpression.NewExpression);
+                foreach (var binding in memberInitExpression.Bindings)
+                    ThrowIfUnobservableNode(((MemberAssignment)binding).Expression);
+                break;
+            case MethodCallExpression methodCallExpression:
+                if (methodCallExpression.Object is { } methodCallExpressionObject)
+                    ThrowIfUnobservableNode(methodCallExpressionObject);
+                ThrowIfUnobservableNodes(methodCallExpression.Arguments);
+                break;
+            case NewArrayExpression newArrayExpression:
+                ThrowIfUnobservableNodes(newArrayExpression.Expressions);
+                break;
+            case NewExpression newExpression:
+                ThrowIfUnobservableNodes(newExpression.Arguments);
+                break;
+            case TryExpression tryExpression:
+                ThrowIfUnobservableNode(tryExpression.Body);
+                foreach (var catchBlock in tryExpression.Handlers)
+                    if (!IsRethrow(catchBlock.Body))
+                        ThrowIfUnobservableNode(catchBlock.Body);
+                break;
+            case TypeBinaryExpression typeBinaryExpression:
+                ThrowIfUnobservableNode(typeBinaryExpression.Expression);
+                break;
+            case UnaryExpression { Operand: { } operand }:
+                ThrowIfUnobservableNode(operand);
+                break;
+        }
+    }
+
+    static void ThrowIfUnobservableNodes(IReadOnlyList<Expression> expressions)
+    {
+        for (int i = 0, ii = expressions.Count; i < ii; ++i)
+            ThrowIfUnobservableNode(expressions[i]);
+    }
+
+    /// <summary>
+    /// Classifies a node as the observer builds an observation of it, yielding the node that observation is of, which is the node given but where a call of a property's get method is observed as a read of the property and a quote as a constant holding what it quotes; a node of a kind the observer cannot observe is refused, as is an assignment, since an observation evaluates its operation over a conversion of each operand, which nothing can be assigned to
+    /// </summary>
+    static Expression ObservedAs(Expression expression) =>
+        expression switch
+        {
+            BinaryExpression { NodeType: ExpressionType.Assign or ExpressionType.AddAssign or ExpressionType.AddAssignChecked or ExpressionType.AndAssign or ExpressionType.DivideAssign or ExpressionType.ExclusiveOrAssign or ExpressionType.LeftShiftAssign or ExpressionType.ModuloAssign or ExpressionType.MultiplyAssign or ExpressionType.MultiplyAssignChecked or ExpressionType.OrAssign or ExpressionType.PowerAssign or ExpressionType.RightShiftAssign or ExpressionType.SubtractAssign or ExpressionType.SubtractAssignChecked } or UnaryExpression { NodeType: ExpressionType.PreIncrementAssign or ExpressionType.PreDecrementAssign or ExpressionType.PostIncrementAssign or ExpressionType.PostDecrementAssign } => throw new NotSupportedException($"expression type {expression.NodeType} is not supported"),
+            BinaryExpression or ConditionalExpression or ConstantExpression or IndexExpression or InvocationExpression or MemberExpression or MemberInitExpression or NewExpression or TryExpression => expression,
+            MethodCallExpression methodCallExpressionForPropertyGet when propertyGetMethodToProperty.GetOrAdd(methodCallExpressionForPropertyGet.Method, GetPropertyFromGetMethod) is { } property => methodCallExpressionForPropertyGet.Arguments.Count > 0 ? Expression.MakeIndex(methodCallExpressionForPropertyGet.Object!, property, methodCallExpressionForPropertyGet.Arguments) : Expression.MakeMemberAccess(methodCallExpressionForPropertyGet.Object, property),
+            MethodCallExpression => expression,
+            NewArrayExpression { NodeType: ExpressionType.NewArrayInit } => expression,
+            TypeBinaryExpression { NodeType: not ExpressionType.TypeAs } => expression,
+            UnaryExpression { NodeType: ExpressionType.Quote } quoteExpression => Expression.Constant(quoteExpression.Operand),
+            UnaryExpression => expression,
+            _ => throw new NotSupportedException($"expression type {expression.NodeType} is not supported")
+        };
+
+    /// <summary>
     /// Instantiates an expression observer with the default options
     /// </summary>
     public ExpressionObserver() :
@@ -234,6 +329,7 @@ public class ExpressionObserver :
         Logger = options.Logger;
         Engine = new(this);
         DirectSubscriptions = Engine.DirectSubscriptions;
+        Owed = Engine.Owed;
         SourceNotifications = Engine.SourceNotifications;
         TraceLogger = Engine.TraceLogger;
     }
@@ -243,6 +339,10 @@ public class ExpressionObserver :
     /// The engine which compiles and builds what this observer observes by subscribing directly to its change sources, holds the registrations with change sources its observations make, and serves the queries of every collection observer using this observer, so that those queries and this observer's own observations share what either compiled and registered
     /// </summary>
     internal readonly DirectEngine Engine;
+    /// <summary>
+    /// What interrupts of threads kept the engine's observations from doing, which the next thread to use one does again
+    /// </summary>
+    internal readonly OwedWork Owed;
     internal readonly SourceNotificationRegistry SourceNotifications;
 
     readonly Dictionary<BinaryExpression, ObservableBinaryExpression> cachedObservableBinaryExpressions = new(ExpressionEqualityComparer.Default);
@@ -291,6 +391,20 @@ public class ExpressionObserver :
     readonly ImmutableHashSet<(Type type, EquatableList<Type> constuctorParameterTypes)> disposeConstructedTypes;
     readonly ImmutableHashSet<MethodInfo> disposeMethodReturnValues;
     readonly ImmutableHashSet<PropertyInfo> ignoredPropertyChangeNotifications;
+
+    /// <summary>
+    /// Occurs when an observation this observer made catches an exception rather than let it leave a change: a handler of its events which threw, the disposal of a value it let go of, an event accessor of an object it listens to, or a defect of the library; it is raised once for each exception, once the call into the library on which it arose has returned and no lock of the library is held, naming the first observation handed out which the work was for, and an exception no handler marks as handled is thrown on the thread pool
+    /// </summary>
+    public event EventHandler<ExpressionObserverUnhandledExceptionEventArgs>? UnhandledException;
+
+    internal void OnUnhandledException(ExpressionObserverUnhandledExceptionEventArgs e) =>
+        UnhandledException?.Invoke(this, e);
+
+    /// <summary>
+    /// Reports an exception an observation of this observer caught rather than let it leave a change
+    /// </summary>
+    internal void Report(Exception exception, ObserverFaultKind kind, object? subject, IObservableExpression observation) =>
+        ObserverReports.Report(new ExpressionObserverUnhandledExceptionEventArgs(this, exception, kind, subject, observation));
 
     /// <inheritdoc/>
     public bool BlockOnAsyncDisposal { get; }
@@ -362,6 +476,9 @@ public class ExpressionObserver :
 
     Query.CollectionObserver? ILockOwner.DeadlockObserver =>
         null;
+
+    bool ILockOwner.WaitsPastInterrupts =>
+        true;
 
     /// <inheritdoc/>
     public bool MemberExpressionsListenToGeneratedTypesFieldValuesForCollectionChanged { get; }
@@ -442,7 +559,11 @@ public class ExpressionObserver :
             return Task.CompletedTask;
         }
         if (cancellationToken.CanBeCanceled)
-            registration = cancellationToken.Register(cancellationTokenCancelled);
+            registration = cancellationToken.Register(static state =>
+            {
+                var (cancelled, reporter) = ((Action, IHousekeepingReporter?))state!;
+                OwedInterrupts.HandedOff(cancelled, static cancelled => cancelled(), true, reporter);
+            }, ((Action)cancellationTokenCancelled, observableExpression as IHousekeepingReporter));
         return taskCompletionSource.Task;
     }
 
@@ -670,7 +791,7 @@ public class ExpressionObserver :
 
     internal ObservableExpression GetObservableExpression(Expression expression, bool deferEvaluation)
     {
-        var observableExpression = expression switch
+        ObservableExpression observableExpression = ObservedAs(expression) switch
         {
             BinaryExpression binaryExpression => GetObservableExpression(binaryExpression, deferEvaluation),
             ConditionalExpression conditionalExpression => GetObservableExpression(conditionalExpression, deferEvaluation),
@@ -679,15 +800,13 @@ public class ExpressionObserver :
             InvocationExpression invocationExpression => GetObservableExpression(invocationExpression, deferEvaluation),
             MemberExpression memberExpression => GetObservableExpression(memberExpression, deferEvaluation),
             MemberInitExpression memberInitExpression => GetObservableExpression(memberInitExpression, deferEvaluation),
-            MethodCallExpression methodCallExpressionForPropertyGet when propertyGetMethodToProperty.GetOrAdd(methodCallExpressionForPropertyGet.Method, GetPropertyFromGetMethod) is { } property => GetObservableExpression(methodCallExpressionForPropertyGet.Arguments.Count > 0 ? Expression.MakeIndex(methodCallExpressionForPropertyGet.Object!, property, methodCallExpressionForPropertyGet.Arguments) : Expression.MakeMemberAccess(methodCallExpressionForPropertyGet.Object, property), deferEvaluation),
             MethodCallExpression methodCallExpression => GetObservableExpression(methodCallExpression, deferEvaluation),
-            NewArrayExpression newArrayExpression when newArrayExpression.NodeType is ExpressionType.NewArrayInit => GetObservableExpression(newArrayExpression, deferEvaluation),
+            NewArrayExpression newArrayExpression => GetObservableExpression(newArrayExpression, deferEvaluation),
             NewExpression newExpression => GetObservableExpression(newExpression, deferEvaluation),
             TryExpression tryExpression => GetObservableExpression(tryExpression, deferEvaluation),
-            TypeBinaryExpression typeBinaryExpression when typeBinaryExpression.NodeType is not ExpressionType.TypeAs => GetObservableExpression(typeBinaryExpression, deferEvaluation),
-            UnaryExpression unaryExpression when unaryExpression.NodeType is ExpressionType.Quote => GetObservableExpression(Expression.Constant(unaryExpression.Operand), deferEvaluation),
+            TypeBinaryExpression typeBinaryExpression => GetObservableExpression(typeBinaryExpression, deferEvaluation),
             UnaryExpression unaryExpression => GetObservableExpression(unaryExpression, deferEvaluation),
-            _ => throw new NotSupportedException($"expression type {expression.NodeType} is not supported")
+            var observed => throw new NotSupportedException($"expression type {observed.NodeType} is not supported")
         };
         if (!deferEvaluation)
             observableExpression.EvaluateIfDeferred();
@@ -1152,30 +1271,58 @@ public class ExpressionObserver :
     /// </summary>
     internal void DisposeIfPossible(object? value)
     {
-        if (!PreferAsyncDisposal && value is IDisposable preferredDisposable)
-            preferredDisposable.Dispose();
-        else if (value is IAsyncDisposable asyncDisposable)
+        try
         {
-            if (BlockOnAsyncDisposal)
-                DisposeAndWait(asyncDisposable);
-            else
-                DisposeOnThreadPool(asyncDisposable);
+            if (!PreferAsyncDisposal && value is IDisposable preferredDisposable)
+                preferredDisposable.Dispose();
+            else if (value is IAsyncDisposable asyncDisposable)
+            {
+                if (BlockOnAsyncDisposal)
+                    DisposeAndWait(asyncDisposable);
+                else
+                    DisposeOnThreadPool(asyncDisposable);
+            }
+            else if (value is IDisposable disposable)
+                disposable.Dispose();
         }
-        else if (value is IDisposable disposable)
-            disposable.Dispose();
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ValueDisposal, value))
+        {
+            throw;
+        }
     }
 
     /// <summary>
     /// Begins disposing of a value asynchronously on a thread-pool thread without waiting for its disposal to finish, kept apart from the methods which choose how to dispose because the lambda capturing the value would otherwise be allocated on every call to them, including the ones which dispose of nothing
     /// </summary>
     internal static void DisposeOnThreadPool(IAsyncDisposable asyncDisposable) =>
-        Task.Run(async () => await asyncDisposable.DisposeAsync().ConfigureAwait(false));
+        Task.Run(() => BeginDisposal(asyncDisposable));
 
     /// <summary>
     /// Begins disposing of a value asynchronously on a thread-pool thread and waits for its disposal to finish, kept apart from <see cref="DisposeAndWait(IAsyncDisposable)"/> because the lambda capturing the value would otherwise be allocated on every call to that method, including the ones which dispose where they are
     /// </summary>
     static void DisposeOnThreadPoolAndWait(IAsyncDisposable asyncDisposable) =>
-        Task.Run(() => asyncDisposable.DisposeAsync().AsTask()).Wait();
+        Task.Run(() => BeginDisposal(asyncDisposable)).Wait();
+
+    /// <summary>
+    /// Begins disposing of a value asynchronously on the thread of the pool it was handed, as work of the library's own there (see <see cref="OwedInterrupts.HandedOff{TState}(TState, Action{TState}, bool, IHousekeepingReporter?)"/>), yielding the rest of its disposal, which an interrupt that ends its beginning leaves undone, faulting the disposal with the interrupt, as the disposal's own task would have been, since the value's disposal is not to be begun twice
+    /// </summary>
+    static Task BeginDisposal(IAsyncDisposable asyncDisposable)
+    {
+        var disposal = new StrongBox<(IAsyncDisposable Disposable, Task Remaining)>((asyncDisposable, Task.CompletedTask));
+        OwedInterrupts.HandedOff(disposal, static disposal =>
+        {
+            try
+            {
+                using (OwedInterrupts.BeginConsumersCode())
+                    disposal.Value.Remaining = disposal.Value.Disposable.DisposeAsync().AsTask();
+            }
+            catch (ThreadInterruptedException interrupt)
+            {
+                disposal.Value.Remaining = Task.FromException(interrupt);
+            }
+        }, false, null);
+        return disposal.Value.Remaining;
+    }
 
     /// <inheritdoc/>
     public bool IsIgnoredPropertyChangeNotification(PropertyInfo property)
@@ -1200,8 +1347,8 @@ public class ExpressionObserver :
         return IsMethodReturnValueDisposed(getMethod);
     }
 
-    ScopedObservableExpression<TResult> Observe<TResult>(object?[] arguments, Expression? parameterReplacedExpression) =>
-        new(this, parameterReplacedExpression!, GetObservableExpression(parameterReplacedExpression!, false), arguments);
+    ScopedObservableExpression<TResult> Observe<TResult>(object?[] arguments, Expression? parameterReplacedExpression, in BuildingObservation building) =>
+        building.Reported(this, new ScopedObservableExpression<TResult>(this, parameterReplacedExpression!, GetObservableExpression(parameterReplacedExpression!, false), arguments));
 
     /// <inheritdoc/>
     [return: DisposeWhenDiscarded]
@@ -1209,8 +1356,11 @@ public class ExpressionObserver :
     {
         ArgumentNullException.ThrowIfNull(lambdaExpression);
         ArgumentNullException.ThrowIfNull(arguments);
+        using var call = OwedInterrupts.ThrowFree(null, "a make");
+        Owed.TryAgainToRead();
+        using var building = new BuildingObservation();
         var parameterReplacedExpression = ReplaceParameters(lambdaExpression, arguments);
-        return Observe<TResult>(arguments, parameterReplacedExpression);
+        return Observe<TResult>(arguments, parameterReplacedExpression, building);
     }
 
     /// <inheritdoc/>
@@ -1219,8 +1369,11 @@ public class ExpressionObserver :
     {
         ArgumentNullException.ThrowIfNull(lambdaExpression);
         ArgumentNullException.ThrowIfNull(arguments);
+        using var call = OwedInterrupts.ThrowFree(null, "a make");
+        Owed.TryAgainToRead();
+        using var building = new BuildingObservation();
         var parameterReplacedExpression = ExpressionObserver.ReplaceParametersWithoutOptimization(lambdaExpression, arguments);
-        return Observe<TResult>(arguments, parameterReplacedExpression);
+        return Observe<TResult>(arguments, parameterReplacedExpression, building);
     }
 
     /// <inheritdoc/>
@@ -1238,10 +1391,13 @@ public class ExpressionObserver :
     public IObservableExpression<TArgument, TResult> Observe<TArgument, TResult>(Expression<Func<TArgument, TResult>> expression, TArgument argument)
     {
         ArgumentNullException.ThrowIfNull(expression);
+        using var call = OwedInterrupts.ThrowFree(null, "a make");
+        Owed.TryAgainToRead();
+        using var building = new BuildingObservation();
         if (Engine.DirectObservation<TArgument, TResult>(expression, argument, true) is { } direct)
-            return direct;
+            return building.Reported(this, direct);
         var parameterReplacedExpression = ReplaceParameters(expression, argument);
-        return new ScopedObservableExpression<TArgument, TResult>(this, parameterReplacedExpression!, GetObservableExpression(parameterReplacedExpression!, false), argument);
+        return building.Reported(this, new ScopedObservableExpression<TArgument, TResult>(this, parameterReplacedExpression!, GetObservableExpression(parameterReplacedExpression!, false), argument));
     }
 
     /// <inheritdoc/>
@@ -1249,22 +1405,28 @@ public class ExpressionObserver :
     public IObservableExpression<TArgument, TResult> ObserveWithoutOptimization<TArgument, TResult>(Expression<Func<TArgument, TResult>> expression, TArgument argument)
     {
         ArgumentNullException.ThrowIfNull(expression);
+        using var call = OwedInterrupts.ThrowFree(null, "a make");
+        Owed.TryAgainToRead();
+        using var building = new BuildingObservation();
         if (Engine.DirectObservation<TArgument, TResult>(expression, argument, false) is { } direct)
-            return direct;
+            return building.Reported(this, direct);
         var parameterReplacedExpression = ExpressionObserver.ReplaceParametersWithoutOptimization(expression, argument);
-        return new ScopedObservableExpression<TArgument, TResult>(this, parameterReplacedExpression!, GetObservableExpression(parameterReplacedExpression!, false), argument);
+        return building.Reported(this, new ScopedObservableExpression<TArgument, TResult>(this, parameterReplacedExpression!, GetObservableExpression(parameterReplacedExpression!, false), argument));
     }
 
-    ScopedObservableExpression<TArgument1, TArgument2, TResult> Observe<TArgument1, TArgument2, TResult>(TArgument1 argument1, TArgument2 argument2, Expression? parameterReplacedExpression) =>
-        new(this, parameterReplacedExpression!, GetObservableExpression(parameterReplacedExpression!, false), argument1, argument2);
+    ScopedObservableExpression<TArgument1, TArgument2, TResult> Observe<TArgument1, TArgument2, TResult>(TArgument1 argument1, TArgument2 argument2, Expression? parameterReplacedExpression, in BuildingObservation building) =>
+        building.Reported(this, new ScopedObservableExpression<TArgument1, TArgument2, TResult>(this, parameterReplacedExpression!, GetObservableExpression(parameterReplacedExpression!, false), argument1, argument2));
 
     /// <inheritdoc/>
     [return: DisposeWhenDiscarded]
     public IObservableExpression<TArgument1, TArgument2, TResult> Observe<TArgument1, TArgument2, TResult>(Expression<Func<TArgument1, TArgument2, TResult>> expression, TArgument1 argument1, TArgument2 argument2)
     {
         ArgumentNullException.ThrowIfNull(expression);
+        using var call = OwedInterrupts.ThrowFree(null, "a make");
+        Owed.TryAgainToRead();
+        using var building = new BuildingObservation();
         var parameterReplacedExpression = ReplaceParameters(expression, argument1, argument2);
-        return Observe<TArgument1, TArgument2, TResult>(argument1, argument2, parameterReplacedExpression);
+        return Observe<TArgument1, TArgument2, TResult>(argument1, argument2, parameterReplacedExpression, building);
     }
 
     /// <inheritdoc/>
@@ -1272,20 +1434,26 @@ public class ExpressionObserver :
     public IObservableExpression<TArgument1, TArgument2, TResult> ObserveWithoutOptimization<TArgument1, TArgument2, TResult>(Expression<Func<TArgument1, TArgument2, TResult>> expression, TArgument1 argument1, TArgument2 argument2)
     {
         ArgumentNullException.ThrowIfNull(expression);
+        using var call = OwedInterrupts.ThrowFree(null, "a make");
+        Owed.TryAgainToRead();
+        using var building = new BuildingObservation();
         var parameterReplacedExpression = ExpressionObserver.ReplaceParametersWithoutOptimization(expression, argument1, argument2);
-        return Observe<TArgument1, TArgument2, TResult>(argument1, argument2, parameterReplacedExpression);
+        return Observe<TArgument1, TArgument2, TResult>(argument1, argument2, parameterReplacedExpression, building);
     }
 
-    ScopedObservableExpression<TArgument1, TArgument2, TArgument3, TResult> Observe<TArgument1, TArgument2, TArgument3, TResult>(TArgument1 argument1, TArgument2 argument2, TArgument3 argument3, Expression? parameterReplacedExpression) =>
-        new(this, parameterReplacedExpression!, GetObservableExpression(parameterReplacedExpression!, false), argument1, argument2, argument3);
+    ScopedObservableExpression<TArgument1, TArgument2, TArgument3, TResult> Observe<TArgument1, TArgument2, TArgument3, TResult>(TArgument1 argument1, TArgument2 argument2, TArgument3 argument3, Expression? parameterReplacedExpression, in BuildingObservation building) =>
+        building.Reported(this, new ScopedObservableExpression<TArgument1, TArgument2, TArgument3, TResult>(this, parameterReplacedExpression!, GetObservableExpression(parameterReplacedExpression!, false), argument1, argument2, argument3));
 
     /// <inheritdoc/>
     [return: DisposeWhenDiscarded]
     public IObservableExpression<TArgument1, TArgument2, TArgument3, TResult> Observe<TArgument1, TArgument2, TArgument3, TResult>(Expression<Func<TArgument1, TArgument2, TArgument3, TResult>> expression, TArgument1 argument1, TArgument2 argument2, TArgument3 argument3)
     {
         ArgumentNullException.ThrowIfNull(expression);
+        using var call = OwedInterrupts.ThrowFree(null, "a make");
+        Owed.TryAgainToRead();
+        using var building = new BuildingObservation();
         var parameterReplacedExpression = ReplaceParameters(expression, argument1, argument2, argument3);
-        return Observe<TArgument1, TArgument2, TArgument3, TResult>(argument1, argument2, argument3, parameterReplacedExpression);
+        return Observe<TArgument1, TArgument2, TArgument3, TResult>(argument1, argument2, argument3, parameterReplacedExpression, building);
     }
 
     /// <inheritdoc/>
@@ -1293,8 +1461,11 @@ public class ExpressionObserver :
     public IObservableExpression<TArgument1, TArgument2, TArgument3, TResult> ObserveWithoutOptimization<TArgument1, TArgument2, TArgument3, TResult>(Expression<Func<TArgument1, TArgument2, TArgument3, TResult>> expression, TArgument1 argument1, TArgument2 argument2, TArgument3 argument3)
     {
         ArgumentNullException.ThrowIfNull(expression);
+        using var call = OwedInterrupts.ThrowFree(null, "a make");
+        Owed.TryAgainToRead();
+        using var building = new BuildingObservation();
         var parameterReplacedExpression = ExpressionObserver.ReplaceParametersWithoutOptimization(expression, argument1, argument2, argument3);
-        return Observe<TArgument1, TArgument2, TArgument3, TResult>(argument1, argument2, argument3, parameterReplacedExpression);
+        return Observe<TArgument1, TArgument2, TArgument3, TResult>(argument1, argument2, argument3, parameterReplacedExpression, building);
     }
 
     internal Expression? ReplaceParameters(LambdaExpression lambdaExpression, params object?[] arguments)

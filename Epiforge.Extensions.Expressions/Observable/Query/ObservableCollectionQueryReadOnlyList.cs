@@ -7,11 +7,14 @@ sealed class ObservableCollectionQueryReadOnlyList<TElement>(CollectionObserver 
     /// The handler subscribed to the collection, which is the one unsubscribed, since unsubscribing another made from the same method would allocate it
     /// </summary>
     NotifyCollectionChangedEventHandler? collectionChangedHandler;
-    List<TElement>? copy;
+    SequenceCopy<TElement>? copy;
+    bool collectionChangedSubscribed;
+    bool propertyChangingSubscribed;
+    bool propertyChangedSubscribed;
     internal readonly IReadOnlyList<TElement> ReadOnlyList = readOnlyList;
 
     public override TElement this[int index] =>
-        copy is { } kept ? kept[index] : ReadOnlyList[index];
+        copy is { } kept ? kept.ElementAt(index, HoldsOwnChanges) : ReadOnlyList[index];
 
     private protected override bool AnnouncesCount =>
         ReadOnlyList is INotifyCollectionChanged;
@@ -28,22 +31,31 @@ sealed class ObservableCollectionQueryReadOnlyList<TElement>(CollectionObserver 
     internal override bool HasIndexerPenalty =>
         false;
 
-    void CollectionChangedNotifierCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    void CollectionChangedNotifierCollectionChangedWithinCall(object? sender, NotifyCollectionChangedEventArgs e)
     {
         if (changeLockHolder is not null)
         {
             OnCollectionChanged(e);
             return;
         }
+        if (copy is not null)
+        {
+            FollowChange(copy, e);
+            return;
+        }
         using var changeHold = HoldOwnChanges();
-        if (copy is null)
-            OnCollectionChanged(e);
-        else
-            FollowChange(ref copy, e, ReadOnlyList);
+        OnCollectionChanged(e);
+    }
+
+    void CollectionChangedNotifierCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
+        CollectionChangedNotifierCollectionChangedWithinCall(sender, e);
+        call.Done();
     }
 
     public override IEnumerator<TElement> GetEnumerator() =>
-        copy is { } kept ? ((IEnumerable<TElement>)kept).GetEnumerator() : ReadOnlyList.GetEnumerator();
+        copy is { } kept ? kept.GetEnumerator() : ReadOnlyList.GetEnumerator();
 
     protected override bool Dispose(bool disposing)
     {
@@ -52,15 +64,9 @@ sealed class ObservableCollectionQueryReadOnlyList<TElement>(CollectionObserver 
             var removedFromCache = collectionObserver.QueryDisposed(this);
             if (removedFromCache)
             {
-                if (ReadOnlyList is INotifyCollectionChanged collectionChangedNotifier)
-                    collectionChangedNotifier.CollectionChanged -= collectionChangedHandler;
-                if (copy is null)
-                {
-                    if (ReadOnlyList is INotifyPropertyChanging propertyChangingNotifier)
-                        propertyChangingNotifier.PropertyChanging -= PropertyChangingNotifierPropertyChanging;
-                    if (ReadOnlyList is INotifyPropertyChanged propertyChangedNotifier)
-                        propertyChangedNotifier.PropertyChanged -= PropertyChangedNotifierPropertyChanged;
-                }
+                ExceptionDispatchInfo? thrown = null;
+                LetGoOfSource(ref thrown);
+                thrown?.Throw();
             }
             return removedFromCache;
         }
@@ -69,23 +75,61 @@ sealed class ObservableCollectionQueryReadOnlyList<TElement>(CollectionObserver 
 
     protected override void OnInitialization()
     {
-        if (ReadOnlyList is INotifyCollectionChanged collectionChangedNotifier)
+        try
         {
-            if (changeLockHolder is null)
-                copy = [.. ReadOnlyList];
-            collectionChangedHandler = CollectionChangedNotifierCollectionChanged;
-            collectionChangedNotifier.CollectionChanged += collectionChangedHandler;
+            if (ReadOnlyList is INotifyCollectionChanged collectionChangedNotifier)
+            {
+                if (changeLockHolder is null)
+                    copy = new(this, ReadOnlyList);
+                collectionChangedHandler = CollectionChangedNotifierCollectionChanged;
+                Subscribe(ReadOnlyList, () =>
+                {
+                    collectionChangedNotifier.CollectionChanged += collectionChangedHandler;
+                    collectionChangedSubscribed = true;
+                });
+                ObservableQuerySeams.TakingUp?.Invoke(ReadOnlyList);
+                copy?.Take();
+            }
+            if (copy is null)
+            {
+                if (ReadOnlyList is INotifyPropertyChanging propertyChangingNotifier)
+                    Subscribe(ReadOnlyList, () =>
+                    {
+                        propertyChangingNotifier.PropertyChanging += PropertyChangingNotifierPropertyChanging;
+                        propertyChangingSubscribed = true;
+                    });
+                if (ReadOnlyList is INotifyPropertyChanged propertyChangedNotifier)
+                    Subscribe(ReadOnlyList, () =>
+                    {
+                        propertyChangedNotifier.PropertyChanged += PropertyChangedNotifierPropertyChanged;
+                        propertyChangedSubscribed = true;
+                    });
+            }
         }
-        if (copy is null)
+        catch
         {
-            if (ReadOnlyList is INotifyPropertyChanging propertyChangingNotifier)
-                propertyChangingNotifier.PropertyChanging += PropertyChangingNotifierPropertyChanging;
-            if (ReadOnlyList is INotifyPropertyChanged propertyChangedNotifier)
-                propertyChangedNotifier.PropertyChanged += PropertyChangedNotifierPropertyChanged;
+            ExceptionDispatchInfo? thrown = null;
+            LetGoOfSource(ref thrown);
+            if (thrown is not null)
+                Report(thrown.SourceException, ObserverFaultKind.LibraryDefect);
+            throw;
         }
     }
 
-    void PropertyChangedNotifierPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    /// <summary>
+    /// Lets go of the handlers this query subscribed to its source's events, past what any of the source's accessors throws
+    /// </summary>
+    void LetGoOfSource(ref ExceptionDispatchInfo? thrown)
+    {
+        if (collectionChangedSubscribed && ReadOnlyList is INotifyCollectionChanged collectionChangedNotifier)
+            LetGoOf(ReadOnlyList, () => collectionChangedNotifier.CollectionChanged -= collectionChangedHandler, ref thrown);
+        if (propertyChangingSubscribed && ReadOnlyList is INotifyPropertyChanging propertyChangingNotifier)
+            LetGoOf(ReadOnlyList, () => propertyChangingNotifier.PropertyChanging -= PropertyChangingNotifierPropertyChanging, ref thrown);
+        if (propertyChangedSubscribed && ReadOnlyList is INotifyPropertyChanged propertyChangedNotifier)
+            LetGoOf(ReadOnlyList, () => propertyChangedNotifier.PropertyChanged -= PropertyChangedNotifierPropertyChanged, ref thrown);
+    }
+
+    void PropertyChangedNotifierPropertyChangedWithinCall(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(IReadOnlyList<>.Count))
         {
@@ -99,7 +143,14 @@ sealed class ObservableCollectionQueryReadOnlyList<TElement>(CollectionObserver 
         }
     }
 
-    void PropertyChangingNotifierPropertyChanging(object? sender, PropertyChangingEventArgs e)
+    void PropertyChangedNotifierPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
+        PropertyChangedNotifierPropertyChangedWithinCall(sender, e);
+        call.Done();
+    }
+
+    void PropertyChangingNotifierPropertyChangingWithinCall(object? sender, PropertyChangingEventArgs e)
     {
         if (e.PropertyName == nameof(IReadOnlyList<>.Count))
         {
@@ -113,16 +164,16 @@ sealed class ObservableCollectionQueryReadOnlyList<TElement>(CollectionObserver 
         }
     }
 
+    void PropertyChangingNotifierPropertyChanging(object? sender, PropertyChangingEventArgs e)
+    {
+        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
+        PropertyChangingNotifierPropertyChangingWithinCall(sender, e);
+        call.Done();
+    }
+
     public override string ToString() =>
         $"read-only list of {typeof(TElement).FullName} elements (hash code {ReadOnlyList.GetHashCode()})";
 
-    private protected override bool TryCopyTo(TElement[] array, int arrayIndex)
-    {
-        if (copy is not { } kept)
-            return base.TryCopyTo(array, arrayIndex);
-        if (array.Length - arrayIndex < kept.Count)
-            return false;
-        kept.CopyTo(array, arrayIndex);
-        return true;
-    }
+    private protected override bool TryCopyTo(TElement[] array, int arrayIndex) =>
+        copy?.TryCopyTo(array, arrayIndex) ?? base.TryCopyTo(array, arrayIndex);
 }

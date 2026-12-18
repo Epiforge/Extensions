@@ -29,7 +29,7 @@ sealed record OracleKey(object? Key)
 }
 
 /// <summary>
-/// Counts of what the model's evaluations came to: a result made again equal, a result or fault changed, an element faulted afresh, an arrival faulted, an arrival pinning a value apart from a unit already present, and an ignored member seen at a new value
+/// Counts of what the model's evaluations came to: a result made again equal, a result or fault changed, an element faulted afresh, an arrival faulted, an arrival pinning a value apart from a unit already present, an ignored member seen at a new value, and a pinned value first reached by an evaluation after a faulted one, having moved since its unit arrived
 /// </summary>
 sealed class OracleSignals
 {
@@ -38,7 +38,21 @@ sealed class OracleSignals
     public int Drifted;
     public int FaultEntered;
     public int PinnedApart;
+    public int PinnedPastAFault;
+    /// <summary>
+    /// How many pins units let go of because an evaluation decided against every place they are read, and how many of those a later evaluation read again
+    /// </summary>
+    public int BranchReleased;
+    public int BranchReentered;
+    /// <summary>
+    /// How many times a unit's evaluation decided against every place of a read of an announcing constant it had reached, which a query observing its elements itself lets go of as a part with no pins
+    /// </summary>
+    public int PartReleased;
     public int RemadeEqual;
+    /// <summary>
+    /// How many times a unit was owed, besides what it pinned, its result with a value nothing announces read as it now is
+    /// </summary>
+    public int OwedAsNow;
 
     public OracleSignals Copy() =>
         (OracleSignals)MemberwiseClone();
@@ -50,12 +64,28 @@ sealed class OracleSignals
 sealed class OracleUnit(object element)
 {
     public readonly List<(object? Result, Exception? Fault)> Alternatives = [];
+    /// <summary>
+    /// How many values nothing announces had been moved when the unit arrived
+    /// </summary>
+    public int ArrivedAt;
     public Exception? Fault;
     public (object? Target, MemberInfo Member)? IgnoredRead;
     public readonly List<object?> IgnoredSeen = [];
     public int Occurrences;
     public readonly Dictionary<(MemberInfo Member, object? Target), (object? Value, System.Runtime.ExceptionServices.ExceptionDispatchInfo? Fault)> Pins = new(OracleReads.PinKeys.Instance);
+    /// <summary>
+    /// The pin each place of a pinned read last read for this unit, where the model lets pins go as branches are decided against
+    /// </summary>
+    public readonly Dictionary<int, (MemberInfo Member, object? Target)> PlaceKeys = [];
     public readonly HashSet<(object Target, string Member)> Reads = new(OracleReads.ReadKeys.Instance);
+    /// <summary>
+    /// The pins this unit let go of, which a later read takes again
+    /// </summary>
+    public readonly HashSet<(MemberInfo Member, object? Target)> Released = new(OracleReads.PinKeys.Instance);
+    /// <summary>
+    /// The reads of announcing constants this unit has reached and not since decided against every place of, by their index among the rewriter's
+    /// </summary>
+    public readonly HashSet<int> HeldParts = [];
     public object? Result;
 
     public object Element { get; } = element;
@@ -111,15 +141,68 @@ public sealed class OracleReads
     HashSet<(object Target, string Member)>? reads;
     bool storing;
     OracleUnit? unit;
+    /// <summary>
+    /// The pins the evaluation under way reads as they now are rather than as its unit pinned them, which are values nothing announces that were moved since the unit arrived
+    /// </summary>
+    HashSet<(MemberInfo Member, object? Target)>? current;
 
-    internal void Begin(OracleUnit unit, HashSet<(object Target, string Member)> reads, bool storing, bool overriding, object? ignoredOverride)
+    /// <summary>
+    /// The branch sites the evaluation under way decided, and the arms of them it entered
+    /// </summary>
+    internal HashSet<int> Decided { get; } = [];
+
+    internal HashSet<(int Site, int Arm)> Entered { get; } = [];
+
+    /// <summary>
+    /// The places of reads of announcing constants the evaluation under way reached
+    /// </summary>
+    internal HashSet<int> Reached { get; } = [];
+
+    /// <summary>
+    /// How many pins the evaluation under way read again after its unit let them go
+    /// </summary>
+    internal int Reentered { get; private set; }
+
+    internal void Begin(OracleUnit unit, HashSet<(object Target, string Member)> reads, bool storing, bool overriding, object? ignoredOverride, HashSet<(MemberInfo Member, object? Target)>? current = null)
     {
         this.unit = unit;
+        this.current = current;
         this.reads = reads;
         this.storing = storing;
         this.overriding = overriding;
         this.ignoredOverride = ignoredOverride;
+        Decided.Clear();
+        Entered.Clear();
+        Reached.Clear();
+        Reentered = 0;
     }
+
+    /// <summary>
+    /// Notes that a branch site decided which arm it takes, with the value it decided by
+    /// </summary>
+    public TValue Decide<TValue>(int site, TValue value)
+    {
+        Decided.Add(site);
+        return value;
+    }
+
+    /// <summary>
+    /// Notes that a branch site decided, where it decides by completing rather than by a value
+    /// </summary>
+    public void DecideSite(int site) =>
+        Decided.Add(site);
+
+    /// <summary>
+    /// Notes that an arm of a branch site was entered
+    /// </summary>
+    public void Enter(int site, int arm) =>
+        Entered.Add((site, arm));
+
+    /// <summary>
+    /// Notes that a place of a read of an announcing constant was reached
+    /// </summary>
+    public void Reach(int place) =>
+        Reached.Add(place);
 
     /// <summary>
     /// The object announcing for a target: a notifying value type announces through what its copies share
@@ -147,9 +230,13 @@ public sealed class OracleReads
         return overriding ? (TValue)ignoredOverride! : read(target);
     }
 
-    public TValue Pinned<TTarget, TValue>(MemberInfo member, TTarget target, Func<TTarget, TValue> read)
+    public TValue Pinned<TTarget, TValue>(MemberInfo member, TTarget target, Func<TTarget, TValue> read, int place)
     {
         var key = (member, (object?)target);
+        if (storing && place >= 0)
+            unit!.PlaceKeys[place] = key;
+        if (current is { } now && now.Contains(key))
+            return read(target);
         if (unit!.Pins.TryGetValue(key, out var slot))
         {
             slot.Fault?.Throw();
@@ -157,6 +244,8 @@ public sealed class OracleReads
         }
         if (!storing)
             return read(target);
+        if (unit.Released.Remove(key))
+            ++Reentered;
         TValue value;
         try
         {
@@ -171,16 +260,103 @@ public sealed class OracleReads
         return value;
     }
 
-    public TValue PinnedStatic<TValue>(MemberInfo member, Func<TValue> read) =>
-        Pinned<object?, TValue>(member, null, _ => read());
+    public TValue PinnedStatic<TValue>(MemberInfo member, Func<TValue> read, int place) =>
+        Pinned<object?, TValue>(member, null, _ => read(), place);
 }
 
 /// <summary>
 /// Rewrites a lambda into the model's copy: each pinned read through <see cref="OracleReads.Pinned"/>, each announced read through <see cref="OracleReads.Announced"/>, each ignored member through <see cref="OracleReads.Ignored"/>, and each collection whose contents are read through <see cref="OracleReads.CollectionContents"/>
 /// </summary>
-sealed class OracleModelRewriter(ParameterExpression reads, IReadOnlySet<PropertyInfo> ignored) :
+sealed class OracleModelRewriter(ParameterExpression reads, IReadOnlySet<PropertyInfo> ignored, bool releasesBranchPins = false) :
     ExpressionVisitor
 {
+    static readonly MethodInfo decide = typeof(OracleReads).GetMethod(nameof(OracleReads.Decide))!;
+    static readonly MethodInfo decideSite = typeof(OracleReads).GetMethod(nameof(OracleReads.DecideSite))!;
+    static readonly MethodInfo enter = typeof(OracleReads).GetMethod(nameof(OracleReads.Enter))!;
+    readonly Dictionary<string, List<int>> placesByRead = [];
+    readonly Dictionary<string, List<int>> placesByPartRead = [];
+    static readonly MethodInfo reach = typeof(OracleReads).GetMethod(nameof(OracleReads.Reach))!;
+    readonly List<(int Site, int Arm)> path = [];
+    int sites;
+
+    /// <summary>
+    /// The branch arms each place of a pinned read lies under, outermost first, where the model lets pins go as branches are decided against
+    /// </summary>
+    public List<(int Site, int Arm)[]> Paths { get; } = [];
+
+    /// <summary>
+    /// The places of each pinned read, a read being the same chain wherever it is written, as equal reads share one pin
+    /// </summary>
+    public IEnumerable<List<int>> Reads =>
+        placesByRead.Values;
+
+    /// <summary>
+    /// The places of each read of an announcing constant, which a query observing its elements itself shares as a part with no pins
+    /// </summary>
+    public IEnumerable<List<int>> PartReads =>
+        placesByPartRead.Values;
+
+    Expression Place(Expression original)
+    {
+        if (!releasesBranchPins)
+            return Expression.Constant(-1);
+        var place = Paths.Count;
+        Paths.Add([.. path]);
+        var read = original.ToString();
+        if (!placesByRead.TryGetValue(read, out var places))
+            placesByRead.Add(read, places = []);
+        places.Add(place);
+        return Expression.Constant(place);
+    }
+
+    Expression Arm(int site, int arm, Expression node)
+    {
+        path.Add((site, arm));
+        var visited = Visit(node)!;
+        path.RemoveAt(path.Count - 1);
+        return Expression.Block(visited.Type, Expression.Call(reads, enter, Expression.Constant(site), Expression.Constant(arm)), visited);
+    }
+
+    Expression Decided(int site, Expression node)
+    {
+        var visited = Visit(node)!;
+        return visited.Type == typeof(void) ? Expression.Block(visited, Expression.Call(reads, decideSite, Expression.Constant(site))) : Expression.Call(reads, decide.MakeGenericMethod(visited.Type), Expression.Constant(site), visited);
+    }
+
+    protected override Expression VisitConditional(ConditionalExpression node)
+    {
+        if (!releasesBranchPins)
+            return base.VisitConditional(node);
+        var site = sites++;
+        return Expression.Condition(Decided(site, node.Test), Arm(site, 0, node.IfTrue), Arm(site, 1, node.IfFalse), node.Type);
+    }
+
+    protected override Expression VisitBinary(BinaryExpression node)
+    {
+        if (!releasesBranchPins || node.NodeType is not (ExpressionType.AndAlso or ExpressionType.OrElse or ExpressionType.Coalesce))
+            return base.VisitBinary(node);
+        var site = sites++;
+        var left = Decided(site, node.Left);
+        var right = Arm(site, 0, node.Right);
+        var conversion = node.Conversion is null ? null : (LambdaExpression)Visit(node.Conversion)!;
+        return Expression.MakeBinary(node.NodeType, left, right, node.IsLiftedToNull, node.Method, conversion);
+    }
+
+    protected override Expression VisitTry(TryExpression node)
+    {
+        if (!releasesBranchPins)
+            return base.VisitTry(node);
+        var site = sites++;
+        var body = Decided(site, node.Body);
+        var handlers = new List<CatchBlock>();
+        for (var i = 0; i < node.Handlers.Count; ++i)
+        {
+            var handler = node.Handlers[i];
+            var handlerBody = Arm(site, i, handler.Body);
+            handlers.Add(Expression.MakeCatchBlock(handler.Test, handler.Variable, Expression.Block(handlerBody.Type, Expression.Call(reads, decideSite, Expression.Constant(site)), handlerBody), handler.Filter is null ? null : Visit(handler.Filter)));
+        }
+        return Expression.MakeTry(node.Type, body, node.Finally is null ? null : Visit(node.Finally), node.Fault is null ? null : Visit(node.Fault), handlers);
+    }
     static readonly MethodInfo announced = typeof(OracleReads).GetMethod(nameof(OracleReads.Announced))!;
     static readonly MethodInfo collectionContents = typeof(OracleReads).GetMethod(nameof(OracleReads.CollectionContents))!;
     static readonly MethodInfo ignoredRead = typeof(OracleReads).GetMethod(nameof(OracleReads.Ignored))!;
@@ -197,7 +373,7 @@ sealed class OracleModelRewriter(ParameterExpression reads, IReadOnlySet<Propert
     {
         var parameter = Expression.Parameter(target.Type, "t");
         var read = Expression.Lambda(typeof(Func<,>).MakeGenericType(target.Type, original.Type), rebuild(parameter), parameter);
-        return Expression.Call(reads, method.MakeGenericMethod(target.Type, original.Type), first, target, read);
+        return method == pinned ? Expression.Call(reads, method.MakeGenericMethod(target.Type, original.Type), first, target, read, Place(original)) : Expression.Call(reads, method.MakeGenericMethod(target.Type, original.Type), first, target, read);
     }
 
     public override Expression? Visit(Expression? node)
@@ -234,7 +410,7 @@ sealed class OracleModelRewriter(ParameterExpression reads, IReadOnlySet<Propert
         if (node.Expression is null)
         {
             var read = Expression.Lambda(typeof(Func<>).MakeGenericType(node.Type), node);
-            return Expression.Call(reads, pinnedStatic.MakeGenericMethod(node.Type), Expression.Constant(node.Member, typeof(MemberInfo)), read);
+            return Expression.Call(reads, pinnedStatic.MakeGenericMethod(node.Type), Expression.Constant(node.Member, typeof(MemberInfo)), read, Place(node));
         }
         var target = Visit(node.Expression)!;
         var throughValueType = node.Expression.Type.IsValueType;
@@ -247,7 +423,18 @@ sealed class OracleModelRewriter(ParameterExpression reads, IReadOnlySet<Propert
             if (ignored.Contains(property))
                 return Through(ignoredRead, Expression.Constant(node.Member, typeof(MemberInfo)), target, node, parameter => Expression.MakeMemberAccess(parameter, node.Member));
             if (Announces(node.Expression.Type))
-                return Through(announced, Expression.Constant(property.Name), target, node, parameter => Expression.MakeMemberAccess(parameter, node.Member));
+            {
+                var through = Through(announced, Expression.Constant(property.Name), target, node, parameter => Expression.MakeMemberAccess(parameter, node.Member));
+                if (!releasesBranchPins || node.Expression is not ConstantExpression)
+                    return through;
+                var place = Paths.Count;
+                Paths.Add([.. path]);
+                var read = node.ToString();
+                if (!placesByPartRead.TryGetValue(read, out var places))
+                    placesByPartRead.Add(read, places = []);
+                places.Add(place);
+                return Expression.Block(through.Type, Expression.Call(reads, reach, Expression.Constant(place)), through);
+            }
         }
         return node.Update(target);
     }
@@ -270,21 +457,37 @@ sealed class OracleModelRewriter(ParameterExpression reads, IReadOnlySet<Propert
 sealed class OracleModel<TElement>
     where TElement : class
 {
-    public OracleModel(LambdaExpression lambda, OracleOperator @operator, IReadOnlySet<PropertyInfo> ignored, bool identifying = false, bool descending = false)
+    public OracleModel(LambdaExpression lambda, OracleOperator @operator, IReadOnlySet<PropertyInfo> ignored, bool identifying = false, bool descending = false, bool releasesBranchPins = false)
     {
         Operator = @operator;
         Identifying = identifying;
         this.descending = descending;
         var readsParameter = Expression.Parameter(typeof(OracleReads), "reads");
         var element = lambda.Parameters[0];
-        var body = new OracleModelRewriter(readsParameter, ignored).Body(lambda);
+        var rewriter = new OracleModelRewriter(readsParameter, ignored, releasesBranchPins);
+        var body = rewriter.Body(lambda);
+        if (releasesBranchPins)
+        {
+            branchPins = (rewriter.Paths, [.. rewriter.Reads]);
+            partReads = [.. rewriter.PartReads];
+        }
         evaluate = Expression.Lambda<Func<OracleReads, TElement, object?>>(Expression.Convert(body, typeof(object)), readsParameter, element).Compile();
         resultDefault = lambda.ReturnType.IsValueType && @operator == OracleOperator.Select ? Activator.CreateInstance(lambda.ReturnType) : null;
         KeyOrder = Comparer<object?>.Create(CompareKeys);
     }
 
+    /// <summary>
+    /// Where the model lets pins go as branches are decided against (S5 Q5, 17.3): the arms each place of a pinned read lies under, and the places of each read
+    /// </summary>
+    readonly (List<(int Site, int Arm)[]> Paths, List<int>[] Reads)? branchPins;
+    readonly List<int>[] partReads = [];
     readonly bool descending;
     readonly Func<OracleReads, TElement, object?> evaluate;
+    /// <summary>
+    /// When each value nothing announces was last moved, counted in moves
+    /// </summary>
+    readonly Dictionary<(MemberInfo Member, object? Target), int> movedAt = new(OracleReads.PinKeys.Instance);
+    int moves;
     readonly OracleReads reads = new();
     readonly object? resultDefault;
     readonly Dictionary<TElement, OracleUnit> units = new(ReferenceEqualityComparer.Instance);
@@ -332,9 +535,19 @@ sealed class OracleModel<TElement>
     {
         ++Evaluations;
         var (result, fault) = (unit.Result, unit.Fault);
+        var pinned = unit.Pins.Count;
         unit.IgnoredRead = null;
         unit.Reads.Clear();
         (unit.Result, unit.Fault) = Run(unit, unit.Reads, true, false, null);
+        if (branchPins is { } released)
+        {
+            ReleaseDecidedAgainst(unit, released.Paths, released.Reads);
+            ReleasePartsDecidedAgainst(unit, released.Paths);
+        }
+        if (arriving)
+            unit.ArrivedAt = moves;
+        else if (fault is not null && unit.Pins.Keys.Skip(pinned).Any(key => movedAt.TryGetValue(key, out var at) && at > unit.ArrivedAt))
+            ++Signals.PinnedPastAFault;
         if (arriving)
         {
             if (unit.Fault is not null)
@@ -355,9 +568,60 @@ sealed class OracleModel<TElement>
         }
         unit.Alternatives.Clear();
         unit.Alternatives.Add((unit.Result, unit.Fault));
+        OweAsNow(unit);
         unit.IgnoredSeen.Clear();
         if (unit.IgnoredRead is { } ignoredRead)
             unit.IgnoredSeen.Add(ReadIgnored(ignoredRead));
+    }
+
+    /// <summary>
+    /// Lets go of each pin of a unit whose every place the evaluation just made decided against: a place lies under arms, and is decided against where a site it lies under decided and the arm it lies in was not entered; a read with a place under no arm is never let go of, and a place the evaluation did not reach because something threw before its site decided is kept
+    /// </summary>
+    /// <summary>
+    /// Notes each read of an announcing constant a unit had reached whose every place the evaluation just made decided against, as <see cref="ReleaseDecidedAgainst"/> decides for a pin, and each it reached
+    /// </summary>
+    void ReleasePartsDecidedAgainst(OracleUnit unit, List<(int Site, int Arm)[]> paths)
+    {
+        for (var k = 0; k < partReads.Length; ++k)
+        {
+            var places = partReads[k];
+            if (places.Any(reads.Reached.Contains))
+            {
+                unit.HeldParts.Add(k);
+                continue;
+            }
+            if (unit.HeldParts.Contains(k) && places.All(place => paths[place] is { Length: > 0 } steps && steps.Any(step => reads.Decided.Contains(step.Site) && !reads.Entered.Contains(step))))
+            {
+                unit.HeldParts.Remove(k);
+                ++Signals.PartReleased;
+            }
+        }
+    }
+
+    void ReleaseDecidedAgainst(OracleUnit unit, List<(int Site, int Arm)[]> paths, List<int>[] readsOfPins)
+    {
+        foreach (var places in readsOfPins)
+        {
+            var all = true;
+            foreach (var place in places)
+            {
+                var steps = paths[place];
+                if (steps.Length == 0 || !steps.Any(step => reads.Decided.Contains(step.Site) && !reads.Entered.Contains(step)))
+                {
+                    all = false;
+                    break;
+                }
+            }
+            if (!all)
+                continue;
+            foreach (var place in places)
+                if (unit.PlaceKeys.Remove(place, out var key) && !unit.PlaceKeys.Values.Any(other => OracleReads.PinKeys.Instance.Equals(other, key)) && unit.Pins.Remove(key))
+                {
+                    unit.Released.Add(key);
+                    ++Signals.BranchReleased;
+                }
+        }
+        Signals.BranchReentered += reads.Reentered;
     }
 
     static object? ReadIgnored((object? Target, MemberInfo Member) read)
@@ -374,11 +638,11 @@ sealed class OracleModel<TElement>
         }
     }
 
-    (object? Result, Exception? Fault) Run(OracleUnit unit, HashSet<(object Target, string Member)> into, bool storing, bool overriding, object? ignoredOverride)
+    (object? Result, Exception? Fault) Run(OracleUnit unit, HashSet<(object Target, string Member)> into, bool storing, bool overriding, object? ignoredOverride, HashSet<(MemberInfo Member, object? Target)>? current = null)
     {
         var wasReading = OracleWorld.IsModelReading;
         OracleWorld.IsModelReading = true;
-        reads.Begin(unit, into, storing, overriding, ignoredOverride);
+        reads.Begin(unit, into, storing, overriding, ignoredOverride, current);
         try
         {
             return (evaluate(reads, (TElement)unit.Element), null);
@@ -469,6 +733,42 @@ sealed class OracleModel<TElement>
         foreach (var unit in units.Values)
             if (unit.Reads.Contains(key))
                 Evaluate(unit);
+    }
+
+    /// <summary>
+    /// Notes that a value nothing announces was moved, which a unit reaching it for the first time afterwards pins as it now is
+    /// </summary>
+    /// <summary>
+    /// Whether a unit reading a value nothing announces which moved since it arrived is owed its result with that value as it now is besides what it pinned, as the subject observing each element is, which builds an observation afresh where the subject observing its elements itself evaluates again with the pins it has
+    /// </summary>
+    public bool OwesUnannouncedAsNow { get; init; }
+
+    public void NoteMoved(MemberInfo member, object? target)
+    {
+        movedAt[(member, target)] = ++moves;
+        foreach (var unit in units.Values)
+            OweAsNow(unit);
+    }
+
+    /// <summary>
+    /// Owes a unit, besides what it pinned, its result with every value it pinned which nothing announces and which was moved since it arrived read as it now is, since a change nothing announces is followed by neither subject, which may hold what the lambda gave before it or what it gives now
+    /// </summary>
+    void OweAsNow(OracleUnit unit)
+    {
+        if (!OwesUnannouncedAsNow)
+            return;
+        HashSet<(MemberInfo Member, object? Target)>? moved = null;
+        foreach (var key in unit.Pins.Keys)
+            if (movedAt.TryGetValue(key, out var at) && at > unit.ArrivedAt)
+                (moved ??= new(OracleReads.PinKeys.Instance)).Add(key);
+        if (moved is null)
+            return;
+        var asNow = Run(unit, new HashSet<(object Target, string Member)>(OracleReads.ReadKeys.Instance), false, false, null, moved);
+        if (!unit.Alternatives.Any(alternative => (alternative.Fault, asNow.Fault) switch { (null, null) => Equals(alternative.Result, asNow.Result), ({ } was, { } now) => OracleFault.KindOf(was) == OracleFault.KindOf(now), _ => false }))
+        {
+            unit.Alternatives.Add(asNow);
+            ++Signals.OwedAsNow;
+        }
     }
 
     /// <summary>

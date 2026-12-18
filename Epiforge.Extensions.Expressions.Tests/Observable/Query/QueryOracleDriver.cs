@@ -43,6 +43,12 @@ public sealed class OracleScene
         PlainHolder.Threshold = Holder.Threshold;
         StaticThreshold = random.Next(10);
         Limit = random.Next(10);
+        if (plan.Shape != OracleShape.BasePins)
+            return;
+        PinHolder.Threshold = OracleGenerator.ThresholdPool[random.Next(3)];
+        PinHolder.TargetA = Targets[1 + random.Next(3)];
+        PinHolder.TargetB = Targets[1 + random.Next(3)];
+        PinHolder.Key = new(random.Next(3));
     }
 
     public object[] Elements { get; }
@@ -50,6 +56,8 @@ public sealed class OracleScene
     public OracleHolder Holder { get; }
 
     public OraclePlainHolder PlainHolder { get; } = new();
+
+    public OraclePinHolder PinHolder { get; } = new();
 
     public int Limit { get; }
 
@@ -117,6 +125,21 @@ static class OracleObservers
 /// </summary>
 public sealed record OracleVerdict(string Subject, IReadOnlyList<string> Failures, IReadOnlyList<string> Thrown, string Log, IReadOnlyList<(OracleShape Shape, OracleTrigger Trigger)> Played)
 {
+    /// <summary>
+    /// For a plan of base pins, the handlers on the holder and on each target at rest after each step, as text
+    /// </summary>
+    public IReadOnlyList<string> Handlers { get; init; } = [];
+
+    /// <summary>
+    /// For a plan of base pins, the first of <see cref="Handlers"/> taken after the model had let go of a pin because a branch was decided against, or -1 where it never did
+    /// </summary>
+    public int FirstRelease { get; init; } = -1;
+
+    /// <summary>
+    /// For a plan of base pins, the first of <see cref="Handlers"/> taken after the model had owed a unit its result with a value nothing announces read as it now is, or -1 where it never did
+    /// </summary>
+    public int FirstOwedAsNow { get; init; } = -1;
+
     public bool Failed(string check) =>
         Failures.Any(failure => failure.StartsWith(check + ":", StringComparison.Ordinal));
 
@@ -130,6 +153,11 @@ public sealed record OracleVerdict(string Subject, IReadOnlyList<string> Failure
 static class OracleDriver
 {
     static readonly MethodInfo play = typeof(OracleDriver).GetMethod(nameof(PlayAs), BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    /// <summary>
+    /// The listener's seam told when it begins and ends a decision, where the library has one
+    /// </summary>
+    static readonly FieldInfo? decidingSeam = typeof(ExpressionObserverOptions).Assembly.GetType("Epiforge.Extensions.Expressions.Observable.Query.ElementListenerSeams")?.GetField("Deciding", BindingFlags.Static | BindingFlags.NonPublic);
 
     /// <summary>
     /// The name of the subject a play is on
@@ -171,12 +199,22 @@ static class OracleDriver
         var thrown = new List<string>();
         var played = new List<(OracleShape, OracleTrigger)>();
         var pool = scene.Elements.Cast<TElement>().ToArray();
-        var source = new OracleCollection<TElement>(plan.Source.Select(i => pool[i]), plan.Unguarded, plan.Indexless);
+        var source = new OracleCollection<TElement>(plan.Source.Select(i => pool[i]), plan.Unguarded, plan.Indexless, plan.IndexlessReplacements, plan.IndexlessMoves);
         if (plan.ConsumerOnSource)
             source.CollectionChanged += (_, _) => { };
         var ids = Enumerable.Range(0, source.Count).ToList();
         var nextId = ids.Count;
-        var model = new OracleModel<TElement>(lambda, plan.Operator, OracleObservers.Ignored, plan.Result == OracleResult.Identified, plan.Descending);
+        var basePins = plan.Shape == OracleShape.BasePins;
+        var model = new OracleModel<TElement>(lambda, plan.Operator, OracleObservers.Ignored, plan.Result == OracleResult.Identified, plan.Descending, (basePins || plan.Shape == OracleShape.Guarded) && observesElementsDirectly || plan.RuledOnEitherSubject) { OwesUnannouncedAsNow = !observesElementsDirectly };
+        var extra = new List<string>();
+        var handlers = new List<string>();
+        var firstRelease = -1;
+        var firstOwedAsNow = -1;
+        string Handlers() =>
+            $"holder {scene.Holder.Handlers}; {string.Join(", ", scene.Targets.Select(target => $"{target} {target.Handlers}"))}";
+        OraclePinKey.CalledWhileDeciding = 0;
+        if (basePins && observesElementsDirectly)
+            decidingSeam?.SetValue(null, (Action<bool>)(deciding => OraclePinKey.Deciding = deciding));
         var observer = OracleObservers.Create(observesElementsDirectly);
         IObservableCollectionQuery<TElement>? sourceQuery = null;
         IObservableCollectionQuery<TElement>? sibling = null;
@@ -209,7 +247,7 @@ static class OracleDriver
             };
             var equality = model.ResultEquality<TItem>();
             Func<TItem, bool>? isDisposed = typeof(TItem) == typeof(OracleLease) ? item => item is OracleLease { IsDisposed: true } : null;
-            var oracle = new QueryOracle<TItem>(new OracleQuerySubject<TItem>(query), unitOf, equality, isDisposed, () => world.ReadAfterDisposal, plan.Operator == OracleOperator.OrderBy ? model.KeyOrder : null, ids, plan.Operator == OracleOperator.Select);
+            var oracle = new QueryOracle<TItem>(new OracleQuerySubject<TItem>(query), unitOf, equality, isDisposed, () => world.ReadAfterDisposal, plan.Operator == OracleOperator.OrderBy ? model.KeyOrder : null, ids, plan.Operator == OracleOperator.Select || observesElementsDirectly && plan.Operator == OracleOperator.Where) { TakesSilentEqualReplacements = plan.Operator == OracleOperator.Select };
             OracleState<TItem> Now() =>
                 model.State<TItem>(source.ToList(), [.. ids]);
             var takingSourceChange = false;
@@ -221,9 +259,11 @@ static class OracleDriver
                 if (ReferenceEquals(target, source))
                 {
                     Number(e!, source, ids, ref nextId);
-                    model.SourceChanged(e!, source.ToList());
+                    model.SourceChanged(plan.IndexlessReplacements && e!.Action == NotifyCollectionChangedAction.Replace || plan.IndexlessMoves && e!.Action == NotifyCollectionChangedAction.Move ? new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset) : e!, source.ToList());
                     if (armedActing && takingSourceChange)
                         oracle.NoteReentrantSourceChange();
+                    if (plan.Indexless && e!.Action is NotifyCollectionChangedAction.Add or NotifyCollectionChangedAction.Remove or NotifyCollectionChangedAction.Replace || plan.IndexlessReplacements && e!.Action is NotifyCollectionChangedAction.Replace || plan.IndexlessMoves && e!.Action is NotifyCollectionChangedAction.Move)
+                        oracle.NoteIndexlessSourceChange();
                 }
                 else
                     model.MemberChanged(target, member);
@@ -251,6 +291,15 @@ static class OracleDriver
             for (var i = 0; i < actions.Count; ++i)
             {
                 var action = actions[i];
+                if (action.Kind == OracleActionKind.DisposeMidRun)
+                {
+                    if (DisposeMidRun(action, pool, source, query, world, thrown, extra, scene))
+                    {
+                        played.Add((plan.Shape, action.Trigger));
+                        break;
+                    }
+                    continue;
+                }
                 var evaluations = model.Evaluations;
                 var signals = model.Signals.Copy();
                 var count = source.Count;
@@ -270,6 +319,8 @@ static class OracleDriver
                 {
                     if (Perform(action, scene, pool, source, plan, ref armedHandler, value => armedActing = value))
                     {
+                        foreach (var (member, target) in MovedBy(action, scene, pool))
+                            model.NoteMoved(member, target);
                         model.NoteIgnored();
                         oracle.Record(Now());
                     }
@@ -290,13 +341,28 @@ static class OracleDriver
                 }
                 oracle.EndStep();
                 oracle.Log.Append("| ");
+                if (basePins)
+                {
+                    handlers.Add(Handlers());
+                    if (firstRelease < 0 && (model.Signals.BranchReleased > 0 || model.Signals.PartReleased > 0))
+                        firstRelease = handlers.Count - 1;
+                    if (firstOwedAsNow < 0 && model.Signals.OwedAsNow > 0)
+                        firstOwedAsNow = handlers.Count - 1;
+                }
                 if (action.Trigger != OracleTrigger.None && Played(action.Trigger, signals, model.Signals, model.Evaluations != evaluations || action.IsStructural && source.Count != count))
                     played.Add((plan.Shape, action.Trigger));
             }
-            return new OracleVerdict(subjectName, [.. oracle.Failures], thrown, oracle.Log.ToString(), played);
+            if (OraclePinKey.CalledWhileDeciding != 0)
+                extra.Add($"equality: a pinned key's equality ran {OraclePinKey.CalledWhileDeciding} times while the listener decided");
+            return new OracleVerdict(subjectName, [.. oracle.Failures, .. extra], thrown, oracle.Log.ToString(), played) { Handlers = handlers, FirstRelease = firstRelease, FirstOwedAsNow = firstOwedAsNow };
         }
         finally
         {
+            if (basePins && observesElementsDirectly)
+            {
+                decidingSeam?.SetValue(null, null);
+                OraclePinKey.Deciding = false;
+            }
             world.Changing = null;
             try
             {
@@ -315,15 +381,93 @@ static class OracleDriver
     /// <summary>
     /// Whether a trigger step did what makes its shape count as played: an equal or a changed result where the trigger is about one, a fault entered or pinned, a value pinned apart by an arrival, an ignored member seen at a new value, and otherwise any evaluation or arrival
     /// </summary>
+    /// <summary>
+    /// The values nothing announces which a step announcing nothing moved, each as the member read and the object it is read through, with none for a static
+    /// </summary>
+    static IEnumerable<(MemberInfo Member, object? Target)> MovedBy<TElement>(OracleAction action, OracleScene scene, TElement[] pool)
+    {
+        switch (action.Kind)
+        {
+            case OracleActionKind.Threshold:
+                yield return (typeof(OracleHolder).GetField(nameof(OracleHolder.Threshold))!, scene.Holder);
+                yield return (typeof(OraclePlainHolder).GetField(nameof(OraclePlainHolder.Threshold))!, scene.PlainHolder);
+                break;
+            case OracleActionKind.StaticThreshold:
+                yield return (typeof(OracleStatics).GetField(nameof(OracleStatics.Threshold))!, null);
+                break;
+            case OracleActionKind.Weight:
+                yield return (typeof(OracleItem).GetField(nameof(OracleItem.Weight))!, pool[action.A % pool.Length]);
+                break;
+            case OracleActionKind.TargetWeight:
+                yield return (typeof(OracleTarget).GetField(nameof(OracleTarget.Weight))!, scene.Targets[action.A % scene.Targets.Length]);
+                break;
+            case OracleActionKind.Limit:
+                yield return (typeof(OracleStatics).GetProperty(nameof(OracleStatics.Limit))!, null);
+                break;
+            case OracleActionKind.PinFrom:
+                yield return (typeof(OraclePinHolder).GetField((action.A % 4) switch { 0 => nameof(OraclePinHolder.Threshold), 1 => nameof(OraclePinHolder.TargetA), 2 => nameof(OraclePinHolder.TargetB), _ => nameof(OraclePinHolder.Key) })!, scene.PinHolder);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Has the next read of an element's rank in a unit's evaluation dispose of the query on the thread evaluating, and changes the rank so that the element is evaluated, yielding whether the query was disposed of; once it was, every notifier of the play has no handler of the query's, and the query announced nothing after it was disposed of
+    /// </summary>
+    static bool DisposeMidRun<TElement, TItem>(OracleAction action, TElement[] pool, OracleCollection<TElement> source, IObservableCollectionQuery<TItem> query, OracleWorld world, List<string> thrown, List<string> extra, OracleScene scene)
+        where TElement : class
+    {
+        if (pool[action.A % pool.Length] is not OracleItem reader || !source.Contains((TElement)(object)reader))
+            return false;
+        var disposed = false;
+        var announcedAfter = 0;
+        query.CollectionChanged += (_, _) =>
+        {
+            if (disposed)
+                ++announcedAfter;
+        };
+        world.Changing = null;
+        reader.OnNextRankRead(null);
+        var rank = reader.Rank + 1;
+        reader.OnNextRankRead(() =>
+        {
+            query.Dispose();
+            disposed = true;
+        });
+        try
+        {
+            reader.Rank = rank;
+        }
+        catch (Exception ex)
+        {
+            thrown.Add($"disposing mid-run ({action}): {ex.GetType().Name}: {ex.Message}");
+        }
+        reader.OnNextRankRead(null);
+        if (!disposed)
+        {
+            extra.Add($"dispose mid-run: the step ({action}) did not evaluate the element, so the play cannot go on against its model");
+            return true;
+        }
+        foreach (var notifier in pool.OfType<OracleNotifier>().Concat(scene.Targets).Append(scene.Holder))
+            if (notifier.Handlers != 0)
+                extra.Add($"dispose mid-run: {notifier} keeps {notifier.Handlers} handlers once the query was disposed of within an evaluation");
+        if (announcedAfter != 0)
+            extra.Add($"dispose mid-run: the query announced {announcedAfter} changes after it was disposed of");
+        return true;
+    }
+
     static bool Played(OracleTrigger trigger, OracleSignals before, OracleSignals after, bool evaluatedOrArrived) =>
         trigger switch
         {
+            OracleTrigger.BasePinMovedBetweenArrivals => after.PinnedApart > before.PinnedApart,
+            OracleTrigger.BranchLetGoAndReentered => after.BranchReentered > before.BranchReentered,
+            OracleTrigger.FaultBeforeBasePin => after.PinnedPastAFault > before.PinnedPastAFault,
             OracleTrigger.RemadeEqual => after.RemadeEqual > before.RemadeEqual,
             OracleTrigger.RemadeUnequal or OracleTrigger.DeepOperandFlipped or OracleTrigger.PivotRankChanged => after.Changed > before.Changed,
             OracleTrigger.FaultEntered => after.FaultEntered > before.FaultEntered,
             OracleTrigger.FaultPinned => after.ArrivedFaulted > before.ArrivedFaulted,
             OracleTrigger.ThresholdBetweenArrivals => after.PinnedApart > before.PinnedApart,
             OracleTrigger.Drift => after.Drifted > before.Drifted,
+            OracleTrigger.MovedDuringAFault => after.PinnedPastAFault > before.PinnedPastAFault,
             _ => evaluatedOrArrived
         };
 
@@ -466,6 +610,23 @@ static class OracleDriver
                 return true;
             case OracleActionKind.Limit:
                 OracleStatics.SetLimit(action.A, action.B == 1);
+                return true;
+            case OracleActionKind.PinFrom:
+                switch (action.A % 4)
+                {
+                    case 0:
+                        scene.PinHolder.Threshold = OracleGenerator.ThresholdPool[action.B % 3];
+                        break;
+                    case 1:
+                        scene.PinHolder.TargetA = scene.Targets[1 + action.B % 3];
+                        break;
+                    case 2:
+                        scene.PinHolder.TargetB = scene.Targets[1 + action.B % 3];
+                        break;
+                    default:
+                        scene.PinHolder.Key = new(action.B % 3);
+                        break;
+                }
                 return true;
             case OracleActionKind.Pivot:
                 scene.Holder.Pivot = pool[action.A % pool.Length] as OracleItem;

@@ -27,7 +27,7 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
             {
                 if (select is not null)
                 {
-                    Unscoped(select).UnsubscribeDependent(selectSubscription!);
+                    Unscoped(select).UnsubscribeDependent(selectSubscription);
                     select.Dispose();
                 }
                 RemovedFromCache();

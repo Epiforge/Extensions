@@ -90,10 +90,48 @@ public class SharedSubexpressions
         }
     }
 
+    /// <summary>
+    /// Moves the clock a day ahead the first time it is called once armed, yielding false so that what it is combined with by exclusive or is unchanged
+    /// </summary>
+    public sealed class Nudge(Clock clock)
+    {
+        public bool Armed;
+
+        public bool Move()
+        {
+            if (Armed)
+            {
+                Armed = false;
+                clock.Now = clock.Now.AddDays(1);
+            }
+            return false;
+        }
+    }
+
     public sealed class Slice(DateTime start) :
         INotifyPropertyChanged
     {
+        bool faults;
         bool included = true;
+
+        /// <summary>
+        /// Gets the start, throwing instead while the slice faults
+        /// </summary>
+        public DateTime Begins =>
+            faults ? throw new InvalidOperationException("the slice has no start") : Start;
+
+        /// <summary>
+        /// Gets or sets whether reading <see cref="Begins"/> throws, announcing a change of <see cref="Begins"/>
+        /// </summary>
+        public bool Faults
+        {
+            get => faults;
+            set
+            {
+                faults = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Begins)));
+            }
+        }
 
         public bool Included
         {
@@ -122,6 +160,19 @@ public class SharedSubexpressions
         Expression<Func<DateTime, DateTime, DateTime, bool>> overlaps = (start, from, to) => calls.Overlaps(start, from, to);
         var slice = Expression.Parameter(typeof(Slice), "slice");
         return Expression.Lambda<Func<Slice, bool>>(Expression.Invoke(overlaps, Expression.Property(slice, nameof(Slice.Start)), Expression.Invoke(startOfToday), Expression.Invoke(addDays, Expression.Invoke(startOfToday), Expression.Constant(1))), slice);
+    }
+
+    /// <summary>
+    /// Builds the composed predicate over where the slice begins, which can throw ahead of the window, and calls the nudge after the window has been read, by an exclusive or, which no optimization cuts short
+    /// </summary>
+    static Expression<Func<Slice, bool>> NudgedPredicate(Clock clock, Calls calls, Nudge nudge)
+    {
+        Expression<Func<DateTime>> startOfToday = () => calls.StartOfDay(clock.Now);
+        Expression<Func<DateTime, int, DateTime>> addDays = (day, days) => day.AddDays(days);
+        Expression<Func<DateTime, DateTime, DateTime, bool>> overlaps = (start, from, to) => calls.Overlaps(start, from, to);
+        var slice = Expression.Parameter(typeof(Slice), "slice");
+        var compared = Expression.Invoke(overlaps, Expression.Property(slice, nameof(Slice.Begins)), Expression.Invoke(startOfToday), Expression.Invoke(addDays, Expression.Invoke(startOfToday), Expression.Constant(1)));
+        return Expression.Lambda<Func<Slice, bool>>(Expression.ExclusiveOr(compared, Expression.Call(Expression.Constant(nudge), typeof(Nudge).GetMethod(nameof(Nudge.Move))!)), slice);
     }
 
     static Slice[] SlicesOverDays(int count)
@@ -218,6 +269,41 @@ public class SharedSubexpressions
             Assert.AreEqual(count, calls.Comparisons, "a tick which left the window where it was evaluated an observation again");
             clock.Now = clock.Now.AddDays(1);
             Assert.AreEqual((useDirectSubscription ? 2 : 3) * count, calls.Comparisons, "a tick which moved the window did not evaluate each observation as many times as the mechanism has things announcing a moved window to it");
+            AssertFollowTheClock(observations, clock);
+        }
+        finally
+        {
+            DisposeEach(observations);
+        }
+        Assert.AreEqual(0, clock.Handlers, "something is still attached to the clock");
+    }
+
+    /// <summary>
+    /// A change to what the window reads, made by the evaluation which first reached the window after that evaluation read it, is heard on the fast path, which subscribes to the window before reading it rather than evaluating again, whether the window was first reached as the observation was built or once an earlier operand stopped throwing
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AChangeMadeAfterTheEvaluationFirstReachingTheWindowReadItIsHeard(bool reachedPastAFault)
+    {
+        var clock = new Clock();
+        var calls = new Calls();
+        var nudge = new Nudge(clock) { Armed = !reachedPastAFault };
+        var slices = new Slice[] { new(today.AddDays(1).AddHours(12)) { Faults = reachedPastAFault } };
+        var observer = ExpressionObserverHelpers.Create(true);
+        var observations = ObserveEach(observer, NudgedPredicate(clock, calls, nudge), slices);
+        try
+        {
+            Assert.AreEqual(0, observer.CachedObservableExpressions, "an observation was built by the graph");
+            if (reachedPastAFault)
+            {
+                Assert.IsNotNull(observations[0].Evaluation.Fault, "the slice did not fault ahead of the window");
+                nudge.Armed = true;
+                slices[0].Faults = false;
+            }
+            Assert.IsFalse(nudge.Armed, "no evaluation called the nudge");
+            AssertFollowTheClock(observations, clock);
+            clock.Now = clock.Now.AddDays(1);
             AssertFollowTheClock(observations, clock);
         }
         finally

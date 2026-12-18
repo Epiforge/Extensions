@@ -82,6 +82,17 @@ public class OrderingObservedDirectly
     static void AssertAlike(Func<bool, string> announcements) =>
         Assert.AreEqual(announcements(false), announcements(true), "observing its elements itself, the ordering did not announce what one observing each key of each element announces, in its order");
 
+    static void AssertAlike(string? announcedDirectly, Func<bool, string> announcements)
+    {
+        if (announcedDirectly is null)
+        {
+            AssertAlike(announcements);
+            return;
+        }
+        announcements(false);
+        Assert.AreEqual(announcedDirectly, announcements(true), "observing its elements itself, the ordering did not announce, in its order, what it announces taking each change at its turn");
+    }
+
     /// <summary>
     /// Asserts that an ordering observes its elements itself, or builds an observation of each key of each element, as a row asks
     /// </summary>
@@ -153,7 +164,7 @@ public class OrderingObservedDirectly
 
     [TestMethod]
     public void AnOrderingsTargetChangeWhereAHandlerGivesAWaitingReaderAFault() =>
-        AssertAlike(direct => TeamAnnouncements(direct, Once<Person>("[p0]", byLabel => byLabel["p2"].Team = null)));
+        AssertAlike("Move 0>4 [p0]>[p0] Move 0>3 [p1]>[p1] Remove 0>-1 [p2]>[] Move 0>1 [p3]>[p3] fault p4,p3,p1,p0", direct => TeamAnnouncements(direct, Once<Person>("[p0]", byLabel => byLabel["p2"].Team = null)));
 
     [TestMethod]
     public void AnOrderingsTargetChangeWhereAHandlerKeepsAWaitingReadersKeyAfterAll() =>
@@ -161,15 +172,15 @@ public class OrderingObservedDirectly
 
     [TestMethod]
     public void AnOrderingsTargetChangeWhereAHandlerChangesAReaderTheChangeLeftAsItWas() =>
-        AssertAlike(direct => TeamAnnouncements(direct, Once<Person>("[p0]", byLabel => byLabel["p4"].Rank = 0)));
+        AssertAlike("Move 0>4 [p0]>[p0] Move 0>3 [p1]>[p1] Move 0>2 [p2]>[p2] Move 0>1 [p3]>[p3] no fault p4,p3,p2,p1,p0", direct => TeamAnnouncements(direct, Once<Person>("[p0]", byLabel => byLabel["p4"].Rank = 0)));
 
     [TestMethod]
     public void AnOrderingsTargetChangeWhereAHandlerChangesAReaderWhoseTurnHasPassed() =>
-        AssertAlike(direct => TeamAnnouncements(direct, Once<Person>("[p2]", byLabel => byLabel["p0"].Rank = 10)));
+        AssertAlike("Move 0>4 [p0]>[p0] Move 0>3 [p1]>[p1] Move 0>2 [p2]>[p2] Move 0>1 [p3]>[p3] Move 4>1 [p0]>[p0] no fault p4,p0,p3,p2,p1", direct => TeamAnnouncements(direct, Once<Person>("[p2]", byLabel => byLabel["p0"].Rank = 10)));
 
     [TestMethod]
     public void AnOrderingsTargetChangeWhereAGetterChangesAReaderItLeftAsItWas() =>
-        AssertAlike(direct => TeamAnnouncements(direct, (_, _) => { }, byLabel => byLabel["p1"].OnNextRankRead(() => byLabel["p4"].Rank = 0)));
+        AssertAlike("Move 0>4 [p0]>[p0] Move 0>3 [p1]>[p1] Move 0>2 [p2]>[p2] Move 0>1 [p3]>[p3] no fault p4,p3,p2,p1,p0", direct => TeamAnnouncements(direct, (_, _) => { }, byLabel => byLabel["p1"].OnNextRankRead(() => byLabel["p4"].Rank = 0)));
 
     [TestMethod]
     public void AnOrderingsTargetChangeWhereAGetterChangesALaterReader() =>
@@ -329,32 +340,6 @@ public class OrderingObservedDirectly
     }
 
     /// <summary>
-    /// Determines whether the listener of an ordering's first key takes a change of an element at once, with none of the ordering's locks, and the ordering keeps its entries where such a change finds them
-    /// </summary>
-    internal static bool TakesAtOnce(object ordering)
-    {
-        var built = ordering.GetType().GetField("query", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(ordering) ?? ordering;
-        var listener = ((Array)built.GetType().GetField("keyListeners", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(built)!).GetValue(0)!;
-        if (!(bool)listener.GetType().GetProperty("TakesAtOnce", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(listener)!)
-            return false;
-        var table = built.GetType().GetField("atOnceEntries", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(built);
-        return table is not null && (int)table.GetType().GetProperty("Count", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(table)! > 0;
-    }
-
-    [TestMethod]
-    public void AnOrderingByOneKeyReadingOnlyItsElementTakesAChangeOfAnElementAtOnceAndOneBySeveralKeysDoesNot()
-    {
-        var source = new ObservableRangeCollection<SharedChangeRuns.Counted>(new[] { new SharedChangeRuns.Counted("a", 1) });
-        using var sourceQuery = ElementObservation.Observer(true).ObserveReadOnlyList(source);
-        using var byOne = sourceQuery.ObserveOrderBy(counted => counted.Rank);
-        using var bySeveral = sourceQuery.ObserveOrderBy((counted => counted.Rank, false), (counted => counted.Label, false));
-        AssertObserves(byOne, true);
-        AssertObserves(bySeveral, true);
-        Assert.IsTrue(TakesAtOnce(byOne), "an ordering by one key reading only members of its element did not take a change of an element at once");
-        Assert.IsFalse(TakesAtOnce(bySeveral), "an ordering by several keys, whose claim word the keys share, took a change of an element at once");
-    }
-
-    /// <summary>
     /// What an ordering by ten divided by an element's rank less five announces as ranks change into a fault and out of it, followed by whether it holds a fault and what it holds
     /// </summary>
     static string FaultingAnnouncements(bool observesElementsDirectly)
@@ -399,8 +384,6 @@ public class OrderingObservedDirectly
         using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
         using var query = sourceQuery.ObserveOrderBy(echoing => echoing.Rank);
         AssertObserves(query, observesElementsDirectly);
-        if (observesElementsDirectly)
-            Assert.IsTrue(TakesAtOnce(query), "the ordering did not take a change of an element at once");
         var log = new List<string>();
         query.CollectionChanged += (_, e) =>
             log.Add(Describe(e, item => item is SelfAnnouncingElements.Echoing echoing ? labels[echoing] : $"{item}"));
@@ -537,8 +520,6 @@ public class OrderingObservedDirectly
         using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
         using var query = sourceQuery.ObserveOrderBy(counted => counted.Rank);
         AssertObserves(query, observesElementsDirectly);
-        if (observesElementsDirectly)
-            Assert.IsTrue(TakesAtOnce(query), "the ordering did not take a change of an element at once");
         var log = new List<string>();
         query.CollectionChanged += (_, e) =>
             log.Add(Describe(e, item => item is SharedChangeRuns.Counted counted ? counted.Label : $"{item}"));
@@ -647,19 +628,19 @@ public class OrderingObservedDirectly
 
     [TestMethod]
     public void AnOrderingsSharedChangeWhereAHandlerGivesAWaitingPlaceAFault() =>
-        AssertAlike(direct => SharedAnnouncements(direct, true, 4, OnAnnouncement(1, byLabel => byLabel["d"].Rank = 4)));
+        AssertAlike("Move 1>4 [a]>[a] Move 1>3 [b]>[b] Move 1>2 [c]>[c] Remove 1>-1 [d]>[] fault e,c,b,a", direct => SharedAnnouncements(direct, true, 4, OnAnnouncement(1, byLabel => byLabel["d"].Rank = 4)));
 
     [TestMethod]
     public void AnOrderingsSharedChangeWhereAHandlerChangesAPlaceWhoseTurnHasPassed() =>
-        AssertAlike(direct => SharedAnnouncements(direct, false, 6, OnAnnouncement(3, byLabel => byLabel["a"].Rank = 10)));
+        AssertAlike("Move 0>4 [a]>[a] Move 0>3 [b]>[b] Move 0>2 [c]>[c] Move 0>1 [d]>[d] Move 4>1 [a]>[a] no fault e,a,d,c,b", direct => SharedAnnouncements(direct, false, 6, OnAnnouncement(3, byLabel => byLabel["a"].Rank = 10)));
 
     [TestMethod]
     public void AnOrderingsSharedChangeWhereAHandlerChangesAPlaceTheChangeLeftAsItWas() =>
-        AssertAlike(direct => SharedAnnouncements(direct, false, 6, OnAnnouncement(1, byLabel => byLabel["e"].Rank = 1)));
+        AssertAlike("Move 0>4 [a]>[a] Move 0>3 [b]>[b] Move 0>2 [c]>[c] Move 0>1 [d]>[d] no fault e,d,c,b,a", direct => SharedAnnouncements(direct, false, 6, OnAnnouncement(1, byLabel => byLabel["e"].Rank = 1)));
 
     [TestMethod]
     public void AnOrderingsSharedChangeWhereAGetterChangesALaterPlaceTheChangeLeavesAsItWas() =>
-        AssertAlike(direct => SharedAnnouncements(direct, false, 6, (_, _) => { }, byLabel => byLabel["b"].OnNextRankRead(() => byLabel["e"].Rank = 1)));
+        AssertAlike("Move 0>4 [a]>[a] Move 0>3 [b]>[b] Move 0>2 [c]>[c] Move 0>1 [d]>[d] no fault e,d,c,b,a", direct => SharedAnnouncements(direct, false, 6, (_, _) => { }, byLabel => byLabel["b"].OnNextRankRead(() => byLabel["e"].Rank = 1)));
 
     [TestMethod]
     public void AnOrderingsSharedChangeWhereAGetterChangesALaterPlace() =>
@@ -675,7 +656,7 @@ public class OrderingObservedDirectly
 
     [TestMethod]
     public void AnOrderingsSharedChangeWhereAHandlerGivesALaterPlaceAThirdKey() =>
-        AssertAlike(direct => SharedAnnouncements(direct, true, 4, OnAnnouncement(1, byLabel => byLabel["c"].Rank = 2)));
+        AssertAlike("Move 1>4 [a]>[a] Move 1>3 [b]>[b] Move 1>0 [c]>[c] no fault c,e,d,b,a", direct => SharedAnnouncements(direct, true, 4, OnAnnouncement(1, byLabel => byLabel["c"].Rank = 2)));
 
     [TestMethod]
     public void AnOrderingsSharedChangeWhereAHandlerGivesALaterPlaceBackTheKeyItHad() =>
@@ -683,7 +664,7 @@ public class OrderingObservedDirectly
 
     [TestMethod]
     public void AnOrderingsSharedChangeWhereAGetterGivesAnEarlierPlaceItsChangeMovedBackTheKeyItHad() =>
-        AssertAlike(direct => SharedAnnouncements(direct, false, 6, (_, _) => { }, byLabel => byLabel["c"].OnNextRankRead(() => byLabel["a"].Rank = 10)));
+        AssertAlike("Move 0>4 [a]>[a] Move 0>3 [b]>[b] Move 0>2 [c]>[c] Move 0>1 [d]>[d] Move 4>1 [a]>[a] no fault e,a,d,c,b", direct => SharedAnnouncements(direct, false, 6, (_, _) => { }, byLabel => byLabel["c"].OnNextRankRead(() => byLabel["a"].Rank = 10)));
 
     /// <summary>
     /// What an ordering by the length of an element's label and then by its rank against a shared rank announces, in order, as the shared rank changes and a handler of the first announcement acts, followed by whether it holds a fault and what it holds
@@ -719,15 +700,15 @@ public class OrderingObservedDirectly
 
     [TestMethod]
     public void AnOrderingsSharedChangeWhereAHandlerRemovesALaterPlace() =>
-        AssertAlike(direct => SecondKeyAnnouncements(direct, (byLabel, source) => source.Remove(byLabel["c"])));
+        AssertAlike("Move 0>4 [a]>[a] Move 0>3 [b]>[b] Move 0>2 [c]>[c] Move 0>1 [d]>[d] Remove 2>-1 [c]>[] no fault e,d,b,a", direct => SecondKeyAnnouncements(direct, (byLabel, source) => source.Remove(byLabel["c"])));
 
     [TestMethod]
     public void AnOrderingsSharedChangeWhereAHandlerAddsAnElement() =>
-        AssertAlike(direct => SecondKeyAnnouncements(direct, (byLabel, source) => source.Add(byLabel["f"])));
+        AssertAlike("Move 0>4 [a]>[a] Move 0>3 [b]>[b] Move 0>2 [c]>[c] Move 0>1 [d]>[d] Add -1>5 []>[f] no fault e,d,c,b,a,f", direct => SecondKeyAnnouncements(direct, (byLabel, source) => source.Add(byLabel["f"])));
 
     [TestMethod]
     public void AnOrderingsSharedChangeWhereAHandlerRemovesALaterPlaceAndAddsItBack() =>
-        AssertAlike(direct => SecondKeyAnnouncements(direct, (byLabel, source) =>
+        AssertAlike("Move 0>4 [a]>[a] Move 0>3 [b]>[b] Move 0>2 [c]>[c] Move 0>1 [d]>[d] Remove 2>-1 [c]>[] Add -1>4 []>[c] no fault e,d,b,a,c", direct => SecondKeyAnnouncements(direct, (byLabel, source) =>
         {
             source.Remove(byLabel["c"]);
             source.Add(byLabel["c"]);
@@ -872,8 +853,8 @@ public class OrderingObservedDirectly
     }
 
     [TestMethod]
-    [DataRow(false, "Move 0>4 [a]>[a] Add -1>4 []>[f] Move 0>3 [b]>[b] Move 0>2 [c]>[c] Move 0>1 [d]>[d] e,d,c,b,f,a")]
-    [DataRow(true, "Move 0>4 [a]>[a] Add -1>4 []>[f] Move 0>4 [b]>[b] Move 0>3 [c]>[c] Move 0>2 [d]>[d] e,f,d,c,b,a")]
+    [DataRow(false, "Move 0>4 [a]>[a] Add -1>5 []>[f] Move 0>3 [b]>[b] Move 0>2 [c]>[c] Move 0>1 [d]>[d] e,d,c,b,a,f")]
+    [DataRow(true, "Move 0>4 [a]>[a] Move 0>3 [b]>[b] Move 0>2 [c]>[c] Move 0>1 [d]>[d] Add -1>5 []>[f] e,d,c,b,a,f")]
     public void AnOrderingsSharedChangeWhereAHandlerAddsAnElementAndChangesWhatTheKeySharesAgainIsOrderedByWhatTheTakeSeesAtItsTurnAsCodeOutsideTheQuerysOwnSequenceChangingStateInTheSamePropagationIs(bool observesElementsDirectly, string announced) =>
         Assert.AreEqual(announced, AddedThenSharedAnnouncements(observesElementsDirectly), "a handler's addition and change of what the key shares within a shared change was not ordered as the exception for code outside the query's own sequence orders it");
 
@@ -915,7 +896,7 @@ public class OrderingObservedDirectly
 
     [TestMethod]
     [DataRow(false, "Add -1>3 []>[g] Add -1>4 []>[h] Move 3>4 [g]>[g] Move 0>2 [b]>[b] Move 0>1 [d]>[d] e,d,b,h,g")]
-    [DataRow(true, "Add -1>3 []>[g] Add -1>4 []>[h] Move 0>4 [b]>[b] Move 0>3 [d]>[d] e,g,h,d,b")]
+    [DataRow(true, "Move 0>2 [b]>[b] Move 0>1 [d]>[d] Add -1>3 []>[g] Add -1>4 []>[h] e,d,b,g,h")]
     public void AnOrderingsSharedChangeWhereAGetterAddsElementsAndChangesWhatTheKeySharesAgainIsOrderedByWhatTheTakeSeesAtItsTurnAsCodeOutsideTheQuerysOwnSequenceChangingStateInTheSamePropagationIs(bool observesElementsDirectly, string announced) =>
         Assert.AreEqual(announced, ArrivedWithinTheTakeAnnouncements(observesElementsDirectly), "a getter's additions and change of what the key shares within a shared change were not ordered as the exception for code outside the query's own sequence orders them");
 

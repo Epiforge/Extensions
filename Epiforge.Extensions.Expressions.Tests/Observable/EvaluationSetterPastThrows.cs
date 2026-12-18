@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Tests.Observable;
 
 /// <summary>
-/// What a node throws as it takes a new value, by telling a node built over it or by disposing of the value it replaced, reaches whatever made the change; it is never held as the node's fault, and the new value is neither replaced by a fault nor disposed of
+/// What a node throws as it takes a new value, by telling a node built over it or by disposing of the value it replaced, is reported, not thrown into whatever made the change; it is never held as the node's fault, and the new value is neither replaced by a fault nor disposed of
 /// </summary>
 [TestClass]
 public class EvaluationSetterPastThrows
@@ -25,6 +25,7 @@ public class EvaluationSetterPastThrows
     {
         int disposals;
         int throwsOnDispose;
+        ThrownOnPurpose? onPurpose;
 
         public int Disposals =>
             Volatile.Read(ref disposals);
@@ -36,11 +37,14 @@ public class EvaluationSetterPastThrows
         {
             Interlocked.Increment(ref disposals);
             if (Interlocked.Exchange(ref throwsOnDispose, 0) != 0)
-                throw new ThingDisposalException();
+                throw onPurpose!.Keep(new ThingDisposalException(), this);
         }
 
-        public void ThrowOnDispose() =>
+        internal void ThrowOnDispose(ThrownOnPurpose onPurpose)
+        {
+            this.onPurpose = onPurpose;
             Volatile.Write(ref throwsOnDispose, 1);
+        }
     }
 
     public sealed class ThingDisposalException :
@@ -116,7 +120,7 @@ public class EvaluationSetterPastThrows
     }
 
     /// <summary>
-    /// Observes a construction of a thing over a node of the kind named, so that the node, taking a change, tells the construction, which throws disposing of the thing it replaces; the change must throw that, and the observation must hold the new thing, not disposed of, and go on taking changes
+    /// Observes a construction of a thing over a node of the kind named, so that the node, taking a change, tells the construction, which throws disposing of the thing it replaces; what that throws must be reported, not thrown into the change, and the observation must hold the new thing, not disposed of, and go on taking changes
     /// </summary>
     [TestMethod]
     [DataRow("member")]
@@ -187,9 +191,12 @@ public class EvaluationSetterPastThrows
         Assert.AreNotEqual(0, observer.CachedObservableExpressions, "the observation was not built by the graph, so this row does not try what it is for");
         var first = observation.Evaluation.Result!;
         Assert.AreEqual(1, first.Rank);
-        first.ThrowOnDispose();
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ValueDisposal);
+        onPurpose.About(first);
+        using var reported = onPurpose.Expect();
+        first.ThrowOnDispose(onPurpose);
         var thrown = Caught(() => change(2));
-        Assert.IsInstanceOfType<ThingDisposalException>(thrown, $"the change did not throw what disposing of the thing replaced threw; it threw {thrown?.GetType().Name ?? "nothing"}");
+        onPurpose.AssertReported(reported, thrown, "the change", 1);
         var (fault, second) = observation.Evaluation;
         Assert.IsNull(fault, $"what disposing of the thing replaced threw was held as a fault: {fault}");
         Assert.AreEqual(2, second?.Rank, "the observation does not hold the new thing");
@@ -204,7 +211,7 @@ public class EvaluationSetterPastThrows
     }
 
     /// <summary>
-    /// A node which itself disposes of the value it replaced, and whose disposing of it throws, keeps the new value and throws what disposing threw to whatever made the change
+    /// A node which itself disposes of the value it replaced, and whose disposing of it throws, keeps the new value, and what disposing threw is reported, not thrown into whatever made the change
     /// </summary>
     [TestMethod]
     [DataRow("new")]
@@ -234,7 +241,10 @@ public class EvaluationSetterPastThrows
         var source = new Source();
         using var observation = observer.Observe(lambda, source);
         var first = observation.Evaluation.Result!;
-        first.ThrowOnDispose();
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ValueDisposal);
+        onPurpose.About(first);
+        using var reported = onPurpose.Expect();
+        first.ThrowOnDispose(onPurpose);
         var thrown = Caught(() =>
         {
             if (kind == "member")
@@ -242,7 +252,7 @@ public class EvaluationSetterPastThrows
             else
                 source.Value = 2;
         });
-        Assert.IsInstanceOfType<ThingDisposalException>(thrown, $"the change did not throw what disposing of the value replaced threw; it threw {thrown?.GetType().Name ?? "nothing"}");
+        onPurpose.AssertReported(reported, thrown, "the change", 1);
         var (fault, second) = observation.Evaluation;
         Assert.IsNull(fault, $"what disposing of the value replaced threw was held as a fault: {fault}");
         Assert.AreEqual(2, second?.Rank, "the observation does not hold the new value");
@@ -276,6 +286,7 @@ public class EvaluationSetterPastThrows
         int fails;
         PropertyChangedEventHandler? propertyChanged;
         int throwOnAdd;
+        ThrownOnPurpose? onPurpose;
 
         public bool Failing =>
             Interlocked.Exchange(ref fails, 0) != 0 ? throw new InvalidOperationException("this part fails the first time it is read") : true;
@@ -285,7 +296,7 @@ public class EvaluationSetterPastThrows
             add
             {
                 if (Interlocked.Exchange(ref throwOnAdd, 0) != 0)
-                    throw new PartAdditionException();
+                    throw onPurpose!.Keep(new PartAdditionException(), this);
                 propertyChanged += value;
             }
             remove => propertyChanged -= value;
@@ -294,8 +305,11 @@ public class EvaluationSetterPastThrows
         public void FailNextRead() =>
             Volatile.Write(ref fails, 1);
 
-        public void ThrowOnNextAdd() =>
+        internal void ThrowOnNextAdd(ThrownOnPurpose onPurpose)
+        {
+            this.onPurpose = onPurpose;
             Volatile.Write(ref throwOnAdd, 1);
+        }
     }
 
     public sealed class PartAdditionException :
@@ -323,7 +337,7 @@ public class EvaluationSetterPastThrows
     }
 
     /// <summary>
-    /// A subexpression shared by two observations which tells one of them of its change, whose evaluation then throws, throws that to whatever made the change, and is not held as faulted: the other observation reading it holds the change
+    /// A subexpression shared by two observations which tells one of them of its change, whose evaluation then throws, reports that rather than throwing it into whatever made the change, and is not held as faulted: the other observation reading it holds the change
     /// </summary>
     [TestMethod]
     public void WhatAnObservationThrowsTakingAChangeOfASharedSubexpressionReachesTheChange()
@@ -344,9 +358,12 @@ public class EvaluationSetterPastThrows
         Assert.IsFalse(throwingObservation.Evaluation.Result);
         Assert.IsFalse(plainObservation.Evaluation.Result);
         throwing.Partner.FailNextRead();
-        throwing.Partner.ThrowOnNextAdd();
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+        onPurpose.About(throwing.Partner);
+        using var reported = onPurpose.Expect();
+        throwing.Partner.ThrowOnNextAdd(onPurpose);
         var thrown = Caught(() => clock.Now = tomorrow.AddHours(9));
-        Assert.IsInstanceOfType<PartAdditionException>(thrown, $"the change did not throw what the observation's evaluation threw; it threw {thrown?.GetType().Name ?? "nothing"}");
+        onPurpose.AssertReported(reported, thrown, "the change", 1);
         Assert.AreEqual((null, true), plainObservation.Evaluation, "an observation of the shared subexpression does not hold the change; what the other observation threw was held as the shared subexpression's fault");
         clock.Now = tomorrow.AddDays(1).AddHours(9);
         Assert.AreEqual((null, false), plainObservation.Evaluation, "an observation of the shared subexpression does not take a later change");

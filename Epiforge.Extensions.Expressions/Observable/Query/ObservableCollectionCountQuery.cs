@@ -12,7 +12,7 @@ sealed class ObservableCollectionCountQuery<TElement>(CollectionObserver collect
         {
             var removedFromCache = observableCollectionQuery.QueryDisposed(this);
             if (removedFromCache)
-                observableCollectionQuery.UnsubscribeDependent(observableCollectionQuerySubscription!);
+                observableCollectionQuery.UnsubscribeDependent(observableCollectionQuerySubscription);
             return removedFromCache;
         }
         return true;
@@ -23,7 +23,7 @@ sealed class ObservableCollectionCountQuery<TElement>(CollectionObserver collect
         if (observableCollectionQuery.OperationFault is { } fault)
             Evaluation = (fault, default);
         else
-            Evaluation = (null, observableCollectionQuery.Count);
+            Evaluation = (null, observableCollectionQuery.HeldCount);
     }
 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)

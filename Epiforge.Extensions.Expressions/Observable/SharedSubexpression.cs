@@ -125,10 +125,10 @@ sealed class SharedSubexpression
             Components.Length;
     }
 
-    static readonly MethodInfo placeholderMethod = typeof(Component).GetMethod(nameof(Component.Unreplaced), BindingFlags.Instance | BindingFlags.NonPublic)!;
-    static readonly MethodInfo readMethod = typeof(SharedSubexpression).GetMethod(nameof(Read), BindingFlags.Instance | BindingFlags.NonPublic)!;
-    static readonly ConstructorInfo slotFaultConstructor = typeof(DirectSlotFault).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, [typeof(Exception)])!;
-    static readonly ConstructorInfo valuesConstructor = typeof(Values).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, [typeof(object[]), typeof(FastEqualityComparer[])])!;
+    static readonly MethodInfo placeholderMethod = OwedInterrupts.Once(static () => typeof(Component).GetMethod(nameof(Component.Unreplaced), BindingFlags.Instance | BindingFlags.NonPublic)!);
+    static readonly MethodInfo readMethod = OwedInterrupts.Once(static () => typeof(SharedSubexpression).GetMethod(nameof(Read), BindingFlags.Instance | BindingFlags.NonPublic)!);
+    static readonly ConstructorInfo slotFaultConstructor = OwedInterrupts.Once(static () => typeof(DirectSlotFault).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, [typeof(Exception)])!);
+    static readonly ConstructorInfo valuesConstructor = OwedInterrupts.Once(static () => typeof(Values).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, [typeof(object[]), typeof(FastEqualityComparer[])])!);
 
     /// <summary>
     /// Marks a slot whose observation has been disposed of, so that an evaluation reaching it afterwards takes nothing which would outlive the observation
@@ -188,13 +188,22 @@ sealed class SharedSubexpression
         ((Component)((ConstantExpression)placeholderCall.Object!).Value!).Expression;
 
     /// <summary>
-    /// Whether a lone subexpression of the type is observed as that type, so that an evaluation yielding what it already holds is compared before it is boxed, which needs code generated at run time for a value type
+    /// Whether a lone subexpression of the type is observed as that type, so that an evaluation yielding what it already holds is compared before it is boxed, which needs code generated at run time for a value type; a structure which could be disposed of is not, so that the box read here is the one it is held by
     /// </summary>
     static bool IsTyped(Type type) =>
-        RuntimeFeature.IsDynamicCodeSupported && type.IsValueType;
+        RuntimeFeature.IsDynamicCodeSupported && type.IsValueType && !MadeInstance.CouldBeStructure(type);
 
-    static bool PinnedAlike(object? x, object? y) =>
-        ReferenceEquals(x, y) || x is ValueType && x.Equals(y);
+    /// <summary>
+    /// Determines whether two pinned values are the same pin without running any code of the consumer's, for finding an observation to share and for deciding whether a unit agrees with its base alike: an object by reference, a string by ordinal comparison, and a value of a primitive type, an enum, or one of the runtime's own value types listed by IsEqualByTheRuntime by its default equality, which is the runtime's; a value of any other value type, or a fault, is taken as another
+    /// </summary>
+    internal static bool PinnedAlike(object? x, object? y) =>
+        ReferenceEquals(x, y) || x is not null && y is not null && x.GetType() == y.GetType() && (x is string xString ? string.Equals(xString, (string)y, StringComparison.Ordinal) : IsEqualByTheRuntime(x.GetType()) && x.Equals(y));
+
+    /// <summary>
+    /// Determines whether a value of the type specified is told the same as another by an equality which runs none of the consumer's code: a primitive, an enum, or one of a fixed list of the runtime's own value types
+    /// </summary>
+    static bool IsEqualByTheRuntime(Type type) =>
+        type.IsPrimitive || type.IsEnum || type == typeof(Guid) || type == typeof(decimal) || type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(TimeSpan);
 
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The array is of object, whose array type every program already has")]
     SharedSubexpression(DirectEngine engine, Component[] components, bool eager)
@@ -255,6 +264,10 @@ sealed class SharedSubexpression
     /// Where the inputs the subexpressions pin begin in the state of an observation of the lambda
     /// </summary>
     internal int ValueOffset;
+    /// <summary>
+    /// For each input the subexpressions pin, the slots in the state of an observation of the lambda holding reads equal to it, the lambda's own or another shared subexpression's, or null where none do
+    /// </summary>
+    internal int[]?[]? EqualReads;
 
     /// <summary>
     /// Takes the shared observation for the inputs an observation pinned, building it where no observation holding those inputs has one
@@ -264,6 +277,7 @@ sealed class SharedSubexpression
     /// </remarks>
     internal ObservableExpression Acquire(object?[] values)
     {
+        PinInputs(values);
         using (ObservedLock.Enter(access, null, LockKind.Access))
             if (Take(values) is { } taken)
                 return taken;
@@ -279,6 +293,62 @@ sealed class SharedSubexpression
             }
             built.Dispose();
             return taken;
+        }
+    }
+
+    /// <summary>
+    /// Copies into a slot the value a slot holding an equal read already holds, yielding whether one did, so that a value nothing announces is pinned once however many places of the lambda read it
+    /// </summary>
+    internal static bool TakeEqualRead(object?[] state, int[]? equalReads, int slot)
+    {
+        if (equalReads is null)
+            return false;
+        for (var i = 0; i < equalReads.Length; ++i)
+            if (state[equalReads[i]] is var held && !ReferenceEquals(held, DirectObservableExpression.Unresolved))
+            {
+                state[slot] = held;
+                return true;
+            }
+        return false;
+    }
+
+    /// <summary>
+    /// The slots holding reads equal to each of a lambda's own reads nothing announces, made by the subexpressions it shares, laid out once all of the lambda's own are known
+    /// </summary>
+    internal sealed class OwnEqualReads
+    {
+        /// <summary>
+        /// For each of the lambda's own reads, the slots holding reads equal to it, or null where none do
+        /// </summary>
+        internal int[]?[] Slots = [];
+
+        /// <summary>
+        /// Copies into the slot of one of the lambda's own reads the value a slot holding an equal read already holds, yielding whether one did
+        /// </summary>
+        internal bool Take(object?[] state, int read, int slot) =>
+            read < Slots.Length && TakeEqualRead(state, Slots[read], slot);
+    }
+
+    /// <summary>
+    /// Reads each input the subexpressions pin which no evaluation of the observation has read yet into its slot, as the subexpressions are taken, so that an input is pinned when an evaluation first reaches what reads it, taking instead the value an equal read the evaluation already reached holds; a read which throws keeps its fault there as its value, which faults the shared observation, and so each observation reading it
+    /// </summary>
+    void PinInputs(object?[] values)
+    {
+        var inputs = Evaluator.FixedSubexpressions;
+        for (var i = 0; i < inputs.Length; ++i)
+        {
+            if (!ReferenceEquals(values[ValueOffset + i], DirectObservableExpression.Unresolved) || EqualReads is { } equalReads && TakeEqualRead(values, equalReads[i], ValueOffset + i))
+                continue;
+            object? value;
+            try
+            {
+                value = DirectObservableExpression.Resolve(inputs[i], null);
+            }
+            catch (Exception ex) when (ex is not ThreadInterruptedException)
+            {
+                value = new DirectSlotFault(ex);
+            }
+            values[ValueOffset + i] = value;
         }
     }
 
@@ -313,7 +383,14 @@ sealed class SharedSubexpression
             shared = Acquire(values);
             values[Slot] = shared;
         }
+        if (!Eager && ReferenceEquals(values[Slot + 1], DirectObservableExpression.Unresolved) && shared.CanChange && EvaluatingFor.Of(values) is { } observation)
+            observation.SubscribeReached(this, shared);
         var (fault, result) = shared.CurrentEvaluation;
+        if (OwedInterrupts.IsInterrupt(fault))
+        {
+            shared.EvaluateIfInterrupted();
+            (fault, result) = shared.CurrentEvaluation;
+        }
         if (fault is not null)
             ExceptionDispatchInfo.Throw(fault);
         if (Components.Length == 1)
@@ -323,6 +400,12 @@ sealed class SharedSubexpression
             slotFault.Info.Throw();
         return value;
     }
+
+    /// <summary>
+    /// Determines whether a call is the reading of a shared subexpression's value, which yields the value as the shared observation holds it
+    /// </summary>
+    internal static bool IsRead(MethodCallExpression methodCallExpression) =>
+        methodCallExpression.Method == readMethod;
 
     internal Expression? ReadFrom(ParameterExpression values, MethodCallExpression placeholderCall)
     {
@@ -352,6 +435,23 @@ sealed class SharedSubexpression
                 break;
             }
         shared.Dispose();
+    }
+
+    /// <summary>
+    /// Takes one more hold of a shared observation which is already held, for another holder of the same inputs, comparing no inputs and so running none of the consumer's code
+    /// </summary>
+    internal void AddHold(ObservableExpression shared)
+    {
+        using (ObservedLock.Enter(access, null, LockKind.Access))
+            for (int i = 0, ii = observations.Count; i < ii; ++i)
+            {
+                var (pinned, observation, held) = observations[i];
+                if (!ReferenceEquals(observation, shared))
+                    continue;
+                observations[i] = (pinned, observation, held + 1);
+                return;
+            }
+        throw new InvalidOperationException("a shared observation was to be held again which nothing holds");
     }
 
     ObservableExpression? Take(object?[] values)

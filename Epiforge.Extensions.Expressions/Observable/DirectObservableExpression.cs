@@ -13,13 +13,25 @@ sealed class DirectSlotUnresolved
 sealed class DirectSlotFault(Exception exception)
 {
     internal readonly ExceptionDispatchInfo Info = ExceptionDispatchInfo.Capture(exception);
+
+    /// <summary>
+    /// Yields what a slot whose resolution threw is to hold: the fault, or, where the resolution was interrupted, nothing, so that the next evaluation to reach the slot resolves it
+    /// </summary>
+    internal static object Of(Exception exception) =>
+        exception is ThreadInterruptedException ? DirectObservableExpression.Unresolved : new DirectSlotFault(exception);
 }
 
 abstract class DirectObservableExpression(ExpressionObserver observer, Type type, bool hasSoleDependent) :
     ObservableExpression(observer, type, false, hasSoleDependent),
+    IGathersRefused,
     IObservableExpressionDependent
 {
     internal static readonly object Unresolved = new DirectSlotUnresolved();
+
+    /// <summary>
+    /// Subscribes to a shared subexpression the evaluation in progress took for the first time, before that evaluation reads its value, so that a change made after the read asks for an evaluation and the evaluation need not be made again
+    /// </summary>
+    internal abstract void SubscribeReached(SharedSubexpression part, ObservableExpression shared);
 
     /// <summary>
     /// Yields what a slot holds, throwing again the fault its resolution threw where that is what it holds
@@ -38,7 +50,7 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
             ParameterExpression => argument,
             MemberExpression { Member: FieldInfo field, Expression: null } => field.GetValue(null),
             MemberExpression { Member: FieldInfo field } memberExpression => Resolve(memberExpression.Expression!, argument) is { } target ? field.GetValue(target) : null,
-            MemberExpression { Member: PropertyInfo property, Expression: null } => property.GetValue(null),
+            MemberExpression { Member: PropertyInfo property, Expression: null } => property.GetValue(null, BindingFlags.DoNotWrapExceptions, null, null, null),
             UnaryExpression { NodeType: ExpressionType.Quote } unaryExpression => unaryExpression.Operand,
             UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } unaryExpression => Resolve(unaryExpression.Operand, argument) is { } operand && unaryExpression.Type.IsInstanceOfType(operand) ? operand : null,
             _ => throw new NotSupportedException($"the analyzer planned a subscription to {expression}, whose value the execution path cannot resolve without invoking something")
@@ -65,6 +77,23 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
         return true;
     }
 
+    void IGathersRefused.GatherRefused(RefusedRecords gathered) =>
+        GatherRefused(gathered);
+
+    internal override void GatherRefused(RefusedRecords gathered)
+    {
+        switch (Volatile.Read(ref attachments))
+        {
+            case DirectSubscriptionAttachment attachment:
+                gathered.Gather(attachment);
+                break;
+            case DirectSubscriptionAttachment[] attached:
+                for (var i = 0; i < attached.Length; ++i)
+                    gathered.Gather(attached[i]);
+                break;
+        }
+    }
+
     private protected override void TearDown()
     {
         ExceptionDispatchInfo? thrown = null;
@@ -84,7 +113,7 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
     }
 
     /// <summary>
-    /// Detaches one attachment as the observation is torn down, going past what removing its handler throws, the first exception being kept to be thrown once every step of tearing down has run
+    /// Detaches one attachment as the observation is torn down, going past what removing its handler throws, the first exception being kept to be thrown once every step of tearing down has run and each later one reported
     /// </summary>
     private protected void Detach(DirectSubscriptionAttachment attachment, ref ExceptionDispatchInfo? thrown)
     {
@@ -94,7 +123,7 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
     }
 
@@ -126,14 +155,31 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
     /// <summary>
     /// Attaches one site to whatever its source resolves to now, which is <c>null</c> where that value notifies of nothing the site wants
     /// </summary>
+    /// <remarks>
+    /// Where the value refuses the handler, its refusal is reported, the site is left unattached, and what the value announces is not followed, the evaluation keeping what it read; where no observation handed to a consumer depends on this one, the refusal is thrown as it was
+    /// </remarks>
     private protected DirectSubscriptionAttachment? AttachSite(DirectSubscriptionSite site, object? argument, object?[] state, int linkOffset)
     {
         var source = site.ResolveSource(argument, state, linkOffset);
-        return source is null || site.ResolveKind(source) is var kind && kind is DirectSubscriptionKind.None ? null : observer.DirectSubscriptions.Attach(source, kind, site.PropertyName, this, site.ForcesNotification, (byte)site.DeferredGroup);
+        if (source is null || site.ResolveKind(source) is var kind && kind is DirectSubscriptionKind.None)
+            return null;
+        try
+        {
+            return observer.DirectSubscriptions.AttachRemaking(source, kind, site.PropertyName, this, site.ForcesNotification, (byte)site.DeferredGroup, site.RemakeBits);
+        }
+        catch (SourceIdentityException identityThrew)
+        {
+            HoldIdentityFault(identityThrew.InnerException!);
+            return null;
+        }
+        catch (Exception ex) when (ex is not ThreadAbortException && ReportsHousekeeping(ex))
+        {
+            return null;
+        }
     }
 
     /// <summary>
-    /// Attaches the sites outside every deferred operand, which an observation is attached to for as long as it lives
+    /// Attaches the sites outside every deferred operand, which an observation is attached to for as long as it lives, keeping only the attachments made, so that a site whose object refused its handler leaves no place behind
     /// </summary>
     private protected void Attach(DirectSubscriptionSite[] sites, object? argument, object?[] state, int linkOffset)
     {
@@ -155,7 +201,13 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
             }
             attached[index++] = attachment;
         }
-        attachments = attached;
+        attachments = index switch
+        {
+            0 => null,
+            1 when attached!.Length > 1 => attached[0],
+            _ when index < attached!.Length => attached[..index],
+            _ => attached
+        };
     }
 
     internal void ClearDeferred() =>
@@ -204,6 +256,11 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
     private protected abstract void OnSharedChanged();
 
     /// <summary>
+    /// Holds what a source of a value type threw as a site was attached to it as this observation's fault, for as long as it lives
+    /// </summary>
+    private protected abstract void HoldIdentityFault(Exception thrown);
+
+    /// <summary>
     /// Determines whether the last evaluation entered the specified operand not always evaluated, and so read the members read within it; a change of a member it did not read is not heeded
     /// </summary>
     private protected virtual bool Heeds(int group) =>
@@ -216,8 +273,15 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
     {
     }
 
-    internal void OnSourceChanged(bool forcesNotification, int group)
+    /// <summary>
+    /// The bits of the held slots changes of contents asked to be made again which no evaluation has marked yet, set by the thread told of the change before it asks for an evaluation and taken by the thread evaluating as it begins, so that whichever evaluates after the change marks them
+    /// </summary>
+    private protected long pendingRemakes;
+
+    internal void OnSourceChanged(bool forcesNotification, int group, long remakeBits)
     {
+        if (remakeBits != 0)
+            Interlocked.Or(ref pendingRemakes, remakeBits);
         if (group != 0 && !Heeds(group))
         {
             ReleaseUnread();
@@ -235,7 +299,10 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
 class DirectObservableExpression<TArgument, TResult> :
     DirectObservableExpression,
     IEvaluationAnnouncer,
-    IObservableExpression<TArgument, TResult>
+    IHandlerFaultReporter,
+    IHousekeepingReporter,
+    IObservableExpression<TArgument, TResult>,
+    IRelinquishesMade
 {
     static readonly bool sharesBooleanBoxes = typeof(TResult) == typeof(bool);
     static readonly TResult trueResult = typeof(TResult) == typeof(bool) ? (TResult)(object)true : default!;
@@ -299,12 +366,26 @@ class DirectObservableExpression<TArgument, TResult> :
         }
     }
 
+    (Exception? Fault, object? Result) IObservableExpression.Evaluation
+    {
+        get
+        {
+            using var call = OwedInterrupts.MayThrow(this, "a read");
+            observer.Owed.TryAgainToRead();
+            ObserverReports.Reads(observer.Engine.Values);
+            return call.Done(Evaluation);
+        }
+    }
+
     (Exception? Fault, TResult Result) IObservableExpression<TResult>.Evaluation
     {
         get
         {
+            using var call = OwedInterrupts.MayThrow(this, "a read");
+            observer.Owed.TryAgainToRead();
+            ObserverReports.Reads(observer.Engine.Values);
             var (fault, result) = Decode(Volatile.Read(ref announcedState));
-            return (fault, (TResult)result!);
+            return call.Done((fault, (TResult)result!));
         }
     }
 
@@ -316,14 +397,107 @@ class DirectObservableExpression<TArgument, TResult> :
 
     public event PropertyChangedEventHandler? PropertyChanged
     {
-        add => EventHandlers.AddToLoneOrSeveral(ref propertyChanged, value);
-        remove => EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanged, value);
+        add
+        {
+            using var call = OwedInterrupts.ThrowFree(this, "adding a handler");
+            observer.Owed.TryAgainToRead();
+            EventHandlers.AddToLoneOrSeveral(ref propertyChanged, value);
+        }
+        remove
+        {
+            using var call = OwedInterrupts.MayThrow(this, "removing a handler");
+            observer.Owed.TryAgainToRead();
+            EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanged, value);
+            call.Done();
+        }
     }
 
     public event PropertyChangingEventHandler? PropertyChanging
     {
-        add => EventHandlers.AddToLoneOrSeveral(ref propertyChanging, value);
-        remove => EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanging, value);
+        add
+        {
+            using var call = OwedInterrupts.ThrowFree(this, "adding a handler");
+            observer.Owed.TryAgainToRead();
+            EventHandlers.AddToLoneOrSeveral(ref propertyChanging, value);
+        }
+        remove
+        {
+            using var call = OwedInterrupts.MayThrow(this, "removing a handler");
+            observer.Owed.TryAgainToRead();
+            EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanging, value);
+            call.Done();
+        }
+    }
+
+    internal override void GatherRefused(RefusedRecords gathered)
+    {
+        base.GatherRefused(gathered);
+        var shared = evaluator.Shared;
+        for (var i = 0; i < shared.Length; ++i)
+            if (Volatile.Read(ref state[shared[i].Slot]) is ObservableExpression sharedSubexpression)
+                sharedSubexpression.GatherRefused(gathered);
+    }
+
+    RelinquishedValues? IRelinquishesMade.Relinquish(object value)
+    {
+        List<object>? relinquished = null;
+        var disposed = evaluator.DisposedHeldSlots;
+        for (var i = 0; i < disposed.Length; ++i)
+            if (DirectRemake.HeldIn(state[disposed[i]]) is { } held && !ReferenceEquals(held, Unresolved) && held is not DirectSlotFault && Holds(value, held))
+            {
+                state[disposed[i]] = Unresolved;
+                (relinquished ??= []).Add(held);
+            }
+        if (relinquished is null)
+            Adopt(value, ref relinquished);
+        return relinquished is null ? null : new RelinquishedValues(observer, LastingReporter, relinquished);
+    }
+
+    /// <summary>
+    /// Takes over the retiring values the value specified is, or which a part of it holds, which a disposal waiting for them will leave to the consumer
+    /// </summary>
+    static void Adopt(object value, ref List<object>? adopted)
+    {
+        if (value is ITuple tuple)
+        {
+            for (int i = 0, ii = tuple.Length; i < ii; ++i)
+                if (tuple[i] is { } part)
+                    Adopt(part, ref adopted);
+        }
+        else if (DirectRemake.Adopt(value) is { } taken)
+            (adopted ??= []).Add(taken);
+    }
+
+    bool IRelinquishesMade.Made(object value)
+    {
+        var disposed = evaluator.DisposedHeldSlots;
+        for (var i = 0; i < disposed.Length; ++i)
+            if (DirectRemake.HeldIn(state[disposed[i]]) is { } held && !ReferenceEquals(held, Unresolved) && held is not DirectSlotFault && DirectRemake.HoldsInstance(value, held))
+                return true;
+        return false;
+    }
+
+    void IRelinquishesMade.MarkRetiring(object value)
+    {
+        var disposed = evaluator.DisposedHeldSlots;
+        for (var i = 0; i < disposed.Length; ++i)
+            if (DirectRemake.HeldIn(state[disposed[i]]) is { } held && !ReferenceEquals(held, Unresolved) && held is not DirectSlotFault && Holds(value, held))
+                DirectRemake.Retiring(held);
+    }
+
+    /// <summary>
+    /// Determines whether a value is the very instance specified, or is a tuple a part of which holds it
+    /// </summary>
+    static bool Holds(object value, object held)
+    {
+        if (MadeInstance.IsSame(value, held))
+            return true;
+        if (value is not ITuple tuple)
+            return false;
+        for (int i = 0, ii = tuple.Length; i < ii; ++i)
+            if (tuple[i] is { } part && Holds(part, held))
+                return true;
+        return false;
     }
 
     /// <summary>
@@ -342,24 +516,19 @@ class DirectObservableExpression<TArgument, TResult> :
         }
         var disposed = evaluator.DisposedHeldSlots;
         for (var i = 0; i < disposed.Length; ++i)
-            if (state[disposed[i]] is { } value && !ReferenceEquals(value, Unresolved) && value is not DirectSlotFault)
-                try
-                {
-                    observer.DisposeIfPossible(value);
-                }
-                catch (Exception ex)
-                {
-                    thrown ??= ExceptionDispatchInfo.Capture(ex);
-                }
+            if (DirectRemake.HeldIn(state[disposed[i]]) is { } value && !ReferenceEquals(value, Unresolved) && value is not DirectSlotFault)
+                observer.Engine.Values.LetGoOf(value, LastingReporter);
+        for (var waiting = DirectRemake.TakeWaiting(state, evaluator.WaitingSlot); waiting is not null; waiting = waiting.Next)
+            observer.Engine.Values.LetGoOf(waiting.Value, LastingReporter, true);
         var shared = evaluator.Shared;
         for (var i = 0; i < shared.Length; ++i)
             try
             {
-                ReleaseShared(i);
+                ReleaseShared(shared[i]);
             }
             catch (Exception ex)
             {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
+                Keep(ref thrown, ex);
             }
         thrown?.Throw();
     }
@@ -391,16 +560,100 @@ class DirectObservableExpression<TArgument, TResult> :
     void IEvaluationAnnouncer.ClearPendingNotification() =>
         Volatile.Write(ref notificationPending, false);
 
+    /// <summary>
+    /// What few observations need: the handlers of <see cref="INotifyDisposing.Disposing"/> and <see cref="INotifyDisposed.Disposed"/>, and what a query, or the listener of one, built the observation for; made the first time one is needed, so that an observation needing none of them costs one reference
+    /// </summary>
+    sealed class Rarely
+    {
+        internal EventHandler[]? Disposed;
+        internal EventHandler[]? Disposing;
+        internal IHousekeepingReporter? Reporter;
+        /// <summary>
+        /// What a source of a value type threw as a site was attached to it, its hash code or its equality, which the observation holds as its fault for as long as it lives rather than evaluating; kept here, since only an observation a query builds or one whose source threw needs it
+        /// </summary>
+        internal Exception? IdentityFault;
+    }
+
+    /// <summary>
+    /// Gets whether a source of a value type threw as a site was attached to it, so that the observation holds that as its fault rather than evaluating
+    /// </summary>
+    private protected bool IdentityFaulted =>
+        Volatile.Read(ref rarely)?.IdentityFault is not null;
+
+    private protected override void HoldIdentityFault(Exception thrown)
+    {
+        MakeRarely().IdentityFault = thrown;
+        Evaluation = (thrown, defaultResult);
+    }
+
+    Rarely? rarely = BuildingFor.Owner is { } building ? new() { Reporter = building } : null;
+
+    Rarely MakeRarely()
+    {
+        if (Volatile.Read(ref rarely) is { } made)
+            return made;
+        Interlocked.CompareExchange(ref rarely, new(), null);
+        return rarely!;
+    }
+
+    event EventHandler? INotifyDisposed.Disposed
+    {
+        add => EventHandlers.Add(ref MakeRarely().Disposed, value);
+        remove
+        {
+            if (Volatile.Read(ref rarely) is { } made)
+                EventHandlers.Remove(ref made.Disposed, value);
+        }
+    }
+
+    event EventHandler? INotifyDisposing.Disposing
+    {
+        add => EventHandlers.Add(ref MakeRarely().Disposing, value);
+        remove
+        {
+            if (Volatile.Read(ref rarely) is { } made)
+                EventHandlers.Remove(ref made.Disposing, value);
+        }
+    }
+
+    /// <remarks>
+    /// What a handler of <see cref="INotifyDisposing.Disposing"/> or <see cref="INotifyDisposed.Disposed"/> throws is reported, as what a handler of the evaluation's change throws is, and so is what tearing down throws, which disposal never throws (R2-7)
+    /// </remarks>
     void IDisposable.Dispose()
     {
-        Volatile.Write(ref disposing, 1);
-        Dispose();
+        if (Interlocked.Exchange(ref disposing, 1) != 0)
+            return;
+        using var call = OwedInterrupts.ThrowFree(this, "a disposal");
+        using var reports = new ObserverReports(observer.Engine.Values);
+        var e = EventArgs.Empty;
+        if (Volatile.Read(ref rarely) is { } before)
+            EventHandlers.Raise(Volatile.Read(ref before.Disposing), this, e, this);
+        if (evaluator.IsShared)
+            Dispose();
+        else
+            try
+            {
+                using (BuildingFor.Releasing(this))
+                    Dispose();
+            }
+            catch (Exception ex) when (ex is not ThreadAbortException)
+            {
+                var (kind, subject) = HousekeepingFaults.RoleOf(ex, ObserverFaultKind.LibraryDefect);
+                ReportsHousekeeping(ex, kind, subject);
+            }
+        if (IsDisposed && Volatile.Read(ref rarely) is { } after)
+            EventHandlers.Raise(Volatile.Read(ref after.Disposed), this, e, this);
+        call.Done();
     }
 
     protected override void Evaluate()
     {
+        if (IdentityFaulted)
+            return;
         try
         {
+            MarkRemakes();
+            FirstListening.Settle();
             var value = evaluator.Evaluate(argument, state);
             if (!IsCurrentResult(value))
                 Evaluation = (null, Box(value));
@@ -443,11 +696,87 @@ class DirectObservableExpression<TArgument, TResult> :
         RaiseIfEvaluationChanged();
     }
 
+    /// <summary>
+    /// Marks the held slots changes of contents asked to be made again since the last evaluation began, as an evaluation begins
+    /// </summary>
+    private protected void MarkRemakes()
+    {
+        if (Volatile.Read(ref pendingRemakes) != 0)
+            DirectRemake.Mark(state, evaluator.RemakeSlots, Interlocked.Exchange(ref pendingRemakes, 0));
+    }
+
+    private protected override void DisposeWaiting()
+    {
+        if (DirectRemake.TakeWaiting(state, evaluator.WaitingSlot) is not { } waiting)
+            return;
+        if (PropagationScope.IsPropagating)
+            PropagationScope.Enlist(new WaitingDisposal(this, waiting));
+        else
+            DisposeOf(waiting);
+    }
+
+    /// <summary>
+    /// Disposes of values held slots made again replaced or found equal, once nothing can hold them
+    /// </summary>
+    void DisposeOf(DirectWaiting? waiting)
+    {
+        for (; waiting is not null; waiting = waiting.Next)
+            observer.Engine.Values.LetGoOf(waiting.Value, LastingReporter, true);
+    }
+
+    /// <summary>
+    /// Disposes of the values an evaluation's held slots made again replaced or found equal once the propagation which announces the evaluation has announced it, enlisted after the observation's own announcement
+    /// </summary>
+    sealed class WaitingDisposal(DirectObservableExpression<TArgument, TResult> observation, DirectWaiting waiting) :
+        IEvaluationAnnouncer
+    {
+        public void ClearPendingNotification()
+        {
+        }
+
+        public void RaiseEvaluationChanged()
+        {
+        }
+
+        public void RaiseEvaluationChanging()
+        {
+        }
+
+        public void RaisePendingNotification() =>
+            observation.DisposeOf(waiting);
+
+        public void ReportHousekeeping(Exception exception, ObserverFaultKind kind, object? subject) =>
+            observation.ReportsHousekeeping(exception, kind, subject);
+
+        public bool ResultEquals(object? x, object? y) =>
+            false;
+    }
+
     void IEvaluationAnnouncer.RaiseEvaluationChanged() =>
-        EventHandlers.RaiseLoneOrSeveral(Volatile.Read(ref propertyChanged), this, EvaluationPropertyChangedEventArgs);
+        EventHandlers.RaiseLoneOrSeveral(Volatile.Read(ref propertyChanged), this, EvaluationPropertyChangedEventArgs, this);
 
     void IEvaluationAnnouncer.RaiseEvaluationChanging() =>
-        EventHandlers.RaiseLoneOrSeveral(Volatile.Read(ref propertyChanging), this, EvaluationPropertyChangingEventArgs);
+        EventHandlers.RaiseLoneOrSeveral(Volatile.Read(ref propertyChanging), this, EvaluationPropertyChangingEventArgs, this);
+
+    void IHandlerFaultReporter.ReportHandlerFault(Exception exception, Delegate handler) =>
+        observer.Report(exception, ObserverFaultKind.ConsumerHandler, handler.Target, this);
+
+    void IHousekeepingReporter.ReportHousekeeping(Exception exception, ObserverFaultKind kind, object? subject) =>
+        ReportsHousekeeping(exception, kind, subject);
+
+    public override IHousekeepingReporter? HousekeepingReporter =>
+        evaluator.IsShared ? base.HousekeepingReporter : Volatile.Read(ref rarely)?.Reporter ?? this;
+
+    public override bool ReportsHousekeeping(Exception exception, ObserverFaultKind kind, object? subject)
+    {
+        if (evaluator.IsShared)
+            return base.ReportsHousekeeping(exception, kind, subject);
+        if (Volatile.Read(ref rarely)?.Reporter is { } building)
+            building.ReportHousekeeping(exception, kind, subject);
+        else
+            observer.Report(exception, kind, subject, this);
+        return true;
+    }
 
     void RaiseIfEvaluationChanged() =>
         EvaluationAnnouncement.RaiseIfEvaluationChanged(this, observer, this, ref announcedState, ref notificationForced);
@@ -459,11 +788,28 @@ class DirectObservableExpression<TArgument, TResult> :
     }
 
     /// <summary>
+    /// Lets go of a shared subexpression an evaluation took after the observation was let go of, as what reports for it, so that a teardown of the subexpression left to yet another thread reports what it meets to this observation, and what tearing it down here throws is reported as the housekeeping it is rather than becoming the fault of an observation no one holds (R5b's class at the observation's own release of what it shares)
+    /// </summary>
+    void ReleaseSharedTakenAfterRelease(SharedSubexpression part)
+    {
+        using (BuildingFor.Releasing(this))
+            try
+            {
+                ReleaseShared(part);
+            }
+            catch (Exception ex) when (ex is not ThreadAbortException)
+            {
+                var (kind, subject) = HousekeepingFaults.RoleOf(ex, ObserverFaultKind.LibraryDefect);
+                ReportsHousekeeping(ex, kind, subject);
+            }
+    }
+
+    /// <summary>
     /// Lets go of a shared subexpression the observation took, leaving its slots retired so that nothing reaching them afterwards takes it again
     /// </summary>
-    void ReleaseShared(int index)
+    void ReleaseShared(SharedSubexpression part)
     {
-        var slot = evaluator.Shared[index].Slot;
+        var slot = part.Slot;
         var taken = state[slot];
         state[slot] = SharedSubexpression.Retired;
         if (taken is not ObservableExpression shared)
@@ -472,12 +818,12 @@ class DirectObservableExpression<TArgument, TResult> :
         state[slot + 1] = SharedSubexpression.Retired;
         try
         {
-            if (subscription is not null)
-                shared.UnsubscribeDependent(subscription);
+            part.Release(shared);
         }
         finally
         {
-            evaluator.Shared[index].Release(shared);
+            if (subscription is not null)
+                shared.UnsubscribeDependent(subscription);
         }
     }
 
@@ -501,9 +847,16 @@ class DirectObservableExpression<TArgument, TResult> :
             state[slot + 1] = taken.SubscribeDependent(this);
             subscribed = true;
             if (Volatile.Read(ref released) != 0)
-                ReleaseShared(i);
+                ReleaseSharedTakenAfterRelease(shared[i]);
         }
         return subscribed;
+    }
+
+    internal override void SubscribeReached(SharedSubexpression part, ObservableExpression shared)
+    {
+        state[part.Slot + 1] = shared.SubscribeDependent(this);
+        if (Volatile.Read(ref released) != 0)
+            ReleaseSharedTakenAfterRelease(part);
     }
 
     /// <summary>
@@ -517,16 +870,16 @@ class DirectObservableExpression<TArgument, TResult> :
         if (!comparesBeforeBoxing)
             return false;
         var current = CurrentEvaluation;
-        return current.Fault is null && current.Result is TResult result && EqualityComparer<TResult>.Default.Equals(result, value);
+        return current.Fault is null && current.Result is TResult result && !DirectRemake.IsRetiring(result, value) && EqualityComparer<TResult>.Default.Equals(result, value);
     }
 
     /// <summary>
-    /// Takes a result where the consumer decides by a comparer of its own whether it changed: one the comparer holds equal to the result held is left, and any other is taken, whether or not the two are equal by default equality, as is the first, which is compared with nothing
+    /// Takes a result where the consumer decides by a comparer of its own whether it changed: one the comparer holds equal to the result held is left, and any other is taken, whether or not the two are equal by default equality, as is the first, which is compared with nothing, and as is one replacing a result held slots made again let go of, which is retiring, compared by nothing
     /// </summary>
     private protected void TakeCompared(TResult value, IEqualityComparer<TResult> comparer)
     {
         var current = CurrentEvaluation;
-        if (current.Fault is null && (current.Result is TResult held ? value is not null && !ReferenceEquals(current.Result, defaultResult) && comparer.Equals(held, value) : value is null))
+        if (current.Fault is null && (current.Result is TResult held ? value is not null && !ReferenceEquals(current.Result, defaultResult) && !DirectRemake.IsRetiring(held, value) && comparer.Equals(held, value) : value is null))
             return;
         ReplaceResult(Box(value));
     }
@@ -542,6 +895,7 @@ class DirectObservableExpression<TArgument, TResult> :
         try
         {
             AcquireShared();
+            ObservationSeams.Attaching?.Invoke(this);
             Attach(evaluator.Sites!, argument, state, evaluator.LinkOffset);
             EvaluateIfNotDeferred();
         }
@@ -655,9 +1009,12 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
 
     protected override void Evaluate()
     {
+        if (IdentityFaulted)
+            return;
         var moved = false;
         var owed = false;
         var repeats = 0;
+        var interrupted = default(EvaluatingFor.Frame);
         while (true)
         {
             try
@@ -665,7 +1022,11 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
                 owed = false;
                 MarkLinksUnreached();
                 Array.Clear(state, evaluator.ReachedOffset, evaluator.DeferredGroupCount);
+                MarkRemakes();
+                FirstListening.Settle();
+                interrupted = EvaluatingFor.Begin(state, this);
                 var value = evaluator.Evaluate(argument, state);
+                EvaluatingFor.End(state, interrupted);
                 SettleUnreachedLinks();
                 var again = AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared();
                 if (!moved && AttachChangedLinks())
@@ -679,11 +1040,14 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
             }
             catch (Exception ex)
             {
-                SettleUnreachedLinks();
+                var isInterrupt = OwedInterrupts.Owe(ex);
+                EvaluatingFor.End(state, interrupted);
+                if (!isInterrupt)
+                    SettleUnreachedLinks();
                 var again = AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared();
                 if (!moved && AttachChangedLinks())
                     again = moved = true;
-                if (again)
+                if (again && !isInterrupt)
                     continue;
                 Evaluation = (ex, defaultResult);
                 observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, ex, "{Expression} faulted: {Fault}", Expression, ex);
@@ -697,9 +1061,12 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
     /// </summary>
     private protected void EvaluateComparing()
     {
+        if (IdentityFaulted)
+            return;
         var moved = false;
         var owed = false;
         var repeats = 0;
+        var interrupted = default(EvaluatingFor.Frame);
         while (true)
         {
             try
@@ -707,7 +1074,11 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
                 owed = false;
                 MarkLinksUnreached();
                 Array.Clear(state, evaluator.ReachedOffset, evaluator.DeferredGroupCount);
+                MarkRemakes();
+                FirstListening.Settle();
+                interrupted = EvaluatingFor.Begin(state, this);
                 var value = evaluator.Evaluate(argument, state);
+                EvaluatingFor.End(state, interrupted);
                 SettleUnreachedLinks();
                 var again = AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared();
                 if (!moved && AttachChangedLinks())
@@ -720,11 +1091,14 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
             }
             catch (Exception ex)
             {
-                SettleUnreachedLinks();
+                var isInterrupt = OwedInterrupts.Owe(ex);
+                EvaluatingFor.End(state, interrupted);
+                if (!isInterrupt)
+                    SettleUnreachedLinks();
                 var again = AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared();
                 if (!moved && AttachChangedLinks())
                     again = moved = true;
-                if (again)
+                if (again && !isInterrupt)
                     continue;
                 Evaluation = (ex, defaultResult);
                 observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, ex, "{Expression} faulted: {Fault}", Expression, ex);
@@ -755,6 +1129,13 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
         if (++repeats > 1)
             Interlocked.Exchange(ref reachedGroups, -1);
         return true;
+    }
+
+    internal override void GatherRefused(RefusedRecords gathered)
+    {
+        base.GatherRefused(gathered);
+        for (int slot = evaluator.DeferredAttachmentOffset, end = slot + evaluator.DeferredSites.Length; slot < end; ++slot)
+            gathered.Gather(Volatile.Read(ref state[slot]));
     }
 
     private protected override void DetachDeferred(ref ExceptionDispatchInfo? thrown)
@@ -830,7 +1211,7 @@ class LinkingDirectObservableExpression<TArgument, TResult> :
         TryDoBetweenEvaluations();
 
     /// <remarks>
-    /// Letting go is done as an evaluation is, by a thread which holds the observation, so that it is never done beside an evaluation which is entering the operand and attaching through the same value. Where an evaluation is under way nothing is let go of: what stays attached is let go of when the observation is next told of a change it does not heed, or attached afresh when the operand is next entered
+    /// Letting go is done as an evaluation is, by a thread which holds the observation, so that it is never done beside an evaluation which is entering the operand and attaching through the same value. Where an evaluation is under way nothing is let go of: what stays attached is let go of when the observation is next told of a change it does not heed, or attached afresh when the operand is next entered. A link which a site outside every operand not entered also follows is read by each evaluation, so what it reaches is known and nothing through it is let go of; letting go of it would have the next evaluation find it moved and attach every site following it again, the ones not heeded too, and a change announced to them would let go of it once more, without end
     /// </remarks>
     private protected override void BetweenEvaluations()
     {
@@ -840,7 +1221,7 @@ class LinkingDirectObservableExpression<TArgument, TResult> :
         for (var s = 0; s < linkSites.Length; ++s)
         {
             var site = sites[linkSites[s]];
-            if (site.DeferredGroup == 0 || Heeds(site.DeferredGroup))
+            if (site.DeferredGroup == 0 || Heeds(site.DeferredGroup) || IsLinkHeeded(sites, linkSites, site.Link))
                 continue;
             Interlocked.Exchange(ref state[evaluator.AttachedLinkOffset + site.Link], null);
             Interlocked.Exchange(ref state[evaluator.LinkOffset + site.Link], Unresolved);
@@ -848,6 +1229,20 @@ class LinkingDirectObservableExpression<TArgument, TResult> :
                 Detach(attachment, ref thrown);
         }
         thrown?.Throw();
+    }
+
+    /// <summary>
+    /// Determines whether a site outside every operand the last evaluation did not enter follows the specified link
+    /// </summary>
+    bool IsLinkHeeded(DirectSubscriptionSite[] sites, int[] linkSites, int link)
+    {
+        for (var s = 0; s < linkSites.Length; ++s)
+        {
+            var site = sites[linkSites[s]];
+            if (site.Link == link && (site.DeferredGroup == 0 || Heeds(site.DeferredGroup)))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -883,5 +1278,12 @@ class LinkingDirectObservableExpression<TArgument, TResult> :
             if (Interlocked.Exchange(ref state[slot], null) is DirectSubscriptionAttachment attachment)
                 Detach(attachment, ref thrown);
         thrown?.Throw();
+    }
+
+    internal override void GatherRefused(RefusedRecords gathered)
+    {
+        base.GatherRefused(gathered);
+        for (int slot = evaluator.LinkAttachmentOffset, end = slot + evaluator.LinkSites.Length; slot < end; ++slot)
+            gathered.Gather(Volatile.Read(ref state[slot]));
     }
 }

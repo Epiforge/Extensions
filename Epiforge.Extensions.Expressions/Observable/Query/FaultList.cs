@@ -35,19 +35,6 @@ class FaultList
         return false;
     }
 
-    /// <summary>
-    /// Rebuilds the operation fault around a change to one occurrence's fault without comparing elements, for when comparing them threw: the entry wrapping the old fault is removed and one wrapping the new fault is added
-    /// </summary>
-    public static Exception? ExchangeElementFaultByReference(Exception? operationFault, object? element, Exception? oldFault, Exception? newFault)
-    {
-        var faultList = new FaultList(operationFault);
-        if (oldFault is not null)
-            faultList.RemoveElementOccurrenceByReference(element, oldFault);
-        if (newFault is not null)
-            faultList.Add(new EvaluationFaultException(element, newFault));
-        return faultList.Fault;
-    }
-
     public static bool ExchangeKeyFault<TKey>(Exception? operationFault, TKey key, IEqualityComparer<TKey> keyComparer, Exception? oldFault, Exception? newFault, out Exception? newOperationFault)
     {
         var addedFault = oldFault is null && newFault is not null;
@@ -150,7 +137,7 @@ class FaultList
     {
         if (observableExpression.Evaluation.Fault is { } fault)
         {
-            Add(new EvaluationFaultException(observableExpression.Argument, fault));
+            Add(new EvaluationFaultException(observableExpression.Argument, fault, observableExpression));
             return true;
         }
         return false;
@@ -200,35 +187,58 @@ class FaultList
     public void Clear() =>
         exceptions?.Clear();
 
-    public bool RemoveElementOccurrence<TElement>(TElement element, IEqualityComparer<TElement> elementComparer)
-    {
-        if (exceptions is not { } listed)
-            return false;
-        for (int i = 0, ii = listed.Count; i < ii; ++i)
-            if (listed[i] is EvaluationFaultException elementFault && IsFaultOf(elementFault, element, elementComparer))
-            {
-                listed.RemoveAt(i);
-                return true;
-            }
-        return false;
-    }
-
     /// <summary>
-    /// Removes the fault recorded for an occurrence of an element without comparing elements, for when comparing them threw: the entry wrapping the occurrence's fault, or else the first recorded for the element itself
+    /// Removes the fault recorded for an occurrence, found by the object the query owns which names it, so that no code of the element's runs as the query keeps its faults and no entry of another occurrence is taken in its place, even where both wrap one exception
     /// </summary>
-    public bool RemoveElementOccurrenceByReference(object? element, Exception fault)
+    public bool RemoveOccurrence(object occurrence)
     {
         if (exceptions is not { } listed)
             return false;
-        var found = listed.FindIndex(exception => exception is EvaluationFaultException elementFault && ReferenceEquals(elementFault.InnerException, fault));
-        if (found < 0)
-            found = listed.FindIndex(exception => exception is EvaluationFaultException elementFault && ReferenceEquals(elementFault.Element, element));
+        var found = listed.FindIndex(exception => exception is EvaluationFaultException elementFault && ReferenceEquals(elementFault.Occurrence, occurrence));
         if (found < 0)
             return false;
         listed.RemoveAt(found);
         return true;
     }
 
+    /// <summary>
+    /// Removes every fault recorded for the occurrences an object the query owns names, and the entry showing it owed an answer where it is, found by reference, so that no code of the element's runs as the query keeps its faults
+    /// </summary>
+    public int RemoveOccurrences(object occurrence) =>
+        exceptions?.RemoveAll(exception => exception is EvaluationFaultException elementFault && ReferenceEquals(elementFault.Occurrence, occurrence) || exception is UnsettledUnitException owed && ReferenceEquals(owed.Occurrence, occurrence)) ?? 0;
+
+    /// <summary>
+    /// Names by another object the occurrences an operation fault names by one, as a query hands those occurrences to another object which it owns
+    /// </summary>
+    public static void Retarget(Exception? operationFault, object from, object to)
+    {
+        if (operationFault is AggregateException aggregate)
+        {
+            foreach (var exception in aggregate.InnerExceptions)
+                if (exception is EvaluationFaultException elementFault && ReferenceEquals(elementFault.Occurrence, from))
+                    elementFault.Occurrence = to;
+        }
+        else if (operationFault is EvaluationFaultException elementFault && ReferenceEquals(elementFault.Occurrence, from))
+            elementFault.Occurrence = to;
+    }
+
+    /// <summary>
+    /// Removes an exception listed, found by reference
+    /// </summary>
+    public bool Remove(Exception exception)
+    {
+        if (exceptions is not { } listed)
+            return false;
+        var found = listed.FindIndex(listedException => ReferenceEquals(listedException, exception));
+        if (found < 0)
+            return false;
+        listed.RemoveAt(found);
+        return true;
+    }
+
+    /// <summary>
+    /// Removes every fault recorded for a key or element, and the entry showing it owed an answer where it is
+    /// </summary>
     public int RemoveKey<TKey>(TKey key, IEqualityComparer<TKey> keyComparer) =>
-        exceptions?.RemoveAll(exception => exception is EvaluationFaultException elementFault && IsFaultOf(elementFault, key, keyComparer)) ?? 0;
+        exceptions?.RemoveAll(exception => exception is EvaluationFaultException elementFault && IsFaultOf(elementFault, key, keyComparer) || exception is UnsettledUnitException owed && (owed.Element is TKey owedKey ? keyComparer.Equals(owedKey, key) : owed.Element is null && key is null)) ?? 0;
 }

@@ -53,6 +53,58 @@ public sealed class DirectSubscriptionAnalyzer
             RuntimeHelpers.GetHashCode(obj);
     }
 
+    /// <summary>
+    /// Finds the shared subexpressions an evaluation reaches, at their first position, past only nodes which cannot throw, visiting in .NET's order of evaluation: a parameter, a constant, a field of a closure the compiler made, unchecked arithmetic other than division and remainder, comparisons of primitives, the boolean operators, and conversions which cannot fail; reading a shared subexpression can throw, as it throws what it faulted with
+    /// </summary>
+    sealed class ThrowFreeReach :
+        ExpressionVisitor
+    {
+        ThrowFreeReach(List<MethodCallExpression> shared) =>
+            this.shared = new(shared, ReferenceEqualityComparer.Instance);
+
+        bool canHaveThrown;
+        readonly HashSet<object> reachedSafely = new(ReferenceEqualityComparer.Instance);
+        readonly HashSet<object> seen = new(ReferenceEqualityComparer.Instance);
+        readonly HashSet<object> shared;
+
+        internal static HashSet<object> Of(Expression expression, List<MethodCallExpression> shared)
+        {
+            var reach = new ThrowFreeReach(shared);
+            reach.Visit(expression);
+            return reach.reachedSafely;
+        }
+
+        static bool CannotThrow(Expression node) =>
+            node switch
+            {
+                ParameterExpression or ConstantExpression or DefaultExpression => true,
+                MemberExpression { Member: FieldInfo, Expression: ConstantExpression { Value: { } closure } } => closure.GetType().IsDefined(typeof(CompilerGeneratedAttribute), false),
+                BinaryExpression { Method: null, NodeType: ExpressionType.Add or ExpressionType.Subtract or ExpressionType.Multiply or ExpressionType.And or ExpressionType.Or or ExpressionType.ExclusiveOr or ExpressionType.LeftShift or ExpressionType.RightShift } binary => binary.Left.Type.IsPrimitive,
+                BinaryExpression { Method: null, NodeType: ExpressionType.Equal or ExpressionType.NotEqual or ExpressionType.LessThan or ExpressionType.LessThanOrEqual or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual } comparison => comparison.Left.Type.IsPrimitive && comparison.Right.Type.IsPrimitive,
+                BinaryExpression { Method: null, NodeType: ExpressionType.AndAlso or ExpressionType.OrElse } => true,
+                UnaryExpression { Method: null, NodeType: ExpressionType.Not } not => not.Operand.Type.IsPrimitive,
+                UnaryExpression { Method: null, NodeType: ExpressionType.Convert } conversion => !conversion.Type.IsValueType && conversion.Type.IsAssignableFrom(conversion.Operand.Type),
+                _ => false
+            };
+
+        public override Expression? Visit(Expression? node)
+        {
+            if (node is null or LambdaExpression || node is UnaryExpression { NodeType: ExpressionType.Quote })
+                return node;
+            if (shared.Contains(node))
+            {
+                if (seen.Add(node) && !canHaveThrown)
+                    reachedSafely.Add(node);
+                canHaveThrown = true;
+                return node;
+            }
+            var visited = base.Visit(node);
+            if (!CannotThrow(node))
+                canHaveThrown = true;
+            return visited;
+        }
+    }
+
     sealed class Planner
     {
         sealed class GroupLowering(Planner planner, int group) :
@@ -218,13 +270,14 @@ public sealed class DirectSubscriptionAnalyzer
         }
 
         /// <summary>
-        /// Yields each shared subexpression the expression reads, with whether it is reached outside every operand whose evaluation is deferred
+        /// Yields each shared subexpression the expression reads, with whether it can be taken before the expression is evaluated: where it is reached outside every operand whose evaluation is deferred, and nothing evaluated before its first position, in .NET's order, can throw, so that taking it early reads nothing an evaluation would not reach
         /// </summary>
-        internal (MethodCallExpression Placeholder, bool Eager)[] ResolveShared()
+        internal (MethodCallExpression Placeholder, bool Eager)[] ResolveShared(Expression expression)
         {
+            var reachedSafely = Shared.Count == 0 ? null : ThrowFreeReach.Of(expression, Shared);
             var resolved = new (MethodCallExpression Placeholder, bool Eager)[Shared.Count];
             for (var i = 0; i < resolved.Length; ++i)
-                resolved[i] = (Shared[i], groups[Shared[i]] == 0);
+                resolved[i] = (Shared[i], groups[Shared[i]] == 0 && reachedSafely!.Contains(Shared[i]));
             return resolved;
         }
 
@@ -280,6 +333,8 @@ public sealed class DirectSubscriptionAnalyzer
                 planner.Add(owner, new(source, DirectSubscriptionKind.CollectionChanged, null, 0));
             return;
         }
+        dictionaryPermitted &= CanHold(source.Type, typeof(INotifyDictionaryChanged));
+        collectionPermitted &= CanHold(source.Type, typeof(INotifyCollectionChanged));
         if (dictionaryPermitted && collectionPermitted)
             planner.Add(owner, new(source, DirectSubscriptionKind.DictionaryOrCollectionChanged, null, 0));
         else if (dictionaryPermitted)
@@ -287,6 +342,12 @@ public sealed class DirectSubscriptionAnalyzer
         else if (collectionPermitted)
             planner.Add(owner, new(source, DirectSubscriptionKind.CollectionChanged, null, 0));
     }
+
+    /// <summary>
+    /// Determines whether a value of the specified static type can be of a type implementing the specified interface, which a sealed type, a value type among them, can be only where it implements the interface itself, since no type derives from it to add one; a contents subscription is planned only where it can, so that a captured number, say, plans none
+    /// </summary>
+    static bool CanHold(Type type, Type contentsInterface) =>
+        !type.IsSealed || contentsInterface.IsAssignableFrom(type);
 
     static void AddPropertyChangedSubscription(Planner planner, Expression owner, Expression source, DirectSubscriptionKind kind, string propertyName)
     {
@@ -532,7 +593,7 @@ public sealed class DirectSubscriptionAnalyzer
     /// Determines whether an expression reading a member can be observed by subscribing directly to its change sources, and when it can, plans the subscription that read takes
     /// </summary>
     /// <remarks>
-    /// A read of a property whose change notifications are ignored is treated as a static property is, as something nothing announces a change to, and so is captured and kept rather than followed. Where nothing it is read through can change, it is held: the observation reads it when an evaluation first reaches it and keeps what it read, which is what the graph's node for it does, and it plans no subscription of its own, which is what the graph's node attaches. Where what it is read through can change, it is held for as long as that is the same object and read again when an evaluation reaches it through another, the subscriptions of what it is read through being planned as they would be for any read. The graph re-reads it when its node for what it is read through announces, which can be at a different moment, but a moment of capture is not promised by either mechanism for a value nothing announces, and the two never differ about a value which announced. A read through a value type is refused, because a value read again is never the same object
+    /// A field read through a target which can change is read once for each target, kept for as long as the target is the same object and read again when an evaluation reaches it through another, as a field nothing announces is pinned at its first read; a field read through a value type is read at every evaluation, since a value read again is never the same object. A read of a property whose change notifications are ignored is treated as a static property is, as something nothing announces a change to, and so is captured and kept rather than followed. Where nothing it is read through can change, it is held: the observation reads it when an evaluation first reaches it and keeps what it read, which is what the graph's node for it does, and it plans no subscription of its own, which is what the graph's node attaches. Where what it is read through can change, it is held for as long as that is the same object and read again when an evaluation reaches it through another, the subscriptions of what it is read through being planned as they would be for any read. The graph re-reads it when its node for what it is read through announces, which can be at a different moment, but a moment of capture is not promised by either mechanism for a value nothing announces, and the two never differ about a value which announced. A read through a value type is refused, because a value read again is never the same object
     /// </remarks>
     DirectSubscriptionAnalysis AnalyzeMember(MemberExpression memberExpression, Planner? planner)
     {
@@ -557,6 +618,8 @@ public sealed class DirectSubscriptionAnalyzer
             if (target.Type.IsValueType && !CannotNotify(target.Type))
                 return new(memberExpression, DirectSubscriptionIneligibility.ChangeableMemberTarget);
             var linkAnalysis = AnalyzeNode(target, planner);
+            if (linkAnalysis.IsEligible && memberExpression.Member is FieldInfo && !target.Type.IsValueType)
+                planner?.AddRecaptured(memberExpression);
             if (!linkAnalysis.IsEligible || planner is null || CannotNotify(target.Type))
                 return linkAnalysis;
             if (memberExpression.Member is PropertyInfo linkedProperty)
@@ -760,7 +823,7 @@ public sealed class DirectSubscriptionAnalyzer
         ArgumentNullException.ThrowIfNull(expression);
         var planner = new Planner();
         var analysis = Resolved(expression, planner);
-        return analysis.IsEligible ? new(analysis, planner.Subscriptions.ToArray(), planner.DeferredGroups.ToArray(), planner.Links.ToArray(), planner.Held.ToArray(), planner.Recaptured.ToArray(), planner.ResolveShared()) : new(analysis, null, null, null, null, null, null);
+        return analysis.IsEligible ? new(analysis, planner.Subscriptions.ToArray(), planner.DeferredGroups.ToArray(), planner.Links.ToArray(), planner.Held.ToArray(), planner.Recaptured.ToArray(), planner.ResolveShared(expression)) : new(analysis, null, null, null, null, null, null);
     }
 
     DirectSubscriptionAnalysis Resolved(Expression expression, Planner planner)

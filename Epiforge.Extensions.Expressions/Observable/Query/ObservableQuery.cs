@@ -1,7 +1,59 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
+/// <summary>
+/// Where a test may act as a query delivers its changes, which nothing but a test sets
+/// </summary>
+static class ObservableQuerySeams
+{
+    /// <summary>
+    /// Done with the synchronizing query about to apply a change of its source and that change, which a test uses to stand for a defect of the library in that apply
+    /// </summary>
+    internal static Action<object, object>? Applying = null;
+
+    /// <summary>
+    /// Done with the query a change is being delivered to, just before it is delivered, which a test uses to stand for a defect of the library in that query
+    /// </summary>
+    internal static Action<object>? Delivering = null;
+
+    /// <summary>
+    /// Done with a query about to tell a dependent everything it holds, once it has read the number of what it holds and before it tells any of it
+    /// </summary>
+    internal static Action<object>? DeliveringWhole = null;
+
+    /// <summary>
+    /// Asked with the query taking a change of its source by index, whether to take it as not fitting what the query holds, which a test uses to stand for a defect of the library putting the query out of step with its source
+    /// </summary>
+    internal static Func<object, bool>? OutOfStep = null;
+
+    /// <summary>
+    /// Done with the query raising a change of its contents and the name of the step of the raise about to run, which a test uses to stand for a defect of the library in that step
+    /// </summary>
+    internal static Action<object, string>? Raising = null;
+
+    /// <summary>
+    /// Done with a slice which is about to plan what to announce of a change of its source, which a test uses to have another thread change the source just then
+    /// </summary>
+    internal static Action<object>? Planning = null;
+
+    /// <summary>
+    /// Done with a query which reads through to others once it has taken a change of one of them and before it numbers its own, which a test uses to have another thread read it just then
+    /// </summary>
+    internal static Action<object>? Numbering = null;
+
+    /// <summary>
+    /// Done with a sequence or dictionary a query is taking up, between the two of hearing its changes and reading what it holds, which a test uses to have it change just then
+    /// </summary>
+    internal static Action<object>? TakingUp = null;
+
+    /// <summary>
+    /// Done with a sequence or dictionary a query has just read, before it finds how far into the changes of it that was, which a test uses to have it change just then
+    /// </summary>
+    internal static Action<object>? Read = null;
+}
+
 abstract class ObservableQuery :
     SyncDisposable,
+    IHousekeepingReporter,
     IObservableQuery,
     ILockOwner
 {
@@ -157,19 +209,44 @@ abstract class ObservableQuery :
     }
 
     /// <summary>
+    /// Holds a query's change lock while the thread which has its turn commits a step, deferring what the step announces, and on ending lets the lock go and only then raises what was deferred, to the queries which had subscribed when the step committed and to the handles
+    /// </summary>
+    private protected readonly ref struct CommitSection
+    {
+        internal CommitSection(ObservableQuery query)
+        {
+            this.query = query;
+            query.BeginNotificationDeferral();
+        }
+
+        readonly ObservableQuery query;
+
+        public void Dispose() =>
+            query.EndCommitSection();
+    }
+
+    /// <summary>
     /// Holds what a query needs only while it defers notifications, created by the first mutation which defers them, so that a query which never changes allocates none of it
     /// </summary>
     sealed class NotificationDeferralState
     {
         internal int Depth;
         internal object? First;
+        internal long FirstNumber;
         internal List<object>? Many;
+        internal List<long>? ManyNumbers;
         internal object? Second;
+        internal long SecondNumber;
         internal object? Third;
+        internal long ThirdNumber;
         /// <summary>
         /// The first thing a handler threw while notifications were raised part way through a mutation, thrown once the outermost deferral scope has ended
         /// </summary>
         internal ExceptionDispatchInfo? Thrown;
+        /// <summary>
+        /// What the mutation let go of, disposed of once the outermost deferral scope has raised what it deferred, so that nothing a change still compares, nor anything it announces, has been disposed of meanwhile
+        /// </summary>
+        internal List<IDisposable?>? Leaving;
     }
 
     /// <summary>
@@ -196,13 +273,7 @@ abstract class ObservableQuery :
     /// Holds what this thread is to do once it holds no query's change lock, in the order it was asked
     /// </summary>
     [ThreadStatic]
-    static Queue<Action>? deferredUntilChangeLocksReleased;
-
-    /// <summary>
-    /// Holds what this thread is to do once it holds no query's change lock and no other lock of a query counted by <see cref="QueryLockHold"/>, in the order it was asked
-    /// </summary>
-    [ThreadStatic]
-    static Queue<Action>? deferredUntilQueryLocksReleased;
+    static Queue<CarriedWork>? deferredUntilChangeLocksReleased;
 
     /// <summary>
     /// Counts the change locks this thread holds, each time it holds one
@@ -210,13 +281,18 @@ abstract class ObservableQuery :
     [ThreadStatic]
     static int heldChangeLocks;
 
+    static long lastSequence;
+
     /// <summary>
-    /// Counts the holds this thread has around a query's work under a lock other than its change lock which can run an element's own code, such as letting go of the query or finding a rank query by its element
+    /// The number of the change of contents a query is delivering to the query built over it which this thread is in, or zero where that change has none
     /// </summary>
     [ThreadStatic]
-    static int heldQueryLocks;
-
-    static long lastSequence;
+    static long deliveringNumber;
+    /// <summary>
+    /// The query whose change is being delivered with <see cref="deliveringNumber"/>
+    /// </summary>
+    [ThreadStatic]
+    static ObservableQuery? deliveringQuery;
 
     /// <summary>
     /// Is set while this thread does what it deferred until it held no change lock, so that a lock taken and released by one of those actions does not start them again out of order
@@ -241,6 +317,14 @@ abstract class ObservableQuery :
     object? childrenAccess;
 #endif
     protected readonly CollectionObserver collectionObserver;
+    /// <summary>
+    /// The observation an occurrence of each element still to arrive would share, by the expression and the element, where the query shares them; read and written with the query's access held
+    /// </summary>
+    Dictionary<(Expression Expression, object Argument), SharedElementObservation>? elementObservations;
+    /// <summary>
+    /// The share of each observation the query shares, by the observation, which the occurrence it was built for holds as itself; those of occurrences which left as the source was read again are here until they are let go of, and no longer in <see cref="elementObservations"/>
+    /// </summary>
+    Dictionary<IObservableExpression, SharedElementObservation>? elementObservationShares;
     NotificationDeferralState? deferralState;
     /// <summary>
     /// Whether <see cref="SetBackedPropertyPastAThrow{T}"/> is storing a property, for <see cref="OnPropertyChanging(PropertyChangingEventArgs)"/> to keep what a handler throws until it has
@@ -260,6 +344,18 @@ abstract class ObservableQuery :
     private protected static readonly object KeysChangedNotification = new();
 
     int dependentSequence;
+    /// <summary>
+    /// How many of the ways this query hears of changes an interrupt of a thread cut short, while any of which what it announces is dropped, since it announces everything once it has been told everything
+    /// </summary>
+    int cuts;
+    /// <summary>
+    /// The number of the last change each subscription which has passed changes by has passed by (see <see cref="ObservableQuerySubscription.HasPassed"/>)
+    /// </summary>
+    static readonly ConditionalWeakTable<ObservableQuerySubscription, StrongBox<long>> passedBy = new();
+    /// <summary>
+    /// The number of the last change of contents this query produced, counted under its change lock in the order produced, so that a query built over it can tell whether its changes reach it in that order
+    /// </summary>
+    long contentsNumber;
     ObservableQuerySubscription? firstDependent;
     /// <summary>
     /// How many of the dependents are references to this query through which a consumer listens to it
@@ -267,6 +363,28 @@ abstract class ObservableQuery :
     int handles;
     bool isInitialized;
     ObservableQuerySubscription? lastDependent;
+    /// <summary>
+    /// The number to deliver with the change of contents being raised, which the raising thread sets just before it raises one
+    /// </summary>
+    long raisingNumber;
+    /// <summary>
+    /// Whether the thread which has this query's turn is in a take, during which what a commit section's raise throws is kept until the take has ended rather than cutting the take short
+    /// </summary>
+    bool keepsRaiseThrown;
+    /// <summary>
+    /// The first thing a commit section's raise threw during the take under way
+    /// </summary>
+    ExceptionDispatchInfo? raiseThrown;
+    /// <summary>
+    /// The last subscription, by sequence, a commit section's notifications are delivered to, set while the thread which committed raises them, and zero otherwise
+    /// </summary>
+    int raisingBound;
+    bool raisesWithBound;
+    /// <summary>
+    /// The query a batch of whose notifications the calling thread is raising, and the last subscription, by sequence, of a query derived from it as the raising began, past which none of the batch is delivered, since a query built meanwhile read what the batch describes
+    /// </summary>
+    [ThreadStatic]
+    static (ObservableQuery? Query, int Bound, bool SpansStep) deliveryBound;
 
     /// <summary>
     /// Is set once the query or observer which built this query has cached it, which it does only once the query is built, so that a query built while another thread cached one under the same key, and released for it, leaves that one in the cache
@@ -315,11 +433,74 @@ abstract class ObservableQuery :
     public ICollectionObserver CollectionObserver =>
         collectionObserver;
 
+    /// <summary>
+    /// Gets the number of the last change of contents this query produced, which a query built over it reads with what it reads of it, under the same hold
+    /// </summary>
+    internal long ContentsNumber =>
+        Volatile.Read(ref contentsNumber);
+
+    /// <summary>
+    /// Gets the number of the last change of contents this query produced, and whether it has shown more than that, which only a query which keeps no contents of its own does
+    /// </summary>
+    internal virtual (long Number, bool HasShownMore) ReadPosition() =>
+        (ContentsNumber, false);
+
+    /// <summary>
+    /// Gets the number of the change of contents being delivered to the calling query, which it reads before anything else as it hears the change, or zero where the change has none
+    /// </summary>
+    private protected static long DeliveringNumber =>
+        deliveringNumber;
+
+    /// <summary>
+    /// Gets the number of the change of the specified query's contents being delivered on the calling thread, to a query derived from it or through what a consumer listens to it through, or zero where none is
+    /// </summary>
+    internal static long DeliveringNumberOf(ObservableQuery? query) =>
+        query is not null && ReferenceEquals(deliveringQuery, query) ? deliveringNumber : 0;
+
+    /// <summary>
+    /// Places a change of a source's contents, by the number it was delivered with (see <see cref="DeliveringNumber"/>), against the number of the last change of them the calling query has taken, so that a query which takes its source's changes one at a time takes each in the order the source made them, though a change made from within the delivery of another reaches it first: yields <c>false</c> for a change the query has taken already, by reading the source's contents as they came to stand after it, which it is to ignore; turns a change which reaches it ahead of one the source made before into a reset, which reads the source's contents again; and records the number of what the query takes, which for a reset is that of the source's contents as they stand (see <see cref="ContentsNumber"/>)
+    /// </summary>
+    private protected static bool PlaceSourceChange(ObservableQuery? source, long number, ref long heardNumber, ref NotifyCollectionChangedEventArgs e)
+    {
+        if (number != 0)
+        {
+            if (number <= heardNumber)
+                return false;
+            if (number != heardNumber + 1)
+                e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
+            heardNumber = number;
+        }
+        if (e.Action is NotifyCollectionChangedAction.Reset && source is not null)
+            heardNumber = source.ContentsNumber;
+        return true;
+    }
+
+    /// <summary>
+    /// Gets whether what this query reads shows a change it has yet to hear of, which is so only of a query which keeps no contents of its own but reads those of the one query it is built over, from when that one changes until this one has heard
+    /// </summary>
+    internal virtual bool IsBehindWhatItReads =>
+        false;
+
     ILogger? ILockOwner.DeadlockLogger =>
         collectionObserver.TraceLogger;
 
+    /// <summary>
+    /// Reports an exception which a handler of an event of the specified handle of this query threw, which the raise caught rather than let it leave the change
+    /// </summary>
+    internal void ReportHandlerFault(Exception exception, object? subject, IObservableQuery handle) =>
+        collectionObserver.Report(exception, ObserverFaultKind.ConsumerHandler, subject, handle);
+
     CollectionObserver? ILockOwner.DeadlockObserver =>
         collectionObserver;
+
+    bool ILockOwner.WaitsPastInterrupts =>
+        HasTurn;
+
+    /// <summary>
+    /// Gets whether the calling thread has this query's turn, which it never does where the query takes its changes without one
+    /// </summary>
+    private protected virtual bool HasTurn =>
+        false;
 
 #if IS_NET_9_0_OR_GREATER
     private protected Lock? ExistingChildrenAccess =>
@@ -383,6 +564,8 @@ abstract class ObservableQuery :
     {
         ObservedLock.EnterHeld(ChangeAccess, this, LockKind.Change);
         ++heldChangeLocks;
+        ObserverReports.Locked();
+        collectionObserver.Engine.Values.Touch();
         ++DeferralState.Depth;
     }
 
@@ -401,19 +584,62 @@ abstract class ObservableQuery :
     /// <summary>
     /// Records notification arguments to be raised when the outermost deferral scope ends, returning <c>false</c> when no deferral is in progress and the caller should raise them itself
     /// </summary>
-    private protected bool DeferNotification(object eventArguments)
+    private protected bool DeferNotification(object eventArguments) =>
+        DeferNotification(eventArguments, 0);
+
+    /// <summary>
+    /// Records notification arguments as <see cref="DeferNotification(object)"/> does, with the number of the change of contents they describe
+    /// </summary>
+    /// <remarks>
+    /// What is recorded belongs to the thread holding the query's change lock, so that a thread without it, as one announcing that the query is disposed of while another commits a change to it, raises what it announces itself
+    /// </remarks>
+    private protected bool DeferNotification(object eventArguments, long number)
     {
-        if (Volatile.Read(ref deferralState) is not { Depth: > 0 } state)
+        if (Volatile.Read(ref deferralState) is not { Depth: > 0 } state || !HoldsOwnChanges)
             return false;
         if (state.First is null)
+        {
             state.First = eventArguments;
+            state.FirstNumber = number;
+        }
         else if (state.Second is null)
+        {
             state.Second = eventArguments;
+            state.SecondNumber = number;
+        }
         else if (state.Third is null)
+        {
             state.Third = eventArguments;
+            state.ThirdNumber = number;
+        }
         else
+        {
             (state.Many ??= []).Add(eventArguments);
+            (state.ManyNumbers ??= []).Add(number);
+        }
         return true;
+    }
+
+    /// <summary>
+    /// Numbers a change of contents this query has produced, and records it to be raised when the outermost deferral scope ends, returning <c>false</c> when no deferral is in progress, in which case the change is to be raised at once with <see cref="TakeRaisingNumber"/> as it is set
+    /// </summary>
+    private protected bool DeferNumberedNotification(object eventArguments)
+    {
+        var number = Interlocked.Increment(ref contentsNumber);
+        if (DeferNotification(eventArguments, number))
+            return true;
+        raisingNumber = number;
+        return false;
+    }
+
+    /// <summary>
+    /// Takes the number of the change of contents about to be raised, which the thread raising it set
+    /// </summary>
+    private protected long TakeRaisingNumber()
+    {
+        var number = raisingNumber;
+        raisingNumber = 0;
+        return number;
     }
 
     /// <summary>
@@ -426,61 +652,403 @@ abstract class ObservableQuery :
         var second = state.Second;
         var third = state.Third;
         var many = state.Many;
+        var numbers = (state.FirstNumber, state.SecondNumber, state.ThirdNumber, state.ManyNumbers);
         state.First = null;
         state.Second = null;
         state.Third = null;
         state.Many = null;
+        state.ManyNumbers = null;
+        if (Volatile.Read(ref cuts) != 0)
+            return;
         try
         {
-            RaiseDeferredNotifications(first, second, third, many);
+            RaiseDeferredNotifications(first, second, third, many, numbers);
         }
         catch (Exception ex)
         {
-            state.Thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref state.Thrown, ex);
         }
     }
 
     /// <summary>
-    /// Disposes of something a mutation let go of, going past what that throws, which is kept until the outermost deferral scope ends so that the mutation goes on to its end and the query goes on holding what its source does
+    /// Disposes of something a mutation let go of, with the query's lock held, going past what that throws, which is reported so that the mutation goes on to its end and the query goes on holding what its source does; during a mutation it is disposed of only once the outermost deferral scope has raised what it deferred, as is what it holds for an occurrence let go of
     /// </summary>
     private protected void DisposeWhileMutating(IDisposable disposable)
     {
-        try
+        var state = Volatile.Read(ref deferralState) is { Depth: > 0 } deferring ? deferring : null;
+        if (state is not null)
         {
-            disposable.Dispose();
+            if ((disposable is IHeldForOccurrence ? disposable : LetGoWithAccess(disposable, out _)) is { } deferred)
+                (state.Leaving ??= []).Add(deferred);
+            return;
         }
-        catch (Exception ex)
-        {
-            KeepWhileMutating(ExceptionDispatchInfo.Capture(ex));
-        }
+        ExceptionDispatchInfo? thrown = null;
+        DisposePastAThrow(disposable, ref thrown);
+        KeepWhileMutating(thrown);
     }
 
     /// <summary>
-    /// Keeps what letting go of something threw during a mutation until the outermost deferral scope ends, so that the mutation goes on to its end and the query goes on holding what its source does; outside a mutation it is thrown at once
+    /// Reports what something threw during a mutation, by the role noted for it where it passed the consumer's code and otherwise as a defect of the library, so that the mutation goes on to its end and the query goes on holding what its source does; outside a mutation it is thrown at once
     /// </summary>
     private protected void KeepWhileMutating(ExceptionDispatchInfo? thrown)
     {
         if (thrown is null)
             return;
-        if (Volatile.Read(ref deferralState) is { Depth: > 0 } state)
-            state.Thrown ??= thrown;
+        if (Volatile.Read(ref deferralState) is { Depth: > 0 } state && thrown.SourceException is ThreadInterruptedException)
+            Keep(ref state.Thrown, thrown);
+        else if (Volatile.Read(ref deferralState) is { Depth: > 0 })
+            Report(thrown.SourceException, ObserverFaultKind.LibraryDefect);
         else
             thrown.Throw();
     }
 
     /// <summary>
-    /// Disposes of something the query let go of, going past what that throws, the first exception being kept to be thrown once the query has let go of everything
+    /// Whether the take under way is the consumer's own call, letting go of the query, which keeps the first exception it catches to throw into that call
     /// </summary>
-    private protected static void DisposePastAThrow(IDisposable disposable, ref ExceptionDispatchInfo? thrown)
+    private protected bool TakesForCall;
+
+    /// <summary>
+    /// Keeps an exception a take caught where the take is the consumer's own call and has kept none yet, to be thrown into that call once the take has done all it can, and otherwise reports it, so that no exception is lost and none leaves a change made by an object's event
+    /// </summary>
+    private protected void KeepOrReport(ref ExceptionDispatchInfo? kept, Exception exception)
+    {
+        if (TakesForCall && kept is null)
+            kept = ExceptionDispatchInfo.Capture(exception);
+        else if (exception is ThreadInterruptedException && keepsRaiseThrown)
+            Keep(ref raiseThrown, exception);
+        else
+            Report(exception, ObserverFaultKind.LibraryDefect);
+    }
+
+    /// <summary>
+    /// Determines whether a change of the source given by index fits a query which holds the specified number of occurrences, the take's guard against a defect of the library, which alone can put the two out of step once the hearing side has tested the change; a test may have it not fit
+    /// </summary>
+    private protected bool FitsHeld(NotifyCollectionChangedEventArgs e, int held)
+    {
+        if (ObservableQuerySeams.OutOfStep is { } outOfStep && outOfStep(this))
+            return false;
+        var oldCount = e.OldItems?.Count ?? 0;
+        var newCount = e.NewItems?.Count ?? 0;
+        return e.Action switch
+        {
+            NotifyCollectionChangedAction.Add => e.NewStartingIndex >= 0 && e.NewStartingIndex <= held,
+            NotifyCollectionChangedAction.Remove or NotifyCollectionChangedAction.Replace => e.OldStartingIndex >= 0 && e.OldStartingIndex + oldCount <= held,
+            NotifyCollectionChangedAction.Move => e.OldStartingIndex >= 0 && e.OldStartingIndex + oldCount <= held && e.NewStartingIndex >= 0 && e.NewStartingIndex + newCount <= held,
+            _ => true
+        };
+    }
+
+    /// <summary>
+    /// Makes and reports what a query out of step with its source shows, warning the observer's logger, and yields it for the query to show in its fault until a copy of its source puts it right
+    /// </summary>
+    private protected InvalidOperationException ReportOutOfStep()
+    {
+        var described = Described();
+        var outOfStep = new InvalidOperationException($"{described} found what it holds out of step with its source, which only a defect of the library can cause; it follows its source again from a copy of it at the source's next change");
+        Report(outOfStep, ObserverFaultKind.OwnerOutOfStep);
+        collectionObserver.WarnQueryOutOfStep(described);
+        return outOfStep;
+    }
+
+    /// <summary>
+    /// Reports a chain of changes, each made by a handler of the change before it, which passed the bound on generations, warns the observer's logger, and raises what is kept where the thread holds no lock (R2-1); describing the query throws nothing here, so that the turn loses no change and nothing leaves it (R2-5)
+    /// </summary>
+    private protected void ReportHandlerLoop(int generations)
+    {
+        var described = Described();
+        Report(new InvalidOperationException($"{described} has taken a chain of {generations} changes, each made by a handler of the change before it; the chain goes on, and is reported again each time its length doubles"), ObserverFaultKind.HandlerLoop);
+        collectionObserver.WarnHandlerLoop(described, generations);
+        ObserverReports.RaiseKeptAtTheLoop();
+    }
+
+    /// <summary>
+    /// Describes this query for a report or a warning, by the name of its type where describing it throws, as describing it can run consumer code (an appended element's <see cref="object.ToString"/>); what that throws is passed over, as what the observer's logger throws is (R2-5)
+    /// </summary>
+    string Described()
     {
         try
         {
-            disposable.Dispose();
+            return ToString() ?? GetType().Name;
+        }
+        catch (Exception ex) when (ex is not ThreadAbortException)
+        {
+            return GetType().Name;
+        }
+    }
+
+    /// <summary>
+    /// Reports an exception this query caught rather than let it leave a change, by the role noted for it where it passed the consumer's code, and otherwise as the specified kind
+    /// </summary>
+    private protected void Report(Exception exception, ObserverFaultKind otherwise)
+    {
+        var (kind, subject) = HousekeepingFaults.RoleOf(exception, otherwise);
+        collectionObserver.Report(exception, kind, subject, MakeReportHandle(), true);
+    }
+
+    void IHousekeepingReporter.ReportHousekeeping(Exception exception, ObserverFaultKind kind, object? subject) =>
+        collectionObserver.Report(exception, kind, subject, MakeReportHandle(), true);
+
+    /// <summary>
+    /// Observes an expression for this query, so that the observation, and anything built for it meanwhile, reports its housekeeping through this query on its collection observer; where the argument refused a handler before it arrived this time, as an element of which another occurrence arrives, its refusal is tried again (13.3(d)), since an observation of it the observer already holds is shared rather than built again
+    /// </summary>
+    [return: DisposeWhenDiscarded]
+    private protected IObservableExpression<TArgument, TResult> ObserveForThis<TArgument, TResult>(Expression<Func<TArgument, TResult>> expression, TArgument argument)
+    {
+        using (new BuildingFor(this))
+        {
+            var engine = collectionObserver.Engine;
+            var refusedBefore = engine.SourceNotifications.RefusalMark;
+            var directRefusedBefore = engine.DirectSubscriptions.RefusalMark;
+            var shares = SharesElementObservations && !typeof(TArgument).IsValueType && argument is not null;
+            if (shares && elementObservations is { } held && held.TryGetValue((expression, argument!), out var share))
+            {
+                ++share.Uses;
+                var shared = (IObservableExpression<TArgument, TResult>)share.Observation;
+                try
+                {
+                    TryAgainRefusedThrough(shared, refusedBefore, directRefusedBefore);
+                }
+                catch
+                {
+                    LetsGoOf(share);
+                    throw;
+                }
+                return new ElementObservationView<TArgument, TResult>(this, share, shared);
+            }
+            var observation = collectionObserver.ExpressionObserver.ObserveWithoutOptimization(expression, argument);
+            try
+            {
+                TryAgainRefusedThrough(observation, refusedBefore, directRefusedBefore);
+            }
+            catch
+            {
+                observation.Dispose();
+                throw;
+            }
+            if (shares)
+            {
+                var built = new SharedElementObservation(observation, (expression, argument!));
+                (elementObservations ??= new(ElementObservationKeyComparer.Instance)).Add(built.Key, built);
+                (elementObservationShares ??= new(ReferenceEqualityComparer.Instance)).Add(observation, built);
+            }
+            return observation;
+        }
+    }
+
+    /// <summary>
+    /// Gets whether the query shares one observation of an element among the element's occurrences, as a query keeping something for each occurrence does, so that they share one evaluation and the values it pinned from the arrival of the first until the last leaves, the first holding the observation itself and each other a view of it which announces to it in turn; a query keeping one entry for an element observes it once anyway
+    /// </summary>
+    private protected virtual bool SharesElementObservations =>
+        false;
+
+    /// <summary>
+    /// Lets go of whatever of the specified the query held for an occurrence, entering the query's lock for all of it at once, past interrupts, and leaves in the place of each what is left of it to be disposed of, yielding whatever was thrown, so that it keeps none of the others from being let go of and is reported once the lock has been let go; done by a query which holds anything so
+    /// </summary>
+    private protected virtual List<Exception>? LetGoOfHeldForOccurrences(List<IDisposable?> leaving) =>
+        LetGoOfHeldForOccurrencesWithAccess(leaving);
+
+    private protected static List<Exception>? LetGoOfHeldForOccurrencesWithAccess(List<IDisposable?> leaving)
+    {
+        List<Exception>? thrown = null;
+        for (int i = 0, ii = leaving.Count; i < ii; ++i)
+            if (leaving[i] is IHeldForOccurrence held)
+            {
+                leaving[i] = held.LetGo(out var exception);
+                if (exception is not null)
+                    (thrown ??= []).Add(exception);
+            }
+        return thrown;
+    }
+
+    /// <summary>
+    /// Changes what the query keeps of something it lets go of, with the query's lock held, yielding what is left to be disposed of, if anything, which nothing the query keeps knows of any longer, so that it can be disposed of once the lock has been released: of an occurrence sharing an observation, the observation where it held the last share, and of anything the query does not share, that itself; whatever is thrown meanwhile is handed to the caller rather than thrown
+    /// </summary>
+    IDisposable? LetGoWithAccess(IDisposable disposable, out Exception? thrown)
+    {
+        if (disposable is IHeldForOccurrence held)
+            return held.LetGo(out thrown);
+        thrown = null;
+        return elementObservationShares is not { } shares || disposable is not IObservableExpression observation || !shares.TryGetValue(observation, out var share) || LetsGoOf(share) ? disposable : null;
+    }
+
+    /// <summary>
+    /// Has no occurrence still to arrive join an observation the query shares as it is, with the query's lock held, as the source is read again and every element arrives anew; what each occurrence which is leaving holds of one is let go of as ever, which can be after they have arrived
+    /// </summary>
+    private protected void ShareAnewWithAccess() =>
+        elementObservations?.Clear();
+
+    /// <summary>
+    /// Lets go of one share of an observation the query shares, with the query's lock held, yielding whether it was the last, in which case the query forgets the observation, which is then to be disposed of
+    /// </summary>
+    internal bool LetsGoOf(SharedElementObservation share)
+    {
+        var uses = share.Uses - 1;
+        ElementObservationSeams.Changing?.Invoke(this);
+        share.Uses = uses;
+        if (uses > 0)
+            return false;
+        if (elementObservations!.TryGetValue(share.Key, out var joinable) && ReferenceEquals(joinable, share))
+            elementObservations.Remove(share.Key);
+        elementObservationShares!.Remove(share.Observation);
+        return true;
+    }
+
+    /// <summary>
+    /// An observation the query shares among an element's occurrences, what it is held under, and how many occurrences hold it
+    /// </summary>
+    internal sealed class SharedElementObservation(IObservableExpression observation, (Expression Expression, object Argument) key)
+    {
+        public readonly (Expression Expression, object Argument) Key = key;
+        public readonly IObservableExpression Observation = observation;
+        public int Uses = 1;
+    }
+
+    /// <summary>
+    /// Compares what an element's observation is held under: the expression and the element each by reference, an element being one instance
+    /// </summary>
+    sealed class ElementObservationKeyComparer :
+        IEqualityComparer<(Expression Expression, object Argument)>
+    {
+        public static readonly ElementObservationKeyComparer Instance = new();
+
+        public bool Equals((Expression Expression, object Argument) x, (Expression Expression, object Argument) y) =>
+            ReferenceEquals(x.Expression, y.Expression) && ReferenceEquals(x.Argument, y.Argument);
+
+        public int GetHashCode((Expression Expression, object Argument) obj) =>
+            HashCode.Combine(RuntimeHelpers.GetHashCode(obj.Expression), RuntimeHelpers.GetHashCode(obj.Argument));
+    }
+
+    /// <summary>
+    /// Tries again what the objects an observation the query holds is attached to refused before, as another occurrence of its element arrives at a query which already holds the observation and so builds nothing for this occurrence (13.3(d))
+    /// </summary>
+    private protected void TryAgainRefusedBy(IObservableExpression observation)
+    {
+        using (new BuildingFor(this))
+        {
+            var engine = collectionObserver.Engine;
+            TryAgainRefusedThrough(observation, engine.SourceNotifications.RefusalMark, engine.DirectSubscriptions.RefusalMark);
+        }
+    }
+
+    /// <summary>
+    /// Tries again what the objects an observation is attached to, or any node it reads is attached to, refused before the specified marks, found through the observation itself, so that no code of an object's runs to find its record, no record the observation is not attached to is visited, and an object the element only leads to is reached as the element itself is (13.3(d))
+    /// </summary>
+    void TryAgainRefusedThrough(IObservableExpression observation, long refusedBefore, long directRefusedBefore)
+    {
+        var engine = collectionObserver.Engine;
+        if (observation is not IGathersRefused gathering || !engine.SourceNotifications.HoldsRefusals && !engine.DirectSubscriptions.HoldsRefusals)
+            return;
+        var gathered = new RefusedRecords();
+        gathering.GatherRefused(gathered);
+        if (gathered.Owners is { } owners)
+            engine.SourceNotifications.TryAgain(owners, refusedBefore);
+        if (gathered.Sources is { } sources)
+            engine.DirectSubscriptions.TryAgain(sources, directRefusedBefore);
+    }
+
+    /// <summary>
+    /// Reports what a synchronization context or callback this query delivers through threw as it was given a delivery, on the collection observer naming the query and the object whose code threw; what it was delivering waits for the query's next delivery
+    /// </summary>
+    private protected void ReportSynchronizationRefused(Exception exception, object? subject) =>
+        collectionObserver.Report(exception, ObserverFaultKind.ConsumerSynchronization, subject, MakeReportHandle(), true);
+
+    /// <summary>
+    /// Reports what letting go of a handle to this query threw, which a handle's disposal reports rather than throws, as every disposal of the library does (R2-7)
+    /// </summary>
+    internal void ReportTeardownFault(Exception exception) =>
+        Report(exception, ObserverFaultKind.LibraryDefect);
+
+    /// <summary>
+    /// Makes a reference to this query for a report to hand to its handlers, which lets go of nothing of the query when disposed of, so that a handler which disposes of it costs no other holder of the query anything, and which the report disposes of once its handlers have returned
+    /// </summary>
+    private protected abstract IObservableQuery MakeReportHandle();
+
+    /// <summary>
+    /// Disposes of something the query let go of, with the query's lock held, going past what that throws, the first exception being kept to be thrown once the query has let go of everything and each later one reported
+    /// </summary>
+    private protected void DisposePastAThrow(IDisposable disposable, ref ExceptionDispatchInfo? thrown)
+    {
+        var leaving = LetGoWithAccess(disposable, out var exception);
+        if (exception is not null)
+            Keep(ref thrown, exception);
+        if (leaving is null)
+            return;
+        try
+        {
+            leaving.Dispose();
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
+    }
+
+    /// <summary>
+    /// Keeps an exception in the place specified where none is kept there, and otherwise reports it, by the role noted for it, on the collection observer naming this query, so that past the first one kept to be thrown, none is lost (R2-4)
+    /// </summary>
+    private protected void Keep(ref ExceptionDispatchInfo? thrown, Exception exception)
+    {
+        Keep(ref thrown, ExceptionDispatchInfo.Capture(exception));
+    }
+
+    /// <summary>
+    /// Subscribes a handler to an event of something the consumer owns through the event's accessor, whose throw is the consumer's: it is noted as that accessor's, naming the object, and thrown on
+    /// </summary>
+    private protected static void Subscribe(object owner, Action subscription)
+    {
+        try
+        {
+            subscription();
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, owner))
+        {
+        }
+    }
+
+    /// <summary>
+    /// Lets go of a handler of an event of something the consumer owns through the event's accessor, whose throw is the consumer's: it is noted as that accessor's, naming the object, and kept as <see cref="Keep(ref ExceptionDispatchInfo?, Exception)"/> keeps one, so that what remains to be let go of still is; a handler which an interrupt of the thread kept the accessor from taking off is taken off when the engine is next used
+    /// </summary>
+    private protected void LetGoOf(object owner, Action removal, ref ExceptionDispatchInfo? thrown)
+    {
+        try
+        {
+            removal();
+        }
+        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
+        {
+            OweLettingGo(removal);
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, owner))
+        {
+        }
+        catch (Exception ex)
+        {
+            Keep(ref thrown, ex);
+        }
+    }
+
+    /// <summary>
+    /// Keeps the first exception of several, dropping the rest, save that an interrupt takes the place of one which is not, so that it is never what is dropped
+    /// </summary>
+    private protected static void KeepFirst(ref ExceptionDispatchInfo? thrown, Exception exception)
+    {
+        if (thrown is null || exception is ThreadInterruptedException && thrown.SourceException is not ThreadInterruptedException)
+            thrown = ExceptionDispatchInfo.Capture(exception);
+    }
+
+    /// <summary>
+    /// Keeps a captured exception as <see cref="Keep(ref ExceptionDispatchInfo?, Exception)"/> keeps one
+    /// </summary>
+    private protected void Keep(ref ExceptionDispatchInfo? thrown, ExceptionDispatchInfo captured)
+    {
+        if (thrown is null)
+        {
+            thrown = captured;
+            return;
+        }
+        if (captured.SourceException is ThreadInterruptedException && thrown.SourceException is not ThreadInterruptedException)
+            (thrown, captured) = (captured, thrown);
+        Report(captured.SourceException, ObserverFaultKind.LibraryDefect);
     }
 
     void EndNotificationDeferral()
@@ -488,126 +1056,222 @@ abstract class ObservableQuery :
         var state = deferralState!;
         object? first = null, second = null, third = null;
         List<object>? many = null;
+        (long, long, long, List<long>?) numbers = default;
         ExceptionDispatchInfo? thrown = null;
+        List<IDisposable?>? leaving = null;
         if (--state.Depth == 0)
         {
-            first = state.First;
-            second = state.Second;
-            third = state.Third;
-            many = state.Many;
-            thrown = state.Thrown;
-            state.First = null;
-            state.Second = null;
-            state.Third = null;
-            state.Many = null;
-            state.Thrown = null;
+            (first, second, third, many, numbers, thrown) = TakeDeferred(state);
+            if (Volatile.Read(ref cuts) != 0)
+                first = null;
+            leaving = state.Leaving;
+            state.Leaving = null;
         }
         try
         {
-            RaiseDeferredNotifications(first, second, third, many);
+            RaiseDeferredNotifications(first, second, third, many, numbers);
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         finally
+        {
+            DisposeLeaving(leaving);
+#if IS_NET_9_0_OR_GREATER
+            changeAccess!.Exit();
+#else
+            Monitor.Exit(changeAccess!);
+#endif
+            ChangeLockReleased(collectionObserver.Engine.Values);
+        }
+        thrown?.Throw();
+    }
+
+    /// <summary>
+    /// Disposes of what a mutation let go of, once what it deferred has been raised, reporting what that throws as a mutation does
+    /// </summary>
+    void DisposeLeaving(List<IDisposable?>? leaving)
+    {
+        if (leaving is null)
+            return;
+        for (int i = 0, ii = leaving.Count; i < ii; ++i)
+            if (leaving[i] is IHeldForOccurrence)
+            {
+                if (LetGoOfHeldForOccurrences(leaving) is { } thrown)
+                    foreach (var exception in thrown)
+                        if (!OwedInterrupts.Owe(exception))
+                            Report(exception, ObserverFaultKind.LibraryDefect);
+                break;
+            }
+        for (int i = 0, ii = leaving.Count; i < ii; ++i)
+            try
+            {
+                leaving[i]?.Dispose();
+            }
+            catch (Exception ex) when (ex is not ThreadInterruptedException || !OweAgain(ex, leaving[i]!.Dispose))
+            {
+                Report(ex, ObserverFaultKind.LibraryDefect);
+            }
+    }
+
+    static (object? First, object? Second, object? Third, List<object>? Many, (long, long, long, List<long>?) Numbers, ExceptionDispatchInfo? Thrown) TakeDeferred(NotificationDeferralState state)
+    {
+        var taken = (state.First, state.Second, state.Third, state.Many, (state.FirstNumber, state.SecondNumber, state.ThirdNumber, state.ManyNumbers), state.Thrown);
+        state.First = null;
+        state.Second = null;
+        state.Third = null;
+        state.Many = null;
+        state.ManyNumbers = null;
+        state.Thrown = null;
+        return taken;
+    }
+
+    /// <summary>
+    /// Ends a commit section: what the step deferred is taken off with the bound of the subscriptions it is to be delivered to, both under the change lock, which is then let go, and what was deferred is raised after, what a handler throws being thrown once it has all been raised
+    /// </summary>
+    void EndCommitSection()
+    {
+        Debug.Assert(ObserverReports.Counts(collectionObserver.Engine.Values), "a thread raises what a commit deferred without being counted, so that what is announced can be disposed of meanwhile");
+        var state = deferralState!;
+        object? first = null, second = null, third = null;
+        List<object>? many = null;
+        (long, long, long, List<long>?) numbers = default;
+        ExceptionDispatchInfo? thrown = null;
+        var bound = Volatile.Read(ref dependentSequence);
+        List<IDisposable?>? leaving = null;
+        if (--state.Depth == 0)
+        {
+            (first, second, third, many, numbers, thrown) = TakeDeferred(state);
+            if (Volatile.Read(ref cuts) != 0)
+                first = null;
+            leaving = state.Leaving;
+            state.Leaving = null;
+        }
+        try
         {
 #if IS_NET_9_0_OR_GREATER
             changeAccess!.Exit();
 #else
             Monitor.Exit(changeAccess!);
 #endif
-            var deferredThrew = ChangeLockReleased();
-            thrown ??= deferredThrew;
         }
+        finally
+        {
+            ChangeLockReleased(collectionObserver.Engine.Values);
+        }
+        raisingBound = bound;
+        raisesWithBound = true;
+        try
+        {
+            RaiseDeferredNotifications(first, second, third, many, numbers);
+        }
+        catch (Exception ex)
+        {
+            Keep(ref thrown, ex);
+        }
+        finally
+        {
+            raisesWithBound = false;
+            DisposeLeaving(leaving);
+        }
+        if (thrown is null)
+            return;
+        if (keepsRaiseThrown)
+            Keep(ref raiseThrown, thrown);
+        else
+            thrown.Throw();
+    }
+
+    /// <summary>
+    /// Takes a change in this query's turn with the specified action, keeping what each commit section's raise throws until the take has ended, so that a handler which throws costs the take none of its later steps and none of what it lets go of; what the take itself throws is thrown first, and otherwise the first thing a raise threw
+    /// </summary>
+    private protected void TakeKeepingRaiseThrown<TChange>(Action<TChange> take, TChange change)
+    {
+        keepsRaiseThrown = true;
+        try
+        {
+            take(change);
+        }
+        catch
+        {
+            keepsRaiseThrown = false;
+            raiseThrown = null;
+            throw;
+        }
+        keepsRaiseThrown = false;
+        var thrown = raiseThrown;
+        raiseThrown = null;
         thrown?.Throw();
     }
 
     /// <summary>
-    /// Runs the actions deferred until this thread holds no query's change lock, once it holds none, going past what each throws so that none is left queued, and yields the first exception for the caller to throw behind any it already holds
+    /// Holds this query's change lock while the thread which has its turn commits a step, raising what the step announces once the lock is let go
     /// </summary>
-    static ExceptionDispatchInfo? ChangeLockReleased()
+    private protected CommitSection BeginCommit() =>
+        new(this);
+
+    /// <summary>
+    /// Runs the actions deferred until this thread holds no query's change lock, once it holds none, none of which throws here (see <see cref="CarriedWork"/>), the lock being counted as let go of by both counts of it before anything is run, and the thread being inside a call into the library until all have run, since what they tell of may have been made by the library, which disposes of it once no thread which could hold it is
+    /// </summary>
+    static void ChangeLockReleased(MadeValues values)
     {
-        if (--heldChangeLocks != 0 || runningDeferredUntilChangeLocksReleased || deferredUntilChangeLocksReleased is not { Count: > 0 } actions)
-            return null;
+        --heldChangeLocks;
+        if (heldChangeLocks != 0 || runningDeferredUntilChangeLocksReleased || deferredUntilChangeLocksReleased is not { Count: > 0 } actions)
+        {
+            ObserverReports.Unlocked();
+            return;
+        }
+        using var reports = new ObserverReports(values);
+        ObserverReports.Unlocked();
         runningDeferredUntilChangeLocksReleased = true;
-        ExceptionDispatchInfo? thrown = null;
         try
         {
             while (actions.TryDequeue(out var action))
-                try
-                {
-                    action();
-                }
-                catch (Exception ex)
-                {
-                    thrown ??= ExceptionDispatchInfo.Capture(ex);
-                }
+                action.Do();
         }
         finally
         {
             runningDeferredUntilChangeLocksReleased = false;
         }
-        return thrown;
     }
 
     /// <summary>
-    /// Does the specified action once this thread holds no query's change lock and no other lock of a query counted by <see cref="QueryLockHold"/>, at once if it holds none now
+    /// Does the specified action once this thread holds no query's change lock, at once if it holds none now, so that an action which waits on another thread never waits there while holding a lock that thread may need to make a change; what the action throws is reported through the reporter specified, whichever it is
     /// </summary>
-    internal static void DeferUntilQueryLocksReleased(Action action)
-    {
-        if (heldQueryLocks == 0)
-        {
-            DeferUntilChangeLocksReleased(action);
-            return;
-        }
-        (deferredUntilQueryLocksReleased ??= new()).Enqueue(action);
-    }
-
-    /// <summary>
-    /// Counts a hold around a query's work under a lock other than its change lock which can run an element's own code, until disposed of, when what was deferred until this thread holds no such lock is done, or deferred further until it holds no change lock
-    /// </summary>
-    private protected readonly ref struct QueryLockHold
-    {
-        public QueryLockHold() =>
-            ++heldQueryLocks;
-
-        public void Dispose()
-        {
-            if (--heldQueryLocks != 0 || deferredUntilQueryLocksReleased is not { Count: > 0 } actions)
-                return;
-            ExceptionDispatchInfo? thrown = null;
-            while (actions.TryDequeue(out var action))
-                try
-                {
-                    DeferUntilChangeLocksReleased(action);
-                }
-                catch (Exception ex)
-                {
-                    thrown ??= ExceptionDispatchInfo.Capture(ex);
-                }
-            thrown?.Throw();
-        }
-    }
-
-    /// <summary>
-    /// Does the specified action once this thread holds no query's change lock, at once if it holds none now, so that an action which waits on another thread never waits there while holding a lock that thread may need to make a change
-    /// </summary>
-    internal static void DeferUntilChangeLocksReleased(Action action)
+    internal static void DeferUntilChangeLocksReleased(MadeValues values, IHousekeepingReporter reporter, Action action)
     {
         if (heldChangeLocks == 0 && !runningDeferredUntilChangeLocksReleased)
         {
-            action();
+            new CarriedWork(values, reporter, action).Do();
             return;
         }
-        (deferredUntilChangeLocksReleased ??= new()).Enqueue(action);
+        (deferredUntilChangeLocksReleased ??= new()).Enqueue(new(values, reporter, OwedWork.Continuing(action)));
     }
 
     /// <summary>
     /// Reads something kept on the specified context, on the calling thread where it holds this query's change lock or runs on the context, since nothing kept there can change while either is so, and on the context otherwise
     /// </summary>
-    private protected T ReadOnContext<T>(SynchronizationContext synchronizationContext, Func<T> read) =>
-        HoldsOwnChanges || synchronizationContext == SynchronizationContext.Current ? read() : synchronizationContext.Send(read);
+    private protected T ReadOnContext<T>(SynchronizationContext synchronizationContext, Func<T> read)
+    {
+        if (HoldsOwnChanges || synchronizationContext == SynchronizationContext.Current)
+            return read();
+        return SendToContext(synchronizationContext, read);
+    }
+
+    T SendToContext<T>(SynchronizationContext synchronizationContext, Func<T> read)
+    {
+        var reader = Thread.CurrentThread;
+        return synchronizationContext.Send(() =>
+        {
+            if (Thread.CurrentThread == reader)
+                return read();
+            var reading = new StrongBox<(Func<T> Read, T Value)>((read, default!));
+            if (!OwedInterrupts.HandedOff(reading, static reading => reading.Value.Value = reading.Value.Read(), true, this))
+                throw new InvalidOperationException(HandedOffGivenUp);
+            return reading.Value.Value;
+        });
+    }
 
     /// <summary>
     /// Reads something kept on the specified context, on the calling thread where it holds this query's change lock or runs on the context, since nothing kept there can change while either is so, and on the context otherwise
@@ -617,8 +1281,40 @@ abstract class ObservableQuery :
         if (HoldsOwnChanges || synchronizationContext == SynchronizationContext.Current)
             read();
         else
-            synchronizationContext.Send(read);
+            SendToContext(synchronizationContext, read);
     }
+
+    void SendToContext(SynchronizationContext synchronizationContext, Action read)
+    {
+        var reader = Thread.CurrentThread;
+        synchronizationContext.Send(() =>
+        {
+            if (Thread.CurrentThread == reader)
+                read();
+            else if (!OwedInterrupts.HandedOff(read, static read => read(), true, this))
+                throw new InvalidOperationException(HandedOffGivenUp);
+        });
+    }
+
+    /// <summary>
+    /// What is reported, or thrown to a reader, where interrupts cut short work of the library's own on a thread it was handed so many times in a row that it was given up
+    /// </summary>
+    const string HandedOffGivenUp = "An interrupt cut short work of the library on a thread it was handed, such as a synchronization context's, 64 times in a row, so the work was given up: a query may not show what its source holds until the source next changes";
+
+    /// <summary>
+    /// Does work of this query's on a thread it was handed, the thread pool's or a synchronization context's, as <see cref="OwedInterrupts.HandedOff{TState}(TState, Action{TState}, bool, IHousekeepingReporter?)"/> describes, reporting where interrupts cut it short so many times in a row that it was given up
+    /// </summary>
+    private protected void HandedOff(Action work)
+    {
+        if (!OwedInterrupts.HandedOff(work, static work => work(), true, this))
+            Report(new InvalidOperationException(HandedOffGivenUp), ObserverFaultKind.LibraryDefect);
+    }
+
+    /// <summary>
+    /// Yields a delegate which does work of this query's as <see cref="HandedOff(Action)"/> does, converting the work to a delegate once rather than each time it is done
+    /// </summary>
+    private protected Action HandingOff(Action work) =>
+        () => HandedOff(work);
 
     internal void EnterChangeLock()
     {
@@ -629,6 +1325,8 @@ abstract class ObservableQuery :
         }
         ObservedLock.EnterHeld(ChangeAccess, this, LockKind.Change);
         ++heldChangeLocks;
+        ObserverReports.Locked();
+        collectionObserver.Engine.Values.Touch();
     }
 
     internal void ExitChangeLock()
@@ -643,7 +1341,7 @@ abstract class ObservableQuery :
 #else
         Monitor.Exit(changeAccess!);
 #endif
-        ChangeLockReleased()?.Throw();
+        ChangeLockReleased(collectionObserver.Engine.Values);
     }
 
     /// <summary>
@@ -671,6 +1369,21 @@ abstract class ObservableQuery :
         new(this);
 
     /// <summary>
+    /// Does what interrupts of threads kept the query's observer, and every other it reads, from doing, as a consumer begins to read the query, and makes every other observer which counts the thread a reader of what this one makes
+    /// </summary>
+    internal void BeginRead()
+    {
+        collectionObserver.Engine.Owed.TryAgainToRead();
+        ObserverReports.Reads(collectionObserver.Engine.Values);
+    }
+
+    /// <summary>
+    /// Does what interrupts of threads kept the query's observer, and every other it reads, from doing, as a consumer uses the query otherwise than by reading it: adding or removing a handler; a disposal begins no such use, since it lets go of what is owed for what is disposed of rather than doing it, but does what is owed for everything else once it has taken a handler off a source
+    /// </summary>
+    internal void BeginUse() =>
+        collectionObserver.Engine.Owed.TryAgainToRead();
+
+    /// <summary>
     /// Initializes this query once, holding the query's own monitor as the lock on its lifetime, which nothing outside the library can take since a query is handed out only behind a scoped wrapper, so that the lock allocates nothing
     /// </summary>
     internal void Initialize()
@@ -679,7 +1392,25 @@ abstract class ObservableQuery :
         {
             if (isInitialized)
                 return;
-            OnInitialization();
+            collectionObserver.Engine.Values.Touch();
+            collectionObserver.Engine.Owed.TryAgainToRead();
+            try
+            {
+                OnInitialization();
+            }
+            catch
+            {
+                if (Observations > 0)
+                    try
+                    {
+                        Release();
+                    }
+                    catch (Exception ex)
+                    {
+                        Report(ex, ObserverFaultKind.LibraryDefect);
+                    }
+                throw;
+            }
             OnInitialized();
             isInitialized = true;
             collectionObserver.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_QueryInitialized, "Initialized observation of {Query}", this);
@@ -689,13 +1420,29 @@ abstract class ObservableQuery :
     /// <summary>
     /// Delivers a notification to the queries derived from this one, in the order they subscribed, skipping any which subscribed after delivery began, since such a query was built from the state this notification describes and would otherwise take it twice
     /// </summary>
-    private protected void NotifyDependents(object eventArguments)
+    private protected void NotifyDependents(object eventArguments) =>
+        NotifyDependents(eventArguments, 0);
+
+    /// <summary>
+    /// Delivers a notification to the queries derived from this one as <see cref="NotifyDependents(object)"/> does, with the number of the change of contents it describes, or zero where it describes none; a notification a commit section deferred goes only to those which had subscribed when the step committed
+    /// </summary>
+    private protected void NotifyDependents(object eventArguments, long number)
     {
-        var bound = Volatile.Read(ref dependentSequence);
+        var bound = raisesWithBound ? raisingBound : Volatile.Read(ref dependentSequence);
+        var dependentBound = !raisesWithBound && deliveryBound is var (query, began, _) && ReferenceEquals(query, this) ? began : bound;
         ExceptionDispatchInfo? thrown = null;
-        NotifyDependents(eventArguments, bound, false, false, ref thrown);
-        if (Volatile.Read(ref handles) != 0)
-            NotifyDependents(eventArguments, bound, true, false, ref thrown);
+        var outer = (deliveringNumber, deliveringQuery);
+        (deliveringNumber, deliveringQuery) = (number, this);
+        try
+        {
+            NotifyDependents(eventArguments, dependentBound, false, false, ref thrown);
+            if (Volatile.Read(ref handles) != 0)
+                NotifyDependents(eventArguments, bound, true, false, ref thrown);
+        }
+        finally
+        {
+            (deliveringNumber, deliveringQuery) = outer;
+        }
         thrown?.Throw();
     }
 
@@ -707,7 +1454,7 @@ abstract class ObservableQuery :
         if (Volatile.Read(ref handles) == 0)
             return;
         ExceptionDispatchInfo? thrown = null;
-        NotifyDependents(eventArguments, Volatile.Read(ref dependentSequence), true, isBoxedDictionaryChange, ref thrown);
+        NotifyDependents(eventArguments, raisesWithBound ? raisingBound : Volatile.Read(ref dependentSequence), true, isBoxedDictionaryChange, ref thrown);
         thrown?.Throw();
     }
 
@@ -717,9 +1464,10 @@ abstract class ObservableQuery :
         while (current is not null && unchecked(current.Sequence - bound) <= 0)
         {
             var following = current.Next;
-            if (!current.IsRemoved && current.IsHandle == handle)
+            if (!current.IsRemoved && current.IsHandle == handle && (!current.IsMarked || IsToBeDelivered(current)))
                 try
                 {
+                    ObservableQuerySeams.Delivering?.Invoke(current.Dependent);
                     if (eventArguments is NotifyCollectionChangedEventArgs collectionChangedEventArgs)
                         current.Dependent.OnDependencyCollectionChanged(current, collectionChangedEventArgs);
                     else if (eventArguments is PropertyChangedEventArgs propertyChangedEventArgs)
@@ -733,12 +1481,270 @@ abstract class ObservableQuery :
                     else
                         current.Dependent.OnDependencyDictionaryChanged(current, eventArguments);
                 }
+                catch (Exception ex) when (Cut(current, ex))
+                {
+                    OweWhole(current, ex);
+                }
                 catch (Exception ex)
                 {
-                    thrown ??= ExceptionDispatchInfo.Capture(ex);
+                    Report(ex, ObserverFaultKind.LibraryDefect);
                 }
             current = following;
         }
+    }
+
+    /// <summary>
+    /// Marks a subscription as cut short where what ended a delivery through it is an interrupt, yielding whether it is; asked as a filter, before anything the delivery was doing is unwound, so that a step it leaves half done announces nothing as it ends
+    /// </summary>
+    static bool Cut(ObservableQuerySubscription subscription, Exception exception)
+    {
+        if (exception is not ThreadInterruptedException)
+            return false;
+        if (subscription.Mark() && subscription.Dependent is ObservableQuery reader)
+            Interlocked.Increment(ref reader.cuts);
+        return true;
+    }
+
+    /// <summary>
+    /// Marks the way this query hears of its source's changes as cut short where what ended its taking one is an interrupt, as <see cref="Cut(ObservableQuerySubscription, Exception)"/> does, yielding whether it did
+    /// </summary>
+    private protected static bool CutHearing(ObservableQuerySubscription? subscription, Exception exception) =>
+        subscription is not null && Cut(subscription, exception);
+
+    /// <summary>
+    /// Owes a dependent everything this query holds, and the thread the interrupt which cut short what it was being told
+    /// </summary>
+    internal void OweWhole(ObservableQuerySubscription subscription, Exception exception)
+    {
+        var isInterrupt = OwedInterrupts.Owe(exception);
+        var reader = subscription.Dependent as ObservableQuery ?? this;
+        reader.collectionObserver.Engine.Owed.Owe(reader, () => DeliverWhole(subscription), reader.Sequence);
+        if (!isInterrupt)
+            Report(exception, ObserverFaultKind.LibraryDefect);
+    }
+
+    /// <summary>
+    /// Determines whether a change is to be delivered through a subscription an interrupt has marked: not where it was cut short, in which case everything is delivered instead, once the calling thread has raised what it is raising, unless it is owed an interrupt itself; nor where the dependent read what the change left already
+    /// </summary>
+    bool IsToBeDelivered(ObservableQuerySubscription subscription)
+    {
+        if (subscription.IsCut)
+        {
+            if (!OwedInterrupts.IsOwed)
+                DeferUntilChangeLocksReleased(collectionObserver.Engine.Values, this, () => DeliverWhole(subscription));
+            return false;
+        }
+        var number = DeliveringNumberOf(this);
+        if (number == 0 || !passedBy.TryGetValue(subscription, out var passed))
+            return true;
+        if (number <= Volatile.Read(ref passed.Value))
+            return false;
+        subscription.HasPassed = false;
+        OwedInterrupts.Leaf(subscription, static subscription => passedBy.Remove(subscription));
+        return true;
+    }
+
+    /// <summary>
+    /// Tells a dependent everything this query holds, as it stands, where an interrupt cut short what it was being told, with this query held unchanged, and has the dependent announce everything in turn, whether or not any of it differs, since what it announced before may not have reached whoever listens to it
+    /// </summary>
+    /// <remarks>
+    /// What the dependent announces goes on being dropped until it announces everything (see <see cref="AnnounceEverythingTold"/>), since a change another thread makes to it meanwhile follows changes nobody listening to it heard of
+    /// </remarks>
+    void DeliverWhole(ObservableQuerySubscription subscription)
+    {
+        if (!subscription.IsCut)
+            return;
+        using var reports = new ObserverReports(collectionObserver.Engine.Values);
+        ObservableQuery? muted = null;
+        try
+        {
+            using var changeHold = HoldChangesOf(this);
+            var reader = subscription.Dependent as ObservableQuery;
+            if (!subscription.Unmark())
+                return;
+            muted = reader;
+            if (subscription.IsRemoved)
+                return;
+            OwedInterrupts.Leaf((subscription, ContentsNumber), static passing => passedBy.AddOrUpdate(passing.subscription, new(passing.ContentsNumber)));
+            subscription.HasPassed = true;
+            ObservableQuerySeams.DeliveringWhole?.Invoke(this);
+            var outer = (deliveringNumber, deliveringQuery);
+            (deliveringNumber, deliveringQuery) = (0, this);
+            ExceptionDispatchInfo? thrown = null;
+            try
+            {
+                TellWhole(subscription, ref thrown);
+            }
+            finally
+            {
+                (deliveringNumber, deliveringQuery) = outer;
+            }
+            if (thrown is not null)
+                Cut(subscription, thrown.SourceException);
+            if (reader is not null && !reader.IsSynchronizing)
+            {
+                muted = null;
+                try
+                {
+                    reader.HaveEverythingToldAnnounced(subscription);
+                }
+                catch (Exception ex)
+                {
+                    Keep(ref thrown, ex);
+                }
+            }
+            thrown?.Throw();
+        }
+        catch (Exception ex) when (Cut(subscription, ex))
+        {
+            OweWhole(subscription, ex);
+        }
+        catch (Exception ex)
+        {
+            Report(ex, ObserverFaultKind.LibraryDefect);
+        }
+        finally
+        {
+            if (muted is not null)
+                Interlocked.Decrement(ref muted.cuts);
+        }
+    }
+
+    /// <summary>
+    /// Has <see cref="AnnounceEverythingTold"/> done where this query announces its changes: at once, or, where it takes them in turn, in its turn, so that it overtakes nothing another thread is still announcing
+    /// </summary>
+    private protected virtual void HaveEverythingToldAnnounced(ObservableQuerySubscription subscription) =>
+        AnnounceEverythingTold(subscription);
+
+    /// <summary>
+    /// Announces everything this query holds, once it has been told everything through the subscription specified, and from then on announces what it takes again; both with its change lock held, without which no other thread announces a change of it, so that none is announced to whoever has not heard everything before it; what a handler of this very thread changes meanwhile is announced as it is while any Reset is being announced: where this query takes its changes in turn, after everything has been, and otherwise at once, so that handlers yet to hear everything hear that change first
+    /// </summary>
+    private protected void AnnounceEverythingTold(ObservableQuerySubscription subscription)
+    {
+        var isMuted = true;
+        try
+        {
+            using var changeHold = HoldOwnChanges();
+            Interlocked.Decrement(ref cuts);
+            isMuted = false;
+            ExceptionDispatchInfo? thrown = null;
+            AnnounceWhole(ref thrown);
+            if (thrown is not null)
+                Cut(subscription, thrown.SourceException);
+            thrown?.Throw();
+        }
+        catch (Exception ex) when (Cut(subscription, ex))
+        {
+            throw;
+        }
+        finally
+        {
+            if (isMuted)
+                Interlocked.Decrement(ref cuts);
+        }
+    }
+
+    /// <summary>
+    /// Gets whether this query announces only where something of the consumer's has it apply what it heard, so that it announces everything there itself, as <see cref="AnnounceWholeOwed"/> has it do
+    /// </summary>
+    private protected virtual bool IsSynchronizing =>
+        false;
+
+    /// <summary>
+    /// Whether an interrupt cut short what this query was applying, so that it is to announce everything it holds once it has copied its source again
+    /// </summary>
+    volatile bool announcesWhole;
+
+    /// <summary>
+    /// Owes a synchronizing query a copy of its source, and the thread the interrupt, where it cut short what the query was applying
+    /// </summary>
+    private protected void OweCopy(ObservableQuery source, ObservableQuerySubscription subscription, Exception exception)
+    {
+        announcesWhole = true;
+        source.OweWhole(subscription, exception);
+    }
+
+    /// <summary>
+    /// Announces everything this query holds, once it has copied its source again, where an interrupt had cut short what it was applying
+    /// </summary>
+    private protected void AnnounceWholeOwed()
+    {
+        if (!announcesWhole)
+            return;
+        ExceptionDispatchInfo? thrown = null;
+        AnnounceWhole(ref thrown);
+        announcesWhole = false;
+        thrown?.Throw();
+    }
+
+    /// <summary>
+    /// Owes the calling thread the interrupt an exception is, and something an interrupt ended to be done again, yielding whether the exception is one
+    /// </summary>
+    private protected bool OweAgain(Exception exception, Action again)
+    {
+        if (!OwedInterrupts.Owe(exception))
+            return false;
+        collectionObserver.Engine.Owed.Owe(this, again, Sequence);
+        return true;
+    }
+
+    /// <summary>
+    /// Announces everything this query holds, whether or not it differs from what it last announced
+    /// </summary>
+    private protected void AnnounceWhole(ref ExceptionDispatchInfo? thrown)
+    {
+        using var changeHold = HoldOwnChanges();
+        using var bounded = BoundDelivery();
+        RaiseWhole(ref thrown);
+    }
+
+    /// <summary>
+    /// Tells a dependent everything this query holds, through the subscription specified
+    /// </summary>
+    private protected abstract void TellWhole(ObservableQuerySubscription subscription, ref ExceptionDispatchInfo? thrown);
+
+    /// <summary>
+    /// Raises every announcement this query makes of what it holds, with its change lock held
+    /// </summary>
+    private protected abstract void RaiseWhole(ref ExceptionDispatchInfo? thrown);
+
+    /// <summary>
+    /// Numbers a change of contents about to be raised at once, with this query's change lock held
+    /// </summary>
+    private protected void NumberRaising() =>
+        raisingNumber = Interlocked.Increment(ref contentsNumber);
+
+    /// <summary>
+    /// Does something, keeping what it throws so that whatever follows it is done as well
+    /// </summary>
+    private protected void KeepingThrown(Action step, ref ExceptionDispatchInfo? thrown)
+    {
+        try
+        {
+            step();
+        }
+        catch (Exception ex)
+        {
+            Keep(ref thrown, ex);
+        }
+    }
+
+    /// <summary>
+    /// Tells a dependent that a property has changed, as both announcements of it do
+    /// </summary>
+    private protected void TellOf(ObservableQuerySubscription subscription, PropertyChangingEventArgs changing, PropertyChangedEventArgs changed, ref ExceptionDispatchInfo? thrown)
+    {
+        KeepingThrown(() => subscription.Dependent.OnDependencyPropertyChanging(subscription, changing), ref thrown);
+        KeepingThrown(() => subscription.Dependent.OnDependencyPropertyChanged(subscription, changed), ref thrown);
+    }
+
+    /// <summary>
+    /// Raises both announcements of a property
+    /// </summary>
+    private protected void RaiseBothOf(PropertyChangingEventArgs changing, PropertyChangedEventArgs changed, ref ExceptionDispatchInfo? thrown)
+    {
+        KeepingThrown(() => RaisePropertyChanging(changing), ref thrown);
+        KeepingThrown(() => RaisePropertyChanged(changed), ref thrown);
     }
 
     protected abstract void OnInitialization();
@@ -781,7 +1787,7 @@ abstract class ObservableQuery :
         }
         catch (Exception ex)
         {
-            thrownWhileChanging ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrownWhileChanging, ex);
         }
     }
 
@@ -806,38 +1812,156 @@ abstract class ObservableQuery :
         return changed;
     }
 
-    void RaiseDeferredNotifications(object? first, object? second, object? third, List<object>? many)
+    /// <summary>
+    /// Stores a property and announces its change as <c>SetBackedPropertyPastAThrow</c> does, deciding by the comparer specified whether it changed
+    /// </summary>
+    private protected bool SetBackedPropertyByComparerPastAThrow<T>(ref T field, T value, IEqualityComparer<T> equalityComparer, PropertyChangingEventArgs changingEventArgs, PropertyChangedEventArgs changedEventArgs)
+    {
+        keepsWhatChangingThrows = true;
+        bool changed;
+        try
+        {
+            changed = SetBackedProperty(ref field, value, equalityComparer, changingEventArgs, changedEventArgs);
+        }
+        finally
+        {
+            keepsWhatChangingThrows = false;
+        }
+        var thrown = thrownWhileChanging;
+        thrownWhileChanging = null;
+        thrown?.Throw();
+        return changed;
+    }
+
+    /// <summary>
+    /// Has what the calling thread raises of this query, until the scope yielded is disposed of, delivered to no query derived from it which subscribes meanwhile, as one built by a handler of an earlier notification does, having read what is yet to be raised
+    /// </summary>
+    private protected DeliveryBound BoundDelivery()
+    {
+        var outer = deliveryBound;
+        if (!outer.SpansStep || !ReferenceEquals(outer.Query, this))
+            deliveryBound = (this, Volatile.Read(ref dependentSequence), false);
+        return new(outer);
+    }
+
+    /// <summary>
+    /// Bounds delivery as <see cref="BoundDelivery()"/> does for everything raised until the scope yielded is disposed of, by a query which is about to make one step of a change to a collection of its own, whose announcements it passes on once the collection has changed
+    /// </summary>
+    private protected DeliveryBound BoundDeliveryOfStep()
+    {
+        var outer = deliveryBound;
+        deliveryBound = (this, Volatile.Read(ref dependentSequence), true);
+        return new(outer);
+    }
+
+    /// <summary>
+    /// Bounds delivery as <see cref="BoundDelivery()"/> does, by a bound found earlier
+    /// </summary>
+    private protected DeliveryBound BoundDelivery(int bound)
+    {
+        var outer = deliveryBound;
+        deliveryBound = (this, bound, false);
+        return new(outer);
+    }
+
+    /// <summary>
+    /// The number and the bound of the step a collection of the query's own has made and is announcing, taken as it first announces anything of it, when it has changed already, and zero where it is announcing none; only touched with the query's change lock held
+    /// </summary>
+    (long Number, int Bound) stepOfOwnCollection;
+
+    /// <summary>
+    /// Notes that a collection of the query's own, whose announcements it passes on, has made a step it is about to announce, so that a query built as any of that is announced, which reads what the step left, reads the number of the step with it and is not told of the step
+    /// </summary>
+    private protected void NoteStepOfOwnCollection()
+    {
+        if (stepOfOwnCollection.Number == 0)
+            stepOfOwnCollection = (Interlocked.Increment(ref contentsNumber), Volatile.Read(ref dependentSequence));
+    }
+
+    /// <summary>
+    /// Takes the number and the bound <see cref="NoteStepOfOwnCollection"/> noted of the step whose description the query is about to pass on
+    /// </summary>
+    private protected (long Number, int Bound) TakeStepOfOwnCollection()
+    {
+        NoteStepOfOwnCollection();
+        var step = stepOfOwnCollection;
+        stepOfOwnCollection = default;
+        return step;
+    }
+
+    /// <summary>
+    /// Begins to make a change of the source to a collection of the query's own, which a handler of what the collection announces can do within another such change, whose step under way is put back as the scope yielded is disposed of
+    /// </summary>
+    private protected StepsOfOwnCollection BeginStepsOfOwnCollection() =>
+        new(this);
+
+    private protected readonly ref struct StepsOfOwnCollection
+    {
+        internal StepsOfOwnCollection(ObservableQuery query)
+        {
+            this.query = query;
+            outer = query.stepOfOwnCollection;
+            query.stepOfOwnCollection = default;
+        }
+
+        readonly (long Number, int Bound) outer;
+        readonly ObservableQuery query;
+
+        public void Dispose() =>
+            query.stepOfOwnCollection = outer;
+    }
+
+    /// <summary>
+    /// Has a change of contents numbered already raised with its number
+    /// </summary>
+    private protected void RaiseWithNumber(long number) =>
+        raisingNumber = number;
+
+    /// <summary>
+    /// Puts back the bound on what the calling thread delivers, as it was before <see cref="BoundDelivery()"/>, as it is disposed of
+    /// </summary>
+    private protected readonly ref struct DeliveryBound((ObservableQuery? Query, int Bound, bool SpansStep) outer)
+    {
+        readonly (ObservableQuery? Query, int Bound, bool SpansStep) outer = outer;
+
+        public void Dispose() =>
+            deliveryBound = outer;
+    }
+
+    void RaiseDeferredNotifications(object? first, object? second, object? third, List<object>? many, (long First, long Second, long Third, List<long>? Many) numbers)
     {
         if (first is null)
             return;
         ExceptionDispatchInfo? thrown = null;
-        RaiseNotification(first, ref thrown);
+        using var bounded = BoundDelivery();
+        RaiseNotification(first, numbers.First, ref thrown);
         if (second is not null)
         {
-            RaiseNotification(second, ref thrown);
+            RaiseNotification(second, numbers.Second, ref thrown);
             if (third is not null)
             {
-                RaiseNotification(third, ref thrown);
+                RaiseNotification(third, numbers.Third, ref thrown);
                 if (many is not null)
                     for (int i = 0, ii = many.Count; i < ii; ++i)
-                        RaiseNotification(many[i], ref thrown);
+                        RaiseNotification(many[i], numbers.Many is { } manyNumbers ? manyNumbers[i] : 0, ref thrown);
             }
         }
         thrown?.Throw();
     }
 
     /// <summary>
-    /// Raises one deferred notification, keeping the first thing a handler throws so that the notifications deferred with it are raised as well
+    /// Raises one deferred notification, with the number of the change of contents it describes, keeping the first thing a handler throws so that the notifications deferred with it are raised as well
     /// </summary>
-    void RaiseNotification(object eventArguments, ref ExceptionDispatchInfo? thrown)
+    void RaiseNotification(object eventArguments, long number, ref ExceptionDispatchInfo? thrown)
     {
         try
         {
+            raisingNumber = number;
             RaiseNotification(eventArguments);
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
     }
 
@@ -864,7 +1988,7 @@ abstract class ObservableQuery :
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            thrown = ExceptionDispatchInfo.Capture(ex);
         }
         try
         {
@@ -872,7 +1996,7 @@ abstract class ObservableQuery :
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         try
         {
@@ -880,7 +2004,7 @@ abstract class ObservableQuery :
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         thrown?.Throw();
     }
@@ -897,7 +2021,7 @@ abstract class ObservableQuery :
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            thrown = ExceptionDispatchInfo.Capture(ex);
         }
         try
         {
@@ -905,19 +2029,41 @@ abstract class ObservableQuery :
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         thrown?.Throw();
     }
 
     /// <summary>
-    /// Releases one observation of this query, one release at a time and never during initialization, since disposal ignores a call made while another is under way and a release ignored is an observation never released
+    /// Has a step of letting go of something, which an interrupt kept from being begun, done when the engine is next used, by whichever thread uses it, so that nothing is let go of twice and no other step is kept from being done; a step owed and cut again is owed again
+    /// </summary>
+    internal void OweLettingGo(Action step) =>
+        collectionObserver.Engine.Owed.Owe(this, step);
+
+    /// <summary>
+    /// Has a release which an interrupt ended before it was counted done when the engine is next used, yielding that the query is not let go of yet
+    /// </summary>
+    internal bool OweRelease()
+    {
+        OweLettingGo(Release);
+        return false;
+    }
+
+    /// <summary>
+    /// Releases one observation of this query, one release at a time and never during initialization, since disposal ignores a call made while another is under way and a release ignored is an observation never released; a release ended by an interrupt before it is counted is owed whole
     /// </summary>
     internal void Release()
     {
-        using var queryLockHold = new QueryLockHold();
-        using (ObservedLock.Enter(this, this, LockKind.Lifetime))
+        if (!ObservedLock.TryEnterUninterrupted(this, this, LockKind.Lifetime, out var entered))
+        {
+            OweRelease();
+            return;
+        }
+        using (entered)
+        {
+            collectionObserver.Engine.Values.Touch();
             Dispose();
+        }
     }
 
     /// <summary>
@@ -933,7 +2079,9 @@ abstract class ObservableQuery :
         catch
         {
             ExceptionDispatchInfo? alsoThrown = null;
-            DisposePastAThrow(handle, ref alsoThrown);
+            losing.DisposePastAThrow(handle, ref alsoThrown);
+            if (alsoThrown is not null)
+                losing.Report(alsoThrown.SourceException, ObserverFaultKind.LibraryDefect);
             throw;
         }
         return handle;
@@ -972,6 +2120,8 @@ abstract class ObservableQuery :
     ObservableQuerySubscription Subscribe(IObservableQueryDependent dependent, bool isHandle, bool observesChanges)
     {
         ArgumentNullException.ThrowIfNull(dependent);
+        if (!isHandle && dependent is ObservableQuery reader)
+            collectionObserver.Engine.Values.AddReader(reader.collectionObserver.Engine.Values);
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             if (isHandle)
@@ -1004,10 +2154,37 @@ abstract class ObservableQuery :
         where TKey : notnull =>
         query is ScopedObservableDictionaryQuery<TKey, TValue> scoped ? scoped.query : (ObservableQuery)query;
 
-    internal void UnsubscribeDependent(ObservableQuerySubscription subscription)
+    /// <summary>
+    /// Lets go of what this query took, once the last observation of it is released and nothing can be given it again, which a query taking a lock to do so does here, so that it can be owed apart from the release
+    /// </summary>
+    private protected virtual void TearDown()
     {
-        ArgumentNullException.ThrowIfNull(subscription);
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+    }
+
+    /// <summary>
+    /// Enters the lock under which this query tears itself down, yielding whether it was entered, the whole of <see cref="TearDown"/> being owed where an interrupt ended the wait
+    /// </summary>
+    private protected bool TryEnterToTearDown(object access, out ObservedLock.MonitorScope entered)
+    {
+        if (ObservedLock.TryEnterUninterrupted(access, this, LockKind.Access, out entered))
+            return true;
+        OweLettingGo(TearDown);
+        return false;
+    }
+
+    /// <summary>
+    /// Ends a subscription to this query's notifications, which is owed where an interrupt ended the wait to do so
+    /// </summary>
+    internal void UnsubscribeDependent(ObservableQuerySubscription? subscription)
+    {
+        if (subscription is null)
+            return;
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+        {
+            OweUnsubscribing(subscription);
+            return;
+        }
+        using (entered)
         {
             if (subscription.IsRemoved)
                 return;
@@ -1027,4 +2204,7 @@ abstract class ObservableQuery :
             subscription.Previous = null;
         }
     }
+
+    void OweUnsubscribing(ObservableQuerySubscription subscription) =>
+        OweLettingGo(() => UnsubscribeDependent(subscription));
 }

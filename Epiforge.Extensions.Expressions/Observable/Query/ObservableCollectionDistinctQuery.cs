@@ -4,7 +4,8 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 /// Keeps one of each distinct element of the query it is built over, in the order each was first seen, counting the occurrences of each and observing nothing per element, since whether two elements are equal is fixed by the elements and the comparer
 /// </summary>
 /// <remarks>
-/// This was a grouping by the element itself and a projection of each grouping's key, which observed every element through a key selector whose value could not change and built a grouping, a collection and a query over it for every distinct element. This keeps what that announced: a distinct element is added at the end when its first occurrence arrives and removed where it stands when its last occurrence leaves, the element kept being the occurrence which arrived first; a reset keeps those which remain where they are and adds the new ones after them in the order they occur
+/// This was a grouping by the element itself and a projection of each grouping's key, which observed every element through a key selector whose value could not change and built a grouping, a collection and a query over it for every distinct element. This keeps what that announced: a distinct element is added at the end when its first occurrence arrives and removed where it stands when its last occurrence leaves, the element kept being the occurrence which arrived first; a reset keeps those which remain where they are and adds the new ones after them in the order they occur.
+/// Where an element could be disposed of, the occurrences of equal elements which are other instances are kept apart, and when the instance kept leaves while equal ones stay, one of those replaces it where it stands, so that the query never holds an instance the query it is built over has let go of, which may have been disposed of as it left; a reset keeps an instance only where it still occurs. A tuple a part of which could be disposed of is kept apart in the same way, by the instances of those parts
 /// </remarks>
 sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> source, IEqualityComparer<TElement> comparer) :
     ObservableCollectionQuery<TElement>(collectionObserver),
@@ -49,7 +50,13 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
 
     readonly object access = new();
     internal readonly IEqualityComparer<TElement> Comparer = comparer;
+    /// <summary>
+    /// The number of the last change of the source taken or read, by which a change delivered out of the order the source made it is found
+    /// </summary>
+    long heardNumber;
     readonly NullableKeyDictionary<TElement, int> occurrencesByElement = new(comparer);
+    readonly NullableKeyDictionary<TElement, (TElement Kept, List<TElement>? Others)>? keptByElement = keepsInstancesApart ? new(comparer) : null;
+    static readonly bool keepsInstancesApart = OwedInterrupts.Once(static () => DirectRemake.KeepsApart<TElement>());
     int liveEnumerations;
     int occurrences;
     bool released;
@@ -95,9 +102,19 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
         if (occurrencesByElement.TryGetValue(element, out var count))
         {
             occurrencesByElement[element] = count + 1;
+            if (keptByElement is not null)
+            {
+                var (kept, others) = keptByElement[element];
+                if (!DirectRemake.IsSameInstance(kept, element))
+                {
+                    (others ??= []).Add(element);
+                    keptByElement[element] = (kept, others);
+                }
+            }
             return false;
         }
         occurrencesByElement.Add(element, 1);
+        keptByElement?.Add(element, (element, null));
         results.Add(element);
         return true;
     }
@@ -108,14 +125,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
         {
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
-            {
-                using (ObservedLock.Enter(access, this, LockKind.Access))
-                {
-                    released = true;
-                    source.UnsubscribeDependent(sourceSubscription!);
-                }
-                RemovedFromCache();
-            }
+                TearDown();
             return removedFromCache;
         }
         return true;
@@ -146,8 +156,11 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
         return -1;
     }
 
-    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e) =>
-        SourceCollectionChanged(e);
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
+    {
+        if (PlaceSourceChange(source, DeliveringNumber, ref heardNumber, ref e))
+            SourceCollectionChanged(e);
+    }
 
     void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
@@ -155,8 +168,9 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
         {
             using var changeHold = HoldOwnChanges();
             using (ObservedLock.Enter(access, this, LockKind.Access))
-                if (!released)
-                    InheritOperationFault(source.OperationFault);
+                if (released)
+                    return;
+            InheritOperationFault(source.OperationFault);
         }
     }
 
@@ -167,6 +181,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
         {
             ObserveSourceWithAccess();
             InheritOperationFault(source.OperationFault);
+            heardNumber = source.ContentsNumber;
             sourceSubscription = source.SubscribeDependent(this);
         }
     }
@@ -174,7 +189,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
     void ObserveSourceWithAccess()
     {
         if (!source.HasIndexerPenalty)
-            for (int i = 0, ii = source.Count; i < ii; ++i)
+            for (int i = 0, ii = source.HeldCount; i < ii; ++i)
                 AddOccurrenceWithAccess(source[i]);
         else
             foreach (var element in source)
@@ -194,7 +209,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
     }
 
     /// <summary>
-    /// Forgets an occurrence of an element, removing it from the results where it was the last, and announcing the removal where it stood
+    /// Forgets an occurrence of an element, removing it from the results where it was the last, and announcing the removal where it stood; where the instance kept leaves while equal ones stay, one of those is kept, published and kept by in its place, so that the query keeps no instance its source has let go of
     /// </summary>
     void RemoveOccurrenceWithAccess(TElement element)
     {
@@ -204,9 +219,38 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
         if (count > 1)
         {
             occurrencesByElement[element] = count - 1;
+            if (keptByElement is not null && keptByElement[element] is (var kept, { } others))
+            {
+                if (!DirectRemake.IsSameInstance(kept, element))
+                {
+                    for (var i = others.Count - 1; i >= 0; --i)
+                        if (DirectRemake.IsSameInstance(others[i], element))
+                        {
+                            others.RemoveAt(i);
+                            break;
+                        }
+                }
+                else if (count - 1 == others.Count)
+                {
+                    var replacement = others[^1];
+                    for (var i = others.Count - 1; i >= 0; --i)
+                        if (DirectRemake.IsSameInstance(others[i], replacement))
+                            others.RemoveAt(i);
+                    var keptAt = IndexOfWithAccess(element);
+                    results[keptAt] = replacement;
+                    occurrencesByElement.Remove(element);
+                    occurrencesByElement.Add(replacement, count - 1);
+                    keptByElement.Remove(element);
+                    keptByElement.Add(replacement, (replacement, others.Count == 0 ? null : others));
+                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Replace, (object?)replacement, (object?)element, keptAt));
+                    return;
+                }
+                keptByElement[element] = (kept, others.Count == 0 ? null : others);
+            }
             return;
         }
         occurrencesByElement.Remove(element);
+        keptByElement?.Remove(element);
         var index = IndexOfWithAccess(element);
         var removed = results[index];
         results.RemoveAt(index);
@@ -226,30 +270,53 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
                 var previous = results;
                 results = [];
                 occurrencesByElement.Clear();
+                keptByElement?.Clear();
                 occurrences = 0;
                 var current = new List<TElement>();
                 if (!source.HasIndexerPenalty)
-                    for (int i = 0, ii = source.Count; i < ii; ++i)
+                    for (int i = 0, ii = source.HeldCount; i < ii; ++i)
                         current.Add(source[i]);
                 else
-                    current.AddRange(source);
+                    current.AddRange(source.ReadHeld());
                 var counts = new NullableKeyDictionary<TElement, int>(Comparer);
                 foreach (var element in current)
                     counts[element] = counts.TryGetValue(element, out var count) ? count + 1 : 1;
+                NullableKeyDictionary<TElement, TElement>? firstOccurring = null;
+                HashSet<TElement>? stillOccurring = null;
+                if (keptByElement is not null)
+                {
+                    firstOccurring = new(Comparer);
+                    stillOccurring = new(DirectRemake.SameInstanceComparer<TElement>.Instance);
+                    foreach (var element in current)
+                    {
+                        stillOccurring.Add(element);
+                        firstOccurring.TryAdd(element, element);
+                    }
+                }
                 foreach (var element in previous)
                     if (counts.ContainsKey(element))
                     {
-                        results.Add(element);
-                        occurrencesByElement.Add(element, 0);
+                        var kept = stillOccurring is null || stillOccurring.Contains(element) ? element : firstOccurring![element];
+                        results.Add(kept);
+                        occurrencesByElement.Add(kept, 0);
+                        keptByElement?.Add(kept, (kept, null));
                     }
                 foreach (var element in current)
                 {
                     ++occurrences;
                     if (occurrencesByElement.TryGetValue(element, out var count))
+                    {
                         occurrencesByElement[element] = count + 1;
+                        if (keptByElement is not null && keptByElement[element] is var (kept, others) && !DirectRemake.IsSameInstance(kept, element))
+                        {
+                            (others ??= []).Add(element);
+                            keptByElement[element] = (kept, others);
+                        }
+                    }
                     else
                     {
                         occurrencesByElement.Add(element, 1);
+                        keptByElement?.Add(element, (element, null));
                         results.Add(element);
                     }
                 }
@@ -265,6 +332,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
                     var removed = results;
                     results = [];
                     occurrencesByElement.Clear();
+                    keptByElement?.Clear();
                     occurrences = 0;
                     OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, removed, 0));
                 }
@@ -297,6 +365,18 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
                 }
                 RaiseNotificationsDeferredSoFar();
             }
+    }
+
+    private protected override void TearDown()
+    {
+        if (!TryEnterToTearDown(access, out var entered))
+            return;
+        using (entered)
+        {
+            released = true;
+            source.UnsubscribeDependent(sourceSubscription);
+        }
+        RemovedFromCache();
     }
 
     public override string ToString() =>

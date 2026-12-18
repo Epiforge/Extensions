@@ -18,6 +18,13 @@ sealed class ObservableNewArrayInitExpression(ExpressionObserver observer, NewAr
         return removedFromCache;
     }
 
+    internal override void GatherRefused(RefusedRecords gathered)
+    {
+        if (initializers is { } operands)
+            foreach (var operand in operands)
+                operand?.GatherRefused(gathered);
+    }
+
     private protected override void TearDown()
     {
         ExceptionDispatchInfo? thrown = null;
@@ -71,14 +78,10 @@ sealed class ObservableNewArrayInitExpression(ExpressionObserver observer, NewAr
         }
         catch (Exception ex)
         {
+            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
             for (int i = 0, ii = initializersList.Count; i < ii; ++i)
-            {
-                var initializer = initializersList[i];
-                if (initializerSubscriptions?[i] is { } initializerDependency)
-                    initializer.UnsubscribeDependent(initializerDependency);
-                initializer.Release();
-            }
-            ExceptionDispatchInfo.Capture(ex).Throw();
+                ReleaseOperand(initializersList[i], initializerSubscriptions?[i], ref thrown);
+            thrown?.Throw();
         }   
     }
 }

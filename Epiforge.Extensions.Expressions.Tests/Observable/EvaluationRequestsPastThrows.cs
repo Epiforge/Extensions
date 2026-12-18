@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Tests.Observable;
 
 /// <summary>
-/// An evaluation which throws, rather than faulting, keeps the evaluation another thread asked for meanwhile: the observation is evaluated again before it is let go of, and the first exception reaches whatever made the change
+/// An evaluation which throws, rather than faulting, keeps the evaluation another thread asked for meanwhile: the observation is evaluated again before it is let go of, and the first exception is reported, not thrown into whatever made the change
 /// </summary>
 [TestClass]
 public class EvaluationRequestsPastThrows
@@ -71,6 +71,7 @@ public class EvaluationRequestsPastThrows
         int fails;
         PropertyChangedEventHandler? propertyChanged;
         int throwOnAdd;
+        ThrownOnPurpose? onPurpose;
 
         public bool Failing =>
             Interlocked.Exchange(ref fails, 0) != 0 ? throw new InvalidOperationException("this part fails the first time it is read") : true;
@@ -80,7 +81,7 @@ public class EvaluationRequestsPastThrows
             add
             {
                 if (Interlocked.Exchange(ref throwOnAdd, 0) != 0)
-                    throw new PartAdditionException();
+                    throw onPurpose!.Keep(new PartAdditionException(), this);
                 propertyChanged += value;
             }
             remove => propertyChanged -= value;
@@ -89,8 +90,11 @@ public class EvaluationRequestsPastThrows
         public void FailNextRead() =>
             Volatile.Write(ref fails, 1);
 
-        public void ThrowOnNextAdd() =>
+        internal void ThrowOnNextAdd(ThrownOnPurpose onPurpose)
+        {
+            this.onPurpose = onPurpose;
             Volatile.Write(ref throwOnAdd, 1);
+        }
     }
 
     public sealed class PartAdditionException :
@@ -116,14 +120,17 @@ public class EvaluationRequestsPastThrows
         {
             Assert.AreEqual(0, observation.Evaluation.Result);
             item.Partner.FailNextRead();
-            item.Partner.ThrowOnNextAdd();
+            var onPurpose = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+            onPurpose.About(item.Partner);
+            using var reported = onPurpose.Expect();
+            item.Partner.ThrowOnNextAdd(onPurpose);
             calls.HoldNext();
             var opening = Task.Run(() => item.Open = true);
             Assert.IsTrue(calls.Evaluating.Wait(TimeSpan.FromSeconds(30)), "the observation was not evaluated");
             item.Value = 5;
             calls.Go.Set();
             Assert.IsTrue(((IAsyncResult)opening).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(30)), "opening the item did not finish");
-            Assert.IsInstanceOfType<PartAdditionException>(opening.Exception?.InnerException, "opening the item did not throw what subscribing to the part threw, so this row does not try what it is for");
+            onPurpose.AssertReported(reported, opening.Exception?.InnerException, "opening the item", 1);
             Assert.AreEqual((null, 6), observation.Evaluation, "the observation lost the evaluation another thread asked for while the one which threw was under way");
         }
         finally

@@ -36,7 +36,7 @@ sealed record OracleFault(object Element, string Kind, bool Optional = false)
 /// <remarks>
 /// A source which replaces an element, or moves one where the query keeps source order, announces a change of its own, which a query may pass on once for each unit it names, whether or not the unit's contribution changed, and, for a replacement, as the very instance it replaces or an equal value
 /// </remarks>
-sealed record OracleStep(int SourceResets = 0, bool ReentrantSourceChange = false, IReadOnlyList<int>? Arriving = null, int ReplacedAt = -1, IReadOnlyList<object>? PassedOn = null);
+sealed record OracleStep(int SourceResets = 0, bool ReentrantSourceChange = false, IReadOnlyList<int>? Arriving = null, int ReplacedAt = -1, IReadOnlyList<object>? PassedOn = null, int IndexlessSourceChanges = 0);
 
 /// <summary>
 /// Checks a query against what it is owed with no second implementation: its announcements replayed onto a mirror which must be valid and must equal the query at each announcement and at rest, each unit touched no more often than its contribution changed and never for nothing, every announced state one the step's source states allow unit by unit and never going back, resets only where allowed, the published instance kept for an equal result, nothing disposed published or read, and faults counted for each occurrence
@@ -112,6 +112,11 @@ sealed class QueryOracle<T>
         failures;
 
     /// <summary>
+    /// Whether a step whose source replaced an element, in which the subject announced nothing at the replaced index and holds as many items as at the step's start, gives that index the arriving element's occurrence, as an announced replacement does; a projection, whose indices are its source's, announces nothing where the new result is equal to the one it publishes (Daniel, 13 Dec)
+    /// </summary>
+    public bool TakesSilentEqualReplacements { get; init; }
+
+    /// <summary>
     /// The announcements the subject has raised, as a log
     /// </summary>
     public System.Text.StringBuilder Log { get; } = new();
@@ -141,6 +146,12 @@ sealed class QueryOracle<T>
         step = step with { ReentrantSourceChange = true };
 
     /// <summary>
+    /// Notes that the source announced an addition, a removal or a replacement with no index, which a query answers with a Reset, one for each such change (Daniel, 12 Dec; a replacement by S2-QR)
+    /// </summary>
+    public void NoteIndexlessSourceChange() =>
+        step = step with { IndexlessSourceChanges = step.IndexlessSourceChanges + 1 };
+
+    /// <summary>
     /// Records a source state the step has passed through, in the order the driver made it
     /// </summary>
     public void Record(OracleState<T> state) =>
@@ -148,6 +159,11 @@ sealed class QueryOracle<T>
 
     public void EndStep()
     {
+        if (TakesSilentEqualReplacements && !replaceTaken && step.ReplacedAt >= 0 && step.ReplacedAt < occurrences.Count && mirror.Count == stepStart.Count && step.Arriving is { } arriving && arrivingTaken < arriving.Count)
+        {
+            replaceTaken = true;
+            occurrences[step.ReplacedAt] = arriving[arrivingTaken++];
+        }
         var final = states[^1];
         if (!mirror.SequenceEqual(subject, equality))
             Fail("rest: mirror", $"mirror [{Show(mirror)}], query [{Show(subject)}]");
@@ -337,16 +353,17 @@ sealed class QueryOracle<T>
                 break;
             case NotifyCollectionChangedAction.Reset:
                 ++resets;
-                if (resets > step.SourceResets && !(step.ReentrantSourceChange && recoversWithReset))
+                if (resets > step.SourceResets + step.IndexlessSourceChanges && !(step.ReentrantSourceChange && recoversWithReset))
                     Fail("announcement: reset", $"a Reset in a step whose source raised {step.SourceResets}");
                 mirror.Clear();
                 mirror.AddRange(subject);
+                var matched = states.FindLast(state => Matches(mirror, state));
                 occurrences.Clear();
-                if (states[^1].Occurrences is { } numbered && numbered.Count == mirror.Count)
+                if ((matched ?? states[^1]).Occurrences is { } numbered && numbered.Count == mirror.Count)
                     occurrences.AddRange(numbered);
                 else
                     occurrences.AddRange(Enumerable.Range(0, mirror.Count).Select(index => int.MinValue + index));
-                if (!Matches(mirror, states[^1]))
+                if (matched is null)
                     Fail("announcement: reset state", $"after a Reset the query holds [{Show(mirror)}], model [{Show(states[^1].Contents)}]");
                 break;
         }

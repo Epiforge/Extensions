@@ -98,6 +98,8 @@ public class QueriesBuiltOverQueriesWhoseHandlersThrow
     [DataRow("max")]
     public void AQueryBuiltOverADictionaryQueryHoldsWhatItDoesThoughAHandlerAddedToItBeforeThrows(string kind)
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var outer = SynchronizationContext.Current;
         var context = new Inline();
         SynchronizationContext.SetSynchronizationContext(context);
@@ -107,8 +109,8 @@ public class QueriesBuiltOverQueriesWhoseHandlersThrow
             using var dictionaryQuery = ElementObservation.Observer(true).ObserveReadOnlyDictionary(dictionary);
             using var query = dictionaryQuery.ObserveSelect((key, value) => key, (key, value) => value + 1, EqualityComparer<int>.Default);
             void throwing(object? sender, NotifyDictionaryChangedEventArgs<int, int> e) =>
-                throw new InvalidOperationException("a handler of the query's announcements threw");
-            ((INotifyDictionaryChanged<int, int>)query).DictionaryChanged += throwing;
+                throw onPurpose.Keep(new InvalidOperationException("a handler of the query's announcements threw"));
+            ((INotifyDictionaryChanged<int, int>)query).DictionaryChanged += onPurpose.Handler<EventHandler<NotifyDictionaryChangedEventArgs<int, int>>>(throwing);
             var (built, held, expected) = OverDictionary(kind, query, context);
             using (built)
             {
@@ -279,6 +281,8 @@ public class QueriesBuiltOverQueriesWhoseHandlersThrow
     [DataRow("rank")]
     public void AQueryBuiltOverACollectionQueryHoldsWhatItDoesThoughAHandlerAddedToItBeforeThrows(string kind)
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var outer = SynchronizationContext.Current;
         var context = new Inline();
         SynchronizationContext.SetSynchronizationContext(context);
@@ -288,8 +292,8 @@ public class QueriesBuiltOverQueriesWhoseHandlersThrow
             using var listQuery = ElementObservation.Observer(true).ObserveReadOnlyList(list);
             using var query = listQuery.ObserveSelect(element => element + 1);
             void throwing(object? sender, NotifyCollectionChangedEventArgs e) =>
-                throw new InvalidOperationException("a handler of the query's announcements threw");
-            query.CollectionChanged += throwing;
+                throw onPurpose.Keep(new InvalidOperationException("a handler of the query's announcements threw"));
+            query.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwing);
             var (built, held, expected) = OverCollection(kind, query, context);
             using (built)
             {
@@ -344,6 +348,8 @@ public class QueriesBuiltOverQueriesWhoseHandlersThrow
     [DataRow("scalar")]
     public void AHandlerAddedThroughOneReferenceToAQueryIsCalledThoughAHandlerAddedThroughAnotherThrows(string kind)
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var list = new ObservableRangeCollection<int>();
         var dictionary = new ObservableDictionary<int, int>();
         var collectionObserver = ElementObservation.Observer(true);
@@ -359,27 +365,27 @@ public class QueriesBuiltOverQueriesWhoseHandlersThrow
         switch (kind)
         {
             case "collection":
-                firstCollection.CollectionChanged += (sender, e) => throw new InvalidOperationException("a handler threw");
+                firstCollection.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((sender, e) => throw onPurpose.Keep(new InvalidOperationException("a handler threw")));
                 secondCollection.CollectionChanged += (sender, e) => ++called;
                 break;
             case "collection property":
-                firstCollection.PropertyChanged += (sender, e) => throw new InvalidOperationException("a handler threw");
+                firstCollection.PropertyChanged += onPurpose.Handler<PropertyChangedEventHandler>((sender, e) => throw onPurpose.Keep(new InvalidOperationException("a handler threw")));
                 secondCollection.PropertyChanged += (sender, e) => ++called;
                 break;
             case "dictionary":
-                ((INotifyDictionaryChanged<int, int>)firstDictionary).DictionaryChanged += (sender, e) => throw new InvalidOperationException("a handler threw");
+                ((INotifyDictionaryChanged<int, int>)firstDictionary).DictionaryChanged += onPurpose.Handler<EventHandler<NotifyDictionaryChangedEventArgs<int, int>>>((sender, e) => throw onPurpose.Keep(new InvalidOperationException("a handler threw")));
                 ((INotifyDictionaryChanged<int, int>)secondDictionary).DictionaryChanged += (sender, e) => ++called;
                 break;
             case "dictionary boxed":
-                ((INotifyDictionaryChanged)firstDictionary).DictionaryChanged += (sender, e) => throw new InvalidOperationException("a handler threw");
+                ((INotifyDictionaryChanged)firstDictionary).DictionaryChanged += onPurpose.Handler<EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>>>((sender, e) => throw onPurpose.Keep(new InvalidOperationException("a handler threw")));
                 ((INotifyDictionaryChanged)secondDictionary).DictionaryChanged += (sender, e) => ++called;
                 break;
             case "dictionary as collection":
-                ((INotifyCollectionChanged)firstDictionary).CollectionChanged += (sender, e) => throw new InvalidOperationException("a handler threw");
+                ((INotifyCollectionChanged)firstDictionary).CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((sender, e) => throw onPurpose.Keep(new InvalidOperationException("a handler threw")));
                 ((INotifyCollectionChanged)secondDictionary).CollectionChanged += (sender, e) => ++called;
                 break;
             default:
-                firstScalar.PropertyChanged += (sender, e) => throw new InvalidOperationException("a handler threw");
+                firstScalar.PropertyChanged += onPurpose.Handler<PropertyChangedEventHandler>((sender, e) => throw onPurpose.Keep(new InvalidOperationException("a handler threw")));
                 secondScalar.PropertyChanged += (sender, e) => ++called;
                 break;
         }
@@ -411,13 +417,15 @@ public class QueriesBuiltOverQueriesWhoseHandlersThrow
     [DataRow("dictionary any which")]
     public void AQueryHoldsWhatItsSourceDoesThoughAHandlerOfAQueryItBuildsForItselfThrows(string kind)
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var list = new ObservableRangeCollection<int>();
         var dictionary = new ObservableDictionary<int, int>();
         var collectionObserver = ElementObservation.Observer(true);
         using var listQuery = collectionObserver.ObserveReadOnlyList(list);
         using var dictionaryQuery = collectionObserver.ObserveReadOnlyDictionary(dictionary);
         void throwing(object? sender, EventArgs e) =>
-            throw new InvalidOperationException("a handler threw");
+            throw onPurpose.Keep(new InvalidOperationException("a handler threw"));
         IDisposable shared;
         IDisposable built;
         Func<string> held;
@@ -426,49 +434,49 @@ public class QueriesBuiltOverQueriesWhoseHandlersThrow
         {
             case "all":
                 var unmatched = listQuery.ObserveWhere(element => !(element < 3));
-                unmatched.CollectionChanged += throwing;
+                unmatched.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwing);
                 var all = listQuery.ObserveAll(element => element < 3);
                 (shared, built, held, expected) = (unmatched, all, () => $"{all.Evaluation.Result}", "False");
                 break;
             case "any which":
                 var matched = listQuery.ObserveWhere(element => element > 2);
-                matched.CollectionChanged += throwing;
+                matched.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwing);
                 var anyWhich = listQuery.ObserveAny(element => element > 2);
                 (shared, built, held, expected) = (matched, anyWhich, () => $"{anyWhich.Evaluation.Result}", "True");
                 break;
             case "average":
                 var averaged = listQuery.ObserveSelect(element => (double)element);
-                averaged.CollectionChanged += throwing;
+                averaged.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwing);
                 var average = listQuery.ObserveAverage(element => (double)element);
                 (shared, built, held, expected) = (averaged, average, () => $"{average.Evaluation.Result}", "3");
                 break;
             case "sum":
                 var summed = listQuery.ObserveSelect(element => element * 2);
-                summed.CollectionChanged += throwing;
+                summed.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwing);
                 var sum = listQuery.ObserveSum(element => element * 2);
                 (shared, built, held, expected) = (summed, sum, () => $"{sum.Evaluation.Result}", "6");
                 break;
             case "rank":
                 var ordered = listQuery.ObserveOrderBy(element => (IComparable)element);
-                ordered.CollectionChanged += throwing;
+                ordered.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwing);
                 var rank = listQuery.ObserveRank(3, element => (IComparable)element, false);
                 (shared, built, held, expected) = (ordered, rank, () => $"{rank.Evaluation.Result.Tied}", "1");
                 break;
             case "transform":
                 var counted = listQuery.ObserveCount();
-                counted.PropertyChanged += throwing;
+                counted.PropertyChanged += onPurpose.Handler<PropertyChangedEventHandler>(throwing);
                 var transform = listQuery.ObserveCount().ObserveTransform(count => count * 2);
                 (shared, built, held, expected) = (counted, transform, () => $"{transform.Evaluation.Result}", "2");
                 break;
             case "dictionary all":
                 var unmatchedPairs = dictionaryQuery.ObserveWhere((key, value) => !(value < 30));
-                ((INotifyDictionaryChanged<int, int>)unmatchedPairs).DictionaryChanged += throwing;
+                ((INotifyDictionaryChanged<int, int>)unmatchedPairs).DictionaryChanged += onPurpose.Handler<EventHandler<NotifyDictionaryChangedEventArgs<int, int>>>(throwing);
                 var dictionaryAll = dictionaryQuery.ObserveAll((key, value) => value < 30);
                 (shared, built, held, expected) = (unmatchedPairs, dictionaryAll, () => $"{dictionaryAll.Evaluation.Result}", "False");
                 break;
             default:
                 var matchedPairs = dictionaryQuery.ObserveWhere((key, value) => value > 20);
-                ((INotifyDictionaryChanged<int, int>)matchedPairs).DictionaryChanged += throwing;
+                ((INotifyDictionaryChanged<int, int>)matchedPairs).DictionaryChanged += onPurpose.Handler<EventHandler<NotifyDictionaryChangedEventArgs<int, int>>>(throwing);
                 var dictionaryAnyWhich = dictionaryQuery.ObserveAny((key, value) => value > 20);
                 (shared, built, held, expected) = (matchedPairs, dictionaryAnyWhich, () => $"{dictionaryAnyWhich.Evaluation.Result}", "True");
                 break;
@@ -501,10 +509,12 @@ public class QueriesBuiltOverQueriesWhoseHandlersThrow
     [DataRow("lookup boxed")]
     public void AQueryIsToldOfAChangeThoughAHandlerOfAnotherQueryBuiltOverTheSameOneThrows(string kind)
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var list = new ObservableRangeCollection<int>();
         using var listQuery = ElementObservation.Observer(true).ObserveReadOnlyList(list);
         void throwing(object? sender, EventArgs e) =>
-            throw new InvalidOperationException("a handler threw");
+            throw onPurpose.Keep(new InvalidOperationException("a handler threw"));
         var called = 0;
         IDisposable first;
         IDisposable second;
@@ -515,27 +525,27 @@ public class QueriesBuiltOverQueriesWhoseHandlersThrow
             case "rank":
                 list.Add(4);
                 var firstRank = listQuery.ObserveRank(3, element => (IComparable)element, false);
-                firstRank.PropertyChanged += throwing;
+                firstRank.PropertyChanged += onPurpose.Handler<PropertyChangedEventHandler>(throwing);
                 var secondRank = listQuery.ObserveRank(4, element => (IComparable)element, false);
                 (first, second, held, expected) = (firstRank, secondRank, () => $"{secondRank.Evaluation.Result.Ahead}", "1");
                 break;
             case "transform":
                 var count = listQuery.ObserveCount();
                 var firstTransform = count.ObserveTransform(counted => counted * 2);
-                firstTransform.PropertyChanged += throwing;
+                firstTransform.PropertyChanged += onPurpose.Handler<PropertyChangedEventHandler>(throwing);
                 var secondTransform = count.ObserveTransform(counted => counted * 3);
                 (first, second, held, expected) = (firstTransform, secondTransform, () => $"{secondTransform.Evaluation.Result}", "3");
                 break;
             case "lookup":
                 var firstLookup = listQuery.ObserveToLookup(element => element % 2);
-                ((INotifyDictionaryChanged<int, IObservableGrouping<int, int>>)firstLookup).DictionaryChanged += throwing;
+                ((INotifyDictionaryChanged<int, IObservableGrouping<int, int>>)firstLookup).DictionaryChanged += onPurpose.Handler<EventHandler<NotifyDictionaryChangedEventArgs<int, IObservableGrouping<int, int>>>>(throwing);
                 var secondLookup = listQuery.ObserveToLookup(element => element % 2);
                 ((INotifyDictionaryChanged<int, IObservableGrouping<int, int>>)secondLookup).DictionaryChanged += (sender, e) => ++called;
                 (first, second, held, expected) = (firstLookup, secondLookup, () => $"{called}", "1");
                 break;
             default:
                 var firstBoxed = listQuery.ObserveToLookup(element => element % 2);
-                ((INotifyDictionaryChanged)firstBoxed).DictionaryChanged += throwing;
+                ((INotifyDictionaryChanged)firstBoxed).DictionaryChanged += onPurpose.Handler<EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>>>(throwing);
                 var secondBoxed = listQuery.ObserveToLookup(element => element % 2);
                 ((INotifyDictionaryChanged)secondBoxed).DictionaryChanged += (sender, e) => ++called;
                 (first, second, held, expected) = (firstBoxed, secondBoxed, () => $"{called}", "1");
@@ -558,6 +568,8 @@ public class QueriesBuiltOverQueriesWhoseHandlersThrow
     [TestMethod]
     public void ARankIsToldOfAKeyChangingThoughAHandlerOfAnotherRankInTheSameOrderingThrows()
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var low = new WatchedMember("low", 1);
         var high = new WatchedMember("high", 5);
         var higher = new WatchedMember("higher", 6);
@@ -565,7 +577,7 @@ public class QueriesBuiltOverQueriesWhoseHandlersThrow
         var list = new ObservableRangeCollection<WatchedMember>(new[] { low, high, higher, mover });
         using var listQuery = ElementObservation.Observer(true).ObserveReadOnlyList(list);
         using var first = listQuery.ObserveRank(higher, member => (IComparable)member.Rank, false);
-        first.PropertyChanged += (sender, e) => throw new InvalidOperationException("a handler threw");
+        first.PropertyChanged += onPurpose.Handler<PropertyChangedEventHandler>((sender, e) => throw onPurpose.Keep(new InvalidOperationException("a handler threw")));
         using var second = listQuery.ObserveRank(high, member => (IComparable)member.Rank, false);
         try
         {
@@ -632,12 +644,14 @@ public class QueriesBuiltOverQueriesWhoseHandlersThrow
     [DataRow("boxed")]
     public void AQueryBuiltOverADictionaryThatIsObservedHoldsItsChangeThoughAHandlerOfAnotherDescriptionOfItThrows(string kind)
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var dictionary = new ObservableDictionary<int, int>();
         using var dictionaryQuery = ElementObservation.Observer(true).ObserveReadOnlyDictionary(dictionary);
         if (kind == "as collection")
-            ((INotifyCollectionChanged)dictionaryQuery).CollectionChanged += (sender, e) => throw new InvalidOperationException("a handler threw");
+            ((INotifyCollectionChanged)dictionaryQuery).CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((sender, e) => throw onPurpose.Keep(new InvalidOperationException("a handler threw")));
         else
-            ((INotifyDictionaryChanged)dictionaryQuery).DictionaryChanged += (sender, e) => throw new InvalidOperationException("a handler threw");
+            ((INotifyDictionaryChanged)dictionaryQuery).DictionaryChanged += onPurpose.Handler<EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>>>((sender, e) => throw onPurpose.Keep(new InvalidOperationException("a handler threw")));
         using var valueFor = dictionaryQuery.ObserveValueForOrDefault(3);
         var typed = 0;
         ((INotifyDictionaryChanged<int, int>)dictionaryQuery).DictionaryChanged += (sender, e) => ++typed;
@@ -734,17 +748,19 @@ public class QueriesBuiltOverQueriesWhoseHandlersThrow
     [TestMethod]
     public void AConcatenationTakesTheFaultOfItsSecondSequenceThoughAHandlerOfThatSequenceThrows()
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var firstList = new ObservableRangeCollection<int>();
         var secondList = new ObservableRangeCollection<int>();
         var collectionObserver = ElementObservation.Observer(true);
         using var firstQuery = collectionObserver.ObserveReadOnlyList(firstList);
         using var secondQuery = collectionObserver.ObserveReadOnlyList(secondList);
         using var second = secondQuery.ObserveSelect(element => 10 / element);
-        second.PropertyChanged += (sender, e) =>
+        second.PropertyChanged += onPurpose.Handler<PropertyChangedEventHandler>((sender, e) =>
         {
             if (e.PropertyName == nameof(second.OperationFault))
-                throw new InvalidOperationException("a handler threw");
-        };
+                throw onPurpose.Keep(new InvalidOperationException("a handler threw"));
+        });
         using var concatenation = firstQuery.ObserveConcat(second);
         try
         {

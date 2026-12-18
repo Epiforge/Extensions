@@ -50,7 +50,14 @@ public abstract class OracleNotifier :
     INotifyPropertyChanged
 {
     readonly object gate = new();
+    int handlerCount;
     PropertyChangedEventHandler? handlers;
+
+    /// <summary>
+    /// How many handlers have been added and not removed
+    /// </summary>
+    public int Handlers =>
+        Volatile.Read(ref handlerCount);
 
     public event PropertyChangedEventHandler? PropertyChanged
     {
@@ -58,12 +65,18 @@ public abstract class OracleNotifier :
         {
             Adding();
             lock (gate)
+            {
                 handlers += value;
+                ++handlerCount;
+            }
         }
         remove
         {
             lock (gate)
+            {
                 handlers -= value;
+                --handlerCount;
+            }
         }
     }
 
@@ -189,14 +202,23 @@ public class OracleCollection<T> :
     {
     }
 
-    public OracleCollection(IEnumerable<T> items, bool unguarded = false, bool indexless = false) :
+    public OracleCollection(IEnumerable<T> items, bool unguarded = false, bool indexless = false, bool indexlessReplacements = false, bool indexlessMoves = false) :
         base(items)
     {
         Unguarded = unguarded;
         Indexless = indexless;
+        IndexlessReplacements = indexlessReplacements;
+        IndexlessMoves = indexlessMoves;
     }
 
     public bool Indexless { get; }
+
+    /// <summary>
+    /// Whether the collection announces its replacements, and only those, with no index
+    /// </summary>
+    public bool IndexlessReplacements { get; }
+
+    public bool IndexlessMoves { get; }
 
     public bool Unguarded { get; }
 
@@ -230,6 +252,10 @@ public class OracleCollection<T> :
         OracleWorld.Changed(this, OracleReads.Contents, e);
         if (Indexless && e.Action is NotifyCollectionChangedAction.Add or NotifyCollectionChangedAction.Remove)
             e = new NotifyCollectionChangedEventArgs(e.Action, e.Action == NotifyCollectionChangedAction.Add ? e.NewItems : e.OldItems);
+        else if ((Indexless || IndexlessReplacements) && e.Action is NotifyCollectionChangedAction.Replace)
+            e = new NotifyCollectionChangedEventArgs(e.Action, e.NewItems!, e.OldItems!);
+        else if (IndexlessMoves && e.Action is NotifyCollectionChangedAction.Move)
+            e = new NotifyCollectionChangedEventArgs(e.Action, e.NewItems!, e.NewStartingIndex, -1);
         if (Unguarded)
             unguardedHandlers?.Invoke(this, e);
         else
@@ -432,6 +458,19 @@ public sealed class OracleRefusing(string name, params int[] refused) :
     OracleItem(name)
 {
     int adds;
+    readonly List<InvalidOperationException> refusals = [];
+
+    /// <summary>
+    /// Gets what the element threw each time it refused a handler, in order
+    /// </summary>
+    public IReadOnlyList<InvalidOperationException> Refusals
+    {
+        get
+        {
+            lock (refusals)
+                return [.. refusals];
+        }
+    }
 
     private protected override void Adding()
     {
@@ -439,7 +478,12 @@ public sealed class OracleRefusing(string name, params int[] refused) :
             return;
         var call = Interlocked.Increment(ref adds);
         if (Array.IndexOf(refused, call) >= 0)
-            throw new InvalidOperationException($"{Name} refuses handler {call}");
+        {
+            var refusal = new InvalidOperationException($"{Name} refuses handler {call}");
+            lock (refusals)
+                refusals.Add(refusal);
+            throw refusal;
+        }
     }
 }
 
@@ -507,6 +551,63 @@ public sealed class OracleHolder :
     }
 
     public int Threshold;
+}
+
+/// <summary>
+/// What a plan of base pins reads its values nothing announces through: a value, two targets whose announced ranks are read through them, and a key of a type the runtime does not compare
+/// </summary>
+public sealed class OraclePinHolder
+{
+    public OraclePinKey Key;
+
+    public OracleTarget? TargetA;
+
+    public OracleTarget? TargetB;
+
+    public int Threshold;
+}
+
+/// <summary>
+/// A key of a type the runtime does not compare, whose equality counts the calls made on its thread while a listener decides
+/// </summary>
+public readonly struct OraclePinKey(int value) :
+    IEquatable<OraclePinKey>
+{
+    [ThreadStatic]
+    static int calledWhileDeciding;
+
+    [ThreadStatic]
+    static bool deciding;
+
+    public static int CalledWhileDeciding
+    {
+        get => calledWhileDeciding;
+        set => calledWhileDeciding = value;
+    }
+
+    public static bool Deciding
+    {
+        get => deciding;
+        set => deciding = value;
+    }
+
+    public int Value { get; } = value;
+
+    public bool Equals(OraclePinKey other)
+    {
+        if (deciding)
+            ++calledWhileDeciding;
+        return Value == other.Value;
+    }
+
+    public override bool Equals(object? obj) =>
+        obj is OraclePinKey other && Equals(other);
+
+    public override int GetHashCode() =>
+        Value;
+
+    public override string ToString() =>
+        $"key {Value}";
 }
 
 /// <summary>

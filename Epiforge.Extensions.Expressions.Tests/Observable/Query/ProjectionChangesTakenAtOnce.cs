@@ -129,12 +129,8 @@ public class ProjectionChangesTakenAtOnce
         using var sourceQuery = ElementObservation.Observer(true).ObserveReadOnlyList(source);
         using var query = Projected(sourceQuery, kind);
         ElementObservation.AssertObserves(query, true);
-        var announced = 0;
-        query.CollectionChanged += (_, e) =>
-        {
-            if (e.Action == NotifyCollectionChangedAction.Replace)
-                ++announced;
-        };
+        var announced = new List<NotifyCollectionChangedAction>();
+        query.CollectionChanged += (_, e) => announced.Add(e.Action);
         m.ArmRank();
         var setting = OnAnotherThread(() => m.Rank = 15);
         Assert.IsTrue(m.ReadingRank.Wait(patience), "the change of the element was never evaluated");
@@ -149,7 +145,8 @@ public class ProjectionChangesTakenAtOnce
             m.ReleasedRank.Set();
             Assert.IsTrue(setting.Wait(patience), "the change of the element never finished");
         }
-        Assert.AreEqual(0, announced, "the projection announced a change of an element which had left as it was evaluated");
+        Assert.AreEqual(1, announced.Count(action => action == NotifyCollectionChangedAction.Replace), "the projection did not announce once the change it was evaluating of an element which left meanwhile");
+        Assert.IsTrue(announced.IndexOf(NotifyCollectionChangedAction.Replace) < announced.IndexOf(NotifyCollectionChangedAction.Remove), "the projection announced the element's leaving before the change it was evaluating as the element left");
         AssertHolds(source, query, kind, "the projection did not hold what its source does once an element left as a change of it was evaluated");
         m.Rank = 7;
         AssertHolds(source, query, kind, "the projection did not take a change of the element afterward");

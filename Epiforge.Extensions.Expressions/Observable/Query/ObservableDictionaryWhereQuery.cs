@@ -18,11 +18,19 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
     /// The changes the source announced while this query was following another, in the order they were announced, made with the first of them
     /// </summary>
     Queue<NotifyDictionaryChangedEventArgs<TKey, TValue>>? pendingSourceChanges;
+    /// <summary>
+    /// Whether the query was let go of from within a change of the source on the thread following it, so that the observations it holds, and those the change goes on to make, are let go of once the change has been followed to its end rather than from under it
+    /// </summary>
+    bool releasePending;
     bool released;
     ObservableQuerySubscription? sourceSubscription;
+    /// <summary>
+    /// How deep the thread following a change of the source is within following it, with the lock held to change it
+    /// </summary>
+    int takingSource;
     readonly ObservableDictionary<TKey, TValue> result = new(source.KeyComparer);
     IReadOnlyList<TValue>? valuesSnapshot;
-    internal readonly Expression<Func<KeyValuePair<TKey, TValue>, bool>> Predicate = predicate;
+    internal readonly Expression<Func<KeyValuePair<TKey, TValue>, bool>> Predicate = collectionObserver.Engine.Observable(predicate);
 
     public override TValue this[TKey key]
     {
@@ -90,26 +98,7 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
         {
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
-            {
-                ExceptionDispatchInfo? thrown = null;
-                using (ObservedLock.Enter(access, this, LockKind.Access))
-                {
-                    released = true;
-                    foreach (var (observableExpression, _, _) in observableExpressions.Values)
-                    {
-                        observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
-                        DisposePastAThrow(observableExpression, ref thrown);
-                    }
-                    source.UnsubscribeDictionaryDependent(sourceSubscription!);
-                    result.CollectionChanged -= ResultCollectionChanged;
-                    ((INotifyDictionaryChanged)result).DictionaryChanged -= ResultDictionaryChangedBoxed;
-                    result.DictionaryChanged -= ResultDictionaryChanged;
-                    result.PropertyChanging -= ResultPropertyChanging;
-                    result.PropertyChanged -= ResultPropertyChanged;
-                }
-                RemovedFromCache();
-                thrown?.Throw();
-            }
+                TearDown();
             return removedFromCache;
         }
         return true;
@@ -165,10 +154,9 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             var faultList = new FaultList();
-            var expressionObserver = collectionObserver.ExpressionObserver;
             foreach (var keyValuePair in source)
             {
-                var observableExpression = expressionObserver.ObserveWithoutOptimization(Predicate, keyValuePair);
+                var observableExpression = ObserveForThis(Predicate, keyValuePair);
                 observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
                 var (fault, predicateResult) = observableExpression.Evaluation;
                 var isIncluded = fault is null && predicateResult;
@@ -232,6 +220,18 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
 
     void ObservableExpressionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        try
+        {
+            TakeObservationChange(sender, e);
+        }
+        catch (Exception ex) when (CutHearing(sourceSubscription, ex))
+        {
+            source.OweWhole(sourceSubscription!, ex);
+        }
+    }
+
+    void TakeObservationChange(object? sender, PropertyChangedEventArgs e)
+    {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<KeyValuePair<TKey, TValue>, bool> observableExpression || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
@@ -268,6 +268,31 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
         }
     }
 
+    /// <summary>
+    /// Ends following a change of the source on this thread, with the lock held; where the query was let go of from within it, as by a getter, it lets go of every observation it holds, the change's own among them, once the outermost following has ended
+    /// </summary>
+    void EndTakingSourceWithAccess()
+    {
+        if (--takingSource != 0 || !releasePending)
+            return;
+        releasePending = false;
+        ExceptionDispatchInfo? thrown = null;
+        ReleaseObservationsWithAccess(ref thrown);
+        KeepWhileMutating(thrown);
+    }
+
+    /// <summary>
+    /// Lets go of every observation the query holds, one whose letting go throws not keeping the others from being let go of, the first exception being kept in the place specified
+    /// </summary>
+    void ReleaseObservationsWithAccess(ref ExceptionDispatchInfo? thrown)
+    {
+        foreach (var (observableExpression, _, _) in observableExpressions.Values)
+        {
+            observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
+            DisposePastAThrow(observableExpression, ref thrown);
+        }
+    }
+
     void SourceDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
@@ -276,6 +301,8 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
             (pendingSourceChanges ??= new()).Enqueue(e);
             return;
         }
+        using (ObservedLock.Enter(access, this, LockKind.Access))
+            ++takingSource;
         followingSourceChange = true;
         try
         {
@@ -286,6 +313,8 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
         finally
         {
             followingSourceChange = false;
+            using (ObservedLock.EnterPastInterrupts(access, this, LockKind.Access))
+                EndTakingSourceWithAccess();
         }
     }
 
@@ -294,7 +323,6 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
     /// </summary>
     void FollowSourceChange(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
-        var expressionObserver = collectionObserver.ExpressionObserver;
         if (e.Action is NotifyDictionaryChangedAction.Reset)
         {
             using (ObservedLock.Enter(access, this, LockKind.Access))
@@ -312,7 +340,7 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
                 var faultList = new FaultList();
                 foreach (var keyValuePair in source)
                 {
-                    var observableExpression = expressionObserver.ObserveWithoutOptimization(Predicate, keyValuePair);
+                    var observableExpression = ObserveForThis(Predicate, keyValuePair);
                     observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
                     var (fault, predicateResult) = observableExpression.Evaluation;
                     var isIncluded = fault is null && predicateResult;
@@ -355,7 +383,7 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
                 if (released)
                     return;
                 var key = keyValuePair.Key;
-                var observableExpression = expressionObserver.ObserveWithoutOptimization(Predicate, keyValuePair);
+                var observableExpression = ObserveForThis(Predicate, keyValuePair);
                 observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
                 var (fault, predicateResult) = observableExpression.Evaluation;
                 var isIncluded = fault is null && predicateResult;
@@ -374,6 +402,29 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
             using (ObservedLock.Enter(access, this, LockKind.Access))
                 if (!released)
                     OperationFault = keyFaultList.Fault;
+    }
+
+    private protected override void TearDown()
+    {
+        if (!TryEnterToTearDown(access, out var entered))
+            return;
+        ExceptionDispatchInfo? thrown = null;
+        using (entered)
+        {
+            released = true;
+            if (takingSource > 0)
+                releasePending = true;
+            else
+                ReleaseObservationsWithAccess(ref thrown);
+            source.UnsubscribeDictionaryDependent(sourceSubscription);
+            result.CollectionChanged -= ResultCollectionChanged;
+            ((INotifyDictionaryChanged)result).DictionaryChanged -= ResultDictionaryChangedBoxed;
+            result.DictionaryChanged -= ResultDictionaryChanged;
+            result.PropertyChanging -= ResultPropertyChanging;
+            result.PropertyChanged -= ResultPropertyChanged;
+        }
+        RemovedFromCache();
+        thrown?.Throw();
     }
 
     public override string ToString() =>

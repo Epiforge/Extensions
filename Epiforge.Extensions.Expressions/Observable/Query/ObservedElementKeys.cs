@@ -8,13 +8,34 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 /// </remarks>
 sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, TKey>.IOwner owner, CollectionObserver collectionObserver, Expression<Func<TElement, TKey>> keySelector, IEqualityComparer<TKey> keyComparer, bool nullKeysFault)
 {
-    internal interface IOwner
+    internal interface IOwner :
+        IHousekeepingReporter
     {
+        /// <summary>
+        /// Gets whether the owner has been let go of, as from within the building of an observation of a key by a getter, after which an observation built is let go of rather than kept
+        /// </summary>
+        bool IsReleased { get; }
+
         PropertyChangedEventHandler KeyEvaluationChangedHandler { get; }
 
         void ElementGainedKey(TElement element, TKey key);
 
         void ElementLostKey(TElement element, TKey key, bool isOnlyOccurrence);
+
+        /// <summary>
+        /// Lets go of the observation of a key no element holds any longer, disposing of it once the change letting go of it has been announced; the key it last observed is specified where it observed one, so that an owner keeping that instance can take it over
+        /// </summary>
+        void LetGoOf(IObservableExpression observation, TKey key, bool observedKey);
+
+        /// <summary>
+        /// Tells the owner an element keeps its key but holds another instance of it, the one it held having been let go of, so that a group standing on that instance can stand on another
+        /// </summary>
+        void ElementKeyReplaced(TElement element, TKey replaced, TKey key);
+
+        /// <summary>
+        /// Tries again what the objects an observation of a key is attached to refused before, as another occurrence of its element arrives (13.3(d))
+        /// </summary>
+        void TryAgainRefusedBy(IObservableExpression observation);
     }
 
     sealed class Entry(IObservableExpression<TElement, TKey> observation)
@@ -26,7 +47,8 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     }
 
     static readonly IEqualityComparer<TElement> elementComparer = typeof(TElement).IsValueType ? EqualityComparer<TElement>.Default : (IEqualityComparer<TElement>)(object)ReferenceEqualityComparer.Instance;
-    static readonly Exception nullKey = ExceptionHelper.KeyNull;
+    static readonly Exception nullKey = OwedInterrupts.Once(static () => ExceptionHelper.KeyNull);
+    static readonly bool keepsKeysApart = OwedInterrupts.Once(static () => DirectRemake.KeepsApart<TKey>());
 
     /// <summary>
     /// The owner's comparer where it is not the default one, by which a key is then told apart from the one before it, both here and by the observation of the key, and otherwise nothing, so that keys the owner compares by default equality are observed and compared as they are for any consumer
@@ -36,6 +58,10 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     readonly NullableKeyDictionary<TElement, Entry> entries = new(elementComparer);
     readonly FaultList faults = new();
     bool faultsChanged;
+    /// <summary>
+    /// The key selector, refused as the keys are first made where the observer refuses a part of it, so that the owner refuses it as it is built rather than for each element
+    /// </summary>
+    readonly Expression<Func<TElement, TKey>> observedKeySelector = collectionObserver.Engine.Observable(keySelector);
 
     /// <summary>
     /// Gets how many occurrences of elements are observed, counting each occurrence of an element which occurs more than once
@@ -46,7 +72,14 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     {
         if (!entries.TryGetValue(element, out var entry))
         {
-            var observation = comparer is null ? collectionObserver.ExpressionObserver.ObserveWithoutOptimization(keySelector, element) : ObserveComparing(element);
+            IObservableExpression<TElement, TKey> observation;
+            using (new BuildingFor(owner))
+                observation = comparer is null ? collectionObserver.ExpressionObserver.ObserveWithoutOptimization(observedKeySelector, element) : ObserveComparing(element);
+            if (owner.IsReleased)
+            {
+                observation.Dispose();
+                return;
+            }
             observation.PropertyChanged += owner.KeyEvaluationChangedHandler;
             entry = new(observation);
             entries.Add(element, entry);
@@ -55,10 +88,12 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
                 entry.Fault = nullKey;
             if (entry.Fault is { } fault)
             {
-                faults.Add(new EvaluationFaultException(element, fault));
+                faults.Add(new EvaluationFaultException(element, fault, entry));
                 faultsChanged = true;
             }
         }
+        else
+            owner.TryAgainRefusedBy(entry.Observation);
         ++entry.Occurrences;
         ++Occurrences;
         if (entry.Fault is null)
@@ -68,6 +103,39 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     /// <summary>
     /// Stops observing every element without telling the owner, which is how the owner starts over or stops altogether
     /// </summary>
+    /// <summary>
+    /// Keeps an exception in the place specified where none is kept there, and otherwise reports it, by the role noted for it, through the owner, so that past the first one kept to be thrown, none is lost (R2-4)
+    /// </summary>
+    void Keep(ref ExceptionDispatchInfo? thrown, Exception exception)
+    {
+        if (thrown is null)
+        {
+            thrown = ExceptionDispatchInfo.Capture(exception);
+            return;
+        }
+        if (exception is ThreadInterruptedException && thrown.SourceException is not ThreadInterruptedException)
+        {
+            var kept = thrown.SourceException;
+            thrown = ExceptionDispatchInfo.Capture(exception);
+            exception = kept;
+        }
+        var (kind, subject) = HousekeepingFaults.RoleOf(exception, ObserverFaultKind.LibraryDefect);
+        owner.ReportHousekeeping(exception, kind, subject);
+    }
+
+    /// <summary>
+    /// Stops observing the key of every element as a change of the source empties or rebuilds the owner, letting go of each observation through the owner, which disposes of it once the change has been announced
+    /// </summary>
+    internal void LetGoOfAll()
+    {
+        foreach (var entry in entries.Values)
+            owner.LetGoOf(entry.Observation, entry.Key, entry.Fault is null);
+        entries.Clear();
+        Occurrences = 0;
+        faults.Clear();
+        faultsChanged = true;
+    }
+
     /// <summary>
     /// Stops observing the key of every element; one whose letting go throws does not keep the others from being let go of, and the first exception is kept in the place specified for the caller to throw once it has finished
     /// </summary>
@@ -80,7 +148,7 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
             }
             catch (Exception ex)
             {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
+                Keep(ref thrown, ex);
             }
         entries.Clear();
         Occurrences = 0;
@@ -101,13 +169,22 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
         if (!ReferenceEquals(oldFault, fault))
         {
             if (oldFault is not null)
-                faults.RemoveElementOccurrence(element, elementComparer);
+                faults.RemoveOccurrence(entry);
             if (fault is not null)
-                faults.Add(new EvaluationFaultException(element, fault));
+                faults.Add(new EvaluationFaultException(element, fault, entry));
             faultsChanged = true;
         }
-        else if (fault is not null || KeysEqual(oldKey, key))
+        else if (fault is not null)
             return;
+        else if (KeysEqual(oldKey, key))
+        {
+            if (keepsKeysApart && !DirectRemake.IsSameInstance(oldKey, key))
+            {
+                entry.Key = key;
+                owner.ElementKeyReplaced(element, oldKey, key);
+            }
+            return;
+        }
         entry.Fault = fault;
         entry.Key = key;
         if (oldFault is null && fault is null)
@@ -124,6 +201,38 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
                 owner.ElementGainedKey(element, key);
     }
 
+    /// <summary>
+    /// Finds the key a group may stand on in place of one an element let go of: that of another of its elements, of a type whose instances are told apart, as those of a type which could be disposed of are, and those of a tuple a part of which could be
+    /// </summary>
+    internal bool TryGetStandingKey(TElement leaving, TKey standing, bool isOnlyOccurrence, IReadOnlyList<TElement> remaining, out TKey replacement)
+    {
+        replacement = default!;
+        if (!keepsKeysApart || !isOnlyOccurrence && entries.TryGetValue(leaving, out var still) && DirectRemake.IsSameInstance(still.Key, standing))
+            return false;
+        for (var i = 0; i < remaining.Count; ++i)
+            if (!elementComparer.Equals(remaining[i], leaving) && entries.TryGetValue(remaining[i], out var entry) && entry.Fault is null)
+            {
+                replacement = entry.Key;
+                return true;
+            }
+        return false;
+    }
+
+    /// <summary>
+    /// Hands over to the owner the instance of the key specified which the observation of an element's key made, where it made it, so that a group left standing on it keeps it undisposed
+    /// </summary>
+    internal RelinquishedValues? Relinquish(TElement element, TKey key) =>
+        key is not null && entries.TryGetValue(element, out var entry) && entry.Observation is IRelinquishesMade relinquishing ? relinquishing.Relinquish(key) : null;
+
+    /// <summary>
+    /// Marks as retiring the instance of the key specified which the observation of an element's key made, as a group stops standing on it ahead of the observation being let go of
+    /// </summary>
+    internal void MarkRetiring(TElement element, TKey key)
+    {
+        if (key is not null && entries.TryGetValue(element, out var entry) && entry.Observation is IRelinquishesMade relinquishing)
+            relinquishing.MarkRetiring(key);
+    }
+
     bool KeysEqual(TKey x, TKey y) =>
         comparer is null ? EqualityComparer<TKey>.Default.Equals(x, y) : x is null || y is null ? x is null && y is null : comparer.Equals(x, y);
 
@@ -131,7 +240,7 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     /// Observes the key of an element so that the observation announces every key the owner's comparer tells apart from the one before it and none it holds equal to it, which an expression observer other than the library's cannot do, and so observes as it does for any consumer
     /// </summary>
     IObservableExpression<TElement, TKey> ObserveComparing(TElement element) =>
-        collectionObserver.ObserveComparingBy(keySelector, element, comparer!, ref comparingEvaluator);
+        collectionObserver.ObserveComparingBy(observedKeySelector, element, comparer!, ref comparingEvaluator);
 
     /// <summary>
     /// Forgets an occurrence of an element, stopping the observation of its key where none is left, what letting go throws being kept in the place specified for the caller to throw once it has finished
@@ -146,17 +255,10 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
         if (--entry.Occurrences > 0)
             return;
         entries.Remove(element);
-        try
-        {
-            entry.Observation.Dispose();
-        }
-        catch (Exception ex)
-        {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
-        }
+        owner.LetGoOf(entry.Observation, entry.Key, entry.Fault is null);
         if (entry.Fault is not null)
         {
-            faults.RemoveElementOccurrence(element, elementComparer);
+            faults.RemoveOccurrence(entry);
             faultsChanged = true;
         }
     }

@@ -49,6 +49,10 @@ sealed class ObservableCollectionOfTypeQuery<TElement, TResult>(CollectionObserv
 
     readonly object access = new();
     int count;
+    /// <summary>
+    /// The number of the last change of the source taken or read, by which a change delivered out of the order the source made it is found
+    /// </summary>
+    long heardNumber;
     int liveEnumerations;
     /// <summary>
     /// Whether each element of the source, in the source's order, is of the type, so that a position in the source can be translated to one in the results
@@ -104,14 +108,7 @@ sealed class ObservableCollectionOfTypeQuery<TElement, TResult>(CollectionObserv
         {
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
-            {
-                using (ObservedLock.Enter(access, this, LockKind.Access))
-                {
-                    released = true;
-                    source.UnsubscribeDependent(sourceSubscription!);
-                }
-                RemovedFromCache();
-            }
+                TearDown();
             return removedFromCache;
         }
         return true;
@@ -121,7 +118,7 @@ sealed class ObservableCollectionOfTypeQuery<TElement, TResult>(CollectionObserv
     {
         if (!source.HasIndexerPenalty)
         {
-            var sourceCount = source.Count;
+            var sourceCount = source.HeldCount;
             memberships.Capacity = sourceCount;
             for (var i = 0; i < sourceCount; ++i)
                 FilterOntoEnd(source[i]);
@@ -155,8 +152,11 @@ sealed class ObservableCollectionOfTypeQuery<TElement, TResult>(CollectionObserv
         }
     }
 
-    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e) =>
-        SourceCollectionChanged(e);
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
+    {
+        if (PlaceSourceChange(source, DeliveringNumber, ref heardNumber, ref e))
+            SourceCollectionChanged(e);
+    }
 
     void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
@@ -164,8 +164,9 @@ sealed class ObservableCollectionOfTypeQuery<TElement, TResult>(CollectionObserv
         {
             using var changeHold = HoldOwnChanges();
             using (ObservedLock.Enter(access, this, LockKind.Access))
-                if (!released)
-                    InheritOperationFault(source.OperationFault);
+                if (released)
+                    return;
+            InheritOperationFault(source.OperationFault);
         }
     }
 
@@ -177,12 +178,15 @@ sealed class ObservableCollectionOfTypeQuery<TElement, TResult>(CollectionObserv
             FilterAllWithAccess();
             count = results.Count;
             InheritOperationFault(source.OperationFault);
+            heardNumber = source.ContentsNumber;
             sourceSubscription = source.SubscribeDependent(this);
         }
     }
 
     void SourceCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
+        if (e.Action != NotifyCollectionChangedAction.Reset && !NamesItsIndices(e))
+            e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
@@ -307,6 +311,18 @@ sealed class ObservableCollectionOfTypeQuery<TElement, TResult>(CollectionObserv
         results.Clear();
         FilterAllWithAccess();
         return new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
+    }
+
+    private protected override void TearDown()
+    {
+        if (!TryEnterToTearDown(access, out var entered))
+            return;
+        using (entered)
+        {
+            released = true;
+            source.UnsubscribeDependent(sourceSubscription);
+        }
+        RemovedFromCache();
     }
 
     public override string ToString() =>

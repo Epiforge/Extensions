@@ -165,11 +165,13 @@ public class SelfAnnouncingCycles
         var observer = ExpressionObserverHelpers.Create(true);
         using var observation = observer.Observe(echoing => echoing.Rank + echoing.Other, element);
         var throwing = 1;
-        observation.PropertyChanged += (sender, e) =>
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
+        observation.PropertyChanged += onPurpose.Handler<PropertyChangedEventHandler>((sender, e) =>
         {
             if (observation.Evaluation.Fault is not null && Interlocked.Exchange(ref throwing, 0) == 1)
-                throw new InvalidOperationException("a handler of the observation's being held as faulted threw");
-        };
+                throw onPurpose.Keep(new InvalidOperationException("a handler of the observation's being held as faulted threw"));
+        });
         element.Echo(endlessEchoes);
         var changing = Task.Factory.StartNew(() =>
         {

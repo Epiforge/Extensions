@@ -64,114 +64,165 @@ static class EventHandlers
         }
     }
 
-    internal static void Raise(EventHandler[]? handlers, object sender, EventArgs e)
+    /// <summary>
+    /// Raises an event kept as an array, calling every handler whatever one of them throws and having the specified reporter report each exception, so that nothing a handler throws leaves the raise
+    /// </summary>
+    internal static void Raise(EventHandler[]? handlers, object sender, EventArgs e, IHandlerFaultReporter reporter)
     {
         if (handlers is null)
             return;
-        if (handlers.Length == 1)
-        {
-            handlers[0](sender, e);
-            return;
-        }
-        ExceptionDispatchInfo? thrown = null;
         for (var i = 0; i < handlers.Length; ++i)
+        {
+            var handler = handlers[i];
             try
             {
-                handlers[i](sender, e);
+                handler(sender, e);
             }
             catch (Exception ex)
             {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
+                reporter.ReportHandlerFault(ex, handler);
             }
-        thrown?.Throw();
+        }
     }
 
-    internal static void Raise<TEventArgs>(EventHandler<TEventArgs>[]? handlers, object sender, TEventArgs e)
+    internal static void Raise<TEventArgs>(EventHandler<TEventArgs>[]? handlers, object sender, TEventArgs e, IHandlerFaultReporter reporter)
     {
         if (handlers is null)
             return;
-        if (handlers.Length == 1)
-        {
-            handlers[0](sender, e);
-            return;
-        }
-        ExceptionDispatchInfo? thrown = null;
         for (var i = 0; i < handlers.Length; ++i)
+        {
+            var handler = handlers[i];
             try
             {
-                handlers[i](sender, e);
+                handler(sender, e);
             }
             catch (Exception ex)
             {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
+                reporter.ReportHandlerFault(ex, handler);
             }
-        thrown?.Throw();
+        }
     }
 
-    internal static void Raise(NotifyCollectionChangedEventHandler[]? handlers, object sender, NotifyCollectionChangedEventArgs e)
+    internal static void Raise(NotifyCollectionChangedEventHandler[]? handlers, object sender, NotifyCollectionChangedEventArgs e, IHandlerFaultReporter reporter)
     {
         if (handlers is null)
             return;
-        if (handlers.Length == 1)
-        {
-            handlers[0](sender, e);
-            return;
-        }
-        ExceptionDispatchInfo? thrown = null;
         for (var i = 0; i < handlers.Length; ++i)
+        {
+            var handler = handlers[i];
             try
             {
-                handlers[i](sender, e);
+                handler(sender, e);
             }
             catch (Exception ex)
             {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
+                reporter.ReportHandlerFault(ex, handler);
             }
-        thrown?.Throw();
+        }
     }
 
-    internal static void Raise(PropertyChangedEventHandler[]? handlers, object sender, PropertyChangedEventArgs e)
+    internal static void Raise(PropertyChangedEventHandler[]? handlers, object sender, PropertyChangedEventArgs e, IHandlerFaultReporter reporter)
     {
         if (handlers is null)
             return;
-        if (handlers.Length == 1)
-        {
-            handlers[0](sender, e);
-            return;
-        }
-        ExceptionDispatchInfo? thrown = null;
         for (var i = 0; i < handlers.Length; ++i)
+        {
+            var handler = handlers[i];
             try
             {
-                handlers[i](sender, e);
+                handler(sender, e);
             }
             catch (Exception ex)
             {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
+                reporter.ReportHandlerFault(ex, handler);
             }
-        thrown?.Throw();
+        }
     }
 
-    internal static void Raise(PropertyChangingEventHandler[]? handlers, object sender, PropertyChangingEventArgs e)
+    internal static void Raise(PropertyChangingEventHandler[]? handlers, object sender, PropertyChangingEventArgs e, IHandlerFaultReporter reporter)
     {
         if (handlers is null)
             return;
-        if (handlers.Length == 1)
-        {
-            handlers[0](sender, e);
-            return;
-        }
-        ExceptionDispatchInfo? thrown = null;
         for (var i = 0; i < handlers.Length; ++i)
+        {
+            var handler = handlers[i];
             try
             {
-                handlers[i](sender, e);
+                handler(sender, e);
             }
             catch (Exception ex)
             {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
+                reporter.ReportHandlerFault(ex, handler);
             }
-        thrown?.Throw();
+        }
+    }
+
+    /// <summary>
+    /// Raises an event which keeps one handler as itself and more than one as an array, calling every handler whatever one of them throws and having the specified reporter report each exception
+    /// </summary>
+    internal static void RaiseLoneOrSeveral(object? handlers, object sender, PropertyChangedEventArgs e, IHandlerFaultReporter reporter)
+    {
+        if (handlers is null)
+            return;
+        if (handlers is PropertyChangedEventHandler lone)
+        {
+            try
+            {
+                lone(sender, e);
+            }
+            catch (Exception ex)
+            {
+                reporter.ReportHandlerFault(ex, lone);
+            }
+            return;
+        }
+        var several = (PropertyChangedEventHandler[])handlers;
+        for (var i = 0; i < several.Length; ++i)
+        {
+            var handler = several[i];
+            try
+            {
+                handler(sender, e);
+            }
+            catch (Exception ex)
+            {
+                reporter.ReportHandlerFault(ex, handler);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Raises an event which keeps one handler as itself and more than one as an array, calling every handler whatever one of them throws and having the specified reporter report each exception
+    /// </summary>
+    internal static void RaiseLoneOrSeveral(object? handlers, object sender, PropertyChangingEventArgs e, IHandlerFaultReporter reporter)
+    {
+        if (handlers is null)
+            return;
+        if (handlers is PropertyChangingEventHandler lone)
+        {
+            try
+            {
+                lone(sender, e);
+            }
+            catch (Exception ex)
+            {
+                reporter.ReportHandlerFault(ex, lone);
+            }
+            return;
+        }
+        var several = (PropertyChangingEventHandler[])handlers;
+        for (var i = 0; i < several.Length; ++i)
+        {
+            var handler = several[i];
+            try
+            {
+                handler(sender, e);
+            }
+            catch (Exception ex)
+            {
+                reporter.ReportHandlerFault(ex, handler);
+            }
+        }
     }
 
     /// <summary>
@@ -299,57 +350,5 @@ static class EventHandlers
             if (ReferenceEquals(Interlocked.CompareExchange(ref handlers, replacement, current), current))
                 return;
         }
-    }
-
-    /// <summary>
-    /// Raises an event which keeps one handler as itself and more than one as an array, calling a lone handler directly and every one of several whatever one of them throws, the first exception being thrown once every handler has been called
-    /// </summary>
-    internal static void RaiseLoneOrSeveral(object? handlers, object sender, PropertyChangedEventArgs e)
-    {
-        if (handlers is PropertyChangedEventHandler lone)
-        {
-            lone(sender, e);
-            return;
-        }
-        if (handlers is null)
-            return;
-        var several = (PropertyChangedEventHandler[])handlers;
-        ExceptionDispatchInfo? thrown = null;
-        for (var i = 0; i < several.Length; ++i)
-            try
-            {
-                several[i](sender, e);
-            }
-            catch (Exception ex)
-            {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
-            }
-        thrown?.Throw();
-    }
-
-    /// <summary>
-    /// Raises an event which keeps one handler as itself and more than one as an array, calling a lone handler directly and every one of several whatever one of them throws, the first exception being thrown once every handler has been called
-    /// </summary>
-    internal static void RaiseLoneOrSeveral(object? handlers, object sender, PropertyChangingEventArgs e)
-    {
-        if (handlers is PropertyChangingEventHandler lone)
-        {
-            lone(sender, e);
-            return;
-        }
-        if (handlers is null)
-            return;
-        var several = (PropertyChangingEventHandler[])handlers;
-        ExceptionDispatchInfo? thrown = null;
-        for (var i = 0; i < several.Length; ++i)
-            try
-            {
-                several[i](sender, e);
-            }
-            catch (Exception ex)
-            {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
-            }
-        thrown?.Throw();
     }
 }

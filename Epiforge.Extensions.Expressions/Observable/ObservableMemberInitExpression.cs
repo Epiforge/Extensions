@@ -19,6 +19,14 @@ sealed class ObservableMemberInitExpression(ExpressionObserver observer, MemberI
         return removedFromCache;
     }
 
+    internal override void GatherRefused(RefusedRecords gathered)
+    {
+        newObservableExpression?.GatherRefused(gathered);
+        if (memberAssignments is { } assignments)
+            foreach (var assignment in assignments)
+                assignment.Expression?.GatherRefused(gathered);
+    }
+
     private protected override void TearDown()
     {
         ExceptionDispatchInfo? thrown = null;
@@ -90,10 +98,21 @@ sealed class ObservableMemberInitExpression(ExpressionObserver observer, MemberI
     void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency) =>
         EvaluateOnce();
 
+    /// <summary>
+    /// Throws where the observer refuses a member initialization by what it is rather than by what it holds, which it does for one of a value type, whose members would be assigned on a copy, and for one binding anything but an assignment of a member
+    /// </summary>
+    internal static void ThrowIfUnobservable(MemberInitExpression memberInitExpression)
+    {
+        if (memberInitExpression.NewExpression.Type.IsValueType)
+            throw new NotSupportedException("Member initialization expressions of value types are not supported");
+        foreach (var binding in memberInitExpression.Bindings)
+            if (binding is not MemberAssignment)
+                throw new NotSupportedException("Only member assignment bindings are supported in member init expressions");
+    }
+
     protected override void OnInitialization()
     {
-        if (MemberInitExpression.NewExpression.Type.IsValueType)
-            throw new NotSupportedException("Member initialization expressions of value types are not supported");
+        ThrowIfUnobservable(MemberInitExpression);
         var memberAssignments = new List<(ObservableExpression Expression, MemberInfo Member, ObservableExpressionSubscription? Subscription)>();
         try
         {
@@ -103,34 +122,20 @@ sealed class ObservableMemberInitExpression(ExpressionObserver observer, MemberI
             var bindings = MemberInitExpression.Bindings;
             for (int i = 0, ii = bindings.Count; i < ii; ++i)
             {
-                var binding = bindings[i];
-                if (binding is MemberAssignment memberAssignmentBinding)
-                {
-                    var memberAssignmentObservableExpression = observer.GetObservableExpression(memberAssignmentBinding.Expression, IsDeferringEvaluation);
-                    memberAssignments.Add((memberAssignmentObservableExpression, memberAssignmentBinding.Member, memberAssignmentObservableExpression.CanChange ? memberAssignmentObservableExpression.SubscribeDependent(this) : null));
-                }
-                else
-                    throw new NotSupportedException("Only member assignment bindings are supported in member init expressions");
+                var memberAssignmentBinding = (MemberAssignment)bindings[i];
+                var memberAssignmentObservableExpression = observer.GetObservableExpression(memberAssignmentBinding.Expression, IsDeferringEvaluation);
+                memberAssignments.Add((memberAssignmentObservableExpression, memberAssignmentBinding.Member, memberAssignmentObservableExpression.CanChange ? memberAssignmentObservableExpression.SubscribeDependent(this) : null));
             }
             this.memberAssignments = memberAssignments.ToArray();
             EvaluateIfNotDeferred();
         }
         catch (Exception ex)
         {
-            if (newObservableExpression is not null)
-            {
-                if (newObservableExpressionSubscription is { } newObservableExpressionDependency)
-                    newObservableExpression.UnsubscribeDependent(newObservableExpressionDependency);
-                newObservableExpression.Release();
-            }
+            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
+            ReleaseOperand(newObservableExpression, newObservableExpressionSubscription, ref thrown);
             for (int i = 0, ii = memberAssignments.Count; i < ii; ++i)
-            {
-                var memberAssignment = memberAssignments[i];
-                if (memberAssignment.Subscription is { } memberAssignmentDependency)
-                    memberAssignment.Expression.UnsubscribeDependent(memberAssignmentDependency);
-                memberAssignment.Expression.Release();
-            }
-            ExceptionDispatchInfo.Capture(ex).Throw();
+                ReleaseOperand(memberAssignments[i].Expression, memberAssignments[i].Subscription, ref thrown);
+            thrown?.Throw();
         }
     }
 }

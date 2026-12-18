@@ -1,9 +1,10 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable;
 
 /// <summary>
-/// An observation which announces a node's evaluation to its consumer, holding its announcement back until the propagation which changed the node has ended
+/// An observation which announces a node's evaluation to its consumer, holding its announcement back until the propagation which changed the node has ended, and which takes the reports of what announcing meets
 /// </summary>
-interface IEvaluationAnnouncer
+interface IEvaluationAnnouncer :
+    IHousekeepingReporter
 {
     void ClearPendingNotification();
 
@@ -30,20 +31,20 @@ static class EvaluationAnnouncement
     /// Announces an evaluation, a write which is a full fence where observations are shared between threads so that the node read after it is read no earlier than the write
     /// </summary>
     /// <remarks>
-    /// What a handler of either notice throws keeps neither the evaluation from being recorded as announced nor the other notice from being raised; the first thing thrown is thrown once both have been. Where observations are shared between threads the evaluation is always recorded, as the thread writing last reads the node again and announces what it finds; where they are not, the evaluation is recorded only where nothing announced another since the changing notice began, as a handler of that notice may have changed the node and had the newer evaluation announced already, and the announcer then reads the node again
+    /// What a handler of either notice throws keeps neither the evaluation from being recorded as announced nor the other notice from being raised; what either step throws is reported to the announcer, and nothing is thrown (R2-4, T2). Where observations are shared between threads the evaluation is always recorded, as the thread writing last reads the node again and announces what it finds; where they are not, the evaluation is recorded only where nothing announced another since the changing notice began, as a handler of that notice may have changed the node and had the newer evaluation announced already, and the announcer then reads the node again
     /// </remarks>
     static void Announce(IEvaluationAnnouncer announcer, ref object? announcedState, ref bool notificationForced, object? state, bool isFenced)
     {
         notificationForced = false;
         var before = Volatile.Read(ref announcedState);
-        ExceptionDispatchInfo? thrown = null;
         try
         {
+            ObservationSeams.Announcing?.Invoke(announcer, "changing");
             announcer.RaiseEvaluationChanging();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not ThreadAbortException)
         {
-            thrown = ExceptionDispatchInfo.Capture(ex);
+            Report(announcer, ex);
         }
         if (isFenced)
             Interlocked.Exchange(ref announcedState, state);
@@ -51,13 +52,22 @@ static class EvaluationAnnouncement
             Volatile.Write(ref announcedState, state);
         try
         {
+            ObservationSeams.Announcing?.Invoke(announcer, "changed");
             announcer.RaiseEvaluationChanged();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not ThreadAbortException)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Report(announcer, ex);
         }
-        thrown?.Throw();
+    }
+
+    /// <summary>
+    /// Reports what announcing met to the announcer, by the role noted for it, since nothing on the stack of an announcement is sure to take it: the announcement may be the last step of a propagation ending inside an object's raise (R2-4, T2)
+    /// </summary>
+    internal static void Report(IHousekeepingReporter announcer, Exception exception)
+    {
+        var (kind, subject) = HousekeepingFaults.RoleOf(exception, ObserverFaultKind.LibraryDefect);
+        announcer.ReportHousekeeping(exception, kind, subject);
     }
 
     /// <summary>
@@ -95,7 +105,7 @@ static class EvaluationAnnouncement
             return true;
         var (announcedFault, announcedResult) = node.Decode(announcedState);
         var (currentFault, currentResult) = node.Decode(currentState);
-        return !FaultEquals(announcedFault, currentFault) || !announcer.ResultEquals(announcedResult, currentResult);
+        return !FaultEquals(announcedFault, currentFault) || DirectRemake.IsRetiring(announcedResult, currentResult) || !announcer.ResultEquals(announcedResult, currentResult);
     }
 
     /// <summary>
@@ -107,7 +117,6 @@ static class EvaluationAnnouncement
     internal static void RaiseIfEvaluationChanged(IEvaluationAnnouncer announcer, ExpressionObserver observer, ObservableExpression node, ref object? announcedState, ref bool notificationForced)
     {
         var currentState = node.CurrentState;
-        ExceptionDispatchInfo? thrown = null;
         if (!observer.IsThreadSafe)
         {
             if (ReferenceEquals(announcedState, Unread))
@@ -117,20 +126,12 @@ static class EvaluationAnnouncement
             }
             while (IsAnnounceable(announcer, node, announcedState, currentState, notificationForced))
             {
-                try
-                {
-                    Announce(announcer, ref announcedState, ref notificationForced, currentState, false);
-                }
-                catch (Exception ex)
-                {
-                    thrown ??= ExceptionDispatchInfo.Capture(ex);
-                }
+                Announce(announcer, ref announcedState, ref notificationForced, currentState, false);
                 var latestState = node.CurrentState;
                 if (ReferenceEquals(latestState, currentState))
                     break;
                 currentState = latestState;
             }
-            thrown?.Throw();
             return;
         }
         while (true)
@@ -142,14 +143,7 @@ static class EvaluationAnnouncement
                     continue;
             }
             else if (IsAnnounceable(announcer, node, announced, currentState, notificationForced))
-                try
-                {
-                    Announce(announcer, ref announcedState, ref notificationForced, currentState, true);
-                }
-                catch (Exception ex)
-                {
-                    thrown ??= ExceptionDispatchInfo.Capture(ex);
-                }
+                Announce(announcer, ref announcedState, ref notificationForced, currentState, true);
             else
                 Interlocked.MemoryBarrier();
             var latestState = node.CurrentState;
@@ -157,7 +151,6 @@ static class EvaluationAnnouncement
                 break;
             currentState = latestState;
         }
-        thrown?.Throw();
     }
 
     /// <summary>

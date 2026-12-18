@@ -1,31 +1,40 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableCollectionPrependQuery<TElement>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> sequence, TElement prepend) :
-    ObservableCollectionQuery<TElement>(collectionObserver),
+    ObservableCollectionReadThroughQuery<TElement>(collectionObserver),
     IObservableQueryDependent
 {
-    int sequenceCount;
+    OperandPosition sequencePosition;
     ObservableQuerySubscription? sequenceSubscription;
 
     internal readonly TElement Prepended = prepend;
 
-    public override TElement this[int index] =>
-        index == 0 ? Prepended : sequence[index - 1];
+    public override TElement this[int index]
+    {
+        get
+        {
+            try
+            {
+                return index == 0 ? Prepended : sequence[index - 1];
+            }
+            finally
+            {
+                NoteShown(sequence, ref sequencePosition);
+            }
+        }
+    }
 
     private protected override int CurrentCount =>
-        sequenceCount + 1;
+        Volatile.Read(ref sequencePosition.Count) + 1;
 
-    internal override bool ChangesThroughOthers =>
-        true;
+    private protected override bool HasShownMore =>
+        sequencePosition.HasShownMore;
 
-    internal override bool HasIndexerPenalty =>
-        sequence.HasIndexerPenalty;
+    internal override bool IsBehindWhatItReads =>
+        IsBehind(sequence, ref sequencePosition);
 
-    internal override void CollectChangeLocks(List<ObservableQuery> queries)
-    {
-        sequence.CollectChangeLocks(queries);
-        queries.Add(this);
-    }
+    internal override int ShownCount =>
+        IsBehindWhatItReads ? sequence.ShownCount + 1 : CurrentCount;
 
     protected override bool Dispose(bool disposing)
     {
@@ -34,7 +43,7 @@ sealed class ObservableCollectionPrependQuery<TElement>(CollectionObserver colle
             var removedFromCache = sequence.QueryDisposed(this);
             if (removedFromCache)
             {
-                sequence.UnsubscribeDependent(sequenceSubscription!);
+                sequence.UnsubscribeDependent(sequenceSubscription);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -42,13 +51,17 @@ sealed class ObservableCollectionPrependQuery<TElement>(CollectionObserver colle
         return true;
     }
 
-    public override IEnumerator<TElement> GetEnumerator() =>
-        sequence.Prepend(Prepended).GetEnumerator();
+    public override IEnumerator<TElement> GetEnumerator()
+    {
+        var enumerator = new ReadThroughEnumerator<TElement>(((IEnumerable<TElement>)[Prepended]).GetEnumerator(), sequence.GetEnumerator());
+        NoteShown(sequence, ref sequencePosition);
+        return enumerator;
+    }
 
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(sequence);
-        sequenceCount = sequence.Count;
+        Begin(sequence, ref sequencePosition);
         sequenceSubscription = sequence.SubscribeDependent(this);
     }
 
@@ -61,20 +74,11 @@ sealed class ObservableCollectionPrependQuery<TElement>(CollectionObserver colle
 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
-        using var changeHold = HoldOwnChanges();
-        if (e.Action == NotifyCollectionChangedAction.Reset)
-            sequenceCount = sequence.Count;
-        else
-            sequenceCount += (e.NewItems?.Count ?? 0) - (e.OldItems?.Count ?? 0);
-        OnCollectionChanged(e.Action switch
-        {
-            NotifyCollectionChangedAction.Add => new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, e.NewItems, e.NewStartingIndex + 1),
-            NotifyCollectionChangedAction.Move => new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Move, e.NewItems, e.NewStartingIndex + 1, e.OldStartingIndex + 1),
-            NotifyCollectionChangedAction.Remove => new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, e.OldItems, e.OldStartingIndex + 1),
-            NotifyCollectionChangedAction.Replace => new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Replace, e.NewItems!, e.OldItems!, e.NewStartingIndex + 1),
-            NotifyCollectionChangedAction.Reset => new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset),
-            _ => throw new NotSupportedException($"collection changed action {e.Action} is not supported"),
-        });
+        var number = DeliveringNumber;
+        using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
+        using (ObservedLock.Enter(access, this, LockKind.Access))
+            if (TakeWithAccess(sequence, number, ref sequencePosition, 1, e) is { } announcement)
+                OnCollectionChanged(announcement);
     }
 
     void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
@@ -84,6 +88,15 @@ sealed class ObservableCollectionPrependQuery<TElement>(CollectionObserver colle
             using var changeHold = HoldOwnChanges();
             SetOperationFault();
         }
+    }
+
+    internal override bool TryReadRange(int start, int end, List<TElement> elements)
+    {
+        if (start == 0 && end > 0)
+            elements.Add(Prepended);
+        var isWhole = end <= 1 || sequence.TryReadRange(Math.Max(0, start - 1), end - 1, elements);
+        NoteShown(sequence, ref sequencePosition);
+        return isWhole;
     }
 
     public override string ToString() =>

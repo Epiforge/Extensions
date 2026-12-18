@@ -2,13 +2,20 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ScopedObservableScalarQuery<TResult> :
     IObservableScalarQuery<TResult>,
-    IObservableQueryDependent
+    IObservableQueryDependent,
+    IHandlerFaultReporter
 {
-    internal ScopedObservableScalarQuery(ObservableScalarQuery<TResult> query)
+    internal ScopedObservableScalarQuery(ObservableScalarQuery<TResult> query, bool releasesQuery = true)
     {
         ArgumentNullException.ThrowIfNull(query);
         this.query = query;
+        this.releasesQuery = releasesQuery;
     }
+
+    /// <summary>
+    /// Whether disposing of this wrapper releases an observation of its query, which it does where it was handed out as one, and not where a report made it for the length of its raise
+    /// </summary>
+    readonly bool releasesQuery;
 
 #if IS_NET_9_0_OR_GREATER
     Lock? changeAccess;
@@ -47,8 +54,14 @@ sealed class ScopedObservableScalarQuery<TResult> :
     public ICollectionObserver CollectionObserver =>
         query.CollectionObserver;
 
-    public (Exception? Fault, TResult Result) Evaluation =>
-        query.Evaluation;
+    public (Exception? Fault, TResult Result) Evaluation
+    {
+        get
+        {
+            using var call = OwedInterrupts.MayThrow(query, "a read");
+            return call.Done(Read.Evaluation);
+        }
+    }
 
     public bool IsDisposed =>
         disposed != 0;
@@ -57,6 +70,8 @@ sealed class ScopedObservableScalarQuery<TResult> :
     {
         add
         {
+            using var call = OwedInterrupts.ThrowFree(query, "adding a handler");
+            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
@@ -67,13 +82,19 @@ sealed class ScopedObservableScalarQuery<TResult> :
         }
         remove
         {
+            using var call = OwedInterrupts.MayThrow(query, "removing a handler");
+            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanged is null)
+                {
+                    call.Done();
                     return;
+                }
                 EventHandlers.Remove(ref propertyChanged, value);
                 StopListeningWithAccess();
             }
+            call.Done();
         }
     }
 
@@ -81,6 +102,8 @@ sealed class ScopedObservableScalarQuery<TResult> :
     {
         add
         {
+            using var call = OwedInterrupts.ThrowFree(query, "adding a handler");
+            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
@@ -91,13 +114,19 @@ sealed class ScopedObservableScalarQuery<TResult> :
         }
         remove
         {
+            using var call = OwedInterrupts.MayThrow(query, "removing a handler");
+            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanging is null)
+                {
+                    call.Done();
                     return;
+                }
                 EventHandlers.Remove(ref propertyChanging, value);
                 StopListeningWithAccess();
             }
+            call.Done();
         }
     }
 
@@ -117,43 +146,42 @@ sealed class ScopedObservableScalarQuery<TResult> :
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0)
             return;
+        using var call = OwedInterrupts.ThrowFree(query, "a disposal");
         var e = EventArgs.Empty;
-        ExceptionDispatchInfo? thrown = null;
-        try
-        {
-            EventHandlers.Raise(Volatile.Read(ref disposingHandlers), this, e);
-        }
-        catch (Exception ex)
-        {
-            thrown = ExceptionDispatchInfo.Capture(ex);
-        }
-        if (Volatile.Read(ref changeAccess) is { } access)
+        EventHandlers.Raise(Volatile.Read(ref disposingHandlers), this, e, this);
+        if (Volatile.Read(ref changeAccess) is not null)
             try
             {
-                using (ObservedLock.Enter(access, query, LockKind.Subscription))
-                    DetachWithAccess();
+                Detach();
             }
             catch (Exception ex)
             {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
+                query.ReportTeardownFault(ex);
             }
-        try
+        if (releasesQuery)
+            try
+            {
+                query.Release();
+            }
+            catch (Exception ex)
+            {
+                query.ReportTeardownFault(ex);
+            }
+        EventHandlers.Raise(Volatile.Read(ref disposedHandlers), this, e, this);
+    }
+
+    /// <summary>
+    /// Detaches from the query as <see cref="DetachWithAccess"/> does, which is owed where an interrupt ended the wait to do so
+    /// </summary>
+    void Detach()
+    {
+        if (!ObservedLock.TryEnterUninterrupted(ChangeAccess, query, LockKind.Subscription, out var entered))
         {
-            query.Release();
+            query.OweLettingGo(Detach);
+            return;
         }
-        catch (Exception ex)
-        {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
-        }
-        try
-        {
-            EventHandlers.Raise(Volatile.Read(ref disposedHandlers), this, e);
-        }
-        catch (Exception ex)
-        {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
-        }
-        thrown?.Throw();
+        using (entered)
+            DetachWithAccess();
     }
 
     /// <summary>
@@ -172,14 +200,20 @@ sealed class ScopedObservableScalarQuery<TResult> :
     void ListenWithAccess() =>
         querySubscription ??= query.SubscribeHandle(this);
 
-    public IObservableScalarQuery<TTransform> ObserveTransform<TTransform>(Expression<Func<TResult, TTransform>> transform) =>
-        query.ObserveTransform(transform);
+    public IObservableScalarQuery<TTransform> ObserveTransform<TTransform>(Expression<Func<TResult, TTransform>> transform)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveTransform(transform);
+    }
+
+    void IHandlerFaultReporter.ReportHandlerFault(Exception exception, Delegate handler) =>
+        query.ReportHandlerFault(exception, handler.Target, this);
 
     void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e) =>
-        EventHandlers.Raise(Volatile.Read(ref propertyChanged), this, e);
+        EventHandlers.Raise(Volatile.Read(ref propertyChanged), this, e, this);
 
     void IObservableQueryDependent.OnDependencyPropertyChanging(ObservableQuerySubscription subscription, PropertyChangingEventArgs e) =>
-        EventHandlers.Raise(Volatile.Read(ref propertyChanging), this, e);
+        EventHandlers.Raise(Volatile.Read(ref propertyChanging), this, e, this);
 
     /// <summary>
     /// Has this wrapper told of its query's changes no longer, with its lock held, once no handler is subscribed to it
@@ -190,6 +224,18 @@ sealed class ScopedObservableScalarQuery<TResult> :
             return;
         query.UnsubscribeDependent(subscription);
         querySubscription = null;
+    }
+
+    /// <summary>
+    /// Gets the query for a consumer's read of it, once what interrupts of threads kept its observer from doing is done
+    /// </summary>
+    ObservableScalarQuery<TResult> Read
+    {
+        get
+        {
+            query.BeginRead();
+            return query;
+        }
     }
 
     public override string ToString() =>

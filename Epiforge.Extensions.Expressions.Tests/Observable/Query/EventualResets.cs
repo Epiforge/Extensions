@@ -29,10 +29,15 @@ public class EventualResets
             d(state);
     }
 
-    static void AssertCatchesUp(IObservableCollectionQuery<int> query, int[] expected)
+    static void AssertCatchesUp(IObservableCollectionQuery<int> query, int[] expected, object gate)
     {
-        if (!SpinWait.SpinUntil(() => query.SequenceEqual(expected), patience))
-            Assert.AreEqual(string.Join(",", expected), string.Join(",", query), "the query never caught up with its source");
+        string held()
+        {
+            lock (gate)
+                return string.Join(",", query);
+        }
+        if (!SpinWait.SpinUntil(() => held() == string.Join(",", expected), patience))
+            Assert.AreEqual(string.Join(",", expected), held(), "the query never caught up with its source");
     }
 
     [TestMethod]
@@ -47,14 +52,14 @@ public class EventualResets
         }
         using var observed = CollectionObserverHelpers.Create().ObserveReadOnlyList(source);
         using var query = observed.ObserveUsingSynchronizationCallbackEventually(new object(), synchronizationCallback);
-        AssertCatchesUp(query, [1, 2]);
+        AssertCatchesUp(query, [1, 2], callbackAccess);
         lock (callbackAccess)
         {
             source.Add(3);
             source.Reset([7, 8]);
             source.Add(9);
         }
-        AssertCatchesUp(query, [7, 8, 9]);
+        AssertCatchesUp(query, [7, 8, 9], callbackAccess);
     }
 
     [TestMethod]
@@ -92,13 +97,13 @@ public class EventualResets
         var syncRoot = new object();
         using var observed = CollectionObserverHelpers.Create().ObserveReadOnlyList(source);
         using var query = observed.ObserveUsingSyncRootEventually(syncRoot);
-        AssertCatchesUp(query, [1, 2]);
+        AssertCatchesUp(query, [1, 2], syncRoot);
         lock (syncRoot)
         {
             source.Add(3);
             source.Reset([7, 8]);
             source.Add(9);
         }
-        AssertCatchesUp(query, [7, 8, 9]);
+        AssertCatchesUp(query, [7, 8, 9], syncRoot);
     }
 }

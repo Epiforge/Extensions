@@ -71,11 +71,11 @@ public class QueryOracleChainRows
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public void AnOrderingReplacedByItselfIsAnnouncedOutAndInInAChain(bool observesElementsDirectly)
+    public void AnOrderingReplacedByItselfIsNotAnnouncedOutAndInInAChain(bool observesElementsDirectly)
     {
         var plan = new OracleChainPlan(0, 8, 3, [[0, 1, 2]], [false], [new(OracleOperator.OrderBy, -1, 0, false), new(OracleOperator.Where, 0, 0, false)], [[new(OracleChainActionKind.ReplaceSame, 0, 1, 0)]]);
         var verdict = OracleChains.Play(plan, observesElementsDirectly);
-        Assert.IsTrue(verdict.Failed("glitch: no input state"), $"{verdict}; announced {verdict.Log}");
+        Assert.IsTrue(verdict.Failures.Count == 0 && verdict.Thrown.Count == 0, $"{verdict}; announced {verdict.Log}");
     }
 
     /// <summary>

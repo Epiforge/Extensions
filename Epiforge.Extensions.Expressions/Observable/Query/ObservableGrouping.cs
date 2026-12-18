@@ -6,18 +6,54 @@ sealed class ObservableGrouping<TKey, TElement>(CollectionObserver collectionObs
     IObservableQueryDependent
 {
     ObservableQuerySubscription? groupQuerySubscription;
+    TKey key = key;
     bool ownerDisposing;
+    static readonly PropertyChangingEventArgs keyChanging = new(nameof(Key));
+    static readonly PropertyChangedEventArgs keyChanged = new(nameof(Key));
 
-    public override TElement this[int index] =>
-        groupQuery[index];
+    public override TElement this[int index]
+    {
+        get
+        {
+            using var call = OwedInterrupts.MayThrow(this, "a read");
+            BeginRead();
+            return call.Done(groupQuery[index]);
+        }
+    }
+
+    private protected override int CountAsAnnounced
+    {
+        get
+        {
+            using var call = OwedInterrupts.MayThrow(this, "a read");
+            BeginRead();
+            return call.Done(base.CountAsAnnounced);
+        }
+    }
 
     private protected override int CurrentCount =>
-        groupQuery.Count;
+        groupQuery.HeldCount;
 
     internal override bool ChangesThroughOthers =>
         true;
 
-    public TKey Key { get; } = key;
+    public TKey Key
+    {
+        get
+        {
+            ObserverReports.Reads(collectionObserver.Engine.Values);
+            return key;
+        }
+    }
+
+    public override Exception? OperationFault
+    {
+        get
+        {
+            ObserverReports.Reads(collectionObserver.Engine.Values);
+            return base.OperationFault;
+        }
+    }
 
     private protected override ObservableQuery? ChangeLockHolder =>
         owner;
@@ -38,8 +74,12 @@ sealed class ObservableGrouping<TKey, TElement>(CollectionObserver collectionObs
         return true;
     }
 
-    public override IEnumerator<TElement> GetEnumerator() =>
-        groupQuery.GetEnumerator();
+    public override IEnumerator<TElement> GetEnumerator()
+    {
+        using var call = OwedInterrupts.MayThrow(this, "a read");
+        BeginRead();
+        return call.Done(groupQuery.GetEnumerator());
+    }
 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e) =>
         OnCollectionChanged(e);
@@ -52,6 +92,16 @@ sealed class ObservableGrouping<TKey, TElement>(CollectionObserver collectionObs
 
     internal void InheritOwnerFault(Exception? fault) =>
         InheritOperationFault(fault);
+
+    /// <summary>
+    /// Stands the grouping on another instance of its key, the one it stood on having been let go of, announcing the change of its key
+    /// </summary>
+    internal void ReplaceKey(TKey replacement)
+    {
+        OnPropertyChanging(keyChanging);
+        key = replacement;
+        OnPropertyChanged(keyChanged);
+    }
 
     internal void InternalDispose()
     {

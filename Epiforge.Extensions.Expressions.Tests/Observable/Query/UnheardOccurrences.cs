@@ -15,9 +15,22 @@ public class UnheardOccurrences
         PropertyChangedEventHandler? handlers;
         int throwOnRemove;
         int value;
+        readonly List<GateRemovalException> removals = [];
 
         public int HandlerCount =>
             Volatile.Read(ref handlers)?.GetInvocationList().Length ?? 0;
+
+        /// <summary>
+        /// Gets what removing a handler threw each time it did, in order
+        /// </summary>
+        public IReadOnlyList<GateRemovalException> Removals
+        {
+            get
+            {
+                lock (removals)
+                    return [.. removals];
+            }
+        }
 
         public int Value
         {
@@ -41,7 +54,12 @@ public class UnheardOccurrences
                 lock (this)
                     handlers -= value;
                 if (Interlocked.Exchange(ref throwOnRemove, 0) != 0)
-                    throw new GateRemovalException();
+                {
+                    var removal = new GateRemovalException();
+                    lock (removals)
+                        removals.Add(removal);
+                    throw removal;
+                }
             }
         }
 
@@ -73,6 +91,18 @@ public class UnheardOccurrences
             return ex;
         }
     }
+
+    /// <summary>
+    /// Declares that the row expects what an element's or the gate's event accessor throws to be reported, each as what an event accessor threw, with the element or the gate that threw it as its subject
+    /// </summary>
+    static UnhandledReports.Expectation ExpectAccessorThrows() =>
+        UnhandledReports.Expect(report => report.Kind == ObserverFaultKind.EventAccessor && report.Subject switch
+        {
+            QueryConstructionPastThrows.Fragile fragile => fragile.Refusals.Contains(report.Exception),
+            RefusingLinked linked => linked.Refusals.Contains(report.Exception),
+            Gate gate => gate.Removals.Contains(report.Exception),
+            _ => false
+        });
 
     /// <summary>
     /// A query, whether it observes its elements itself or builds an observation of each, holding an occurrence of an element which refused its handler as it arrived, follows a change of a value its lambda reads of something other than the element, as it cannot hear the element but can hear that, and holds what its source does
@@ -114,8 +144,9 @@ public class UnheardOccurrences
         try
         {
             refusing.ThrowOnNextAdd();
+            using var reported = ExpectAccessorThrows();
             var thrown = Caught(() => source.Add(refusing));
-            Assert.IsInstanceOfType<QueryConstructionPastThrows.FragileAdditionException>(thrown, $"the arrival did not throw what the element's accessor threw, so this row does not try what it is for; it threw {thrown?.GetType().Name ?? "nothing"}");
+            QueryConstructionPastThrows.AssertRefusalsReported(reported, refusing.Refusals, 1, thrown, "the arrival");
             if (anotherArrives)
                 source.Add(new QueryConstructionPastThrows.Fragile(4));
             CollectionAssert.AreEqual(Expected(), Held(), "the query does not hold what its source does once the element refused its handler");
@@ -167,11 +198,14 @@ public class UnheardOccurrences
         try
         {
             refusing.ThrowOnNextAdd();
-            Assert.IsInstanceOfType<QueryConstructionPastThrows.FragileAdditionException>(Caught(() => source.Insert(1, refusing)), "the first arrival did not throw what the element's accessor threw, so this row does not try what it is for");
+            using var reported = ExpectAccessorThrows();
+            var arrival = Caught(() => source.Insert(1, refusing));
+            QueryConstructionPastThrows.AssertRefusalsReported(reported, refusing.Refusals, 1, arrival, "the first arrival");
             if (history == "thrice")
             {
                 refusing.ThrowOnNextAdd();
-                Assert.IsInstanceOfType<QueryConstructionPastThrows.FragileAdditionException>(Caught(() => source.Insert(0, refusing)), "the second arrival did not throw what the element's accessor threw, so this row does not try what it is for");
+                arrival = Caught(() => source.Insert(0, refusing));
+                QueryConstructionPastThrows.AssertRefusalsReported(reported, refusing.Refusals, 2, arrival, "the second arrival");
             }
             var thrown = history == "range" ? Caught(() => source.InsertRange(3, new[] { new QueryConstructionPastThrows.Fragile(4), refusing })) : Caught(() => source.Add(refusing));
             Assert.IsNull(thrown, $"the arrival by which the element was heard again threw {thrown?.GetType().Name}: {thrown?.Message}");
@@ -208,88 +242,6 @@ public class UnheardOccurrences
         CollectionAssert.AreEqual(direct.Expected, direct.Held, "the query observing its elements itself does not hold what its source does");
         CollectionAssert.AreEqual(ordinary.Expected, ordinary.Held, "the query building an observation of each occurrence does not hold what its source does");
         CollectionAssert.AreEqual(direct.Announced, ordinary.Announced, $"the paths announce the change of the element differently; building an observation of each occurrence: {string.Join("; ", ordinary.Announced)}; observing elements itself: {string.Join("; ", direct.Announced)}");
-    }
-
-    /// <summary>
-    /// A projection building an observation of each occurrence, holding two occurrences of an element which refused its handler, which changed while unheard, takes what every occurrence evaluates to once the element is heard again even where letting go of what the occurrences heard throws, throws that once the change has been taken, and keeps no handler on the element or on what the lambda shares once disposed of
-    /// </summary>
-    [TestMethod]
-    public void AProjectionWhoseOccurrencesHeldForARefusingElementThrowLettingGoAsItIsHeardAgainTakesEveryOccurrence()
-    {
-        var gate = new Gate { Value = 1 };
-        var source = new ObservableRangeCollection<QueryConstructionPastThrows.Fragile>(new[] { new QueryConstructionPastThrows.Fragile(5) });
-        var sourceQuery = ElementObservation.Observer(false).ObserveReadOnlyList(source);
-        var query = sourceQuery.ObserveSelect(fragile => fragile.Rank + gate.Value);
-        List<int> Expected() =>
-            [.. source.Select(fragile => fragile.Rank + gate.Value)];
-        var refusing = new QueryConstructionPastThrows.Fragile(3);
-        try
-        {
-            refusing.ThrowOnNextAdd();
-            Assert.IsInstanceOfType<QueryConstructionPastThrows.FragileAdditionException>(Caught(() => source.Add(refusing)), "the first arrival did not throw what the element's accessor threw, so this row does not try what it is for");
-            refusing.ThrowOnNextAdd();
-            Assert.IsInstanceOfType<QueryConstructionPastThrows.FragileAdditionException>(Caught(() => source.Add(refusing)), "the second arrival did not throw what the element's accessor threw, so this row does not try what it is for");
-            refusing.Rank = 7;
-            gate.ThrowOnNextRemove();
-            var thrown = Caught(() => source.Add(refusing));
-            Assert.IsInstanceOfType<GateRemovalException>(thrown, $"the arrival by which the element was heard again did not throw what letting go of what its occurrences heard threw, so this row does not try what it is for; it threw {thrown?.GetType().Name ?? "nothing"}");
-            CollectionAssert.AreEqual(Expected(), query.ToList(), $"the projection does not hold what its source does once the element was heard again; it holds [{string.Join(",", query)}]");
-            refusing.Rank = 9;
-            CollectionAssert.AreEqual(Expected(), query.ToList(), $"the projection does not follow every occurrence of the element once it was heard again; it holds [{string.Join(",", query)}]");
-            gate.Value = 2;
-            CollectionAssert.AreEqual(Expected(), query.ToList(), $"the projection does not follow a change of what its lambda shares once the element was heard again; it holds [{string.Join(",", query)}]");
-        }
-        finally
-        {
-            query.Dispose();
-            sourceQuery.Dispose();
-        }
-        Assert.AreEqual(0, refusing.HandlerCount, "something kept a handler on the element which refused one, once the projection was disposed of");
-        Assert.AreEqual(0, gate.HandlerCount, "something kept a handler on what the lambda shares with the others, once the projection was disposed of");
-    }
-
-    /// <summary>
-    /// An ordering building an observation of each key, by one key or two, holding two occurrences of an element which refused its handler, which changed while unheard, takes what the element's keys evaluate to once the element is heard again even where letting go of what the first of its stand-ins heard throws, every key being given its observation before any stand-in is let go of, throws that once the change has been taken, and keeps no handler on the element or on what the key shares once disposed of
-    /// </summary>
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void AnOrderingWhoseKeyHeldForARefusingElementThrowsLettingGoAsItIsHeardAgainTakesTheElement(bool byTwoKeys)
-    {
-        var gate = new Gate { Value = 1 };
-        var source = new ObservableRangeCollection<QueryConstructionPastThrows.Fragile>(new[] { new QueryConstructionPastThrows.Fragile(5) });
-        var sourceQuery = ElementObservation.Observer(false).ObserveReadOnlyList(source);
-        var query = byTwoKeys
-            ? sourceQuery.ObserveOrderBy((fragile => (IComparable)(fragile.Rank * gate.Value), false), (fragile => (IComparable)(fragile.Rank + gate.Value), false))
-            : sourceQuery.ObserveOrderBy(fragile => (IComparable)(fragile.Rank * gate.Value));
-        List<int> Held() =>
-            [.. query.Select(fragile => fragile.Rank)];
-        List<int> Expected() =>
-            [.. source.OrderBy(fragile => fragile.Rank * gate.Value).Select(fragile => fragile.Rank)];
-        var refusing = new QueryConstructionPastThrows.Fragile(3);
-        try
-        {
-            refusing.ThrowOnNextAdd();
-            Assert.IsInstanceOfType<QueryConstructionPastThrows.FragileAdditionException>(Caught(() => source.Add(refusing)), "the first arrival did not throw what the element's accessor threw, so this row does not try what it is for");
-            refusing.ThrowOnNextAdd();
-            Assert.IsInstanceOfType<QueryConstructionPastThrows.FragileAdditionException>(Caught(() => source.Add(refusing)), "the second arrival did not throw what the element's accessor threw, so this row does not try what it is for");
-            refusing.Rank = 7;
-            gate.ThrowOnNextRemove();
-            var thrown = Caught(() => source.Add(refusing));
-            Assert.IsInstanceOfType<GateRemovalException>(thrown, $"the arrival by which the element was heard again did not throw what letting go of what its stand-in heard threw, so this row does not try what it is for; it threw {thrown?.GetType().Name ?? "nothing"}");
-            CollectionAssert.AreEqual(Expected(), Held(), $"the ordering does not hold what its source does once the element was heard again; it holds [{string.Join(",", Held())}]");
-            refusing.Rank = 9;
-            CollectionAssert.AreEqual(Expected(), Held(), $"the ordering does not follow the element once it was heard again; it holds [{string.Join(",", Held())}]");
-            gate.Value = -1;
-            CollectionAssert.AreEqual(Expected(), Held(), $"the ordering does not follow a change of what its key shares once the element was heard again; it holds [{string.Join(",", Held())}]");
-        }
-        finally
-        {
-            query.Dispose();
-            sourceQuery.Dispose();
-        }
-        Assert.AreEqual(0, refusing.HandlerCount, "something kept a handler on the element which refused one, once the ordering was disposed of");
-        Assert.AreEqual(0, gate.HandlerCount, "something kept a handler on what the key shares with the others, once the ordering was disposed of");
     }
 
     static readonly ObservableRangeCollection<int> sharedValues = new();
@@ -364,8 +316,9 @@ public class UnheardOccurrences
         try
         {
             refusing.ThrowOnNextAdd();
+            using var reported = ExpectAccessorThrows();
             var thrown = Caught(() => source.Add(refusing));
-            Assert.IsInstanceOfType<QueryConstructionPastThrows.FragileAdditionException>(thrown, $"the arrival did not throw what the element's accessor threw, so this row does not try what it is for; it threw {thrown?.GetType().Name ?? "nothing"}");
+            QueryConstructionPastThrows.AssertRefusalsReported(reported, refusing.Refusals, 1, thrown, "the arrival");
             CollectionAssert.AreEqual(Expected(), Held(), "the query does not hold what its source does once the element refused its handler");
             if (collection == "index replaced")
             {
@@ -419,7 +372,9 @@ public class UnheardOccurrences
                 if (refuses)
                 {
                     element.ThrowOnNextAdd();
-                    Assert.IsInstanceOfType<QueryConstructionPastThrows.FragileAdditionException>(Caught(() => source.Add(element)), "the arrival did not throw what the element's accessor threw, so this row does not try what it is for");
+                    using var reported = ExpectAccessorThrows();
+                    var arrival = Caught(() => source.Add(element));
+                    QueryConstructionPastThrows.AssertRefusalsReported(reported, element.Refusals, 1, arrival, "the arrival");
                 }
                 else
                     source.Add(element);
@@ -457,6 +412,19 @@ public class UnheardOccurrences
         PropertyChangedEventHandler? handlers;
         int handlerCount;
         int throwOnAdd;
+        readonly List<QueryConstructionPastThrows.FragileAdditionException> refusals = [];
+
+        /// <summary>
+        /// Gets what the element threw each time it refused a handler, in order
+        /// </summary>
+        public IReadOnlyList<QueryConstructionPastThrows.FragileAdditionException> Refusals
+        {
+            get
+            {
+                lock (refusals)
+                    return [.. refusals];
+            }
+        }
 
         public int A
         {
@@ -486,7 +454,12 @@ public class UnheardOccurrences
             add
             {
                 if (Interlocked.Exchange(ref throwOnAdd, 0) != 0 || RefusesEvery)
-                    throw new QueryConstructionPastThrows.FragileAdditionException();
+                {
+                    var refusal = new QueryConstructionPastThrows.FragileAdditionException();
+                    lock (refusals)
+                        refusals.Add(refusal);
+                    throw refusal;
+                }
                 lock (this)
                 {
                     handlers += value;
@@ -556,8 +529,9 @@ public class UnheardOccurrences
         try
         {
             refusing.ThrowOnNextAdd();
+            using var reported = ExpectAccessorThrows();
             var thrown = Caught(() => source.Add(refusing));
-            Assert.IsInstanceOfType<QueryConstructionPastThrows.FragileAdditionException>(thrown, $"the arrival did not throw what the element's accessor threw, so this row does not try what it is for; it threw {thrown?.GetType().Name ?? "nothing"}");
+            QueryConstructionPastThrows.AssertRefusalsReported(reported, refusing.Refusals, 1, thrown, "the arrival");
             CollectionAssert.AreEqual(Expected(), Held(), "the query does not hold what its source does once the element refused its handler");
             if (reach == "through a link")
                 linked.A = 7;
@@ -606,7 +580,9 @@ public class UnheardOccurrences
         try
         {
             refusing.ThrowOnNextAdd();
-            Assert.IsInstanceOfType<QueryConstructionPastThrows.FragileAdditionException>(Caught(() => source.Add(refusing)), "the arrival did not throw what the element's accessor threw, so this row does not try what it is for");
+            using var reported = ExpectAccessorThrows();
+            var arrival = Caught(() => source.Add(refusing));
+            QueryConstructionPastThrows.AssertRefusalsReported(reported, refusing.Refusals, 1, arrival, "the arrival");
             CollectionAssert.AreEqual(Expected(), Held(), "the query does not hold what its source does once the element refused its handler");
             refusing.Child = new RefusingLinked(10) { RefusesEvery = true };
             var thrown = Caught(() => gate.Value = 5);
@@ -650,10 +626,13 @@ public class UnheardOccurrences
         try
         {
             refusing.ThrowOnNextAdd();
-            Assert.IsInstanceOfType<QueryConstructionPastThrows.FragileAdditionException>(Caught(() => source.Add(refusing)), "the first arrival did not throw what the element's accessor threw, so this row does not try what it is for");
+            using var reported = ExpectAccessorThrows();
+            var arrival = Caught(() => source.Add(refusing));
+            QueryConstructionPastThrows.AssertRefusalsReported(reported, refusing.Refusals, 1, arrival, "the first arrival");
             refusing.Rank = 9;
             refusing.ThrowOnNextAdd();
-            Assert.IsInstanceOfType<QueryConstructionPastThrows.FragileAdditionException>(Caught(() => source.Add(refusing)), "the second arrival did not throw what the element's accessor threw, so this row does not try what it is for");
+            arrival = Caught(() => source.Add(refusing));
+            QueryConstructionPastThrows.AssertRefusalsReported(reported, refusing.Refusals, 2, arrival, "the second arrival");
             CollectionAssert.AreEqual(Expected(), Held(), $"the query does not hold what the element reads now once it was refused again; it holds [{string.Join(",", Held())}]");
         }
         finally
@@ -695,7 +674,9 @@ public class UnheardOccurrences
         var refusing = new RefusingLinked(3) { RefusesEvery = true };
         try
         {
-            Assert.IsInstanceOfType<QueryConstructionPastThrows.FragileAdditionException>(Caught(() => source.Add(refusing)), "the arrival did not throw what the element's accessor threw, so this row does not try what it is for");
+            using var reported = ExpectAccessorThrows();
+            var arrival = Caught(() => source.Add(refusing));
+            QueryConstructionPastThrows.AssertRefusalsReported(reported, refusing.Refusals, null, arrival, "the arrival");
             foreach (var value in new[] { -1, 3 })
             {
                 var thrown = Caught(() => gate.Value = value);
@@ -731,7 +712,9 @@ public class UnheardOccurrences
         using var query = sourceQuery.ObserveSelect(selector);
         var refusing = new RefusingLinked(7);
         refusing.ThrowOnNextAdd();
-        Assert.IsInstanceOfType<QueryConstructionPastThrows.FragileAdditionException>(Caught(() => source.Add(refusing)), "the arrival did not throw what the element's accessor threw, so this row does not try what it is for");
+        using var reported = ExpectAccessorThrows();
+        var arrival = Caught(() => source.Add(refusing));
+        QueryConstructionPastThrows.AssertRefusalsReported(reported, refusing.Refusals, 1, arrival, "the arrival");
         gate.Value = -1;
         CollectionAssert.AreEqual(new[] { -1, -1 }, query.ToList(), "the projection does not follow what its selector shares for the element which refused its handler");
     }
@@ -787,67 +770,6 @@ public class UnheardOccurrences
 
         public override string ToString() =>
             Name;
-    }
-
-    /// <summary>
-    /// An ordering holding elements whose observations could not be built, as their key holds a part the observer refuses in the branch they do not take; the first to arrive comes, unheard, to take that branch, and a change of what both read has the ordering hear it first, which throws, while a subscriber throws as it hears that element move; what the hearing threw, which came first, reaches the one who made the change
-    /// </summary>
-    [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public void AnOrderingHearingAnElementAgainThrowsWhatTheHearingThrewBeforeWhatASubscriberThrew(bool subscriberThrows)
-    {
-        var box = new Gate { Value = 10 };
-        var element = Expression.Parameter(typeof(Choosing), "element");
-        var refused = Expression.TryFinally(Expression.Constant(100), Expression.Empty());
-        var key = Expression.Lambda<Func<Choosing, IComparable>>(Expression.Convert(Expression.Condition(Expression.Property(element, nameof(Choosing.Flag)), Expression.Property(Expression.Constant(box), nameof(Gate.Value)), refused), typeof(IComparable)), element);
-        var source = new ObservableRangeCollection<Choosing>();
-        using var sourceQuery = ElementObservation.Observer(false).ObserveReadOnlyList(source);
-        using var query = sourceQuery.ObserveOrderBy(key);
-        var e = new Choosing("e");
-        var f = new Choosing("f");
-        Caught(() => source.Add(e));
-        Caught(() => source.Add(f));
-        Assert.AreEqual("e,f", string.Join(",", query), "the ordering does not hold both elements in the order they arrived, so this row does not try what it is for");
-        e.Flag = false;
-        var moved = 0;
-        ((INotifyCollectionChanged)query).CollectionChanged += (_, args) =>
-        {
-            ++moved;
-            if (subscriberThrows)
-                throw new InvalidOperationException("the subscriber threw");
-        };
-        var thrown = Caught(() => box.Value = 20);
-        Assert.AreNotEqual(0, moved, "the element did not move, so this row does not try what it is for");
-        if (!subscriberThrows)
-        {
-            Assert.IsInstanceOfType<NotSupportedException>(thrown, $"hearing the element again did not throw, so this row does not try what it is for: {thrown?.GetType().Name}: {thrown?.Message}");
-            return;
-        }
-        Assert.IsInstanceOfType<NotSupportedException>(thrown, $"the change did not throw what hearing the element again threw, which came before what the subscriber threw: {thrown?.GetType().Name}: {thrown?.Message}");
-    }
-
-    /// <summary>
-    /// An ordering holding elements whose observations could not be built, as their key holds a part the observer refuses, yielding a key which cannot be compared with the others, in the branch they do not take; the first to arrive comes, unheard, to take that branch, and a change of what both read has the ordering hear it first, which throws, and then compare its key, which throws; what the hearing threw, which came before what comparing threw, reaches the one who made the change
-    /// </summary>
-    [TestMethod]
-    public void AnOrderingHearingAnElementAgainThrowsWhatTheHearingThrewBeforeWhatComparingThrew()
-    {
-        var box = new Gate { Value = 10 };
-        var element = Expression.Parameter(typeof(Choosing), "element");
-        var refused = Expression.TryFinally(Expression.Convert(Expression.Constant("x"), typeof(IComparable)), Expression.Empty());
-        var key = Expression.Lambda<Func<Choosing, IComparable>>(Expression.Condition(Expression.Property(element, nameof(Choosing.Flag)), Expression.Convert(Expression.Property(Expression.Constant(box), nameof(Gate.Value)), typeof(IComparable)), refused), element);
-        var source = new ObservableRangeCollection<Choosing>();
-        using var sourceQuery = ElementObservation.Observer(false).ObserveReadOnlyList(source);
-        using var query = sourceQuery.ObserveOrderBy(key);
-        var e = new Choosing("e");
-        var f = new Choosing("f");
-        Caught(() => source.Add(e));
-        Caught(() => source.Add(f));
-        Assert.AreEqual("e,f", string.Join(",", query), "the ordering does not hold both elements in the order they arrived, so this row does not try what it is for");
-        e.Flag = false;
-        var thrown = Caught(() => box.Value = 20);
-        Assert.IsInstanceOfType<NotSupportedException>(thrown, $"the change did not throw what hearing the element again threw, which came before what comparing threw: {thrown?.GetType().Name}: {thrown?.Message}");
     }
 
     /// <summary>

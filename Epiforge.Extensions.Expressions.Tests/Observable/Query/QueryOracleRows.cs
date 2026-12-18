@@ -30,6 +30,7 @@ public class QueryOracleRows
         (OracleOperator.Where, OracleResult.Element, OracleShape.Ignored, new[] { 2, 3, 4 }),
         (OracleOperator.Where, OracleResult.Element, OracleShape.Valued, new[] { 1, 2, 3 }),
         (OracleOperator.Where, OracleResult.Element, OracleShape.Faulting, new[] { 2, 4, 6 }),
+        (OracleOperator.Where, OracleResult.Element, OracleShape.PastAFault, new[] { 9, 12, 13 }),
         (OracleOperator.Select, OracleResult.Plain, OracleShape.Plain, new[] { 1, 2, 3 }),
         (OracleOperator.Select, OracleResult.Plain, OracleShape.Pivot, new[] { 1, 2, 3 }),
         (OracleOperator.Select, OracleResult.Plain, OracleShape.PivotHeld, new[] { 1, 2, 3 }),
@@ -49,6 +50,7 @@ public class QueryOracleRows
         (OracleOperator.Select, OracleResult.Plain, OracleShape.Ignored, new[] { 2, 3, 4 }),
         (OracleOperator.Select, OracleResult.Plain, OracleShape.Valued, new[] { 1, 2, 3 }),
         (OracleOperator.Select, OracleResult.Plain, OracleShape.Faulting, new[] { 2, 4, 6 }),
+        (OracleOperator.Select, OracleResult.Plain, OracleShape.PastAFault, new[] { 53, 56, 58 }),
         (OracleOperator.Select, OracleResult.Identified, OracleShape.Plain, new[] { 1, 2, 3 }),
         (OracleOperator.Select, OracleResult.Identified, OracleShape.Pivot, new[] { 1, 2, 3 }),
         (OracleOperator.Select, OracleResult.Identified, OracleShape.PivotHeld, new[] { 1, 2, 3 }),
@@ -68,6 +70,7 @@ public class QueryOracleRows
         (OracleOperator.Select, OracleResult.Identified, OracleShape.Ignored, new[] { 2, 24, 26 }),
         (OracleOperator.Select, OracleResult.Identified, OracleShape.Valued, new[] { 1, 2, 3 }),
         (OracleOperator.Select, OracleResult.Identified, OracleShape.Faulting, new[] { 4, 6, 11, 26 }),
+        (OracleOperator.Select, OracleResult.Identified, OracleShape.PastAFault, new[] { 58 }),
         (OracleOperator.Select, OracleResult.Lease, OracleShape.R2, new[] { 3, 4, 9, 11 }),
         (OracleOperator.OrderBy, OracleResult.Element, OracleShape.Plain, new[] { 2, 3, 4 }),
         (OracleOperator.OrderBy, OracleResult.Element, OracleShape.Pivot, new[] { 2, 3, 4 }),
@@ -87,7 +90,8 @@ public class QueryOracleRows
         (OracleOperator.OrderBy, OracleResult.Element, OracleShape.R7, new[] { 2, 3, 4 }),
         (OracleOperator.OrderBy, OracleResult.Element, OracleShape.Ignored, new[] { 2, 9, 11 }),
         (OracleOperator.OrderBy, OracleResult.Element, OracleShape.Valued, new[] { 2, 3, 4 }),
-        (OracleOperator.OrderBy, OracleResult.Element, OracleShape.Faulting, new[] { 4, 6, 35, 39, 335 })
+        (OracleOperator.OrderBy, OracleResult.Element, OracleShape.Faulting, new[] { 4, 6, 35, 39, 335 }),
+        (OracleOperator.OrderBy, OracleResult.Element, OracleShape.PastAFault, new[] { 3, 7, 8 })
     ];
 
     public static IEnumerable<object[]> Rows =>
@@ -98,6 +102,12 @@ public class QueryOracleRows
     /// </summary>
     internal static bool IsRefusal(string thrown) =>
         thrown.Contains("refuses handler", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Declares that the row expects every report no handler marks as handled to be of an element refusing a handler, as what an event accessor threw, with the refusing element as its subject and the refusal it threw, named for it, as the exception
+    /// </summary>
+    internal static UnhandledReports.Expectation ExpectRefusals() =>
+        UnhandledReports.Expect(report => report.Kind == ObserverFaultKind.EventAccessor && report.Subject is OracleRefusing refusing && report.Exception is InvalidOperationException refusal && refusing.Refusals.Contains(refusal));
 
     [TestMethod]
     public void AnOrderingMayWithholdAnElementWhoseKeyFaultsUnderAnotherValueOfAnIgnoredMember()
@@ -152,6 +162,7 @@ public class QueryOracleRows
     {
         var seeds = seeded.Single(row => row.Operator == @operator && row.Result == result && row.Shape == shape).Seeds;
         var played = new HashSet<OracleTrigger>();
+        using var reported = shape == OracleShape.A5 ? ExpectRefusals() : null;
         foreach (var seed in seeds)
         {
             var plan = OracleGenerator.MakePlan(seed, shape, @operator, result);

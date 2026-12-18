@@ -196,6 +196,8 @@ public class ElementObservationUnderChange
         };
         using ((IDisposable)query)
         {
+            var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+            using var reported = onPurpose.Expect();
             void handler(object? sender, NotifyCollectionChangedEventArgs e)
             {
                 var random = Random.Shared;
@@ -212,7 +214,7 @@ public class ElementObservationUnderChange
                     }
                 }
                 if (handlersThrow && random.Next(8) == 0)
-                    throw new HandlerException();
+                    throw onPurpose.Keep(new HandlerException());
             }
             static void attempt(Action action)
             {
@@ -224,7 +226,7 @@ public class ElementObservationUnderChange
                 {
                 }
             }
-            ((INotifyCollectionChanged)query).CollectionChanged += handler;
+            ((INotifyCollectionChanged)query).CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(handler);
             var coming = new Random(writersSeed);
             var wrong = Wrong(3, random => attempt(() => pool[random.Next(pool.Length)].Rank = random.Next(1000)), () =>
             {

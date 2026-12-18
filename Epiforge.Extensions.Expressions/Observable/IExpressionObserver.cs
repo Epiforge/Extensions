@@ -33,6 +33,9 @@ public interface IExpressionObserver
     /// <summary>
     /// Gets whether the expression observer will dispose of objects it has received as a result of invoking static (Shared in Visual Basic) methods when the objects are replaced or otherwise discarded; the default is <c>true</c>
     /// </summary>
+    /// <remarks>
+    /// A disposable structure which a method was given and hands back, as it is or boxed, is the one structure, and is disposed of once. A structure has no identity of its own, though, so one a method keeps and hands out more than once, to two elements or to two observations, is taken for a new one each time and disposed of each time. Have such a method hand out a class instead
+    /// </remarks>
     bool DisposeStaticMethodReturnValues { get; }
 
     /// <summary>

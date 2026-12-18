@@ -4,7 +4,8 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 /// What a query building an observation of each occurrence holds for an occurrence whose observation could not be built because its element refused a handler: the lambda evaluated for the element, every evaluation after the first announced, hearing what the lambda reads but the element itself where the owning query asks it to, so that the query keeps a place for the occurrence and holds what its source does until an occurrence of the element arrives whose observation can be built, once which the query holds an observation of its own for this occurrence in its stead
 /// </summary>
 sealed class UnheardObservation<TArgument, TResult>(IExpressionObserver observer, TArgument argument, Func<TArgument, TResult> evaluate, Action<UnheardObservation<TArgument, TResult>> released) :
-    IObservableExpression<TArgument, TResult>
+    IObservableExpression<TArgument, TResult>,
+    IHeldForOccurrence
 {
     bool evaluated;
     Action<UnheardObservation<TArgument, TResult>>? heard;
@@ -43,25 +44,43 @@ sealed class UnheardObservation<TArgument, TResult>(IExpressionObserver observer
     /// </summary>
     public void Dispose()
     {
-        if (isDisposed)
-            return;
-        Disposing?.Invoke(this, EventArgs.Empty);
-        isDisposed = true;
-        released(this);
+        var heardBefore = LetGo(out var thrown);
         try
         {
-            if (hearing is { } heardBefore)
-            {
-                hearing = null;
-                heardParts = null;
-                heardBefore.PropertyChanged -= hearingPropertyChangedHandler;
-                heardBefore.Dispose();
-            }
+            heardBefore?.Dispose();
         }
         finally
         {
-            Disposed?.Invoke(this, EventArgs.Empty);
+            if (thrown is not null)
+                ExceptionDispatchInfo.Throw(thrown);
         }
+    }
+
+    /// <summary>
+    /// Lets go of this, telling the owning query, so that it forgets this, and yielding the observation of what it hears where it hears anything
+    /// </summary>
+    public IDisposable? LetGo(out Exception? thrown)
+    {
+        thrown = null;
+        if (isDisposed)
+            return null;
+        Disposing?.Invoke(this, EventArgs.Empty);
+        isDisposed = true;
+        try
+        {
+            released(this);
+        }
+        catch (Exception ex)
+        {
+            thrown = ex;
+        }
+        var heardBefore = hearing;
+        hearing = null;
+        heardParts = null;
+        if (heardBefore is not null)
+            heardBefore.PropertyChanged -= hearingPropertyChangedHandler;
+        Disposed?.Invoke(this, EventArgs.Empty);
+        return heardBefore;
     }
 
     /// <summary>

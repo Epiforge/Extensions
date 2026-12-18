@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 
 /// <summary>
-/// A query letting go of an element's observation which meets a handler whose removal throws, as it is disposed of or as its source removes or replaces its elements, still lets go of everything else and finishes what it was doing, and the first exception reaches the caller
+/// A query letting go of an element's observation which meets a handler whose removal throws, as it is disposed of or as its source removes or replaces its elements, still lets go of everything else and finishes what it was doing, and what the removal threw is reported, not thrown into the caller
 /// </summary>
 [TestClass]
 public class QueryTeardownPastThrows
@@ -33,6 +33,32 @@ public class QueryTeardownPastThrows
         }
     }
 
+    static IReadOnlyList<Exception> Removals(object? removing) =>
+        removing switch
+        {
+            ElementChangeClaims.Claimed claimed => claimed.Removals,
+            ElementChangeClaims.Gate gate => gate.Removals,
+            _ => []
+        };
+
+    /// <summary>
+    /// Declares that the row expects every report no handler marks as handled to be of what removing a handler from one of <paramref name="removing"/> threw, as what an event accessor threw, with what threw it as the subject
+    /// </summary>
+    internal static UnhandledReports.Expectation ExpectRemovals(params object[] removing) =>
+        UnhandledReports.Expect(report => report.Kind == ObserverFaultKind.EventAccessor && removing.Any(subject => ReferenceEquals(subject, report.Subject)) && Removals(report.Subject).Contains(report.Exception));
+
+    /// <summary>
+    /// Asserts that removing a handler from each of <paramref name="removing"/> threw once, that <paramref name="reached"/>, what the call <paramref name="call"/> threw, is nothing, and that each throw was reported once under <paramref name="expected"/>, and gives back what was reported first
+    /// </summary>
+    internal static Exception AssertRemovalsReported(UnhandledReports.Expectation expected, Exception? reached, string call, params object[] removing)
+    {
+        var removals = removing.SelectMany(Removals).ToList();
+        Assert.AreEqual(removing.Length, removals.Count, $"removing a handler did not throw as often as {call} asks, so this row does not try what it is for");
+        Assert.IsNull(reached, $"{call} threw {reached?.GetType().Name}: {reached?.Message}");
+        CollectionAssert.AreEquivalent(removals, expected.Reports.Select(report => report.Exception).ToList(), $"what removing a handler threw in {call} was not each reported once, as what its accessor threw, with what threw it as the subject");
+        return expected.Reports[0].Exception;
+    }
+
     [TestMethod]
     [DataRow("where", false)]
     [DataRow("select", false)]
@@ -47,9 +73,10 @@ public class QueryTeardownPastThrows
         var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
         var query = Query(kind, sourceQuery);
         Assert.IsTrue(elements.All(element => element.HandlerCount != 0), "the query did not observe every element, so this row does not try what it is for");
+        using var reported = ExpectRemovals(elements[1]);
         elements[1].ThrowOnNextRemove();
-        var thrown = Caught(query.Dispose);
-        Assert.IsInstanceOfType<ElementChangeClaims.ClaimedRemovalException>(thrown, "letting go of the element did not throw, so this row does not try what it is for");
+        var reached = Caught(query.Dispose);
+        var thrown = AssertRemovalsReported(reported, reached, "letting go of the element", elements[1]);
         for (var i = 0; i < elements.Length; ++i)
             Assert.AreEqual(0, elements[i].HandlerCount, $"the query kept a handler on element {i}; {Described(thrown)}");
         var added = new ElementChangeClaims.Claimed(9);
@@ -73,10 +100,11 @@ public class QueryTeardownPastThrows
         var query = Query(kind, sourceQuery);
         try
         {
+            using var reported = ExpectRemovals(elements[1]);
             elements[1].ThrowOnNextRemove();
             var replacements = new[] { new ElementChangeClaims.Claimed(2), new ElementChangeClaims.Claimed(4) };
-            var thrown = Caught(() => source.Reset(replacements));
-            Assert.IsInstanceOfType<ElementChangeClaims.ClaimedRemovalException>(thrown, "letting go of the element did not throw, so this row does not try what it is for");
+            var reached = Caught(() => source.Reset(replacements));
+            var thrown = AssertRemovalsReported(reported, reached, "letting go of the element", elements[1]);
             for (var i = 0; i < elements.Length; ++i)
                 Assert.AreEqual(0, elements[i].HandlerCount, $"the query kept a handler on old element {i}; {Described(thrown)}");
             Assert.IsTrue(replacements.All(replacement => replacement.HandlerCount != 0), $"the query does not observe the new elements; {Described(thrown)}");
@@ -106,9 +134,10 @@ public class QueryTeardownPastThrows
         var query = Query(kind, sourceQuery);
         try
         {
+            using var reported = ExpectRemovals(elements[1]);
             elements[1].ThrowOnNextRemove();
-            var thrown = Caught(() => source.RemoveAt(1));
-            Assert.IsInstanceOfType<ElementChangeClaims.ClaimedRemovalException>(thrown, "letting go of the element did not throw, so this row does not try what it is for");
+            var reached = Caught(() => source.RemoveAt(1));
+            var thrown = AssertRemovalsReported(reported, reached, "letting go of the element", elements[1]);
             Assert.AreEqual(0, elements[1].HandlerCount, $"the query kept a handler on the element removed; {Described(thrown)}");
             CollectionAssert.AreEqual(new[] { 5, 7 }, Ranks(kind, query), $"the query does not hold what its source does; {Described(thrown)}");
             source.Add(new ElementChangeClaims.Claimed(1));
@@ -137,9 +166,10 @@ public class QueryTeardownPastThrows
         var sourceQuery = ElementObservation.Observer(false).ObserveReadOnlyDictionary(source);
         var query = DictionaryQuery(kind, sourceQuery);
         Assert.IsTrue(values.All(value => value.HandlerCount != 0), "the query did not observe every value, so this row does not try what it is for");
+        using var reported = ExpectRemovals(values[1]);
         values[1].ThrowOnNextRemove();
-        var thrown = Caught(query.Dispose);
-        Assert.IsInstanceOfType<ElementChangeClaims.ClaimedRemovalException>(thrown, "letting go of the value did not throw, so this row does not try what it is for");
+        var reached = Caught(query.Dispose);
+        var thrown = AssertRemovalsReported(reported, reached, "letting go of the value", values[1]);
         for (var i = 0; i < values.Length; ++i)
             Assert.AreEqual(0, values[i].HandlerCount, $"the query kept a handler on value {i}; {Described(thrown)}");
         var added = new ElementChangeClaims.Claimed(9);
@@ -159,9 +189,10 @@ public class QueryTeardownPastThrows
         var query = DictionaryQuery(kind, sourceQuery);
         try
         {
+            using var reported = ExpectRemovals(values[1]);
             values[1].ThrowOnNextRemove();
-            var thrown = Caught(() => source.Remove("b"));
-            Assert.IsInstanceOfType<ElementChangeClaims.ClaimedRemovalException>(thrown, "letting go of the value did not throw, so this row does not try what it is for");
+            var reached = Caught(() => source.Remove("b"));
+            var thrown = AssertRemovalsReported(reported, reached, "letting go of the value", values[1]);
             Assert.AreEqual(0, values[1].HandlerCount, $"the query kept a handler on the value removed; {Described(thrown)}");
             CollectionAssert.AreEqual(new[] { new KeyValuePair<string, int>("a", 5), new KeyValuePair<string, int>("c", 7) }, DictionaryRanks(kind, query), $"the query does not hold what its source does; {Described(thrown)}");
             source.Add("d", new ElementChangeClaims.Claimed(1));
@@ -192,9 +223,10 @@ public class QueryTeardownPastThrows
         var sourceQuery = ElementObservation.Observer(false).ObserveReadOnlyList(source);
         var query = Grouping(kind, sourceQuery);
         Assert.IsTrue(elements.All(element => element.HandlerCount != 0), "the query did not observe every element's key, so this row does not try what it is for");
+        using var reported = ExpectRemovals(elements[1]);
         elements[1].ThrowOnNextRemove();
-        var thrown = Caught(query.Dispose);
-        Assert.IsInstanceOfType<ElementChangeClaims.ClaimedRemovalException>(thrown, "letting go of the element did not throw, so this row does not try what it is for");
+        var reached = Caught(query.Dispose);
+        var thrown = AssertRemovalsReported(reported, reached, "letting go of the element", elements[1]);
         for (var i = 0; i < elements.Length; ++i)
             Assert.AreEqual(0, elements[i].HandlerCount, $"the query kept a handler on element {i}; {Described(thrown)}");
         var added = new ElementChangeClaims.Claimed(9);
@@ -214,10 +246,11 @@ public class QueryTeardownPastThrows
         var query = Grouping(kind, sourceQuery);
         try
         {
+            using var reported = ExpectRemovals(elements[1]);
             elements[1].ThrowOnNextRemove();
             var replacements = new[] { new ElementChangeClaims.Claimed(2), new ElementChangeClaims.Claimed(4) };
-            var thrown = Caught(() => source.Reset(replacements));
-            Assert.IsInstanceOfType<ElementChangeClaims.ClaimedRemovalException>(thrown, "letting go of the element did not throw, so this row does not try what it is for");
+            var reached = Caught(() => source.Reset(replacements));
+            var thrown = AssertRemovalsReported(reported, reached, "letting go of the element", elements[1]);
             for (var i = 0; i < elements.Length; ++i)
                 Assert.AreEqual(0, elements[i].HandlerCount, $"the query kept a handler on old element {i}; {Described(thrown)}");
             Assert.IsTrue(replacements.All(replacement => replacement.HandlerCount != 0), $"the query does not observe the new elements' keys; {Described(thrown)}");
@@ -243,9 +276,10 @@ public class QueryTeardownPastThrows
         var query = Grouping(kind, sourceQuery);
         try
         {
+            using var reported = ExpectRemovals(elements[1]);
             elements[1].ThrowOnNextRemove();
-            var thrown = Caught(() => source.RemoveAt(1));
-            Assert.IsInstanceOfType<ElementChangeClaims.ClaimedRemovalException>(thrown, "letting go of the element did not throw, so this row does not try what it is for");
+            var reached = Caught(() => source.RemoveAt(1));
+            var thrown = AssertRemovalsReported(reported, reached, "letting go of the element", elements[1]);
             Assert.AreEqual(0, elements[1].HandlerCount, $"the query kept a handler on the element removed; {Described(thrown)}");
             Assert.AreEqual("1:5,7", Groups(query), $"the query does not hold what its source does; {Described(thrown)}");
             source.Add(new ElementChangeClaims.Claimed(2));
@@ -282,15 +316,16 @@ public class QueryTeardownPastThrows
         try
         {
             Assert.IsTrue(values.All(value => value.HandlerCount != 0), "the query did not observe every value, so this row does not try what it is for");
+            using var reported = ExpectRemovals(values[1]);
             values[1].ThrowOnNextRemove();
             var replacements = new[] { new ElementChangeClaims.Claimed(2), new ElementChangeClaims.Claimed(4) };
-            var thrown = Caught(change switch
+            var reached = Caught(change switch
             {
                 "dispose" => query.Dispose,
                 "reset" => () => source.Reset(Values(replacements)),
                 _ => () => source.Remove("b")
             });
-            Assert.IsInstanceOfType<ElementChangeClaims.ClaimedRemovalException>(thrown, "letting go of the value did not throw, so this row does not try what it is for");
+            var thrown = AssertRemovalsReported(reported, reached, "letting go of the value", values[1]);
             switch (change)
             {
                 case "dispose":
@@ -337,16 +372,17 @@ public class QueryTeardownPastThrows
         try
         {
             Assert.IsTrue(elements.All(element => element.HandlerCount != 0), "the query did not observe every element, so this row does not try what it is for");
+            using var reported = ExpectRemovals(elements[1]);
             elements[1].ThrowOnNextRemove();
             var replacements = new[] { new ElementChangeClaims.Claimed(2), new ElementChangeClaims.Claimed(4) };
-            var thrown = Caught(change switch
+            var reached = Caught(change switch
             {
                 "dispose" => query.Dispose,
                 "reset" => () => source.Reset(replacements),
                 "remove all" => () => source.RemoveRange(0, 3),
                 _ => () => source.RemoveAt(1)
             });
-            Assert.IsInstanceOfType<ElementChangeClaims.ClaimedRemovalException>(thrown, "letting go of the element did not throw, so this row does not try what it is for");
+            var thrown = AssertRemovalsReported(reported, reached, "letting go of the element", elements[1]);
             switch (change)
             {
                 case "dispose":
@@ -388,6 +424,7 @@ public class QueryTeardownPastThrows
         ObservableCollection<int>
     {
         int handlerCount;
+        ThrownOnPurpose? onPurpose;
         int throwOnLastRemove;
         int throwOnRemove;
 
@@ -411,18 +448,24 @@ public class QueryTeardownPastThrows
                 base.CollectionChanged -= value;
                 var remaining = Interlocked.Decrement(ref handlerCount);
                 if (Interlocked.Exchange(ref throwOnRemove, 0) != 0 || remaining == 0 && Interlocked.Exchange(ref throwOnLastRemove, 0) != 0)
-                    throw new InnerRemovalException();
+                    throw Volatile.Read(ref onPurpose)!.Keep(new InnerRemovalException(), this);
             }
         }
 
-        public void ThrowOnNextRemove() =>
+        internal void ThrowOnNextRemove(ThrownOnPurpose keeping)
+        {
+            Volatile.Write(ref onPurpose, keeping);
             Volatile.Write(ref throwOnRemove, 1);
+        }
 
         /// <summary>
         /// Has the removal of the last handler throw <see cref="InnerRemovalException"/> once it is removed
         /// </summary>
-        public void ThrowOnLastRemove() =>
+        internal void ThrowOnLastRemove(ThrownOnPurpose keeping)
+        {
+            Volatile.Write(ref onPurpose, keeping);
             Volatile.Write(ref throwOnLastRemove, 1);
+        }
     }
 
     public sealed class InnerRemovalException :
@@ -439,9 +482,12 @@ public class QueryTeardownPastThrows
         var query = sourceQuery.ObserveSelectMany(inner => inner);
         Assert.IsTrue(inners.All(inner => inner.HandlerCount != 0), "the query did not follow every inner collection, so this row does not try what it is for");
         Assert.AreNotEqual(0, sourceQuery.CachedObservableQueries, "the query built nothing over its source, so this row does not try what it is for");
-        inners[1].ThrowOnNextRemove();
-        var thrown = Caught(query.Dispose);
-        Assert.IsInstanceOfType<InnerRemovalException>(thrown, "letting go of the inner collection did not throw, so this row does not try what it is for");
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+        onPurpose.About(inners[1]);
+        using var reported = onPurpose.Expect();
+        inners[1].ThrowOnNextRemove(onPurpose);
+        onPurpose.AssertReported(reported, Caught(query.Dispose), "letting go of the inner collection", 1);
+        var thrown = onPurpose.Thrown[0];
         for (var i = 0; i < inners.Length; ++i)
             Assert.AreEqual(0, inners[i].HandlerCount, $"the query kept a handler on inner collection {i}; {Described(thrown)}");
         Assert.AreEqual(0, sourceQuery.CachedObservableQueries, $"the query kept what it built over its source; {Described(thrown)}");

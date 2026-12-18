@@ -27,6 +27,7 @@ sealed class ObservableUnaryExpression(ExpressionObserver observer, UnaryExpress
         return lambda.Compile();
     }
 
+    readonly bool couldHandBack = MadeInstance.CouldHandBack(unaryExpression);
     UnaryOperationDelegate? @delegate;
     MethodInfo? method;
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
@@ -41,6 +42,11 @@ sealed class ObservableUnaryExpression(ExpressionObserver observer, UnaryExpress
         if (removedFromCache)
             Retire();
         return removedFromCache;
+    }
+
+    internal override void GatherRefused(RefusedRecords gathered)
+    {
+        operand?.GatherRefused(gathered);
     }
 
     private protected override void TearDown()
@@ -68,6 +74,8 @@ sealed class ObservableUnaryExpression(ExpressionObserver observer, UnaryExpress
             else
             {
                 var value = @delegate?.Invoke(operandResult);
+                if (couldHandBack)
+                    value = MadeInstance.HandedBack(value, operandResult);
                 Evaluation = (null, value);
                 observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{UnaryExpression} evaluated: {Value}", UnaryExpression, value);
             }
@@ -95,14 +103,10 @@ sealed class ObservableUnaryExpression(ExpressionObserver observer, UnaryExpress
         }
         catch (Exception ex)
         {
+            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
             DisposeValueIfNecessaryAndPossible();
-            if (operand is not null)
-            {
-                if (operandSubscription is { } operandDependency)
-                    operand.UnsubscribeDependent(operandDependency);
-                operand.Release();
-            }
-            ExceptionDispatchInfo.Capture(ex).Throw();
+            ReleaseOperand(operand, operandSubscription, ref thrown);
+            thrown?.Throw();
         }
     }
 

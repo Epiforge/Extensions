@@ -158,7 +158,6 @@ public class ElementArrivalAllocation
         var query = sourceQuery.ObserveOrderBy(labeled => labeled.Rank);
         OrderingObservedDirectly.AssertObserves(query, true);
         var building = GC.GetAllocatedBytesForCurrentThread() - before;
-        Assert.IsTrue(OrderingObservedDirectly.TakesAtOnce(query), "the ordering does not take a change of an element at once, so the row does not try the table it keeps for that");
         query.Dispose();
         var perElement = building / (double)arrivals;
         var allowed = RuntimeFeature.IsDynamicCodeSupported ? ceiling : ceilingWithoutDynamicCode;

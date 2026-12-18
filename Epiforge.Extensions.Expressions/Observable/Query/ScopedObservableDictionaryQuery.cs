@@ -2,14 +2,21 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 class ScopedObservableDictionaryQuery<TKey, TValue> :
     IObservableDictionaryQuery<TKey, TValue>,
-    IObservableQueryDependent
+    IObservableQueryDependent,
+    IHandlerFaultReporter
     where TKey : notnull
 {
-    internal ScopedObservableDictionaryQuery(ObservableDictionaryQuery<TKey, TValue> query)
+    internal ScopedObservableDictionaryQuery(ObservableDictionaryQuery<TKey, TValue> query, bool releasesQuery = true)
     {
         ArgumentNullException.ThrowIfNull(query);
         this.query = query;
+        this.releasesQuery = releasesQuery;
     }
+
+    /// <summary>
+    /// Whether disposing of this wrapper releases an observation of its query, which it does where it was handed out as one, and not where a report made it for the length of its raise
+    /// </summary>
+    readonly bool releasesQuery;
 
     EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>>[]? boxedDictionaryChanged;
 #if IS_NET_9_0_OR_GREATER
@@ -58,6 +65,8 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     {
         add
         {
+            using var call = OwedInterrupts.ThrowFree(query, "adding a handler");
+            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
@@ -68,13 +77,19 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         }
         remove
         {
+            using var call = OwedInterrupts.MayThrow(query, "removing a handler");
+            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanged is null)
+                {
+                    call.Done();
                     return;
+                }
                 EventHandlers.Remove(ref propertyChanged, value);
                 StopListeningWithAccess();
             }
+            call.Done();
         }
     }
 
@@ -82,6 +97,8 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     {
         add
         {
+            using var call = OwedInterrupts.ThrowFree(query, "adding a handler");
+            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
@@ -92,13 +109,19 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         }
         remove
         {
+            using var call = OwedInterrupts.MayThrow(query, "removing a handler");
+            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanging is null)
+                {
+                    call.Done();
                     return;
+                }
                 EventHandlers.Remove(ref propertyChanging, value);
                 StopListeningWithAccess();
             }
+            call.Done();
         }
     }
 
@@ -106,6 +129,8 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     {
         add
         {
+            using var call = OwedInterrupts.ThrowFree(query, "adding a handler");
+            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
@@ -118,15 +143,21 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         }
         remove
         {
+            using var call = OwedInterrupts.MayThrow(query, "removing a handler");
+            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (collectionChanged is null)
+                {
+                    call.Done();
                     return;
+                }
                 EventHandlers.Remove(ref collectionChanged, value);
                 if (collectionChanged is null)
                     query.EndHandleObservation(ObservableDictionaryChangeObservation.Collection);
                 StopListeningWithAccess();
             }
+            call.Done();
         }
     }
 
@@ -134,6 +165,8 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     {
         add
         {
+            using var call = OwedInterrupts.ThrowFree(query, "adding a handler");
+            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
@@ -146,15 +179,21 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         }
         remove
         {
+            using var call = OwedInterrupts.MayThrow(query, "removing a handler");
+            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (dictionaryChanged is null)
+                {
+                    call.Done();
                     return;
+                }
                 EventHandlers.Remove(ref dictionaryChanged, value);
                 if (dictionaryChanged is null)
                     query.EndHandleObservation(ObservableDictionaryChangeObservation.Dictionary);
                 StopListeningWithAccess();
             }
+            call.Done();
         }
     }
 
@@ -162,6 +201,8 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     {
         add
         {
+            using var call = OwedInterrupts.ThrowFree(query, "adding a handler");
+            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
@@ -174,15 +215,21 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         }
         remove
         {
+            using var call = OwedInterrupts.MayThrow(query, "removing a handler");
+            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (boxedDictionaryChanged is null)
+                {
+                    call.Done();
                     return;
+                }
                 EventHandlers.Remove(ref boxedDictionaryChanged, value);
                 if (boxedDictionaryChanged is null)
                     query.EndHandleObservation(ObservableDictionaryChangeObservation.BoxedDictionary);
                 StopListeningWithAccess();
             }
+            call.Done();
         }
     }
 
@@ -202,43 +249,42 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0)
             return;
+        using var call = OwedInterrupts.ThrowFree(query, "a disposal");
         var e = EventArgs.Empty;
-        ExceptionDispatchInfo? thrown = null;
-        try
-        {
-            EventHandlers.Raise(Volatile.Read(ref disposingHandlers), this, e);
-        }
-        catch (Exception ex)
-        {
-            thrown = ExceptionDispatchInfo.Capture(ex);
-        }
-        if (Volatile.Read(ref changeAccess) is { } access)
+        EventHandlers.Raise(Volatile.Read(ref disposingHandlers), this, e, this);
+        if (Volatile.Read(ref changeAccess) is not null)
             try
             {
-                using (ObservedLock.Enter(access, query, LockKind.Subscription))
-                    DetachWithAccess();
+                Detach();
             }
             catch (Exception ex)
             {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
+                query.ReportTeardownFault(ex);
             }
-        try
+        if (releasesQuery)
+            try
+            {
+                query.Release();
+            }
+            catch (Exception ex)
+            {
+                query.ReportTeardownFault(ex);
+            }
+        EventHandlers.Raise(Volatile.Read(ref disposedHandlers), this, e, this);
+    }
+
+    /// <summary>
+    /// Detaches from the query as <see cref="DetachWithAccess"/> does, which is owed where an interrupt ended the wait to do so
+    /// </summary>
+    void Detach()
+    {
+        if (!ObservedLock.TryEnterUninterrupted(ChangeAccess, query, LockKind.Subscription, out var entered))
         {
-            query.Release();
+            query.OweLettingGo(Detach);
+            return;
         }
-        catch (Exception ex)
-        {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
-        }
-        try
-        {
-            EventHandlers.Raise(Volatile.Read(ref disposedHandlers), this, e);
-        }
-        catch (Exception ex)
-        {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
-        }
-        thrown?.Throw();
+        using (entered)
+            DetachWithAccess();
     }
 
     /// <summary>
@@ -266,20 +312,23 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         StopListeningWithAccess();
     }
 
+    void IHandlerFaultReporter.ReportHandlerFault(Exception exception, Delegate handler) =>
+        query.ReportHandlerFault(exception, handler.Target, this);
+
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e) =>
-        EventHandlers.Raise(Volatile.Read(ref collectionChanged), this, e);
+        EventHandlers.Raise(Volatile.Read(ref collectionChanged), this, e, this);
 
     void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e) =>
-        EventHandlers.Raise(Volatile.Read(ref dictionaryChanged), this, (NotifyDictionaryChangedEventArgs<TKey, TValue>)e);
+        EventHandlers.Raise(Volatile.Read(ref dictionaryChanged), this, (NotifyDictionaryChangedEventArgs<TKey, TValue>)e, this);
 
     void IObservableQueryDependent.OnDependencyDictionaryChangedBoxed(ObservableQuerySubscription subscription, NotifyDictionaryChangedEventArgs<object?, object?> e) =>
-        EventHandlers.Raise(Volatile.Read(ref boxedDictionaryChanged), this, e);
+        EventHandlers.Raise(Volatile.Read(ref boxedDictionaryChanged), this, e, this);
 
     void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e) =>
-        EventHandlers.Raise(Volatile.Read(ref propertyChanged), this, e);
+        EventHandlers.Raise(Volatile.Read(ref propertyChanged), this, e, this);
 
     void IObservableQueryDependent.OnDependencyPropertyChanging(ObservableQuerySubscription subscription, PropertyChangingEventArgs e) =>
-        EventHandlers.Raise(Volatile.Read(ref propertyChanging), this, e);
+        EventHandlers.Raise(Volatile.Read(ref propertyChanging), this, e, this);
 
     /// <summary>
     /// Has this wrapper told of its query's changes from here on, with its lock held, which it is for as long as any handler is subscribed to it
@@ -298,6 +347,18 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         querySubscription = null;
     }
 
+    /// <summary>
+    /// Gets the query for a consumer's read of it, once what interrupts of threads kept its observer from doing is done
+    /// </summary>
+    ObservableDictionaryQuery<TKey, TValue> Read
+    {
+        get
+        {
+            query.BeginRead();
+            return query;
+        }
+    }
+
     public override string ToString() =>
         query.ToString() ?? string.Empty;
 
@@ -310,44 +371,97 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     public object SyncRoot =>
         query.SyncRoot;
 
-    public IEnumerable<TKey> Keys =>
-        query.Keys;
+    public IEnumerable<TKey> Keys
+    {
+        get
+        {
+            using var call = OwedInterrupts.MayThrow(query, "a read");
+            return call.Done(Read.Keys);
+        }
+    }
 
-    public IEnumerable<TValue> Values =>
-        query.Values;
+    public IEnumerable<TValue> Values
+    {
+        get
+        {
+            using var call = OwedInterrupts.MayThrow(query, "a read");
+            return call.Done(Read.Values);
+        }
+    }
 
-    public bool ContainsKey(TKey key) =>
-        query.ContainsKey(key);
+    public bool ContainsKey(TKey key)
+    {
+        using var call = OwedInterrupts.MayThrow(query, "a read");
+        return call.Done(Read.ContainsKey(key));
+    }
 
-    public void CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex) =>
-        query.CopyTo(array, arrayIndex);
+    public void CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex)
+    {
+        using var call = OwedInterrupts.MayThrow(query, "a read");
+        Read.CopyTo(array, arrayIndex);
+        call.Done();
+    }
 
-    public IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator() =>
-        query.GetEnumerator();
+    public IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator()
+    {
+        using var call = OwedInterrupts.MayThrow(query, "a read");
+        return call.Done(Read.GetEnumerator());
+    }
 
-    public IReadOnlyList<KeyValuePair<TKey, TValue>> GetRange(IEnumerable<TKey> keys) =>
-        query.GetRange(keys);
+    public IReadOnlyList<KeyValuePair<TKey, TValue>> GetRange(IEnumerable<TKey> keys)
+    {
+        using var call = OwedInterrupts.MayThrow(query, "a read");
+        return call.Done(Read.GetRange(keys));
+    }
 
-    public bool TryGetValue(TKey key, out TValue value) =>
-        query.TryGetValue(key, out value);
+    public bool TryGetValue(TKey key, out TValue value)
+    {
+        using var call = OwedInterrupts.MayThrow(query, "a read");
+        return call.Done(Read.TryGetValue(key, out value));
+    }
 
-    public TValue this[TKey key] =>
-        query[key];
+    public TValue this[TKey key]
+    {
+        get
+        {
+            using var call = OwedInterrupts.MayThrow(query, "a read");
+            return call.Done(Read[key]);
+        }
+    }
 
     TValue IDictionary<TKey, TValue>.this[TKey key]
     {
-        get => ((IDictionary<TKey, TValue>)query)[key];
+        get
+        {
+            using var call = OwedInterrupts.MayThrow(query, "a read");
+            return call.Done(((IDictionary<TKey, TValue>)Read)[key]);
+        }
         set => ((IDictionary<TKey, TValue>)query)[key] = value;
     }
 
-    ICollection<TKey> IDictionary<TKey, TValue>.Keys =>
-        ((IDictionary<TKey, TValue>)query).Keys;
+    ICollection<TKey> IDictionary<TKey, TValue>.Keys
+    {
+        get
+        {
+            using var call = OwedInterrupts.MayThrow(query, "a read");
+            return call.Done(((IDictionary<TKey, TValue>)Read).Keys);
+        }
+    }
 
-    ICollection<TValue> IDictionary<TKey, TValue>.Values =>
-        ((IDictionary<TKey, TValue>)query).Values;
+    ICollection<TValue> IDictionary<TKey, TValue>.Values
+    {
+        get
+        {
+            using var call = OwedInterrupts.MayThrow(query, "a read");
+            return call.Done(((IDictionary<TKey, TValue>)Read).Values);
+        }
+    }
 
-    IEnumerator IEnumerable.GetEnumerator() =>
-        ((IEnumerable)query).GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator()
+    {
+        using var call = OwedInterrupts.MayThrow(query, "a read");
+        return call.Done(((IEnumerable)Read).GetEnumerator());
+    }
 
     void IDictionary<TKey, TValue>.Add(TKey key, TValue value) =>
         ((IDictionary<TKey, TValue>)query).Add(key, value);
@@ -358,8 +472,11 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     void ICollection<KeyValuePair<TKey, TValue>>.Clear() =>
         ((ICollection<KeyValuePair<TKey, TValue>>)query).Clear();
 
-    bool ICollection<KeyValuePair<TKey, TValue>>.Contains(KeyValuePair<TKey, TValue> item) =>
-        ((ICollection<KeyValuePair<TKey, TValue>>)query).Contains(item);
+    bool ICollection<KeyValuePair<TKey, TValue>>.Contains(KeyValuePair<TKey, TValue> item)
+    {
+        using var call = OwedInterrupts.MayThrow(query, "a read");
+        return call.Done(((ICollection<KeyValuePair<TKey, TValue>>)Read).Contains(item));
+    }
 
     bool IDictionary<TKey, TValue>.Remove(TKey key) =>
         ((IDictionary<TKey, TValue>)query).Remove(key);
@@ -367,147 +484,297 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     bool ICollection<KeyValuePair<TKey, TValue>>.Remove(KeyValuePair<TKey, TValue> item) =>
         ((ICollection<KeyValuePair<TKey, TValue>>)query).Remove(item);
 
-    public IObservableScalarQuery<TResult> ObserveAggregate<TAccumulate, TResult>(Func<TAccumulate> seedFactory, Func<TAccumulate, TKey, TValue, TAccumulate> func, Func<TAccumulate, TResult> resultSelector) =>
-        query.ObserveAggregate<TAccumulate, TResult>(seedFactory, func, resultSelector);
+    public IObservableScalarQuery<TResult> ObserveAggregate<TAccumulate, TResult>(Func<TAccumulate> seedFactory, Func<TAccumulate, TKey, TValue, TAccumulate> func, Func<TAccumulate, TResult> resultSelector)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveAggregate<TAccumulate, TResult>(seedFactory, func, resultSelector);
+    }
 
-    public IObservableScalarQuery<bool> ObserveAll(Expression<Func<TKey, TValue, bool>> predicate) =>
-        query.ObserveAll(predicate);
+    public IObservableScalarQuery<bool> ObserveAll(Expression<Func<TKey, TValue, bool>> predicate)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveAll(predicate);
+    }
 
-    public IObservableScalarQuery<bool> ObserveAny() =>
-        query.ObserveAny();
+    public IObservableScalarQuery<bool> ObserveAny()
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveAny();
+    }
 
-    public IObservableScalarQuery<bool> ObserveAny(Expression<Func<TKey, TValue, bool>> predicate) =>
-        query.ObserveAny(predicate);
+    public IObservableScalarQuery<bool> ObserveAny(Expression<Func<TKey, TValue, bool>> predicate)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveAny(predicate);
+    }
 
-    public IObservableScalarQuery<TValue> ObserveAverage() =>
-        query.ObserveAverage();
+    public IObservableScalarQuery<TValue> ObserveAverage()
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveAverage();
+    }
 
-    public IObservableScalarQuery<TResult> ObserveAverage<TResult>(Expression<Func<TKey, TValue, TResult>> selector) =>
-        query.ObserveAverage<TResult>(selector);
+    public IObservableScalarQuery<TResult> ObserveAverage<TResult>(Expression<Func<TKey, TValue, TResult>> selector)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveAverage<TResult>(selector);
+    }
 
-    public IObservableDictionaryQuery<TKey, TResult> ObserveCast<TResult>() =>
-        query.ObserveCast<TResult>();
+    public IObservableDictionaryQuery<TKey, TResult> ObserveCast<TResult>()
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveCast<TResult>();
+    }
 
-    public IObservableDictionaryQuery<TKey, TValue> ObserveConcurrently() =>
-        query.ObserveConcurrently();
+    public IObservableDictionaryQuery<TKey, TValue> ObserveConcurrently()
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveConcurrently();
+    }
 
-    public IObservableScalarQuery<int> ObserveCount() =>
-        query.ObserveCount();
+    public IObservableScalarQuery<int> ObserveCount()
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveCount();
+    }
 
-    public IObservableScalarQuery<int> ObserveCount(Expression<Func<TKey, TValue, bool>> predicate) =>
-        query.ObserveCount(predicate);
+    public IObservableScalarQuery<int> ObserveCount(Expression<Func<TKey, TValue, bool>> predicate)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveCount(predicate);
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirst() =>
-        query.ObserveFirst();
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirst()
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveFirst();
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirst(Expression<Func<TKey, TValue, bool>> predicate) =>
-        query.ObserveFirst(predicate);
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirst(Expression<Func<TKey, TValue, bool>> predicate)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveFirst(predicate);
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirst(IComparer<TKey> comparer) =>
-        query.ObserveFirst(comparer);
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirst(IComparer<TKey> comparer)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveFirst(comparer);
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirst(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer) =>
-        query.ObserveFirst(predicate, comparer);
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirst(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveFirst(predicate, comparer);
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault() =>
-        query.ObserveFirstOrDefault();
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault()
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveFirstOrDefault();
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault(Expression<Func<TKey, TValue, bool>> predicate) =>
-        query.ObserveFirstOrDefault(predicate);
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault(Expression<Func<TKey, TValue, bool>> predicate)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveFirstOrDefault(predicate);
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault(IComparer<TKey> comparer) =>
-        query.ObserveFirstOrDefault(comparer);
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault(IComparer<TKey> comparer)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveFirstOrDefault(comparer);
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer) =>
-        query.ObserveFirstOrDefault(predicate, comparer);
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveFirstOrDefault(predicate, comparer);
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLast() =>
-        query.ObserveLast();
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLast()
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveLast();
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLast(Expression<Func<TKey, TValue, bool>> predicate) =>
-        query.ObserveLast(predicate);
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLast(Expression<Func<TKey, TValue, bool>> predicate)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveLast(predicate);
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLast(IComparer<TKey> comparer) =>
-        query.ObserveLast(comparer);
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLast(IComparer<TKey> comparer)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveLast(comparer);
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLast(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer) =>
-        query.ObserveLast(predicate, comparer);
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLast(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveLast(predicate, comparer);
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault() =>
-        query.ObserveLastOrDefault();
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault()
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveLastOrDefault();
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault(Expression<Func<TKey, TValue, bool>> predicate) =>
-        query.ObserveLastOrDefault(predicate);
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault(Expression<Func<TKey, TValue, bool>> predicate)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveLastOrDefault(predicate);
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault(IComparer<TKey> comparer) =>
-        query.ObserveLastOrDefault(comparer);
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault(IComparer<TKey> comparer)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveLastOrDefault(comparer);
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer) =>
-        query.ObserveLastOrDefault(predicate, comparer);
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveLastOrDefault(predicate, comparer);
+    }
 
-    public IObservableScalarQuery<TValue> ObserveMax() =>
-        query.ObserveMax();
+    public IObservableScalarQuery<TValue> ObserveMax()
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveMax();
+    }
 
-    public IObservableScalarQuery<TResult> ObserveMax<TResult>(Expression<Func<TKey, TValue, TResult>> selector) =>
-        query.ObserveMax<TResult>(selector);
+    public IObservableScalarQuery<TResult> ObserveMax<TResult>(Expression<Func<TKey, TValue, TResult>> selector)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveMax<TResult>(selector);
+    }
 
-    public IObservableScalarQuery<TValue> ObserveMin() =>
-        query.ObserveMin();
+    public IObservableScalarQuery<TValue> ObserveMin()
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveMin();
+    }
 
-    public IObservableScalarQuery<TResult> ObserveMin<TResult>(Expression<Func<TKey, TValue, TResult>> selector) =>
-        query.ObserveMin<TResult>(selector);
+    public IObservableScalarQuery<TResult> ObserveMin<TResult>(Expression<Func<TKey, TValue, TResult>> selector)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveMin<TResult>(selector);
+    }
 
-    public IObservableDictionaryQuery<TKey, TResult> ObserveOfType<TResult>() =>
-        query.ObserveOfType<TResult>();
+    public IObservableDictionaryQuery<TKey, TResult> ObserveOfType<TResult>()
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveOfType<TResult>();
+    }
 
-    public IObservableDictionaryQuery<TResultKey, TResultValue> ObserveSelect<TResultKey, TResultValue>(Expression<Func<TKey, TValue, TResultKey>> keySelector, Expression<Func<TKey, TValue, TResultValue>> valueSelector) where TResultKey : notnull =>
-        query.ObserveSelect<TResultKey, TResultValue>(keySelector, valueSelector);
+    public IObservableDictionaryQuery<TResultKey, TResultValue> ObserveSelect<TResultKey, TResultValue>(Expression<Func<TKey, TValue, TResultKey>> keySelector, Expression<Func<TKey, TValue, TResultValue>> valueSelector) where TResultKey : notnull
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveSelect<TResultKey, TResultValue>(keySelector, valueSelector);
+    }
 
-    public IObservableDictionaryQuery<TResultKey, TResultValue> ObserveSelect<TResultKey, TResultValue>(Expression<Func<TKey, TValue, TResultKey>> keySelector, Expression<Func<TKey, TValue, TResultValue>> valueSelector, IEqualityComparer<TResultKey> equalityComparer) where TResultKey : notnull =>
-        query.ObserveSelect<TResultKey, TResultValue>(keySelector, valueSelector, equalityComparer);
+    public IObservableDictionaryQuery<TResultKey, TResultValue> ObserveSelect<TResultKey, TResultValue>(Expression<Func<TKey, TValue, TResultKey>> keySelector, Expression<Func<TKey, TValue, TResultValue>> valueSelector, IEqualityComparer<TResultKey> equalityComparer) where TResultKey : notnull
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveSelect<TResultKey, TResultValue>(keySelector, valueSelector, equalityComparer);
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveSingle() =>
-        query.ObserveSingle();
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveSingle()
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveSingle();
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveSingle(Expression<Func<TKey, TValue, bool>> predicate) =>
-        query.ObserveSingle(predicate);
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveSingle(Expression<Func<TKey, TValue, bool>> predicate)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveSingle(predicate);
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveSingleOrDefault() =>
-        query.ObserveSingleOrDefault();
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveSingleOrDefault()
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveSingleOrDefault();
+    }
 
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveSingleOrDefault(Expression<Func<TKey, TValue, bool>> predicate) =>
-        query.ObserveSingleOrDefault(predicate);
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveSingleOrDefault(Expression<Func<TKey, TValue, bool>> predicate)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveSingleOrDefault(predicate);
+    }
 
-    public IObservableScalarQuery<TValue> ObserveSum() =>
-        query.ObserveSum();
+    public IObservableScalarQuery<TValue> ObserveSum()
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveSum();
+    }
 
-    public IObservableScalarQuery<TResult> ObserveSum<TResult>(Expression<Func<TKey, TValue, TResult>> selector) =>
-        query.ObserveSum<TResult>(selector);
+    public IObservableScalarQuery<TResult> ObserveSum<TResult>(Expression<Func<TKey, TValue, TResult>> selector)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveSum<TResult>(selector);
+    }
 
-    public IObservableCollectionQuery<TValue> ObserveToCollection() =>
-        query.ObserveToCollection();
+    public IObservableCollectionQuery<TValue> ObserveToCollection()
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveToCollection();
+    }
 
-    public IObservableCollectionQuery<TElement> ObserveToCollection<TElement>(Expression<Func<TKey, TValue, TElement>> selector) =>
-        query.ObserveToCollection<TElement>(selector);
+    public IObservableCollectionQuery<TElement> ObserveToCollection<TElement>(Expression<Func<TKey, TValue, TElement>> selector)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveToCollection<TElement>(selector);
+    }
 
-    public IObservableDictionaryQuery<TKey, TValue> ObserveUsingSynchronizationContext(SynchronizationContext synchronizationContext) =>
-        query.ObserveUsingSynchronizationContext(synchronizationContext);
+    public IObservableDictionaryQuery<TKey, TValue> ObserveUsingSynchronizationContext(SynchronizationContext synchronizationContext)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveUsingSynchronizationContext(synchronizationContext);
+    }
 
-    public IObservableDictionaryQuery<TKey, TValue> ObserveUsingSynchronizationContextEventually(SynchronizationContext synchronizationContext) =>
-        query.ObserveUsingSynchronizationContextEventually(synchronizationContext);
+    public IObservableDictionaryQuery<TKey, TValue> ObserveUsingSynchronizationContextEventually(SynchronizationContext synchronizationContext)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveUsingSynchronizationContextEventually(synchronizationContext);
+    }
 
-    public IObservableScalarQuery<TValue> ObserveValueFor(TKey key) =>
-        query.ObserveValueFor(key);
+    public IObservableScalarQuery<TValue> ObserveValueFor(TKey key)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveValueFor(key);
+    }
 
-    public IObservableScalarQuery<TValue> ObserveValueForOrDefault(TKey key) =>
-        query.ObserveValueForOrDefault(key);
+    public IObservableScalarQuery<TValue> ObserveValueForOrDefault(TKey key)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveValueForOrDefault(key);
+    }
 
-    public IObservableDictionaryQuery<TKey, TValue> ObserveWhere(Expression<Func<TKey, TValue, bool>> predicate) =>
-        query.ObserveWhere(predicate);
+    public IObservableDictionaryQuery<TKey, TValue> ObserveWhere(Expression<Func<TKey, TValue, bool>> predicate)
+    {
+        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        return query.ObserveWhere(predicate);
+    }
 
-    public int Count =>
-        query.Count;
+    public int Count
+    {
+        get
+        {
+            using var call = OwedInterrupts.MayThrow(query, "a read");
+            return call.Done(Read.Count);
+        }
+    }
 
-    public Exception? OperationFault =>
-        query.OperationFault;
+    public Exception? OperationFault
+    {
+        get
+        {
+            using var call = OwedInterrupts.MayThrow(query, "a read");
+            return call.Done(Read.OperationFault);
+        }
+    }
 }

@@ -6,10 +6,27 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
     where TKey : notnull
 {
     Action? applyPendingChangesAction;
+    Action? applyPendingChangesHandedOffAction;
     ObservableDictionary<TKey, TValue>? dictionary;
+    /// <summary>
+    /// Whether the source's fault could not be delivered, so that the next delivery applies the source's fault as it is then
+    /// </summary>
+    int faultPending;
     Action? sendPendingChangesAction;
+    /// <summary>
+    /// How many times applying a change has failed, each failure leaving what this query keeps out of step with its source; a pending change carries the count its change was heard under, and is passed over where a failure came since
+    /// </summary>
+    int defects;
+    /// <summary>
+    /// The count of failures the latest change was heard under, so that the first change heard after a failure is delivered as a copy of the source
+    /// </summary>
+    int defectsHeard;
+    /// <summary>
+    /// The count of failures the latest copy of the source applied to put this query right was heard under, so that the query is in step with its source, and shows its source's fault, only while this equals the count of failures
+    /// </summary>
+    int recovered;
     ObservableQuerySubscription? sourceSubscription;
-    readonly ConcurrentQueue<(NotifyDictionaryChangedEventArgs<TKey, TValue> change, Dictionary<TKey, TValue>? reset)> pending = new();
+    readonly ConcurrentQueue<(NotifyDictionaryChangedEventArgs<TKey, TValue> change, Dictionary<TKey, TValue>? reset, int defects, bool recovering)> pending = new();
     internal readonly SynchronizationContext SynchronizationContext = synchronizationContext;
 
     public override TValue this[TKey key] =>
@@ -57,6 +74,9 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
     void DictionaryPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         OnPropertyChanged(e);
 
+    private protected override bool IsSynchronizing =>
+        true;
+
     protected override bool Dispose(bool disposing)
     {
         if (disposing)
@@ -64,11 +84,14 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
-                source.UnsubscribeDictionaryDependent(sourceSubscription!);
-                dictionary!.CollectionChanged -= DictionaryCollectionChanged;
-                ((INotifyDictionaryChanged)dictionary).DictionaryChanged -= DictionaryDictionaryChangedBoxed;
-                dictionary.DictionaryChanged -= DictionaryDictionaryChanged;
-                dictionary.PropertyChanged -= DictionaryPropertyChanged;
+                source.UnsubscribeDictionaryDependent(sourceSubscription);
+                if (dictionary is not null)
+                {
+                    dictionary.CollectionChanged -= DictionaryCollectionChanged;
+                    ((INotifyDictionaryChanged)dictionary).DictionaryChanged -= DictionaryDictionaryChangedBoxed;
+                    dictionary.DictionaryChanged -= DictionaryDictionaryChanged;
+                    dictionary.PropertyChanged -= DictionaryPropertyChanged;
+                }
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -88,7 +111,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
 #pragma warning disable IDE0028 // Simplify collection initialization
         dictionary = new(source.KeyComparer);
 #pragma warning restore IDE0028 // Simplify collection initialization
-        dictionary.AddRange(source);
+        dictionary.AddRange(source.ReadHeld());
         sourceSubscription = source.SubscribeDictionaryDependent(this);
         OperationFault = source.OperationFault;
         dictionary.CollectionChanged += DictionaryCollectionChanged;
@@ -102,6 +125,8 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
     /// </summary>
     void Apply(NotifyDictionaryChangedEventArgs<TKey, TValue> e, Dictionary<TKey, TValue>? reset)
     {
+        ObservableQuerySeams.Applying?.Invoke(this, e);
+        using var bounded = BoundDeliveryOfStep();
         switch (e.Action)
         {
             case NotifyDictionaryChangedAction.Add:
@@ -120,13 +145,40 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
     }
 
     /// <summary>
-    /// Applies, on the context's thread, every change of the source not yet applied, in the order the source announced them
+    /// Applies, on the context's thread, every change of the source not yet applied, in the order the source announced them, and the source's fault where its delivery was refused; where applying one throws, which only a defect of the library can cause, that is reported, the changes heard before it are passed over, and the query shows itself out of step until its next delivery copies the source
     /// </summary>
     void ApplyPendingChanges()
     {
         using var changeHold = HoldOwnChanges();
-        while (pending.TryDequeue(out var next))
-            Apply(next.change, next.reset);
+        try
+        {
+            while (pending.TryDequeue(out var next))
+                if (next.defects == Volatile.Read(ref defects))
+                {
+                    Apply(next.change, next.reset);
+                    if (next.recovering)
+                    {
+                        recovered = next.defects;
+                        OperationFault = source.OperationFault;
+                        AnnounceWholeOwed();
+                    }
+                }
+        }
+        catch (Exception ex) when (CutHearing(sourceSubscription, ex))
+        {
+            Interlocked.Increment(ref defects);
+            OweCopy(source, sourceSubscription!, ex);
+            return;
+        }
+        catch (Exception ex) when (ex is not ThreadAbortException)
+        {
+            Interlocked.Increment(ref defects);
+            Report(ex, ObserverFaultKind.LibraryDefect);
+            OperationFault = ReportOutOfStep();
+            return;
+        }
+        if (Interlocked.Exchange(ref faultPending, 0) != 0 && recovered == Volatile.Read(ref defects))
+            OperationFault = source.OperationFault;
     }
 
     /// <summary>
@@ -136,25 +188,45 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
         applyPendingChangesAction ??= ApplyPendingChanges;
 
     /// <summary>
+    /// Yields the one delegate this query sends to the context for applying its pending changes there, as work of the library's own on a thread it was handed
+    /// </summary>
+    Action ApplyPendingChangesHandedOffAction =>
+        applyPendingChangesHandedOffAction ??= () => HandedOff(ApplyPendingChangesAction);
+
+    /// <summary>
     /// Yields the one delegate this query defers for sending its pending changes to the context to be applied, since a lambda capturing the query converts to a new delegate each time it is reached, which is once for every change of the source
     /// </summary>
     Action SendPendingChangesAction =>
-        sendPendingChangesAction ??= () => SynchronizationContext.Send(ApplyPendingChangesAction);
+        sendPendingChangesAction ??= SendPendingChanges;
+
+    /// <summary>
+    /// Sends the query's pending changes to the context to be applied; where the context refuses, what it threw is reported and the changes wait for the next delivery
+    /// </summary>
+    void SendPendingChanges()
+    {
+        try
+        {
+            SynchronizationContext.Send(ApplyPendingChangesHandedOffAction);
+        }
+        catch (Exception ex) when (ex is not ThreadAbortException)
+        {
+            if (!OweAgain(ex, SendPendingChanges))
+                ReportSynchronizationRefused(ex, SynchronizationContext);
+        }
+    }
 
     void SourceDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
-        var reset = e.Action is NotifyDictionaryChangedAction.Reset ? source.ToDictionary(kv => kv.Key, kv => kv.Value) : null;
-        if (SynchronizationContext == SynchronizationContext.Current && pending.IsEmpty)
-        {
-            using var changeHold = HoldOwnChanges();
-            Apply(e, reset);
-            return;
-        }
-        pending.Enqueue((e, reset));
+        var heard = Volatile.Read(ref defects);
+        var recovering = Interlocked.Exchange(ref defectsHeard, heard) != heard;
+        if (recovering)
+            e = new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Reset);
+        var reset = e.Action is NotifyDictionaryChangedAction.Reset ? source.ReadHeld() : null;
+        pending.Enqueue((e, reset, heard, recovering));
         if (SynchronizationContext == SynchronizationContext.Current)
             ApplyPendingChanges();
         else
-            DeferUntilChangeLocksReleased(SendPendingChangesAction);
+            DeferUntilChangeLocksReleased(collectionObserver.Engine.Values, this, SendPendingChangesAction);
     }
 
     void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e) =>
@@ -167,12 +239,25 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
         void applyOperationFault()
         {
             using var changeHold = HoldOwnChanges();
-            OperationFault = source.OperationFault;
+            if (recovered == Volatile.Read(ref defects))
+                OperationFault = source.OperationFault;
         }
         if (SynchronizationContext == SynchronizationContext.Current)
             applyOperationFault();
         else
-            DeferUntilChangeLocksReleased(() => SynchronizationContext.Send(applyOperationFault));
+            DeferUntilChangeLocksReleased(collectionObserver.Engine.Values, this, () =>
+            {
+                try
+                {
+                    SynchronizationContext.Send(() => HandedOff(applyOperationFault));
+                }
+                catch (Exception ex) when (ex is not ThreadAbortException)
+                {
+                    Volatile.Write(ref faultPending, 1);
+                    if (!OweAgain(ex, SendPendingChanges))
+                        ReportSynchronizationRefused(ex, SynchronizationContext);
+                }
+            });
     }
 
     public override string ToString() =>

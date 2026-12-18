@@ -39,10 +39,13 @@ sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserve
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
-                source.UnsubscribeDictionaryDependent(sourceSubscription!);
-                observableConcurrentDictionary!.CollectionChanged -= ObservableConcurrentDictionaryCollectionChanged;
-                observableConcurrentDictionary.DictionaryChanged -= ObservableConcurrentDictionaryDictionaryChanged;
-                ((INotifyDictionaryChanged)observableConcurrentDictionary).DictionaryChanged -= ObservableDictionaryConcurrentQueryDictionaryChangedBoxed;
+                source.UnsubscribeDictionaryDependent(sourceSubscription);
+                if (observableConcurrentDictionary is not null)
+                {
+                    observableConcurrentDictionary.CollectionChanged -= ObservableConcurrentDictionaryCollectionChanged;
+                    observableConcurrentDictionary.DictionaryChanged -= ObservableConcurrentDictionaryDictionaryChanged;
+                    ((INotifyDictionaryChanged)observableConcurrentDictionary).DictionaryChanged -= ObservableDictionaryConcurrentQueryDictionaryChangedBoxed;
+                }
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -56,14 +59,35 @@ sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserve
     public override IReadOnlyList<KeyValuePair<TKey, TValue>> GetRange(IEnumerable<TKey> keys) =>
         [..keys.Select(key => new KeyValuePair<TKey, TValue>(key, observableConcurrentDictionary![key]))];
 
-    void ObservableConcurrentDictionaryCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+    void ObservableConcurrentDictionaryCollectionChangedWithinCall(object? sender, NotifyCollectionChangedEventArgs e) =>
         OnCollectionChanged(e);
 
-    void ObservableConcurrentDictionaryDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e) =>
+    void ObservableConcurrentDictionaryCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
+        ObservableConcurrentDictionaryCollectionChangedWithinCall(sender, e);
+        call.Done();
+    }
+
+    void ObservableConcurrentDictionaryDictionaryChangedWithinCall(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e) =>
         OnDictionaryChanged(e);
 
-    void ObservableDictionaryConcurrentQueryDictionaryChangedBoxed(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e) =>
+    void ObservableConcurrentDictionaryDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
+    {
+        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
+        ObservableConcurrentDictionaryDictionaryChangedWithinCall(sender, e);
+        call.Done();
+    }
+
+    void ObservableDictionaryConcurrentQueryDictionaryChangedBoxedWithinCall(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e) =>
         OnDictionaryChangedBoxed(e);
+
+    void ObservableDictionaryConcurrentQueryDictionaryChangedBoxed(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e)
+    {
+        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
+        ObservableDictionaryConcurrentQueryDictionaryChangedBoxedWithinCall(sender, e);
+        call.Done();
+    }
 
     void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e) =>
         SourceDictionaryChanged((NotifyDictionaryChangedEventArgs<TKey, TValue>)e);
@@ -80,7 +104,7 @@ sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserve
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
-        observableConcurrentDictionary = new ObservableConcurrentDictionary<TKey, TValue>(source, source.KeyComparer);
+        observableConcurrentDictionary = new ObservableConcurrentDictionary<TKey, TValue>(source.ReadHeld(), source.KeyComparer);
         OperationFault = source.OperationFault;
         sourceSubscription = source.SubscribeDictionaryDependent(this);
         observableConcurrentDictionary.CollectionChanged += ObservableConcurrentDictionaryCollectionChanged;
@@ -92,15 +116,18 @@ sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserve
     {
         using var changeHold = HoldOwnChanges();
         if (e.Action is NotifyDictionaryChangedAction.Reset)
-            observableConcurrentDictionary!.Reset(source);
+            using (BoundDeliveryOfStep())
+                observableConcurrentDictionary!.Reset(source.ReadHeld());
         else
         {
             if (e.OldItems is { } oldItems && oldItems.Count > 0)
                 foreach (var oldKeyValuePair in e.OldItems)
-                    observableConcurrentDictionary!.TryRemove(oldKeyValuePair.Key, out _);
+                    using (BoundDeliveryOfStep())
+                        observableConcurrentDictionary!.TryRemove(oldKeyValuePair.Key, out _);
             if (e.NewItems is { } newItems && newItems.Count > 0)
                 foreach (var newKeyValuePair in e.NewItems)
-                    observableConcurrentDictionary!.TryAdd(newKeyValuePair.Key, newKeyValuePair.Value);
+                    using (BoundDeliveryOfStep())
+                        observableConcurrentDictionary!.TryAdd(newKeyValuePair.Key, newKeyValuePair.Value);
         }
     }
 

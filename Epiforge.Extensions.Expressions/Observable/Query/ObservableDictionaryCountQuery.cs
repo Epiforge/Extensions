@@ -14,7 +14,7 @@ sealed class ObservableDictionaryCountQuery<TKey, TValue>(CollectionObserver col
             var removedFromCache = observableDictionaryQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                observableDictionaryQuery.UnsubscribeDictionaryDependent(observableDictionaryQuerySubscription!);
+                observableDictionaryQuery.UnsubscribeDictionaryDependent(observableDictionaryQuerySubscription);
             }
             return removedFromCache;
         }
@@ -26,7 +26,7 @@ sealed class ObservableDictionaryCountQuery<TKey, TValue>(CollectionObserver col
         if (observableDictionaryQuery.OperationFault is { } fault)
             Evaluation = (fault, default);
         else
-            Evaluation = (null, observableDictionaryQuery.Count);
+            Evaluation = (null, observableDictionaryQuery.HeldCount);
     }
 
     void ObservableDictionaryQueryDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)

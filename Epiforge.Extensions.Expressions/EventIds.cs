@@ -23,4 +23,6 @@ public static class EventIds
     public static readonly EventId Epiforge_Extensions_Expressions_EvaluationNeverSettled = new(14, nameof(Epiforge_Extensions_Expressions_EvaluationNeverSettled));
     public static readonly EventId Epiforge_Extensions_Expressions_ElementChangeAnnouncedByAnotherSender = new(15, nameof(Epiforge_Extensions_Expressions_ElementChangeAnnouncedByAnotherSender));
     public static readonly EventId Epiforge_Extensions_Expressions_QueriesDeadlocked = new(16, nameof(Epiforge_Extensions_Expressions_QueriesDeadlocked));
+    public static readonly EventId Epiforge_Extensions_Expressions_HandlerLoop = new(17, nameof(Epiforge_Extensions_Expressions_HandlerLoop));
+    public static readonly EventId Epiforge_Extensions_Expressions_QueryOutOfStep = new(18, nameof(Epiforge_Extensions_Expressions_QueryOutOfStep));
 }

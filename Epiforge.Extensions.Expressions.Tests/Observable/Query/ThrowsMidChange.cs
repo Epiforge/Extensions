@@ -13,7 +13,7 @@ public class ThrowsMidChange
     }
 
     /// <summary>
-    /// A key compared by the rank it was read with, whose comparison throws while its element is told to
+    /// A key compared by the rank it was read with, whose comparison throws while its element is told to, from its own CompareTo and, unless its element is told otherwise, from the CompareTo of a key compared with it
     /// </summary>
     public sealed class LabeledKey(int rank, Labeled owner) :
         IComparable
@@ -26,9 +26,9 @@ public class ThrowsMidChange
         {
             var other = (LabeledKey)obj!;
             if (Owner.ComparisonThrows())
-                throw new LabeledException(Owner.Label);
-            if (other.Owner.ComparisonThrows())
-                throw new LabeledException(other.Owner.Label);
+                throw Owner.ComparisonThrew();
+            if (!other.Owner.ThrowsOnlyFromItsOwnCompare && other.Owner.ComparisonThrows())
+                throw other.Owner.ComparisonThrew();
             return Rank.CompareTo(other.Rank);
         }
 
@@ -47,9 +47,12 @@ public class ThrowsMidChange
     {
         int handlerCount;
         PropertyChangedEventHandler? handlers;
+        ThrownOnPurpose? onPurpose;
         int rank = rank;
         int throwOnAdd;
         int throwOnCompare;
+        readonly List<LabeledException> comparisonsThrown = [];
+        int equalsCalls;
         int throwOnEquals;
         int throwOnRemove;
         int tier;
@@ -76,6 +79,11 @@ public class ThrowsMidChange
 
         public bool ThrowsOnCompare { get; set; }
 
+        /// <summary>
+        /// Gets or sets whether comparing the element's key throws only from that key's own CompareTo, as a key type whose comparison faults for something of its own does, leaving a key compared with it to compare as usual
+        /// </summary>
+        public bool ThrowsOnlyFromItsOwnCompare { get; set; }
+
         public int Tier
         {
             get => tier;
@@ -91,7 +99,7 @@ public class ThrowsMidChange
             add
             {
                 if (Interlocked.Exchange(ref throwOnAdd, 0) != 0)
-                    throw new LabeledException(Label);
+                    throw Volatile.Read(ref onPurpose)!.Keep(new LabeledException(Label), this);
                 lock (this)
                 {
                     handlers += value;
@@ -108,24 +116,59 @@ public class ThrowsMidChange
                         --handlerCount;
                 }
                 if (Interlocked.Exchange(ref throwOnRemove, 0) != 0)
-                    throw new LabeledException(Label);
+                    throw Volatile.Read(ref onPurpose)!.Keep(new LabeledException(Label), this);
             }
         }
 
         public bool ComparisonThrows() =>
             ThrowsOnCompare || Interlocked.Exchange(ref throwOnCompare, 0) != 0;
 
+        /// <summary>
+        /// Gets what comparing the element's key threw each time it did, in order
+        /// </summary>
+        public IReadOnlyList<LabeledException> ComparisonsThrown
+        {
+            get
+            {
+                lock (comparisonsThrown)
+                    return [.. comparisonsThrown];
+            }
+        }
+
+        /// <summary>
+        /// Makes what comparing the element's key throws, keeping it
+        /// </summary>
+        public LabeledException ComparisonThrew()
+        {
+            var thrown = new LabeledException(Label);
+            lock (comparisonsThrown)
+                comparisonsThrown.Add(thrown);
+            return thrown;
+        }
+
         public bool EqualityThrows() =>
             Interlocked.Exchange(ref throwOnEquals, 0) != 0;
 
-        public override bool Equals(object? obj) =>
-            EqualityThrows() ? throw new LabeledException(Label) : base.Equals(obj);
+        /// <summary>
+        /// Gets how many times the element was compared by its Equals
+        /// </summary>
+        public int EqualsCalls =>
+            Volatile.Read(ref equalsCalls);
+
+        public override bool Equals(object? obj)
+        {
+            Interlocked.Increment(ref equalsCalls);
+            return EqualityThrows() ? throw new LabeledException(Label) : base.Equals(obj);
+        }
 
         public override int GetHashCode() =>
             base.GetHashCode();
 
-        public void ThrowOnNextAdd() =>
+        internal void ThrowOnNextAdd(ThrownOnPurpose keeping)
+        {
+            Volatile.Write(ref onPurpose, keeping);
             Volatile.Write(ref throwOnAdd, 1);
+        }
 
         public void ThrowOnNextCompare() =>
             Volatile.Write(ref throwOnCompare, 1);
@@ -133,8 +176,11 @@ public class ThrowsMidChange
         public void ThrowOnNextEquals() =>
             Volatile.Write(ref throwOnEquals, 1);
 
-        public void ThrowOnNextRemove() =>
+        internal void ThrowOnNextRemove(ThrownOnPurpose keeping)
+        {
+            Volatile.Write(ref onPurpose, keeping);
             Volatile.Write(ref throwOnRemove, 1);
+        }
 
         public override string ToString() =>
             Label;
@@ -159,8 +205,27 @@ public class ThrowsMidChange
     static string LabelOf(Exception? thrown) =>
         thrown is LabeledException labeled ? labeled.Label : $"no labeled exception but {thrown?.GetType().Name ?? "nothing"}";
 
+    static IEnumerable<EvaluationFaultException> FaultsIn(Exception? fault) =>
+        fault switch
+        {
+            AggregateException aggregate => aggregate.InnerExceptions.SelectMany(FaultsIn),
+            EvaluationFaultException evaluationFault => [evaluationFault],
+            _ => []
+        };
+
     /// <summary>
-    /// An ordering whose source resets to, or gains, an element whose key's comparison throws finishes the change, raises it, counts the elements, and follows them once the comparison stops throwing
+    /// Asserts that comparing the key of <paramref name="element"/> threw in <paramref name="call"/>, that <paramref name="thrown"/>, what the call threw, is nothing, and that the query holds the element being placed (<paramref name="placed"/>, where the row knows it) faulted with what that comparison threw, as a comparison which throws as an element is placed faults the element being placed
+    /// </summary>
+    static void AssertFaultedByItsComparison(IObservableCollectionQuery<Labeled> query, Labeled element, Exception? thrown, string call, Labeled? placed)
+    {
+        var comparisonsThrown = element.ComparisonsThrown;
+        Assert.AreNotEqual(0, comparisonsThrown.Count, $"comparing the key of {element.Label} did not throw in {call}, so this row does not try what it is for");
+        Assert.IsNull(thrown, $"{call} threw {thrown?.GetType().Name}: {thrown?.Message}");
+        Assert.IsTrue(FaultsIn(query.OperationFault).Any(fault => (placed is null || ReferenceEquals(fault.Element, placed)) && fault.InnerException is LabeledException comparing && comparisonsThrown.Contains(comparing)), $"the query does not hold the element being placed faulted with what comparing the key of {element.Label} threw in {call}; its fault is {query.OperationFault?.ToString() ?? "none"}");
+    }
+
+    /// <summary>
+    /// An ordering whose source resets to, or gains, an element whose key's own comparison throws faults that element with what it threw rather than throwing it, withholding it while every other element is placed, finishes the change, raises a reset or, for an element it withholds, nothing, counts the elements it holds, and follows them once the comparison stops throwing
     /// </summary>
     [TestMethod]
     [DataRow("reset", true)]
@@ -174,11 +239,14 @@ public class ThrowsMidChange
         using var query = sourceQuery.ObserveOrderBy(labeled => (IComparable)labeled.Key);
         var raised = new List<NotifyCollectionChangedAction>();
         query.CollectionChanged += (_, e) => raised.Add(e.Action);
-        var throwing = new Labeled("t", 5) { ThrowsOnCompare = true };
+        var throwing = new Labeled("t", 5) { ThrowsOnCompare = true, ThrowsOnlyFromItsOwnCompare = true };
         var thrown = Caught(change == "reset" ? () => source.Reset(new[] { new Labeled("c", 2), throwing, new Labeled("d", 4) }) : () => source.Add(throwing));
-        Assert.AreEqual("t", LabelOf(thrown), "the change did not throw what the comparison threw");
-        Assert.AreEqual(3, query.Count, "the ordering does not count what its source holds");
-        Assert.IsTrue(raised.Contains(change == "reset" ? NotifyCollectionChangedAction.Reset : NotifyCollectionChangedAction.Add), $"the ordering did not raise the change; it raised [{string.Join(", ", raised)}]");
+        AssertFaultedByItsComparison(query, throwing, thrown, "the change", throwing);
+        Assert.AreEqual(2, query.Count, "the ordering does not count what its source holds but the element withheld as its comparison faulted it");
+        if (change == "reset")
+            Assert.IsTrue(raised.Contains(NotifyCollectionChangedAction.Reset), $"the ordering did not raise the change; it raised [{string.Join(", ", raised)}]");
+        else
+            Assert.AreEqual(0, raised.Count, $"the ordering announced the element it withholds; it raised [{string.Join(", ", raised)}]");
         throwing.ThrowsOnCompare = false;
         throwing.Rank = 0;
         Assert.AreEqual(change == "reset" ? "t,c,d" : "t,a,b", Labels(query), "the ordering does not follow the element once its key compares again");
@@ -206,8 +274,11 @@ public class ThrowsMidChange
             string held() =>
                 kind == "select" ? string.Join(",", (IEnumerable<int>)query) : Labels((IEnumerable<Labeled>)query);
             var unheard = new Labeled("u", 9);
-            unheard.ThrowOnNextAdd();
-            Assert.AreEqual("u", LabelOf(Caught(() => source.Add(unheard))), "the arrival did not throw, so this row does not try what it is for");
+            var onPurpose = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+            onPurpose.About(unheard);
+            using var reported = onPurpose.Expect();
+            unheard.ThrowOnNextAdd(onPurpose);
+            onPurpose.AssertReported(reported, Caught(() => source.Add(unheard)), "the arrival", 1);
             unheard.Rank = -1;
             source.Add(unheard);
             Assert.AreEqual(kind switch { "where" => "a,b", "select" => "1,3,-1,-1", _ => "u,u,a,b" }, held(), "the query does not hold, for every occurrence, the change made while nothing listened to the element");
@@ -228,10 +299,13 @@ public class ThrowsMidChange
         using var query = sourceQuery.ObserveSelectMany(inner => inner);
         var raised = new List<NotifyCollectionChangedAction>();
         query.CollectionChanged += (_, e) => raised.Add(e.Action);
-        inners[1].ThrowOnLastRemove();
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+        onPurpose.About(inners[1]);
+        using var reported = onPurpose.Expect();
+        inners[1].ThrowOnLastRemove(onPurpose);
         var replacement = new QueryTeardownPastThrows.Inner([4, 5]);
         var thrown = Caught(change == "reset" ? () => source.Reset(new[] { replacement }) : () => source.RemoveAt(1));
-        Assert.IsInstanceOfType<QueryTeardownPastThrows.InnerRemovalException>(thrown, "letting go of the inner collection did not throw, so this row does not try what it is for");
+        onPurpose.AssertReported(reported, thrown, "letting go of the inner collection", 1);
         Assert.AreEqual(change == "reset" ? "4,5" : "1,3", string.Join(",", query), "the flattening does not hold what its source does");
         Assert.AreEqual(2, query.Count, "the flattening does not count what it holds");
         Assert.IsTrue(raised.Count != 0, "the flattening did not raise the change");
@@ -246,7 +320,7 @@ public class ThrowsMidChange
         values.ToDictionary(value => value.Label);
 
     /// <summary>
-    /// Where letting go of two values throws, the first is what is thrown; the query finishes the change, raises it, counts what it holds and takes no fault
+    /// Where letting go of two values throws, what each threw is reported, the first's first, not thrown into the change; the query finishes the change, raises it, counts what it holds and takes no fault
     /// </summary>
     [TestMethod]
     [DataRow("dictionary made a collection", "dispose")]
@@ -256,8 +330,12 @@ public class ThrowsMidChange
     public void WhereLettingGoOfTwoValuesThrowsTheFirstIsThrown(string kind, string change)
     {
         var values = new[] { new Labeled("a", 1), new Labeled("b", 2), new Labeled("c", 3) };
-        values[0].ThrowOnNextRemove();
-        values[2].ThrowOnNextRemove();
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+        onPurpose.About(values[0]);
+        onPurpose.About(values[2]);
+        using var reported = onPurpose.Expect();
+        values[0].ThrowOnNextRemove(onPurpose);
+        values[2].ThrowOnNextRemove(onPurpose);
         var replacements = new[] { new Labeled("x", 7), new Labeled("y", 8) };
         Exception? thrown;
         if (kind == "dictionary made a collection")
@@ -292,13 +370,14 @@ public class ThrowsMidChange
                 query.Dispose();
             }
         }
-        Assert.AreEqual("a", LabelOf(thrown), "what was thrown was not what letting go of the first value threw");
+        onPurpose.AssertReported(reported, thrown, change == "dispose" ? "the Dispose" : "the reset", 2);
+        Assert.AreEqual("a", LabelOf(reported.Reports[0].Exception), "what was reported first was not what letting go of the first value threw");
         for (var i = 0; i < values.Length; ++i)
             Assert.AreEqual(0, values[i].HandlerCount, $"something kept a handler on value {values[i].Label}");
     }
 
     /// <summary>
-    /// Where two elements refuse their handlers as they arrive, together or in a reset, the first refusal is what is thrown; the query finishes the change, raises it, counts what it holds and takes no fault
+    /// Where two elements refuse their handlers as they arrive, together or in a reset, each refusal is reported, the first's first, not thrown into the change; the query finishes the change, raises it, counts what it holds and takes no fault
     /// </summary>
     [TestMethod]
     [DataRow("where", "batch")]
@@ -321,10 +400,15 @@ public class ThrowsMidChange
             var raised = new List<NotifyCollectionChangedAction>();
             ((INotifyCollectionChanged)query).CollectionChanged += (_, e) => raised.Add(e.Action);
             var arriving = new[] { new Labeled("x", 7), new Labeled("y", 8), new Labeled("z", 9) };
-            arriving[0].ThrowOnNextAdd();
-            arriving[2].ThrowOnNextAdd();
+            var onPurpose = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+            onPurpose.About(arriving[0]);
+            onPurpose.About(arriving[2]);
+            using var reported = onPurpose.Expect();
+            arriving[0].ThrowOnNextAdd(onPurpose);
+            arriving[2].ThrowOnNextAdd(onPurpose);
             var thrown = Caught(change == "batch" ? () => source.AddRange(arriving) : () => source.Reset(arriving));
-            Assert.AreEqual("x", LabelOf(thrown), "what was thrown was not what the first refusal threw");
+            onPurpose.AssertReported(reported, thrown, "the change", 2);
+            Assert.AreEqual("x", LabelOf(reported.Reports[0].Exception), "what was reported first was not what the first refusal threw");
             Assert.AreEqual(change == "batch" ? 5 : 3, ((IEnumerable)query).Cast<object>().Count(), "the query does not count what it holds");
             Assert.IsTrue(raised.Contains(change == "batch" ? NotifyCollectionChangedAction.Add : NotifyCollectionChangedAction.Reset), $"the query did not raise the change; it raised [{string.Join(", ", raised)}]");
             Assert.IsNull((query as IObservableCollectionQuery<Labeled>)?.OperationFault ?? (query as IObservableCollectionQuery<int>)?.OperationFault, "the query took a fault");
@@ -332,7 +416,7 @@ public class ThrowsMidChange
     }
 
     /// <summary>
-    /// A query observing its elements itself, whose source removes elements whose evaluation faulted while comparing a faulted element throws, lets go of every element removed, finishes the change, raises it, counts what it holds, keeps its fault right, throws what the comparison threw, and follows its source afterward
+    /// A query observing its elements itself, whose source removes elements whose evaluation faulted, lets go of every element removed without comparing a faulted element by its Equals, finishes the change, raises it, counts what it holds, keeps its fault right, and follows its source afterward
     /// </summary>
     [TestMethod]
     [DataRow("where", "range")]
@@ -359,9 +443,12 @@ public class ThrowsMidChange
             Assert.IsNotNull(fault(), "no element faulted, so this row does not try what it is for");
             var raised = new List<NotifyCollectionChangedAction>();
             ((INotifyCollectionChanged)query).CollectionChanged += (_, e) => raised.Add(e.Action);
-            p.ThrowOnNextEquals();
-            var thrown = Caught(change == "range" ? () => source.RemoveRange(1, removing.Length) : () => source.RemoveAt(1));
-            Assert.AreEqual("p", LabelOf(thrown), "the change did not throw what comparing the faulted element threw");
+            var equalsCalls = p.EqualsCalls;
+            if (change == "range")
+                source.RemoveRange(1, removing.Length);
+            else
+                source.RemoveAt(1);
+            Assert.AreEqual(equalsCalls, p.EqualsCalls, "removing the faulted element compared it by its Equals");
             Assert.AreEqual(kind == "where" ? "a,b" : "1,3", held(), "the query does not hold what its source does");
             Assert.AreEqual(2, count(), "the query does not count what it holds");
             if (kind == "select" || change == "range")
@@ -376,7 +463,7 @@ public class ThrowsMidChange
     }
 
     /// <summary>
-    /// A query observing its elements itself, whose faulted element changes to evaluate without a fault while comparing that element throws, takes the change, keeps its fault right, throws what the comparison threw, and follows the element afterward
+    /// A query observing its elements itself, whose faulted element changes to evaluate without a fault, takes the change without comparing that element by its Equals, keeps its fault right, and follows the element afterward
     /// </summary>
     [TestMethod]
     [DataRow("where")]
@@ -394,9 +481,9 @@ public class ThrowsMidChange
             string held() =>
                 kind == "where" ? Labels((IEnumerable<Labeled>)query) : string.Join(",", (IEnumerable<int>)query);
             Assert.IsNotNull(fault(), "the element did not fault, so this row does not try what it is for");
-            p.ThrowOnNextEquals();
-            var thrown = Caught(() => p.Rank = 2);
-            Assert.AreEqual("p", LabelOf(thrown), "the change of the element did not throw what comparing it threw");
+            var equalsCalls = p.EqualsCalls;
+            p.Rank = 2;
+            Assert.AreEqual(equalsCalls, p.EqualsCalls, "taking the change of the faulted element compared it by its Equals");
             Assert.AreEqual(kind == "where" ? "a,p,b" : "1,2,3", held(), "the query did not take the change of the element whose comparison threw");
             Assert.IsNull(fault(), "the query kept the fault of an element which no longer faults");
             p.Rank = 0;
@@ -442,7 +529,7 @@ public class ThrowsMidChange
     }
 
     /// <summary>
-    /// An ordering whose element's key changes to one whose comparison throws, outside any change of its source, places the element all the same, counts it, throws what the comparison threw, and follows the element once its key compares again
+    /// An ordering whose element's key changes to one whose own comparison throws, outside any change of its source, faults the element with what the comparison threw rather than throwing it, withholds the element while it is faulted, and follows the element once its key compares again
     /// </summary>
     [TestMethod]
     [DataRow(true)]
@@ -454,10 +541,12 @@ public class ThrowsMidChange
         using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
         using var query = sourceQuery.ObserveOrderBy(labeled => (IComparable)labeled.Key);
         Assert.AreEqual(2, query.Count, "the element whose key faults was not withheld, so this row does not try what it is for");
+        moving.ThrowsOnlyFromItsOwnCompare = true;
         moving.ThrowsOnCompare = true;
-        Assert.AreEqual("x", LabelOf(Caught(() => moving.Rank = 0)), "the key change did not throw what the comparison threw");
-        Assert.AreEqual(3, query.Count, "the ordering does not count every element");
-        Assert.IsTrue(query.Contains(moving), "the ordering lost the element whose comparison threw");
+        var thrown = Caught(() => moving.Rank = 0);
+        AssertFaultedByItsComparison(query, moving, thrown, "the key change", moving);
+        Assert.AreEqual(2, query.Count, "the ordering does not count every element but the one its comparison faulted");
+        Assert.IsFalse(query.Contains(moving), "the ordering placed the element whose comparison faulted it");
         moving.ThrowsOnCompare = false;
         moving.Rank = 2;
         Assert.AreEqual("a,x,b", Labels(query), "the ordering does not follow the element once its key compares again");
@@ -466,38 +555,7 @@ public class ThrowsMidChange
     }
 
     /// <summary>
-    /// An ordering whose element's key changes outside any change of its source, a comparison throwing as the element is placed and a handler throwing as the placement is announced, throws what the comparison threw, since it threw first, and leaves nothing for a later change of its source to throw
-    /// </summary>
-    [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public void AKeyChangeThrowsWhatItsComparisonThrewThoughAHandlerThrowsAfter(bool observesElementsDirectly)
-    {
-        var placing = new Labeled("x", -1);
-        var source = new ObservableRangeCollection<Labeled>(new[] { new Labeled("a", 1), new Labeled("b", 3), placing });
-        using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
-        using var query = sourceQuery.ObserveOrderBy(labeled => (IComparable)labeled.Key);
-        Assert.AreEqual(2, query.Count, "the element whose key faults was not withheld, so this row does not try what it is for");
-        var thrownByHandler = false;
-        query.CollectionChanged += (_, e) =>
-        {
-            if (!thrownByHandler)
-            {
-                thrownByHandler = true;
-                throw new HandlerException();
-            }
-        };
-        placing.ThrowOnNextCompare();
-        var thrown = Caught(() => placing.Rank = 0);
-        Assert.IsTrue(thrownByHandler, "no handler threw as the placement was announced, so this row does not try what it is for");
-        Assert.AreEqual("x", LabelOf(thrown), "the key change did not throw what the comparison threw first");
-        Assert.IsNull(Caught(() => source.Add(new Labeled("c", 7))), "a later change of the source threw");
-        placing.Rank = 5;
-        Assert.AreEqual("a,b,x,c", Labels(query), "the ordering does not hold what its source does");
-    }
-
-    /// <summary>
-    /// An ordering whose element's key changes outside any change of its source, a comparison throwing as the element is placed, throws what the comparison threw to whatever changed the key, though another thread changes the source after the ordering lets go of its lock and before the key change throws
+    /// An ordering whose element's key changes outside any change of its source, a comparison throwing as the element is placed, faults the element with what the comparison threw rather than throwing it to whatever changed the key, though another thread changes the source after the ordering lets go of its lock and before the key change returns
     /// </summary>
     [TestMethod]
     [DataRow(true)]
@@ -528,7 +586,7 @@ public class ThrowsMidChange
         Assert.IsTrue(moved, "the source was not changed on another thread after the ordering let go of its lock, so this row does not try what it is for");
         Assert.IsTrue(finished, "the change of the source on another thread did not finish");
         Assert.IsNull(thrownElsewhere, "the change of the source on another thread threw what the key change's comparison threw");
-        Assert.AreEqual("x", LabelOf(thrown), "the key change did not throw what its comparison threw");
+        AssertFaultedByItsComparison(query, placing, thrown, "the key change", placing);
         placing.Rank = 5;
         Assert.AreEqual("a,b,x", Labels(query), "the ordering does not hold what its source does");
     }
@@ -544,18 +602,21 @@ public class ThrowsMidChange
         using var sourceQuery = ElementObservation.Observer(true).ObserveReadOnlyList(source);
         using var query = sourceQuery.ObserveOrderBy((labeled => (IComparable)labeled.Key, false), (labeled => (IComparable)tally.Read(labeled.Rank), false));
         var unheard = new Labeled("u", 15);
-        unheard.ThrowOnNextAdd();
-        Assert.AreEqual("u", LabelOf(Caught(() => source.Add(unheard))), "the arrival did not throw, so this row does not try what it is for");
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+        onPurpose.About(unheard);
+        using var reported = onPurpose.Expect();
+        unheard.ThrowOnNextAdd(onPurpose);
+        onPurpose.AssertReported(reported, Caught(() => source.Add(unheard)), "the arrival", 1);
         unheard.Rank = 3;
         unheard.ThrowsOnCompare = true;
         var reads = tally.Reads;
         var thrown = Caught(() => source.Add(unheard));
-        Assert.AreEqual("u", LabelOf(thrown), "the first key's comparison did not throw as the element was heard again, so this row does not try what it is for");
+        AssertFaultedByItsComparison(query, unheard, thrown, "the arrival by which the element was heard again", unheard);
         Assert.AreNotEqual(reads, tally.Reads, "the second key of the element heard again was not evaluated again, the first key's comparison having thrown");
     }
 
     /// <summary>
-    /// An ordering by two members of its elements, observing its elements itself, whose element changed both while nothing listened to it takes the change of the second once it listens to the element, though a handler throws as the first's change moves the element, and that exception reaches whatever made the change
+    /// An ordering by two members of its elements, observing its elements itself, whose element changed both while nothing listened to it takes the change of the second once it listens to the element, though a handler throws as the first's change moves the element, and that exception is reported, not thrown into whatever made the change
     /// </summary>
     [TestMethod]
     public void AnOrderingTakesTheSecondKeysChangeOfAnElementHeardAgainThoughAHandlerThrowsAsTheFirstsMovesIt()
@@ -564,26 +625,33 @@ public class ThrowsMidChange
         using var sourceQuery = ElementObservation.Observer(true).ObserveReadOnlyList(source);
         using var query = sourceQuery.ObserveOrderBy((labeled => (IComparable)labeled.Rank, false), (labeled => (IComparable)labeled.Tier, false));
         var unheard = new Labeled("x", 9) { Tier = 9 };
-        unheard.ThrowOnNextAdd();
-        Assert.AreEqual("x", LabelOf(Caught(() => source.Add(unheard))), "the arrival did not throw, so this row does not try what it is for");
+        var refusing = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+        refusing.About(unheard);
+        using (var refused = refusing.Expect())
+        {
+            unheard.ThrowOnNextAdd(refusing);
+            refusing.AssertReported(refused, Caught(() => source.Add(unheard)), "the arrival", 1);
+        }
         unheard.Rank = 1;
         unheard.Tier = 3;
         var thrownByHandler = false;
-        query.CollectionChanged += (_, e) =>
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
+        query.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, e) =>
         {
             if (!thrownByHandler && e.Action == NotifyCollectionChangedAction.Move)
             {
                 thrownByHandler = true;
-                throw new HandlerException();
+                throw onPurpose.Keep(new HandlerException());
             }
-        };
+        });
         var thrown = Caught(() => source.Add(unheard));
-        Assert.IsInstanceOfType<HandlerException>(thrown, $"moving the element heard again did not throw to the change, so this row does not try what it is for; {thrown?.GetType().Name ?? "nothing"} was thrown");
+        onPurpose.AssertReported(reported, thrown, "the arrival by which the element was heard again", 1);
         Assert.AreEqual("p,x,x,q,s", Labels(query), "the ordering did not take the change of the second key of the element heard again, a handler having thrown as the first key's change moved it");
     }
 
     /// <summary>
-    /// Two elements which changed while nothing listened to them are both evaluated again once listened to, though announcing the first's change throws, and that exception reaches whatever made the change
+    /// Two elements which changed while nothing listened to them are both evaluated again once listened to, though announcing the first's change throws, and that exception is reported, not thrown into whatever made the change
     /// </summary>
     [TestMethod]
     [DataRow("where")]
@@ -597,35 +665,44 @@ public class ThrowsMidChange
         {
             var u = new Labeled("u", 9);
             var v = new Labeled("v", 8);
-            u.ThrowOnNextAdd();
-            Caught(() => source.Add(u));
-            v.ThrowOnNextAdd();
-            Caught(() => source.Add(v));
+            var refusing = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+            refusing.About(u);
+            refusing.About(v);
+            using (refusing.Expect())
+            {
+                u.ThrowOnNextAdd(refusing);
+                Caught(() => source.Add(u));
+                v.ThrowOnNextAdd(refusing);
+                Caught(() => source.Add(v));
+            }
             u.Rank = -1;
             v.Rank = -2;
             var thrownByHandler = false;
-            ((INotifyCollectionChanged)query).CollectionChanged += (_, e) =>
+            var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+            using var reported = onPurpose.Expect();
+            ((INotifyCollectionChanged)query).CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, e) =>
             {
                 if (!thrownByHandler && e.Action is NotifyCollectionChangedAction.Remove or NotifyCollectionChangedAction.Replace)
                 {
                     thrownByHandler = true;
-                    throw new HandlerException();
+                    throw onPurpose.Keep(new HandlerException());
                 }
-            };
+            });
             var thrown = Caught(() => source.AddRange(new[] { u, v }));
-            Assert.IsInstanceOfType<HandlerException>(thrown, $"announcing the first element's change did not throw to the change, so this row does not try what it is for; {thrown?.GetType().Name ?? "nothing"} was thrown");
+            onPurpose.AssertReported(reported, thrown, "the change", 1);
             Assert.AreEqual(kind == "where" ? "a,b" : "1,3,-1,-2,-1,-2", kind == "where" ? Labels((IEnumerable<Labeled>)query) : string.Join(",", (IEnumerable<int>)query), "an element heard again was not evaluated again, announcing the first having thrown");
         }
     }
 
     /// <summary>
-    /// A comparison which throws as an ordering follows a change of many elements, at any place among them, is taken as finding the keys equal without the sort rejecting the comparer, and the change finishes
+    /// A key whose own comparison throws, at any place among many elements an ordering takes in one change, faults only its own element, and only where its comparison was made as that element was placed, a comparison of it made in sorting the change's elements all at once being made again one element at a time: every element placed against it is placed, and the change finishes
     /// </summary>
     [TestMethod]
     [DataRow("reset")]
     [DataRow("add")]
     public void AnOrderingSortsManyElementsThoughAComparisonThrowsWhereverTheElementStands(string change)
     {
+        var throwing = 0;
         for (var place = 0; place < 30; ++place)
         {
             var source = new ObservableRangeCollection<Labeled>(new[] { new Labeled("first", 1000) });
@@ -633,10 +710,41 @@ public class ThrowsMidChange
             using var query = sourceQuery.ObserveOrderBy(labeled => (IComparable)labeled.Key);
             var arriving = new Labeled[30];
             for (var i = 0; i < arriving.Length; ++i)
-                arriving[i] = new Labeled(i == place ? "t" : $"e{i}", (i * 7919) % 31) { ThrowsOnCompare = i == place };
+                arriving[i] = new Labeled(i == place ? "t" : $"e{i}", (i * 7919) % 31) { ThrowsOnCompare = i == place, ThrowsOnlyFromItsOwnCompare = true };
             var thrown = Caught(change == "reset" ? () => source.Reset(arriving) : () => source.AddRange(arriving));
-            Assert.AreEqual("t", LabelOf(thrown), $"with the throwing element at {place}, the change threw {thrown}");
-            Assert.AreEqual(change == "reset" ? 30 : 31, query.Count, $"with the throwing element at {place}, the ordering does not count what its source holds");
+            Assert.IsNull(thrown, $"the change, with the throwing element at {place}, threw {thrown?.GetType().Name}: {thrown?.Message}");
+            Assert.IsTrue(FaultsIn(query.OperationFault).All(fault => ReferenceEquals(fault.Element, arriving[place])), $"with the throwing element at {place}, an element other than it was faulted; the fault is {query.OperationFault?.ToString() ?? "none"}");
+            var faulted = FaultsIn(query.OperationFault).Any();
+            if (faulted)
+            {
+                ++throwing;
+                AssertFaultedByItsComparison(query, arriving[place], thrown, $"the change, with the throwing element at {place},", arriving[place]);
+            }
+            Assert.AreEqual((change == "reset" ? 30 : 31) - (faulted ? 1 : 0), query.Count, $"with the throwing element at {place}, the ordering does not count what its source holds but the element its comparison faulted");
         }
+        Assert.AreNotEqual(0, throwing, "the throwing element was never faulted as it was placed, so this row does not try what it is for");
+    }
+
+    /// <summary>
+    /// An ordering holding an element whose key's own comparison comes to throw places every element arriving after it against that key, the arriving element's key being the one whose comparison is made, faulting nothing; the element whose key throws is faulted, and withheld, only once it is placed itself, as its key changes
+    /// </summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void AnOrderingPlacesElementsAgainstAKeyWhoseOwnComparisonThrowsAndFaultsOnlyThatKeysElement(bool observesElementsDirectly)
+    {
+        var throwing = new Labeled("t", 5) { ThrowsOnlyFromItsOwnCompare = true };
+        var source = new ObservableRangeCollection<Labeled>(new[] { throwing });
+        using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
+        using var query = sourceQuery.ObserveOrderBy(labeled => (IComparable)labeled.Key);
+        throwing.ThrowsOnCompare = true;
+        var thrown = Caught(() => source.AddRange(new[] { new Labeled("a", 1), new Labeled("b", 7) }));
+        Assert.IsNull(thrown, $"placing elements against the key threw {thrown?.GetType().Name}: {thrown?.Message}");
+        Assert.AreEqual(0, throwing.ComparisonsThrown.Count, "the key's own comparison was made as other elements were placed");
+        Assert.IsNull(query.OperationFault, "an element placed against the key was faulted");
+        Assert.AreEqual("a,t,b", Labels(query), "the ordering does not hold what its source does");
+        thrown = Caught(() => throwing.Rank = 6);
+        AssertFaultedByItsComparison(query, throwing, thrown, "the key change", throwing);
+        Assert.AreEqual("a,b", Labels(query), "the ordering placed the element whose own comparison faulted it");
     }
 }

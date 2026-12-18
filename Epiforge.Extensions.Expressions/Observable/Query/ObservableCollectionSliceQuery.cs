@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> source, Range range) :
-    ObservableCollectionQuery<TElement>(collectionObserver),
+    ObservableCollectionReadThroughQuery<TElement>(collectionObserver),
     IObservableQueryDependent
 {
     /// <summary>
@@ -9,11 +9,6 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
     /// </summary>
     readonly record struct Step(NotifyCollectionChangedAction Action, int Index, int OldIndex, List<TElement>? OldItems, List<TElement>? NewItems, int Offset, int Count);
 
-#if IS_NET_9_0_OR_GREATER
-    readonly Lock access = new();
-#else
-    readonly object access = new();
-#endif
     int count;
     /// <summary>
     /// Whether this query is following a change of its source, during which it delivers each notification of the change before taking the next step, so that a change its subscribers make to the source in the meantime waits until this one has been followed
@@ -28,41 +23,41 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
     /// Whether the source announced a change while this query was following another, after which the steps left of the one under way no longer describe the source
     /// </summary>
     bool sourceChangedMeanwhile;
-    int sourceCount;
+    OperandPosition sourcePosition;
     ObservableQuerySubscription? sourceSubscription;
 
     public override TElement this[int index]
     {
         get
         {
-            int elementsOffset;
-            using (ObservedLock.Enter(access, this, LockKind.Access))
+            var (shownOffset, shownCount) = ShownWindow();
+            try
             {
-                if (index < 0 || index >= count)
+                if (index < 0 || index >= shownCount)
                     throw ExceptionHelper.IndexArgumentWasOutOfRange;
-                elementsOffset = offset;
+                return source[shownOffset + index];
             }
-            return source[elementsOffset + index];
+            finally
+            {
+                NoteShown(source, ref sourcePosition);
+            }
         }
     }
 
     private protected override int CurrentCount =>
         count;
 
-    internal override bool ChangesThroughOthers =>
-        true;
-
     internal override bool HasEnumerationPenalty =>
         source.HasEnumerationPenalty;
 
-    internal override bool HasIndexerPenalty =>
-        source.HasIndexerPenalty;
+    private protected override bool HasShownMore =>
+        sourcePosition.HasShownMore;
 
-    internal override void CollectChangeLocks(List<ObservableQuery> queries)
-    {
-        source.CollectChangeLocks(queries);
-        queries.Add(this);
-    }
+    internal override bool IsBehindWhatItReads =>
+        IsBehind(source, ref sourcePosition);
+
+    internal override int ShownCount =>
+        ShownWindow().count;
 
     protected override bool Dispose(bool disposing)
     {
@@ -71,7 +66,7 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
-                source.UnsubscribeDependent(sourceSubscription!);
+                source.UnsubscribeDependent(sourceSubscription);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -82,22 +77,32 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
     /// <summary>
     /// Follows a change of the source, delivering the notification of each step before taking the next, so that a subscriber finds this query as each notification leaves it; a change of the source made in the meantime ends the steps with a reset
     /// </summary>
-    void FollowSourceChange(NotifyCollectionChangedEventArgs e)
+    void FollowSourceChange(NotifyCollectionChangedEventArgs e, long heard)
     {
-        if (!TryPlanSteps(e, out var steps))
+        ObservableQuerySeams.Planning?.Invoke(this);
+        if (!TryPlanSteps(e, out var steps, out var unannounced) || source.IsBehindWhatItReads || source.ContentsNumber != heard)
         {
             Resynchronize();
             return;
         }
+        var currentSourceCount = source.HeldCount;
         if (steps is null)
+        {
+            using (ObservedLock.Enter(access, this, LockKind.Access))
+            {
+                (offset, count) = unannounced;
+                sourcePosition.Count = currentSourceCount;
+                Volatile.Write(ref sourcePosition.Heard, heard);
+            }
             return;
-        var currentSourceCount = source.Count;
+        }
         for (int i = 0, ii = steps.Count; i < ii; ++i)
         {
             var step = steps[i];
             using (ObservedLock.Enter(access, this, LockKind.Access))
             {
-                sourceCount = currentSourceCount;
+                sourcePosition.Count = currentSourceCount;
+                Volatile.Write(ref sourcePosition.Heard, heard);
                 offset = step.Offset;
                 count = step.Count;
                 OnCollectionChanged(step.Action switch
@@ -111,7 +116,7 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
             if (i + 1 < ii)
             {
                 RaiseNotificationsDeferredSoFar();
-                if (sourceChangedMeanwhile)
+                if (sourceChangedMeanwhile || HasShownMore)
                 {
                     Resynchronize();
                     return;
@@ -122,10 +127,11 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
 
     public override IEnumerator<TElement> GetEnumerator()
     {
-        int elementsOffset, elementsCount;
-        using (ObservedLock.Enter(access, this, LockKind.Access))
-            (elementsOffset, elementsCount) = (offset, count);
-        return source.Skip(elementsOffset).Take(elementsCount).GetEnumerator();
+        var (shownOffset, shownCount) = ShownWindow();
+        var elements = new List<TElement>(shownCount);
+        source.TryReadRange(shownOffset, shownOffset + shownCount, elements);
+        NoteShown(source, ref sourcePosition);
+        return elements.GetEnumerator();
     }
 
     (int offset, int length) GetWindow(int ofCount)
@@ -169,8 +175,8 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
         using var changeHold = HoldChangesOf(source);
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
-            sourceCount = source.Count;
-            (offset, count) = GetWindow(sourceCount);
+            Begin(source, ref sourcePosition);
+            (offset, count) = GetWindow(sourcePosition.Count);
             InheritOperationFault(source.OperationFault);
             sourceSubscription = source.SubscribeDependent(this);
         }
@@ -180,12 +186,14 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
     /// Plans the notifications describing what a change of the source did to the elements this query holds, each leaving them a run of the source as it now stands, yielding no steps where the change left them as they were and failing where only a reset describes the change
     /// </summary>
     [SuppressMessage("Maintainability", "CA1502: Avoid excessive complexity")]
-    bool TryPlanSteps(NotifyCollectionChangedEventArgs e, out List<Step>? steps)
+    bool TryPlanSteps(NotifyCollectionChangedEventArgs e, out List<Step>? steps, out (int offset, int count) window)
     {
         int lowerOffset, upperOffset, previousSourceCount;
         using (ObservedLock.Enter(access, this, LockKind.Access))
-            (lowerOffset, upperOffset, previousSourceCount) = (offset, offset + count, sourceCount);
+            (lowerOffset, upperOffset, previousSourceCount) = (offset, offset + count, sourcePosition.Count);
+        var isShort = false;
         steps = null;
+        window = (lowerOffset, upperOffset - lowerOffset);
         switch (e.Action)
         {
             case NotifyCollectionChangedAction.Move when e.OldItems is { } movedItems && e.OldStartingIndex >= 0 && e.NewStartingIndex >= 0:
@@ -268,18 +276,18 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
             }
             else if (keepsLeft)
             {
-                Merge(ref steps, new(NotifyCollectionChangedAction.Remove, leftLength, leftLength, ReadSource(shiftedRightStart, shiftedRightEnd), null, lowerOffset, leftLength));
+                Merge(ref steps, new(NotifyCollectionChangedAction.Remove, leftLength, leftLength, ReadSource(shiftedRightStart, shiftedRightEnd, ref isShort), null, lowerOffset, leftLength));
                 runEnd = leftEnd;
             }
             else if (keepsRight)
             {
-                Merge(ref steps, new(NotifyCollectionChangedAction.Remove, 0, 0, ReadSource(lowerOffset, leftEnd), null, shiftedRightStart, shiftedRightEnd - shiftedRightStart));
+                Merge(ref steps, new(NotifyCollectionChangedAction.Remove, 0, 0, ReadSource(lowerOffset, leftEnd, ref isShort), null, shiftedRightStart, shiftedRightEnd - shiftedRightStart));
                 runStart = shiftedRightStart;
             }
             else
             {
-                var oldItems = ReadSource(lowerOffset, leftEnd);
-                oldItems.AddRange(ReadSource(shiftedRightStart, shiftedRightEnd));
+                var oldItems = ReadSource(lowerOffset, leftEnd, ref isShort);
+                oldItems.AddRange(ReadSource(shiftedRightStart, shiftedRightEnd, ref isShort));
                 Merge(ref steps, new(NotifyCollectionChangedAction.Remove, 0, 0, oldItems, null, newLowerOffset, 0));
                 (runStart, runEnd) = (newLowerOffset, newLowerOffset);
             }
@@ -287,80 +295,83 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
         if (runStart == runEnd)
         {
             if (newLowerOffset < newUpperOffset)
-                Merge(ref steps, new(NotifyCollectionChangedAction.Add, 0, 0, null, ReadSource(newLowerOffset, newUpperOffset), newLowerOffset, newLength));
+                Merge(ref steps, new(NotifyCollectionChangedAction.Add, 0, 0, null, ReadSource(newLowerOffset, newUpperOffset, ref isShort), newLowerOffset, newLength));
         }
         else if (Math.Max(runStart, newLowerOffset) < Math.Min(runEnd, newUpperOffset))
         {
             if (runStart < newLowerOffset)
             {
-                Merge(ref steps, new(NotifyCollectionChangedAction.Remove, 0, 0, ReadSource(runStart, newLowerOffset), null, newLowerOffset, runEnd - newLowerOffset));
+                Merge(ref steps, new(NotifyCollectionChangedAction.Remove, 0, 0, ReadSource(runStart, newLowerOffset, ref isShort), null, newLowerOffset, runEnd - newLowerOffset));
                 runStart = newLowerOffset;
             }
             if (newUpperOffset < runEnd)
             {
-                Merge(ref steps, new(NotifyCollectionChangedAction.Remove, newUpperOffset - runStart, newUpperOffset - runStart, ReadSource(newUpperOffset, runEnd), null, runStart, newUpperOffset - runStart));
+                Merge(ref steps, new(NotifyCollectionChangedAction.Remove, newUpperOffset - runStart, newUpperOffset - runStart, ReadSource(newUpperOffset, runEnd, ref isShort), null, runStart, newUpperOffset - runStart));
                 runEnd = newUpperOffset;
             }
             if (newLowerOffset < runStart)
             {
-                Merge(ref steps, new(NotifyCollectionChangedAction.Add, 0, 0, null, ReadSource(newLowerOffset, runStart), newLowerOffset, runEnd - newLowerOffset));
+                Merge(ref steps, new(NotifyCollectionChangedAction.Add, 0, 0, null, ReadSource(newLowerOffset, runStart, ref isShort), newLowerOffset, runEnd - newLowerOffset));
                 runStart = newLowerOffset;
             }
             if (runEnd < newUpperOffset)
-                Merge(ref steps, new(NotifyCollectionChangedAction.Add, runEnd - runStart, runEnd - runStart, null, ReadSource(runEnd, newUpperOffset), runStart, newUpperOffset - runStart));
+                Merge(ref steps, new(NotifyCollectionChangedAction.Add, runEnd - runStart, runEnd - runStart, null, ReadSource(runEnd, newUpperOffset, ref isShort), runStart, newUpperOffset - runStart));
         }
         else
         {
-            Merge(ref steps, new(NotifyCollectionChangedAction.Remove, 0, 0, ReadSource(runStart, runEnd), null, newLowerOffset, 0));
+            Merge(ref steps, new(NotifyCollectionChangedAction.Remove, 0, 0, ReadSource(runStart, runEnd, ref isShort), null, newLowerOffset, 0));
             if (newLowerOffset < newUpperOffset)
-                Merge(ref steps, new(NotifyCollectionChangedAction.Add, 0, 0, null, ReadSource(newLowerOffset, newUpperOffset), newLowerOffset, newLength));
+                Merge(ref steps, new(NotifyCollectionChangedAction.Add, 0, 0, null, ReadSource(newLowerOffset, newUpperOffset, ref isShort), newLowerOffset, newLength));
         }
-        if (steps is null)
-            using (ObservedLock.Enter(access, this, LockKind.Access))
-            {
-                sourceCount = previousSourceCount + shift;
-                (offset, count) = (newLowerOffset, newLength);
-            }
-        return true;
+        window = (newLowerOffset, newLength);
+        return !isShort;
     }
 
     /// <summary>
-    /// Reads the elements of the source as it now stands from one position up to another
+    /// Reads the elements of the source as it now stands from one position up to another, noting where it shows fewer
     /// </summary>
-    List<TElement> ReadSource(int start, int end)
+    List<TElement> ReadSource(int start, int end, ref bool isShort)
     {
         var elements = new List<TElement>(end - start);
-        for (var position = start; position < end; ++position)
-            elements.Add(source[position]);
+        isShort |= !source.TryReadRange(start, end, elements);
         return elements;
     }
 
     /// <summary>
-    /// Takes up the source as it now stands and announces a reset
+    /// Takes up the source as it now stands and announces a reset, recording the number of the source's contents it took up
     /// </summary>
     void Resynchronize()
     {
         sourceChangedMeanwhile = false;
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
-            sourceCount = source.Count;
-            (offset, count) = GetWindow(sourceCount);
+            Begin(source, ref sourcePosition);
+            (offset, count) = GetWindow(sourcePosition.Count);
             OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
         }
     }
 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
+        var number = DeliveringNumber;
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (followingSourceChange)
         {
             sourceChangedMeanwhile = true;
             return;
         }
+        var heard = sourcePosition.Heard;
+        if (!PlaceSourceChange(source, number, ref heard, ref e))
+            return;
         followingSourceChange = true;
         try
         {
-            FollowSourceChange(e);
+            if (e.Action is NotifyCollectionChangedAction.Reset || HasShownMore || source.IsBehindWhatItReads || source.ContentsNumber != heard)
+                Resynchronize();
+            else
+                FollowSourceChange(e, heard);
+            if (sourceChangedMeanwhile)
+                Resynchronize();
         }
         finally
         {
@@ -373,8 +384,26 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
-            using (ObservedLock.Enter(access, this, LockKind.Access))
-                InheritOperationFault(source.OperationFault);
+            InheritOperationFault(source.OperationFault);
         }
+    }
+
+    internal override bool TryReadRange(int start, int end, List<TElement> elements)
+    {
+        var (shownOffset, shownCount) = ShownWindow();
+        var isWhole = start >= Math.Min(end, shownCount) || source.TryReadRange(shownOffset + start, shownOffset + Math.Min(end, shownCount), elements);
+        NoteShown(source, ref sourcePosition);
+        return isWhole && end <= shownCount;
+    }
+
+    /// <summary>
+    /// Gets where what this query shows begins in its source and how much of it there is, which is the window it has announced unless it is behind its source
+    /// </summary>
+    (int offset, int count) ShownWindow()
+    {
+        if (IsBehindWhatItReads)
+            return GetWindow(source.ShownCount);
+        using (ObservedLock.Enter(access, this, LockKind.Access))
+            return (offset, count);
     }
 }

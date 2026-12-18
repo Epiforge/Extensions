@@ -37,6 +37,11 @@ public class ElementsHeardAgain
             }
         }
 
+        /// <summary>
+        /// Gets or sets where what the element throws as it refuses a handler is kept
+        /// </summary>
+        internal ThrownOnPurpose? OnPurpose { get; set; }
+
         public Refusing? Partner { get; init; }
 
         public int Rank
@@ -58,7 +63,11 @@ public class ElementsHeardAgain
             add
             {
                 if (Volatile.Read(ref refusals) > 0 && Interlocked.Decrement(ref refusals) >= 0)
-                    throw new RefusedException();
+                {
+                    var refusal = new RefusedException();
+                    OnPurpose?.Keep(refusal, this);
+                    throw refusal;
+                }
                 lock (this)
                     handlers += value;
             }
@@ -89,6 +98,19 @@ public class ElementsHeardAgain
         public Refusing Element { get; } = element;
 
         public int Value { get; } = value;
+    }
+
+    static Exception? Caught(Action action)
+    {
+        try
+        {
+            action();
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
     }
 
     static string Describe(object? item, Dictionary<Refusing, string> labels) =>
@@ -126,6 +148,10 @@ public class ElementsHeardAgain
                 log.Add("refused");
             }
         }
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+        onPurpose.About(m);
+        using var reported = onPurpose.Expect();
+        m.OnPurpose = onPurpose;
         m.Refuse(history == 3 ? 2 : 1);
         if (history == 1)
             m.Other = 1;
@@ -201,6 +227,10 @@ public class ElementsHeardAgain
                 log.Add("refused");
             }
         }
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+        onPurpose.About(m);
+        using var reported = onPurpose.Expect();
+        m.OnPurpose = onPurpose;
         m.Refuse(2);
         Arrive();
         m.Other = 1;
@@ -249,6 +279,10 @@ public class ElementsHeardAgain
         var log = new List<string>();
         query.CollectionChanged += (_, e) =>
             log.Add($"{e.Action} {e.OldStartingIndex}>{e.NewStartingIndex} [{string.Join(",", (e.OldItems?.Cast<object?>() ?? []).Select(item => Describe(item, labels)))}]>[{string.Join(",", (e.NewItems?.Cast<object?>() ?? []).Select(item => Describe(item, labels)))}]");
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+        onPurpose.About(m);
+        using var reported = onPurpose.Expect();
+        m.OnPurpose = onPurpose;
         m.Refuse(1);
         try
         {
@@ -305,8 +339,13 @@ public class ElementsHeardAgain
         using var sourceQuery = ElementObservation.Observer(direct).ObserveReadOnlyList(source);
         var query = sourceQuery.ObserveWhere(element => element.Rank > 5);
         ElementObservation.AssertObserves(query, direct);
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+        onPurpose.About(m);
+        using var reported = onPurpose.Expect();
+        m.OnPurpose = onPurpose;
         m.Refuse(1);
-        Assert.ThrowsExactly<RefusedException>(() => source.Add(m));
+        var thrown = Caught(() => source.Add(m));
+        onPurpose.AssertReported(reported, thrown, "the element's first arrival", 1);
         var disposed = false;
         query.CollectionChanged += (_, e) =>
         {

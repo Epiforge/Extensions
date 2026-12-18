@@ -271,7 +271,7 @@ public class SharedChangeRuns
             }
         };
         shared.Rank = 20;
-        Assert.AreEqual("a,c,b", string.Join(",", removed), "a handler's change which gave a waiting place a fault did not announce it at once");
+        Assert.AreEqual(observesElementsDirectly ? "a,b,c" : "a,c,b", string.Join(",", removed), observesElementsDirectly ? "a handler's change which gave a waiting place a fault was not announced at the place's turn" : "a handler's change which gave a waiting place a fault did not announce it at once");
         Assert.IsNotNull(query.OperationFault, "the filter held no fault for the place its predicate threw for");
         Assert.AreEqual(0, query.Count, "the filter does not hold what its source does");
     }
@@ -320,17 +320,30 @@ public class SharedChangeRuns
         using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
         using var query = sourceQuery.ObserveWhere(echoing => echoing.Rank + echoing.Other > shared.Rank);
         ElementObservation.AssertObserves(query, observesElementsDirectly);
+        var faultsHeld = new List<string>();
+        ((INotifyPropertyChanged)query).PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(query.OperationFault))
+                faultsHeld.Add(query.OperationFault is null ? "none" : NamesNeverSettling(query.OperationFault) ? "never settled" : "fault");
+        };
         query.CollectionChanged += (_, e) =>
         {
             if (e.Action == NotifyCollectionChangedAction.Remove && e.OldItems![0] == a)
             {
                 y.Echo(echoes);
                 y.Other = 1;
-                y.Echo(0);
+                if (!observesElementsDirectly)
+                    y.Echo(0);
             }
         };
         shared.Rank = 6;
-        Assert.AreEqual(faults, NamesNeverSettling(query.OperationFault), $"the fault was {query.OperationFault?.ToString() ?? "none"}");
+        if (observesElementsDirectly)
+        {
+            Assert.AreEqual(faults ? "never settled none" : string.Empty, string.Join(" ", faultsHeld), "the filter did not hold y as never settled when the shared change's take read it on each of eight evaluations, and clear the fault when the handed change was taken with the echo spent");
+            Assert.IsNull(query.OperationFault, $"the filter held a fault at rest: {query.OperationFault}");
+        }
+        else
+            Assert.AreEqual(faults, NamesNeverSettling(query.OperationFault), $"the fault was {query.OperationFault?.ToString() ?? "none"}");
     }
 
     [TestMethod]
@@ -395,6 +408,17 @@ public class SharedChangeRuns
     static void AssertAnnouncedAlike(Func<bool, string> announcements) =>
         Assert.AreEqual(announcements(false), announcements(true), "observing its elements itself, the filter did not announce what a filter observing each element announces, in its order");
 
+    static void AssertAnnouncedAlike(string? announcedDirectly, Func<bool, string> announcements)
+    {
+        if (announcedDirectly is null)
+        {
+            AssertAnnouncedAlike(announcements);
+            return;
+        }
+        announcements(false);
+        Assert.AreEqual(announcedDirectly, announcements(true), "observing its elements itself, the filter did not announce, in its order, what it announces taking each change at its turn");
+    }
+
     static Action<string, Dictionary<string, Counted>> Once(string announcement, Action<Dictionary<string, Counted>> act)
     {
         var done = false;
@@ -410,20 +434,29 @@ public class SharedChangeRuns
 
     [TestMethod]
     public void AHandlersChangeOfAPlaceWhoseTurnHasPassedIsAnnouncedAsAFilterObservingEachElementAnnouncesIt() =>
-        AssertAnnouncedAlike(direct => Announcements(direct, [("a", 5), ("b", 5), ("c", 5)], shared => counted => counted.Rank > shared.Rank, 6, Once("-b", byLabel => byLabel["a"].Rank = 10)));
+        AssertAnnouncedAlike("-a -b -c +a no fault a", direct => Announcements(direct, [("a", 5), ("b", 5), ("c", 5)], shared => counted => counted.Rank > shared.Rank, 6, Once("-b", byLabel => byLabel["a"].Rank = 10)));
 
     [TestMethod]
     [DataRow(1)]
     [DataRow(7)]
     [DataRow(5)]
     public void AHandlersChangeOfAPlaceWaitingWithAFaultIsAnnouncedAsAFilterObservingEachElementAnnouncesIt(int changedRank) =>
-        AssertAnnouncedAlike(direct => Announcements(direct, [("a", 3), ("b", 3), ("c", 5)], shared => counted => 10 / (counted.Rank - shared.Rank) > 0, 5, Once("-a", byLabel => byLabel["c"].Rank = changedRank)));
+        AssertAnnouncedAlike(changedRank switch
+        {
+            1 => "-a -b -c no fault ",
+            5 => "-a -b -c fault ",
+            _ => null
+        }, direct => Announcements(direct, [("a", 3), ("b", 3), ("c", 5)], shared => counted => 10 / (counted.Rank - shared.Rank) > 0, 5, Once("-a", byLabel => byLabel["c"].Rank = changedRank)));
 
     [TestMethod]
     [DataRow(9)]
     [DataRow(1)]
     public void AGettersChangeOfAPlaceWaitingIsAnnouncedAsAFilterObservingEachElementAnnouncesIt(int changedRank) =>
-        AssertAnnouncedAlike(direct => Announcements(direct, [("x", 5), ("y", 5), ("z", 7)], shared => counted => counted.Rank > shared.Rank, 6, null, byLabel => byLabel["z"].OnNextRankRead(() => byLabel["y"].Rank = changedRank)));
+        AssertAnnouncedAlike(changedRank switch
+        {
+            9 => "-x -y +y no fault y,z",
+            _ => null
+        }, direct => Announcements(direct, [("x", 5), ("y", 5), ("z", 7)], shared => counted => counted.Rank > shared.Rank, 6, null, byLabel => byLabel["z"].OnNextRankRead(() => byLabel["y"].Rank = changedRank)));
 
     [TestMethod]
     public void AGettersChangeOfAPlaceFarDownASharedChangeIsAnnouncedAsAFilterObservingEachElementAnnouncesIt() =>
@@ -437,11 +470,28 @@ public class SharedChangeRuns
     [DataRow(10)]
     [DataRow(4)]
     public void AHandlersChangeOfAnElementOccurringTwiceIsAnnouncedAsAFilterObservingEachElementAnnouncesIt(int changedRank) =>
-        AssertAnnouncedAlike(direct => Announcements(direct, [("a", 5), ("d", 5), ("b", 5), ("d", 5)], shared => counted => counted.Rank > shared.Rank, 6, Once("-a", byLabel => byLabel["d"].Rank = changedRank)));
+        AssertAnnouncedAlike(changedRank switch
+        {
+            4 => "-a -d -d -b no fault ",
+            _ => null
+        }, direct => Announcements(direct, [("a", 5), ("d", 5), ("b", 5), ("d", 5)], shared => counted => counted.Rank > shared.Rank, 6, Once("-a", byLabel => byLabel["d"].Rank = changedRank)));
 
     [TestMethod]
-    public void AHandlersChangeOfAPlaceAGetterChangedAsItWaitedToBeEvaluatedIsAnnouncedAsAFilterObservingEachElementAnnouncesIt() =>
-        AssertAnnouncedAlike(direct => Announcements(direct, [("x", 5), ("z", 7), ("q", 5), ("p", 0)], shared => counted => counted.Rank > shared.Rank, 6, Once("-x", byLabel => byLabel["p"].Rank = 10), byLabel => byLabel["z"].OnNextRankRead(() => byLabel["p"].Rank = 2)));
+    public void AHandlersChangeOfAPlaceAGetterChangedAsItWaitedToBeEvaluatedIsAnnouncedAsAFilterObservingEachElementAnnouncesIt()
+    {
+        Dictionary<string, Counted>? byLabel = null;
+        var announced = Announcements(true, [("x", 5), ("z", 7), ("q", 5), ("p", 0)], shared => counted => counted.Rank > shared.Rank, 6, Once("-x", labeled => labeled["p"].Rank = 10), labeled =>
+        {
+            byLabel = labeled;
+            labeled["z"].OnNextRankRead(() => labeled["p"].Rank = 2);
+        });
+        Assert.AreEqual("-x -q no fault z", announced, "observing its elements itself, the filter did not announce, in its order, what it announces taking the handler's change of p after the getter's");
+        var shared = new ElementChangeClaims.Claimed(6);
+        var final = new ObservableRangeCollection<Counted>(new[] { "x", "z", "q", "p" }.Select(label => byLabel![label]));
+        using var sourceQuery = ElementObservation.Observer(true).ObserveReadOnlyList(final);
+        using var fresh = sourceQuery.ObserveWhere(counted => counted.Rank > shared.Rank);
+        Assert.AreEqual(string.Join(",", fresh.Select(counted => counted.Label)), announced.Split(' ')[^1], "what the filter held at rest is not what a filter built over the final state holds");
+    }
 
     [TestMethod]
     public void AHandlersChangeOfAWaitingPlaceWhichAnnouncesItselfAndSettlesWhereTheChangeLeftItIsAnnouncedAsAFilterObservingEachElementAnnouncesIt()
@@ -484,13 +534,18 @@ public class SharedChangeRuns
 
     [TestMethod]
     public void AHandlersChangeWhichLeavesAWaitingPlaceFaultedIsAnnouncedAsAFilterObservingEachElementAnnouncesIt() =>
-        AssertAnnouncedAlike(direct => Announcements(direct, [("a", 3), ("b", 3), ("c", 5), ("d", 3)], shared => counted => 10 / (counted.Rank - shared.Rank) + 10 / (counted.Rank - 200) > 0, 5, Once("-a", byLabel => byLabel["c"].Rank = 200)));
+        AssertAnnouncedAlike("-a -b -c -d fault ", direct => Announcements(direct, [("a", 3), ("b", 3), ("c", 5), ("d", 3)], shared => counted => 10 / (counted.Rank - shared.Rank) + 10 / (counted.Rank - 200) > 0, 5, Once("-a", byLabel => byLabel["c"].Rank = 200)));
 
     [TestMethod]
     [DataRow(10, 1)]
     [DataRow(1, 10)]
     public void AHandlersChangeOfAWaitingPlaceWhoseEvaluationChangesAnotherWaitingPlaceWhoseEvaluationChangesItBackIsAnnouncedAsAFilterObservingEachElementAnnouncesIt(int changedRank, int changedBackRank) =>
-        AssertAnnouncedAlike(direct => Announcements(direct, [("a", 5), ("i", 5), ("j", 5), ("k", 5)], shared => counted => counted.Rank > shared.Rank, 6, Once("-a", byLabel =>
+        AssertAnnouncedAlike((changedRank, changedBackRank) switch
+        {
+            (1, 10) => "-a -i -k +i no fault i,j",
+            (10, 1) => "-a -k -i no fault j",
+            _ => null
+        }, direct => Announcements(direct, [("a", 5), ("i", 5), ("j", 5), ("k", 5)], shared => counted => counted.Rank > shared.Rank, 6, Once("-a", byLabel =>
         {
             byLabel["i"].OnNextRankRead(() => byLabel["j"].Rank = 10);
             byLabel["j"].OnNextRankRead(() => byLabel["i"].Rank = changedBackRank);
@@ -498,14 +553,14 @@ public class SharedChangeRuns
         })));
 
     [TestMethod]
-    [DataRow(1)]
-    [DataRow(3)]
-    [DataRow(7)]
-    [DataRow(8)]
-    [DataRow(12)]
-    [DataRow(20)]
-    [DataRow(1000)]
-    public void AHandlersChangeOfAWaitingPlaceWhichReachesBeyondAndAnnouncesItselfIsAnnouncedAsAFilterObservingEachElementAnnouncesIt(int echoes)
+    [DataRow(1, null)]
+    [DataRow(3, null)]
+    [DataRow(7, null)]
+    [DataRow(8, null)]
+    [DataRow(12, "-a -b -y no fault ")]
+    [DataRow(20, "-a -b -y never settled ")]
+    [DataRow(1000, "-a -b -y never settled ")]
+    public void AHandlersChangeOfAWaitingPlaceWhichReachesBeyondAndAnnouncesItselfIsAnnouncedAsAFilterObservingEachElementAnnouncesIt(int echoes, string? announcedDirectly)
     {
         string PartneredAnnouncements(bool observesElementsDirectly)
         {
@@ -541,7 +596,7 @@ public class SharedChangeRuns
             log.Add(string.Join(",", query.Select(element => labels[element])));
             return string.Join(" ", log);
         }
-        AssertAnnouncedAlike(PartneredAnnouncements);
+        AssertAnnouncedAlike(announcedDirectly, PartneredAnnouncements);
     }
 
     [TestMethod]
@@ -689,20 +744,20 @@ public class SharedChangeRuns
     }
 
     [TestMethod]
-    [DataRow(3, 10)]
-    [DataRow(3, 1)]
-    [DataRow(12, 10)]
-    [DataRow(12, 1)]
-    public void AHandlersLaterChangeOfAWaitingPlaceObservedApartSinceAnEarlierHandlersChangeIsAnnouncedAsAFilterObservingEachElementAnnouncesIt(int echoes, int changedRank) =>
-        AssertAnnouncedAlike(direct => PartneredAnnouncements(direct, InTurn(("-a", byLabel => ReachBeyond(byLabel, echoes)), ("-b", byLabel => byLabel["y"].Rank = changedRank))));
+    [DataRow(3, 10, null)]
+    [DataRow(3, 1, null)]
+    [DataRow(12, 10, "-a -b -y -c +y no fault y")]
+    [DataRow(12, 1, "-a -b -y -c no fault ")]
+    public void AHandlersLaterChangeOfAWaitingPlaceObservedApartSinceAnEarlierHandlersChangeIsAnnouncedAsAFilterObservingEachElementAnnouncesIt(int echoes, int changedRank, string? announcedDirectly) =>
+        AssertAnnouncedAlike(announcedDirectly, direct => PartneredAnnouncements(direct, InTurn(("-a", byLabel => ReachBeyond(byLabel, echoes)), ("-b", byLabel => byLabel["y"].Rank = changedRank))));
 
     [TestMethod]
-    [DataRow(3, 10)]
-    [DataRow(3, -10)]
-    [DataRow(12, 10)]
-    [DataRow(12, -10)]
-    public void AHandlersChangeOfWhatAWaitingPlaceObservedApartSinceAnEarlierHandlersChangeReachesIsAnnouncedAsAFilterObservingEachElementAnnouncesIt(int echoes, int partnerRank) =>
-        AssertAnnouncedAlike(direct => PartneredAnnouncements(direct, InTurn(("-a", byLabel => ReachBeyond(byLabel, echoes)), ("-b", byLabel => byLabel["partner"].Rank = partnerRank))));
+    [DataRow(3, 10, null)]
+    [DataRow(3, -10, null)]
+    [DataRow(12, 10, "-a -b -y -c +y no fault y")]
+    [DataRow(12, -10, "-a -b -y -c no fault ")]
+    public void AHandlersChangeOfWhatAWaitingPlaceObservedApartSinceAnEarlierHandlersChangeReachesIsAnnouncedAsAFilterObservingEachElementAnnouncesIt(int echoes, int partnerRank, string? announcedDirectly) =>
+        AssertAnnouncedAlike(announcedDirectly, direct => PartneredAnnouncements(direct, InTurn(("-a", byLabel => ReachBeyond(byLabel, echoes)), ("-b", byLabel => byLabel["partner"].Rank = partnerRank))));
 
     [TestMethod]
     [DataRow(7, false)]
@@ -737,7 +792,7 @@ public class SharedChangeRuns
         a.OnNextRankRead(() => source.Remove(b));
         var readsBefore = b.Reads;
         shared.Rank = -1;
-        Assert.AreEqual(readsBefore, b.Reads, "the filter evaluated its predicate for an element which had left");
+        Assert.AreEqual(readsBefore + 1, b.Reads, "the filter did not evaluate its predicate once for an element which left as the shared change was taken, the take committing before the leaving is taken");
         CollectionAssert.AreEqual(new[] { a }, query.ToList(), "the filter does not hold what its source does");
     }
 
@@ -796,10 +851,10 @@ public class SharedChangeRuns
         }));
 
     [TestMethod]
-    [DataRow(3)]
-    [DataRow(12)]
-    public void ChangesAfterASharedChangeInWhichAWaitingPlaceCameToBeObservedApartAreAnnouncedAsAFilterObservingEachElementAnnouncesThem(int echoes) =>
-        AssertAnnouncedAlike(direct => PartneredAnnouncements(direct, InTurn(("-a", byLabel => ReachBeyond(byLabel, echoes))), (byLabel, shared) =>
+    [DataRow(3, null)]
+    [DataRow(12, "-a -b -y -c no fault  then +y -y +c +a +b +y -c -y no fault a,b")]
+    public void ChangesAfterASharedChangeInWhichAWaitingPlaceCameToBeObservedApartAreAnnouncedAsAFilterObservingEachElementAnnouncesThem(int echoes, string? announcedDirectly) =>
+        AssertAnnouncedAlike(announcedDirectly, direct => PartneredAnnouncements(direct, InTurn(("-a", byLabel => ReachBeyond(byLabel, echoes))), (byLabel, shared) =>
         {
             byLabel["partner"].Rank = 10;
             byLabel["y"].Other = 0;
@@ -814,7 +869,7 @@ public class SharedChangeRuns
         }));
 
     [TestMethod]
-    [DataRow(true, "-a -b -y -c no fault  then +a +b +y +c no fault a,b,y,c")]
+    [DataRow(true, "-a -b -y -c no fault  then +y +a +b +c no fault a,b,y,c")]
     [DataRow(false, "-a -b -y -c no fault  then +a +b +c +y no fault a,b,y,c")]
     public void ASharedChangeAPlaceObservedApartMakesAsItIsEvaluatedForAChangeOfItsOwnIsOrderedByWhatTheTakeSeesAtItsTurnAsCodeOutsideTheTakeChangingStateInTheSamePropagationIs(bool observesElementsDirectly, string announced) =>
         Assert.AreEqual(announced, PartneredAnnouncements(observesElementsDirectly, (_, _) => { }, (byLabel, shared) =>
@@ -825,10 +880,10 @@ public class SharedChangeRuns
         }), "a shared change a place observed apart made as it was evaluated for a change of its own was not ordered as the exception for code outside the take orders it");
 
     [TestMethod]
-    [DataRow(10)]
-    [DataRow(1)]
-    public void AChangeAfterASharedChangeOfAPlaceObservedApartWhichNeverSettledIsAnnouncedAsAFilterObservingEachElementAnnouncesIt(int changedRank) =>
-        AssertAnnouncedAlike(direct => PartneredAnnouncements(direct, InTurn(("-a", byLabel => ReachBeyond(byLabel, 12))), (byLabel, _) =>
+    [DataRow(10, "-a -b -y -c no fault  then never settled ")]
+    [DataRow(1, "-a -b -y -c no fault  then never settled ")]
+    public void AChangeAfterASharedChangeOfAPlaceObservedApartWhichNeverSettledIsAnnouncedAsAFilterObservingEachElementAnnouncesIt(int changedRank, string? announcedDirectly) =>
+        AssertAnnouncedAlike(announcedDirectly, direct => PartneredAnnouncements(direct, InTurn(("-a", byLabel => ReachBeyond(byLabel, 12))), (byLabel, _) =>
         {
             byLabel["y"].Echo(1000);
             byLabel["y"].Rank = changedRank;
@@ -840,7 +895,12 @@ public class SharedChangeRuns
     [DataRow(12, 10)]
     [DataRow(12, 1)]
     public void AHandlersLaterChangeOfAWaitingPlaceObservedApartSinceAnEarlierHandlersChangeWhichNeverSettlesIsAnnouncedAsAFilterObservingEachElementAnnouncesIt(int echoes, int changedRank) =>
-        AssertAnnouncedAlike(direct => PartneredAnnouncements(direct, InTurn(("-a", byLabel => ReachBeyond(byLabel, echoes)), ("-b", byLabel =>
+        AssertAnnouncedAlike((echoes, changedRank) switch
+        {
+            (12, 1) => "-a -b -y -c never settled ",
+            (12, 10) => "-a -b -y -c never settled ",
+            _ => null
+        }, direct => PartneredAnnouncements(direct, InTurn(("-a", byLabel => ReachBeyond(byLabel, echoes)), ("-b", byLabel =>
         {
             byLabel["y"].Echo(1000);
             byLabel["y"].Rank = changedRank;
@@ -854,7 +914,7 @@ public class SharedChangeRuns
 
     [TestMethod]
     public void AHandlersChangeGivingAWaitingPlaceObservedApartAFaultIsAnnouncedAsAFilterObservingEachElementAnnouncesIt() =>
-        AssertAnnouncedAlike(direct => PartneredAnnouncements(direct, InTurn(("-a", byLabel => byLabel["y"].Partner = null)), before: byLabel => byLabel["y"].Other = 1));
+        AssertAnnouncedAlike("-a -b -y -c fault ", direct => PartneredAnnouncements(direct, InTurn(("-a", byLabel => byLabel["y"].Partner = null)), before: byLabel => byLabel["y"].Other = 1));
 
     [TestMethod]
     [DataRow(0, 10)]
@@ -935,7 +995,12 @@ public class SharedChangeRuns
             log.Add(string.Join(",", query.Select(element => labels[element])));
             return string.Join(" ", log);
         }
-        AssertAnnouncedAlike(direct => MixedAnnouncements(direct, echoes, changedRank));
+        AssertAnnouncedAlike((echoes, changedRank) switch
+        {
+            (0, 4) => "Remove 0>-1 [a]>[] Remove 0>-1 [m]>[] Remove 1>-1 [m]>[] Remove 0>-1 [b]>[] no fault ",
+            (3, 4) => "Remove 0>-1 [a]>[] Remove 0>-1 [m]>[] Remove 1>-1 [m]>[] Remove 0>-1 [b]>[] no fault ",
+            _ => null
+        }, direct => MixedAnnouncements(direct, echoes, changedRank));
     }
 
     [TestMethod]
@@ -1091,7 +1156,11 @@ public class SharedChangeRuns
     [DataRow(false)]
     [DataRow(true)]
     public void AChangeOfAnElementWhoseFirstOccurrenceCameToBeObservedApartWhileItsSecondDidNotIsAnnouncedAsAQueryObservingEachElementAnnouncesIt(bool select) =>
-        AssertAnnouncedAlike(direct => BecameMixedAnnouncements(direct, select));
+        AssertAnnouncedAlike(select switch
+        {
+            false => "b Add -1>0 []>[m] Add -1>2 []>[m] Remove 0>-1 [m]>[] Remove 1>-1 [m]>[] then Add -1>0 []>[m] Add -1>2 []>[m] m,b,m",
+            true => "a:3,m:5,b:9,m:5 Replace 1>1 [m:5]>[m:10] Replace 3>3 [m:5]>[m:10] Replace 1>1 [m:10]>[m:5] Replace 3>3 [m:10]>[m:5] then Replace 1>1 [m:5]>[m:10] Replace 3>3 [m:5]>[m:10] a:3,m:10,b:9,m:10"
+        }, direct => BecameMixedAnnouncements(direct, select));
 
     [TestMethod]
     [DataRow(0, 5)]
@@ -1126,7 +1195,12 @@ public class SharedChangeRuns
             log.Add(string.Join(",", query.Select(element => labels[element]).Where(label => !label.StartsWith('f'))));
             return string.Join(" ", log);
         }
-        AssertAnnouncedAlike(direct => GetterAnnouncements(direct, between, partnerRank));
+        AssertAnnouncedAlike((between, partnerRank) switch
+        {
+            (0, 5) => "Remove 0>-1 [a]>[] Remove 0>-1 [m]>[] Remove 1>-1 [m]>[] Add -1>0 []>[m] Add -1>2 []>[m] then no fault m,z,m",
+            (40, 5) => "Remove 0>-1 [a]>[] Remove 0>-1 [m]>[] Remove 41>-1 [m]>[] Add -1>0 []>[m] Add -1>42 []>[m] then no fault m,z,m",
+            _ => null
+        }, direct => GetterAnnouncements(direct, between, partnerRank));
     }
 
     [TestMethod]

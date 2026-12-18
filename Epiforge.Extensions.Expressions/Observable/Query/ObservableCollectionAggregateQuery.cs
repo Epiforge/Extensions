@@ -17,7 +17,7 @@ sealed class ObservableCollectionAggregateQuery<TElement, TAccumulate, TResult>(
             var removedFromCache = observableCollectionQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                observableCollectionQuery.UnsubscribeDependent(observableCollectionQuerySubscription!);
+                observableCollectionQuery.UnsubscribeDependent(observableCollectionQuerySubscription);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -35,7 +35,7 @@ sealed class ObservableCollectionAggregateQuery<TElement, TAccumulate, TResult>(
             {
                 Evaluation = (null, Enumerable.Aggregate(observableCollectionQuery, SeedFactory(), Func, ResultSelector));
             }
-            catch (Exception ex)
+            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
             {
                 Evaluation = (ex, default!);
             }

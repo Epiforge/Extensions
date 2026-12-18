@@ -2,17 +2,55 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableCollectionUsingSyncRootEventuallyQuery<TElement>(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> source, object syncRoot) :
     ObservableCollectionQuery<TElement>(collectionObserver),
-    IObservableQueryDependent
+    IObservableQueryDependent,
+    IThreadPoolWorkItem
 {
-    AsyncProducerConsumerQueue<NotifyCollectionChangedEventArgs>? currentPendingCollectionChangedEvents;
-    [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
-    CancellationTokenSource? currentResetCancellationTokenSource;
-    [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
-    readonly CancellationTokenSource disposedCancellationTokenSource = new();
+    /// <summary>
+    /// How many times applying a change has failed, each failure leaving what this query keeps out of step with its source; a held change carries the count its change was heard under, and is passed over where a failure came since
+    /// </summary>
+    int defects;
+    /// <summary>
+    /// The count of failures the latest change was heard under, so that the first change heard after a failure is taken as a reset to a copy of the source
+    /// </summary>
+    int defectsHeard;
+    /// <summary>
+    /// The count of failures the latest copy of the source applied to put this query right was heard under, so that the query is in step with its source, and shows its source's fault, only while this equals the count of failures
+    /// </summary>
+    int recovered;
+    /// <summary>
+    /// The changes, and the copies of the source for resets, the drain took and has yet to have applied, in order, each with the count of failures it was heard under and, for a copy, whether it puts right a query out of step; applying takes them from here as it runs, so that what is held is not shared with the drain while it is applied
+    /// </summary>
+    readonly ConcurrentQueue<(NotifyCollectionChangedEventArgs Change, List<TElement>? Reset, int Defects, bool Recovering)> held = new();
+    /// <summary>
+    /// Whether a thread of the pool is delivering what is pending, so that another asked to meanwhile leaves it to that one and no change is delivered out of order
+    /// </summary>
+    int draining;
+    /// <summary>
+    /// Whether what <see cref="held"/> holds is owed a delivery, since an interrupt of the thread of the pool cut the last one short
+    /// </summary>
+    int owesDelivery;
+    /// <summary>
+    /// How many deliveries in a row an interrupt has cut short, so that one which every delivery throws, though no thread is interrupted, is reported after so many rather than tried again for good
+    /// </summary>
+    int cutsInARow;
+    /// <summary>
+    /// The first interrupt of the deliveries <see cref="cutsInARow"/> counts, reported once one goes through, so that interrupts met on the pool are told of once, rather than lost
+    /// </summary>
+    ThreadInterruptedException? interruptCut;
     ObservableRangeCollection<TElement>? elements;
-    readonly ConcurrentQueue<AsyncProducerConsumerQueue<NotifyCollectionChangedEventArgs>> pendingCollectionChangedEventsQueue = new();
-    readonly ConcurrentQueue<CancellationTokenSource> resetCancellationTokenSources = new();
-    readonly ConcurrentQueue<List<TElement>> resetElementsQueue = new();
+    /// <summary>
+    /// What flowed with the thread which made this query, which each delivery is made in
+    /// </summary>
+    ExecutionContext? flowing;
+    /// <summary>
+    /// The changes of the source heard and not yet delivered, in order, each as <see cref="held"/> holds it; a plain queue, so that no interrupt of a thread which hears a change leaves the next one waiting
+    /// </summary>
+    readonly ConcurrentQueue<(NotifyCollectionChangedEventArgs Change, List<TElement>? Reset, int Defects, bool Recovering)> pending = new();
+    bool released;
+    /// <summary>
+    /// The number of the last change of the source taken or read, by which a change delivered out of the order the source made it is found
+    /// </summary>
+    long heardNumber;
     ObservableQuerySubscription? sourceSubscription;
 
     public override TElement this[int index] =>
@@ -23,6 +61,9 @@ sealed class ObservableCollectionUsingSyncRootEventuallyQuery<TElement>(Collecti
 
     public override object SyncRoot { get; } = syncRoot;
 
+    private protected override bool IsSynchronizing =>
+        true;
+
     protected override bool Dispose(bool disposing)
     {
         if (disposing)
@@ -30,13 +71,13 @@ sealed class ObservableCollectionUsingSyncRootEventuallyQuery<TElement>(Collecti
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
             {
-                disposedCancellationTokenSource.Cancel();
-                disposedCancellationTokenSource.Dispose();
-                while (resetCancellationTokenSources.TryDequeue(out var resetCancellationTokenSource))
-                    resetCancellationTokenSource.Dispose();
-                source.UnsubscribeDependent(sourceSubscription!);
-                elements!.CollectionChanged -= ElementsCollectionChanged;
-                ((INotifyPropertyChanged)elements!).PropertyChanged -= ElementsPropertyChanged;
+                Volatile.Write(ref released, true);
+                source.UnsubscribeDependent(sourceSubscription);
+                if (elements is not null)
+                {
+                    elements.CollectionChanged -= ElementsCollectionChanged;
+                    ((INotifyPropertyChanged)elements).PropertyChanged -= ElementsPropertyChanged;
+                }
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -50,38 +91,33 @@ sealed class ObservableCollectionUsingSyncRootEventuallyQuery<TElement>(Collecti
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
-        currentPendingCollectionChangedEvents = new();
-        pendingCollectionChangedEventsQueue.Enqueue(currentPendingCollectionChangedEvents);
-        currentResetCancellationTokenSource = new();
-        resetCancellationTokenSources.Enqueue(currentResetCancellationTokenSource);
-        elements = new(source);
+        flowing = ExecutionContext.Capture();
+        elements = new(source.ReadHeld());
+        heardNumber = source.ContentsNumber;
         sourceSubscription = source.SubscribeDependent(this);
         OperationFault = source.OperationFault;
         elements.CollectionChanged += ElementsCollectionChanged;
         ((INotifyPropertyChanged)elements).PropertyChanged += ElementsPropertyChanged;
-        Task.Run(SynchronizationAsync);
     }
 
     void ElementsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
-        OnCollectionChanged(e);
+        OnOwnCollectionChanged(e);
 
     void ElementsPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        OnPropertyChanged(e);
+        OnOwnCollectionPropertyChanged(e);
 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
-        if (e.Action is NotifyCollectionChangedAction.Reset)
-        {
-            resetElementsQueue.Enqueue(source.ToList());
-            currentPendingCollectionChangedEvents = new();
-            pendingCollectionChangedEventsQueue.Enqueue(currentPendingCollectionChangedEvents);
-            var previousResetCancellationTokenSource = currentResetCancellationTokenSource;
-            currentResetCancellationTokenSource = new();
-            resetCancellationTokenSources.Enqueue(currentResetCancellationTokenSource);
-            previousResetCancellationTokenSource!.Cancel();
-        }
-        else
-            currentPendingCollectionChangedEvents!.Enqueue(e);
+        if (!PlaceSourceChange(source, DeliveringNumber, ref heardNumber, ref e))
+            return;
+        var heard = Volatile.Read(ref defects);
+        var recovering = Interlocked.Exchange(ref defectsHeard, heard) != heard;
+        if (recovering)
+            e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
+        if (e.Action != NotifyCollectionChangedAction.Reset && !NamesItsIndices(e))
+            e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
+        pending.Enqueue((e, e.Action is NotifyCollectionChangedAction.Reset ? source.ReadHeld() : null, heard, recovering));
+        QueueDrain();
     }
 
     void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
@@ -89,55 +125,183 @@ sealed class ObservableCollectionUsingSyncRootEventuallyQuery<TElement>(Collecti
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
-            OperationFault = source.OperationFault;
+            if (recovered == Volatile.Read(ref defects))
+                OperationFault = source.OperationFault;
         }
     }
 
-    async Task SynchronizationAsync()
+    /// <summary>
+    /// Applies one change of the source to what this query keeps
+    /// </summary>
+    void Apply(NotifyCollectionChangedEventArgs e, List<TElement>? reset)
     {
-        var disposedCancellationToken = disposedCancellationTokenSource.Token;
-        while (pendingCollectionChangedEventsQueue.TryDequeue(out var pendingCollectionChangeEvents) && resetCancellationTokenSources.TryDequeue(out var resetCancellationTokenSource))
-            using (resetCancellationTokenSource)
-            {
-                try
+        ObservableQuerySeams.Applying?.Invoke(this, e);
+        using var steps = BeginStepsOfOwnCollection();
+        switch (e.Action)
+        {
+            case NotifyCollectionChangedAction.Add:
+                ListEdits.InsertAnnounced(elements!, e.NewStartingIndex, e.NewItems!);
+                break;
+            case NotifyCollectionChangedAction.Move:
+                elements!.MoveRange(e.OldStartingIndex, e.NewStartingIndex, e.OldItems!.Count);
+                break;
+            case NotifyCollectionChangedAction.Remove:
+                elements!.RemoveRange(e.OldStartingIndex, e.OldItems!.Count);
+                break;
+            case NotifyCollectionChangedAction.Replace:
+                ListEdits.ReplaceAnnounced(elements!, e.OldStartingIndex, e.OldItems!, e.NewItems!);
+                break;
+            case NotifyCollectionChangedAction.Reset:
+                elements!.Reset(reset!);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Applies the changes and copies the drain holds, in order, passing over those heard before a failure since; where applying one throws, which only a defect of the library can cause, that is reported and the query shows itself out of step until its next change is taken as a reset to a copy of the source
+    /// </summary>
+    void ApplyHeld()
+    {
+        using var changeHold = HoldOwnChanges();
+        try
+        {
+            while (held.TryDequeue(out var next))
+                if (next.Defects == Volatile.Read(ref defects))
                 {
-                    using var linkedCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(resetCancellationTokenSource.Token, disposedCancellationToken);
-                    while (true)
+                    Apply(next.Change, next.Reset);
+                    if (next.Recovering)
                     {
-                        var e = await pendingCollectionChangeEvents.DequeueAsync(linkedCancellationTokenSource.Token).ConfigureAwait(false);
-                        using (ObservedLock.Enter(SyncRoot!, this, LockKind.SyncRoot))
-                        {
-                            using var changeHold = HoldOwnChanges();
-                            switch (e.Action)
-                            {
-                                case NotifyCollectionChangedAction.Add:
-                                    ListEdits.InsertAnnounced(elements!, e.NewStartingIndex, e.NewItems!);
-                                    break;
-                                case NotifyCollectionChangedAction.Move:
-                                    elements!.MoveRange(e.OldStartingIndex, e.NewStartingIndex, e.OldItems!.Count);
-                                    break;
-                                case NotifyCollectionChangedAction.Remove:
-                                    elements!.RemoveRange(e.OldStartingIndex, e.OldItems!.Count);
-                                    break;
-                                case NotifyCollectionChangedAction.Replace:
-                                    ListEdits.ReplaceAnnounced(elements!, e.OldStartingIndex, e.OldItems!, e.NewItems!);
-                                    break;
-                            }
-                        }
+                        recovered = next.Defects;
+                        OperationFault = source.OperationFault;
+                        AnnounceWholeOwed();
                     }
                 }
-                catch (OperationCanceledException)
+        }
+        catch (Exception ex) when (CutHearing(sourceSubscription, ex))
+        {
+            Interlocked.Increment(ref defects);
+            OweCopy(source, sourceSubscription!, ex);
+            return;
+        }
+        catch (Exception ex) when (ex is not ThreadAbortException)
+        {
+            Interlocked.Increment(ref defects);
+            Report(ex, ObserverFaultKind.LibraryDefect);
+            OperationFault = ReportOutOfStep();
+        }
+    }
+
+    /// <summary>
+    /// Applies what the drain holds under the sync root, yielding whether the drain may go on: not where an interrupt ended the wait for the root, which leaves what is held owed a delivery, unless one has ended so many deliveries in a row, which is reported and leaves what is held for the next change of the source, since an interrupt every delivery meets is no interrupt of a thread anyone owns; anything else thrown, which only a defect of the library can cause, is reported and the drain goes on
+    /// </summary>
+    bool Deliver()
+    {
+        try
+        {
+            using (ObservedLock.Enter(SyncRoot!, this, LockKind.SyncRoot))
+                ApplyHeld();
+        }
+        catch (ThreadInterruptedException ex) when (++cutsInARow >= 64)
+        {
+            cutsInARow = 0;
+            interruptCut = null;
+            Report(new InvalidOperationException("An interrupt cut short waiting for the sync root 64 deliveries in a row, so delivering was given up until the source next changes", ex), ObserverFaultKind.LibraryDefect);
+            return true;
+        }
+        catch (ThreadInterruptedException ex)
+        {
+            interruptCut ??= ex;
+            Interlocked.Exchange(ref owesDelivery, 1);
+            return false;
+        }
+        catch (Exception ex) when (ex is not ThreadAbortException)
+        {
+            Report(ex, ObserverFaultKind.LibraryDefect);
+        }
+        if (cutsInARow != 0)
+        {
+            Report(new InvalidOperationException($"An interrupt of a thread of the pool cut {cutsInARow} {(cutsInARow == 1 ? "delivery" : "deliveries")} short in a row before one went through, so it was met there rather than set again on the thread, whose next wait could be the pool's own", interruptCut), ObserverFaultKind.Interrupt);
+            interruptCut = null;
+        }
+        cutsInARow = 0;
+        return true;
+    }
+
+    /// <summary>
+    /// Delivers each pending change by itself, in order, unless another thread is doing so, going around again where a change arrived as that one finished; where an interrupt cuts a delivery short, the thread of the pool, which has nobody to tell of it, takes it and leaves the rest to a fresh drain
+    /// </summary>
+    void Drain()
+    {
+        while (Interlocked.Exchange(ref draining, 1) == 0)
+        {
+            var isCut = false;
+            try
+            {
+                while (!Volatile.Read(ref released))
                 {
-                    if (disposedCancellationToken.IsCancellationRequested)
-                        return;
-                    resetElementsQueue.TryDequeue(out var resetElements);
-                    using (ObservedLock.Enter(SyncRoot!, this, LockKind.SyncRoot))
+                    if (pending.TryDequeue(out var next))
+                        OwedInterrupts.Leaf((held, next), static holding => holding.held.Enqueue(holding.next));
+                    else if (Interlocked.Exchange(ref owesDelivery, 0) == 0)
+                        break;
+                    if (!Deliver())
                     {
-                        using var changeHold = HoldOwnChanges();
-                        elements!.Reset(resetElements!);
+                        isCut = true;
+                        break;
                     }
                 }
             }
+            finally
+            {
+                Interlocked.Exchange(ref draining, 0);
+            }
+            if (isCut)
+            {
+                QueueDrain();
+                return;
+            }
+            if (Volatile.Read(ref released) || pending.IsEmpty)
+                return;
+        }
+    }
+
+    void IThreadPoolWorkItem.Execute() =>
+        OwedInterrupts.HandedOff(this, static query => query.DrainOnThePool(), false, this);
+
+    /// <summary>
+    /// Drains on the thread of the pool this query was queued to, taking an interrupt which cuts the drain short and queuing a fresh drain
+    /// </summary>
+    void DrainOnThePool()
+    {
+        try
+        {
+            if (flowing is { } context)
+                ExecutionContext.Run(context, static query => ((ObservableCollectionUsingSyncRootEventuallyQuery<TElement>)query!).Drain(), this);
+            else
+                Drain();
+        }
+        catch (ThreadInterruptedException interrupt)
+        {
+            OwedInterrupts.Owe(interrupt);
+            QueueDrain();
+        }
+        catch (Exception ex) when (ex is not ThreadAbortException)
+        {
+            Report(ex, ObserverFaultKind.LibraryDefect);
+        }
+    }
+
+    /// <summary>
+    /// Has a thread of the pool deliver what is pending, which is owed where an interrupt kept it from being asked to
+    /// </summary>
+    void QueueDrain()
+    {
+        try
+        {
+            ThreadPool.UnsafeQueueUserWorkItem(this, false);
+        }
+        catch (ThreadInterruptedException ex) when (OweAgain(ex, QueueDrain))
+        {
+        }
     }
 
     public override string ToString() =>

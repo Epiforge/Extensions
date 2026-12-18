@@ -2,6 +2,7 @@
 
 sealed class ObservableInvocationExpression(ExpressionObserver observer, InvocationExpression invocationExpression, bool deferEvaluation) :
     ObservableExpression(observer, invocationExpression, deferEvaluation),
+    IHousekeepingReporter,
     IObservableExpressionDependent
 {
     const int argumentsChanged = 1;
@@ -22,6 +23,15 @@ sealed class ObservableInvocationExpression(ExpressionObserver observer, Invocat
 
     internal readonly InvocationExpression InvocationExpression = invocationExpression;
 
+    /// <summary>
+    /// Throws where the observer refuses an invocation by what it invokes, which it does for anything but a lambda or a delegate, such as a lambda held as an expression rather than compiled
+    /// </summary>
+    internal static void ThrowIfUnobservable(InvocationExpression invocationExpression)
+    {
+        if (invocationExpression.Expression is not LambdaExpression && !typeof(Delegate).IsAssignableFrom(invocationExpression.Expression.Type))
+            throw new NotSupportedException($"invocation expression expression type {invocationExpression.Expression.GetType().Name} is not supported");
+    }
+
     void CreateObservableExpression()
     {
         switch (InvocationExpression.Expression)
@@ -39,8 +49,6 @@ sealed class ObservableInvocationExpression(ExpressionObserver observer, Invocat
                 if (observableDelegateExpression.Evaluation.Result is Delegate @delegate)
                     observableExpression = observer.GetObservableExpression(@delegate.Target is { } target ? Expression.Call(Expression.Constant(target), @delegate.Method, InvocationExpression.Arguments) : Expression.Call(@delegate.Method, InvocationExpression.Arguments), IsDeferringEvaluation);
                 break;
-            default:
-                throw new NotSupportedException($"invocation expression expression type {InvocationExpression.Expression.GetType().Name} is not supported");
         }
         if (observableExpression is not null && observableExpression.CanChange)
             observableExpressionSubscription = observableExpression.SubscribeDependent(this);
@@ -52,6 +60,15 @@ sealed class ObservableInvocationExpression(ExpressionObserver observer, Invocat
         if (removedFromCache)
             Retire();
         return removedFromCache;
+    }
+
+    internal override void GatherRefused(RefusedRecords gathered)
+    {
+        observableDelegateExpression?.GatherRefused(gathered);
+        if (observableArguments is { } operands)
+            foreach (var operand in operands)
+                operand?.GatherRefused(gathered);
+        observableExpression?.GatherRefused(gathered);
     }
 
     private protected override void TearDown()
@@ -100,25 +117,37 @@ sealed class ObservableInvocationExpression(ExpressionObserver observer, Invocat
     }
 
     /// <summary>
-    /// Rebuilds the body for what changed, yielding whether the evaluation which found the change should go on to evaluate, which it should not while evaluation is deferred
+    /// Rebuilds the body for what changed, yielding whether the evaluation which found the change should go on to evaluate, which it should not while evaluation is deferred; the body before is let go of and then unsubscribed from, and what letting go of it throws is reported once the new body is built, so that it neither keeps the body from being rebuilt nor becomes the node's fault; the body is let go of with this invocation as what reports for it, so that a teardown left to another thread evaluating the body reports what it meets rather than throwing it into that thread's change (R5b)
     /// </summary>
     bool Rebuild(int rebuild)
     {
+        ExceptionDispatchInfo? thrown = null;
         if (observableExpression is not null)
         {
-            if (observableExpressionSubscription is { } observableExpressionDependency)
-                observableExpression.UnsubscribeDependent(observableExpressionDependency);
+            using (BuildingFor.Releasing(this))
+                ReleaseOperand(observableExpression, observableExpressionSubscription, ref thrown);
             observableExpressionSubscription = null;
-            observableExpression.Release();
             observableExpression = null;
         }
         if ((rebuild & delegateChanged) != 0 || observableArguments is not { } faultCheckedArguments || FirstFault(faultCheckedArguments) is null)
             CreateObservableExpression();
+        if (thrown is not null && !ReportsHousekeeping(thrown.SourceException))
+            thrown.Throw();
         return !IsDeferringEvaluation;
+    }
+
+    /// <summary>
+    /// Reports what tearing down a body this invocation let go of met, through the invocation's own dependents, where another thread evaluating the body was left to tear it down, so that it is reported rather than thrown into that thread's change (R5b); where nothing takes the report it is thrown, as it was before
+    /// </summary>
+    void IHousekeepingReporter.ReportHousekeeping(Exception exception, ObserverFaultKind kind, object? subject)
+    {
+        if (!ReportsHousekeeping(exception, kind, subject))
+            ExceptionDispatchInfo.Capture(exception).Throw();
     }
 
     protected override void OnInitialization()
     {
+        ThrowIfUnobservable(InvocationExpression);
         var observableArgumentsList = new List<ObservableExpression>();
         try
         {
@@ -143,26 +172,12 @@ sealed class ObservableInvocationExpression(ExpressionObserver observer, Invocat
         }
         catch (Exception ex)
         {
-            if (observableExpression is not null)
-            {
-                if (observableExpressionSubscription is { } observableExpressionDependency)
-                    observableExpression.UnsubscribeDependent(observableExpressionDependency);
-                observableExpression.Release();
-            }
-            if (observableDelegateExpression is not null)
-            {
-                if (observableDelegateExpressionSubscription is { } observableDelegateExpressionDependency)
-                    observableDelegateExpression.UnsubscribeDependent(observableDelegateExpressionDependency);
-                observableDelegateExpression.Release();
-            }
+            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
+            ReleaseOperand(observableExpression, observableExpressionSubscription, ref thrown);
+            ReleaseOperand(observableDelegateExpression, observableDelegateExpressionSubscription, ref thrown);
             for (int i = 0, ii = observableArgumentsList.Count; i < ii; ++i)
-            {
-                var observableArgument = observableArgumentsList[i];
-                if (observableArgumentSubscriptions?[i] is { } observableArgumentDependency)
-                    observableArgument.UnsubscribeDependent(observableArgumentDependency);
-                observableArgument.Release();
-            }
-            ExceptionDispatchInfo.Capture(ex).Throw();
+                ReleaseOperand(observableArgumentsList[i], observableArgumentSubscriptions?[i], ref thrown);
+            thrown?.Throw();
         }
     }
 }

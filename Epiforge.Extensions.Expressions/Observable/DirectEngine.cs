@@ -11,7 +11,11 @@ sealed class DirectEngine
     internal DirectEngine(ExpressionObserver observer)
     {
         this.observer = observer;
+        Values = new(observer);
+        Owed = new(Values);
         IsThreadSafe = observer.IsThreadSafe;
+        DirectSubscriptions = new(IsThreadSafe) { Owed = Owed };
+        SourceNotifications = new(IsThreadSafe) { Owed = Owed };
         ObservesElementsDirectly = observer.ObservesElementsDirectly;
         optimizer = observer.Optimizer;
         TraceLogger = observer.Logger is { } logger ? new GuardedLogger(logger) : null;
@@ -21,27 +25,43 @@ sealed class DirectEngine
     /// <summary>
     /// Instantiates an engine for a collection observer given an expression observer of another kind, which writes traces through that observer's logger but neither observes lambdas directly nor has queries observe their elements themselves, having no observer of this library to own what it would build, so that the queries build an observation of each element through the observer they were given
     /// </summary>
-    internal DirectEngine(IExpressionObserver policy) =>
+    internal DirectEngine(IExpressionObserver policy)
+    {
+        Values = new(null);
+        Owed = new(Values);
+        DirectSubscriptions = new(policy.IsThreadSafe) { Owed = Owed };
+        SourceNotifications = new(policy.IsThreadSafe) { Owed = Owed };
         TraceLogger = policy.Logger is { } logger ? new GuardedLogger(logger) : null;
+    }
 
     readonly ConditionalWeakTable<LambdaExpression, DirectEvaluator> compiledLambdas = [];
     readonly ConditionalWeakTable<LambdaExpression, DirectEvaluator> compiledOptimizedLambdas = [];
+    ConcurrentDictionary<Expression, Delegate>? compiledTransforms;
     DirectSubscriptionAnalyzer? directSubscriptionAnalyzer;
+    ConcurrentDictionary<Expression, LambdaExpression>? stableKeySelectors;
 
-    internal readonly DirectSubscriptionRegistry DirectSubscriptions = new();
+    internal readonly DirectSubscriptionRegistry DirectSubscriptions;
     /// <summary>
     /// The listeners of the queries using this engine which observe their elements themselves and have listened to one, each held weakly so that a query let go of without being disposed is not kept alive by its engine
     /// </summary>
-    readonly ConditionalWeakTable<Query.IElementListener, object> elementListeners = [];
     /// <summary>
     /// The expression observer which owns the observations this engine builds, which is none for an engine reading the policy of an expression observer of another kind, since such an engine builds none
     /// </summary>
     readonly ExpressionObserver? observer;
+
+    /// <summary>
+    /// Disposes of the values what this engine built made, by the options of the expression observer which owns what it builds, once nothing using this engine can hold them
+    /// </summary>
+    internal readonly MadeValues Values;
     /// <summary>
     /// The expression observer's optimizer, memoized as that observer holds it, so that a lambda compiled here is the expression that observer's graph would observe
     /// </summary>
     readonly Func<Expression, Expression>? optimizer;
-    internal readonly SourceNotificationRegistry SourceNotifications = new();
+    /// <summary>
+    /// What interrupts of threads kept the observations this engine built, and the queries using it, from doing, which the next thread to use it does again
+    /// </summary>
+    internal readonly OwedWork Owed;
+    internal readonly SourceNotificationRegistry SourceNotifications;
 
     /// <summary>
     /// Gets whether the observations built here are shared between threads, as the expression observer says
@@ -64,49 +84,33 @@ sealed class DirectEngine
     internal bool UseObservationAcceleration { get; }
 
     /// <summary>
-    /// Adds a listener of a query which observes its elements itself to those a change one of them hears past what a handler throws is given again
+    /// Yields a lambda a query is to observe for its elements, throwing <see cref="NotSupportedException"/>, or whatever else building an observation of it throws, where this library's expression observer refuses a part of it, so that the query refuses the lambda as it is built rather than for each element, as a single observation refuses it; an engine reading the policy of an expression observer of another kind refuses nothing, as what that observer refuses is its own to say
     /// </summary>
-    internal void AddElementListener(Query.IElementListener listener) =>
-        elementListeners.AddOrUpdate(listener, listener);
-
-    /// <summary>
-    /// Gives a change an element announced, which a listener of a query observing its elements itself heard and which a handler of that query threw for, to every other listener of the queries using this engine and to this engine's registrations with the element, since the exception leaves the element's raising of the change before they are called; what they throw is let go of, the exception being thrown being the first, which the listener rethrows
-    /// </summary>
-    /// <remarks>
-    /// What heard the change before the listener which threw hears it again, which finds nothing to have changed. A query which does not hold the element finds no element which is that object and does nothing more
-    /// </remarks>
-    internal void HearPastThrow(Query.IElementListener thrower, object sender, PropertyChangedEventArgs e)
+    internal TLambda Observable<TLambda>(TLambda lambdaExpression)
+        where TLambda : LambdaExpression
     {
-        foreach (var (listener, _) in elementListeners)
-            if (!ReferenceEquals(listener, thrower))
-                try
-                {
-                    listener.HearAgain(sender, e);
-                }
-                catch
-                {
-                }
-        try
-        {
-            DirectSubscriptions.HearAgain(sender, e);
-        }
-        catch
-        {
-        }
-        try
-        {
-            SourceNotifications.HearAgain(sender, e);
-        }
-        catch
-        {
-        }
+        if (observer is not null)
+            ExpressionObserver.ThrowIfUnobservable(lambdaExpression);
+        return lambdaExpression;
     }
 
     /// <summary>
-    /// Removes a listener of a query which observes its elements itself from those a change heard past what a handler throws is given again
+    /// Yields one of the engine's caches of lambdas by structure, made the first time it is used; such a cache is the engine's, and never the process's, since what it keeps holds whatever the consumer's lambdas do, which is to be let go of as the observer is
     /// </summary>
-    internal void RemoveElementListener(Query.IElementListener listener) =>
-        elementListeners.Remove(listener);
+    static ConcurrentDictionary<Expression, TValue> Cache<TValue>(ref ConcurrentDictionary<Expression, TValue>? cache) =>
+        Volatile.Read(ref cache) ?? Interlocked.CompareExchange(ref cache, new(ExpressionEqualityComparer.Default), null) ?? cache;
+
+    /// <summary>
+    /// Yields the delegate compiled of a transform, one for every transform equal in structure where every constant it holds compares by value
+    /// </summary>
+    internal Func<TResult, TTransform> CompiledTransform<TResult, TTransform>(Expression<Func<TResult, TTransform>> transform, Func<Expression<Func<TResult, TTransform>>, Func<TResult, TTransform>> compile) =>
+        ExpressionKeyStability.IsStable(transform) ? (Func<TResult, TTransform>)Cache(ref compiledTransforms).GetOrAdd(transform, static (each, compile) => compile((Expression<Func<TResult, TTransform>>)each), compile) : compile(transform);
+
+    /// <summary>
+    /// Yields one instance for every key selector equal in structure where every constant it holds compares by value, so that a caller writing a selector which captures nothing where it is used still shares one compilation, since the observer's caches of optimized and compiled lambdas match by reference; a selector holding a closure is used as it is and never retained
+    /// </summary>
+    internal Expression<Func<TElement, IComparable>> SharedKeySelector<TElement>(Expression<Func<TElement, IComparable>> keySelector) =>
+        ExpressionKeyStability.IsStable(keySelector) ? (Expression<Func<TElement, IComparable>>)Cache(ref stableKeySelectors).GetOrAdd(keySelector, keySelector) : keySelector;
 
     /// <summary>
     /// Compiles a lambda for direct subscription, from the expression the optimizer produces where one is configured and the caller has not asked for it to be left alone, so that both mechanisms observe the same expression; the two forms are cached apart because one lambda can be observed either way
@@ -122,7 +126,7 @@ sealed class DirectEngine
             return evaluator;
         var observed = InvocationReducer.Reduce(optimizing ? (LambdaExpression)optimizer!(lambdaExpression) : lambdaExpression);
         evaluator = Compile<TArgument, TResult>(lambdaExpression, observed, null);
-        compiled.AddOrUpdate(lambdaExpression, evaluator);
+        OwedInterrupts.Leaf((compiled, lambdaExpression, evaluator), static caching => caching.compiled.AddOrUpdate(caching.lambdaExpression, caching.evaluator));
         return evaluator;
     }
 
@@ -154,16 +158,24 @@ sealed class DirectEngine
                 TraceLogger?.LogDebug(EventIds.Epiforge_Extensions_Expressions_SubexpressionsNotShared, "{Expression} does not share {Subexpressions}, which read none of its parameters, and each of its observations will evaluate them itself, because with them shared it could not be observed directly", observed, Subexpressions(found.Components));
         }
         var state = Expression.Parameter(typeof(object[]), "state");
-        var (linkOffset, reachedOffset, valueOffset) = DirectEvaluator.Offsets(plan.Held.Count + 2 * plan.Recaptured.Count, plan.Links.Count, plan.DeferredGroups.Count);
-        var rewriter = new FixedSubexpressionRewriter(state, linkOffset, reachedOffset, valueOffset, plan.DeferredGroups, plan.Links, plan.Held, plan.Recaptured, shared);
-        var body = rewriter.Visit(observedBody)!;
+        var unitPins = FixedSubexpressionRewriter.UnitPinsOf(observedBody, parameter);
+        var remakeSlots = RemakeSlotsOf(plan);
+        var recordCount = plan.Held.Count + 2 * plan.Recaptured.Count + unitPins.Count + (remakeSlots.Length == 0 ? 0 : 1);
+        var armCount = sharing is not null || recordCount == 0 && !FixedSubexpressionRewriter.ReadsFixedOrShared(observedBody) ? 0 : FixedSubexpressionRewriter.ArmsIn(observedBody);
+        var (linkOffset, reachedOffset, armOffset, valueOffset) = DirectEvaluator.Offsets(recordCount, plan.Links.Count, plan.DeferredGroups.Count, armCount);
+        var rewriter = new FixedSubexpressionRewriter(state, linkOffset, reachedOffset, valueOffset, plan.DeferredGroups, plan.Links, plan.Held, plan.Recaptured, unitPins, shared, armOffset, armCount, remakeSlots, remakeSlots.Length == 0 ? -1 : recordCount);
+        var (body, releases, pinReleases, partReleases) = rewriter.PlaceArmMarks(rewriter.Visit(observedBody)!);
         if (sharing is not null)
             body = sharing.Collect(body);
         var fixedSubexpressions = rewriter.FixedSubexpressions;
         var subscriptions = plan.Subscriptions;
         var sites = new DirectSubscriptionSite[subscriptions.Count];
         for (var i = 0; i < sites.Length; ++i)
-            sites[i] = Site(subscriptions[i], observedBody, parameter, fixedSubexpressions, valueOffset, plan.Links);
+            sites[i] = Site(subscriptions[i], observedBody, parameter, fixedSubexpressions, valueOffset, plan.Links, rewriter.OwnEqualReads);
+        if (remakeSlots.Length != 0)
+            for (var i = 0; i < sites.Length; ++i)
+                if (sites[i].IsOfContents && sites[i].Link < 0 && sites[i].Source is { } source && RemakeBitsOf(plan.Held, remakeSlots, source) is var bits && bits != 0)
+                    sites[i] = sites[i] with { RemakeBits = bits };
         Func<Delegate>? settlerFactory = null;
         if (plan.Links.Count > 0)
         {
@@ -175,15 +187,126 @@ sealed class DirectEngine
             var settle = rewriter.Settle(observedBody, linkGroups);
             settlerFactory = () => CompileEvaluation<TArgument, object?>(settle, parameter, state);
         }
+        var ownValueCount = fixedSubexpressions.Count;
         for (var i = 0; i < shared.Length; ++i)
         {
             shared[i].ValueOffset = valueOffset + fixedSubexpressions.Count;
             fixedSubexpressions.AddRange(shared[i].Evaluator.FixedSubexpressions);
         }
+        if (shared.Length > 0)
+            LinkEqualReads(fixedSubexpressions, ownValueCount, shared, valueOffset, rewriter.OwnEqualReads);
         for (var i = 0; i < shared.Length; ++i)
             shared[i].Slot = valueOffset + fixedSubexpressions.Count + 2 * i;
-        return new DirectEvaluator<TArgument, TResult>(lambdaExpression, CompileEvaluation<TArgument, TResult>(body, parameter, state), [.. fixedSubexpressions], sites, plan.DeferredGroups.Count, plan.Links.Count, settlerFactory, plan.Held, plan.Recaptured.Count, shared, sharing?.ResultType);
+        var compiled = new DirectEvaluator<TArgument, TResult>(lambdaExpression, CompileEvaluation<TArgument, TResult>(body, parameter, state), [.. fixedSubexpressions], sites, plan.DeferredGroups.Count, plan.Links.Count, settlerFactory, plan.Held, plan.Recaptured.Count, unitPins.Count, plan.Held.Count != 0 || !AreSettled(plan.Recaptured) || !AreSettled(unitPins), shared, sharing?.ResultType, armCount, releases, pinReleases, partReleases, remakeSlots);
+        return compiled;
     }
+
+    /// <summary>
+    /// Finds the held slots of a record whose values the lambda makes from something whose contents the observation is attached to, which a change of those contents makes again
+    /// </summary>
+    static int[] RemakeSlotsOf(DirectSubscriptionPlan plan)
+    {
+        List<int>? slots = null;
+        var held = plan.Held;
+        var subscriptions = plan.Subscriptions;
+        for (var i = 0; i < held.Count; ++i)
+        {
+            if (!held[i].Disposed)
+                continue;
+            for (var j = 0; j < subscriptions.Count; ++j)
+                if (subscriptions[j].Kind is DirectSubscriptionKind.CollectionChanged or DirectSubscriptionKind.DictionaryChanged or DirectSubscriptionKind.DictionaryOrCollectionChanged && subscriptions[j].Source is { } source && Reads(held[i].Expression, source))
+                {
+                    (slots ??= []).Add(i + 1);
+                    break;
+                }
+        }
+        return slots is null ? [] : [.. slots];
+    }
+
+    /// <summary>
+    /// Yields the bits of the held slots made again which a change of the contents of the specified expression's value makes again
+    /// </summary>
+    static long RemakeBitsOf(IReadOnlyList<(Expression Expression, bool Disposed)> held, int[] remakeSlots, Expression source)
+    {
+        var bits = 0L;
+        for (var i = 0; i < remakeSlots.Length; ++i)
+            if (Reads(held[remakeSlots[i] - 1].Expression, source))
+                bits |= DirectRemake.BitOf(i);
+        return bits;
+    }
+
+    /// <summary>
+    /// Determines whether an expression contains one equal to the specified expression
+    /// </summary>
+    static bool Reads(Expression expression, Expression sought)
+    {
+        var finder = new ReadFinder(sought);
+        finder.Visit(expression);
+        return finder.Found;
+    }
+
+    sealed class ReadFinder(Expression sought) :
+        ExpressionVisitor
+    {
+        internal bool Found;
+
+        [return: NotNullIfNotNull(nameof(node))]
+        public override Expression? Visit(Expression? node)
+        {
+            if (Found || node is null)
+                return node;
+            if (ExpressionEqualityComparer.Default.Equals(node, sought))
+            {
+                Found = true;
+                return node;
+            }
+            return base.Visit(node);
+        }
+    }
+
+    /// <summary>
+    /// Gives each read nothing announces, the lambda's own and each its shared subexpressions pin, the slots of the reads equal to it, so that whichever of them an evaluation reaches first pins the value for every other
+    /// </summary>
+    static void LinkEqualReads(List<Expression> reads, int ownValueCount, SharedSubexpression[] shared, int valueOffset, SharedSubexpression.OwnEqualReads ownEqualReads)
+    {
+        int[]? EqualTo(int index)
+        {
+            List<int>? equal = null;
+            for (int i = 0, ii = reads.Count; i < ii; ++i)
+                if (i != index && ExpressionEqualityComparer.Default.Equals(reads[i], reads[index]))
+                    (equal ??= []).Add(valueOffset + i);
+            return equal?.ToArray();
+        }
+        var own = new int[]?[ownValueCount];
+        for (var i = 0; i < own.Length; ++i)
+            own[i] = EqualTo(i);
+        ownEqualReads.Slots = own;
+        for (var i = 0; i < shared.Length; ++i)
+        {
+            var first = shared[i].ValueOffset - valueOffset;
+            var inputs = new int[]?[shared[i].Evaluator.FixedSubexpressions.Length];
+            for (var j = 0; j < inputs.Length; ++j)
+                inputs[j] = EqualTo(first + j);
+            shared[i].EqualReads = inputs;
+        }
+    }
+
+    /// <summary>
+    /// Determines whether every value read once and kept which the reads specified are is settled, as <see cref="IsSettled"/> has it
+    /// </summary>
+    static bool AreSettled(IReadOnlyList<MemberExpression> reads)
+    {
+        for (int i = 0, ii = reads.Count; i < ii; ++i)
+            if (!IsSettled(reads[i]))
+                return false;
+        return true;
+    }
+
+    /// <summary>
+    /// Determines whether a value read once and kept is a field set only as its object was constructed, each field it is read through being one too, so that reading it again through the same object yields it again
+    /// </summary>
+    static bool IsSettled(MemberExpression memberExpression) =>
+        memberExpression.Member is FieldInfo { IsInitOnly: true } && (memberExpression.Expression is not MemberExpression { Member: FieldInfo } through || IsSettled(through));
 
     static string Subexpressions(SharedSubexpression.Component[] components) =>
         string.Join(", ", components.Select(component => component.Expression.ToString()));
@@ -222,7 +345,7 @@ sealed class DirectEngine
         return Expression.Lambda<Func<TArgument, object?[], TResult>>(body, argument, state).Compile();
     }
 
-    static DirectSubscriptionSite Site(DirectSubscription subscription, Expression body, ParameterExpression parameter, List<Expression> fixedSubexpressions, int valueOffset, IReadOnlyList<Expression> links)
+    static DirectSubscriptionSite Site(DirectSubscription subscription, Expression body, ParameterExpression parameter, List<Expression> fixedSubexpressions, int valueOffset, IReadOnlyList<Expression> links, SharedSubexpression.OwnEqualReads? ownEqualReads = null)
     {
         var source = subscription.Source!;
         var forcesNotification = ReferenceEquals(source, body);
@@ -230,22 +353,22 @@ sealed class DirectEngine
             if (ReferenceEquals(links[i], source))
                 return new(subscription, DirectSubscriptionSite.Constant, null, forcesNotification, i);
         for (int i = 0, ii = fixedSubexpressions.Count; i < ii; ++i)
-            if (ReferenceEquals(fixedSubexpressions[i], source))
-                return new(subscription, valueOffset + i, null, forcesNotification, -1);
+            if (ExpressionEqualityComparer.Default.Equals(fixedSubexpressions[i], source))
+                return new(subscription, valueOffset + i, fixedSubexpressions[i], forcesNotification, -1, ownEqualReads, i);
         return source switch
         {
             ParameterExpression parameterExpression when ReferenceEquals(parameterExpression, parameter) => new(subscription, DirectSubscriptionSite.Argument, null, forcesNotification, -1),
             ConstantExpression constantExpression => new(subscription, DirectSubscriptionSite.Constant, constantExpression.Value, forcesNotification, -1),
             UnaryExpression { NodeType: ExpressionType.Quote } unaryExpression => new(subscription, DirectSubscriptionSite.Constant, unaryExpression.Operand, forcesNotification, -1),
-            MemberExpression or UnaryExpression when DirectSubscriptionAnalyzer.IsFixed(source) => Frozen(subscription, source, fixedSubexpressions, valueOffset, forcesNotification),
+            MemberExpression or UnaryExpression when DirectSubscriptionAnalyzer.IsFixed(source) => Frozen(subscription, source, fixedSubexpressions, valueOffset, forcesNotification, ownEqualReads),
             _ => throw new NotSupportedException($"the analyzer planned a subscription to {source}, which the execution path cannot resolve once per observation")
         };
     }
 
-    static DirectSubscriptionSite Frozen(DirectSubscription subscription, Expression fixedExpression, List<Expression> fixedSubexpressions, int valueOffset, bool forcesNotification)
+    static DirectSubscriptionSite Frozen(DirectSubscription subscription, Expression fixedExpression, List<Expression> fixedSubexpressions, int valueOffset, bool forcesNotification, SharedSubexpression.OwnEqualReads? ownEqualReads)
     {
         fixedSubexpressions.Add(fixedExpression);
-        return new(subscription, valueOffset + fixedSubexpressions.Count - 1, null, forcesNotification, -1);
+        return new(subscription, valueOffset + fixedSubexpressions.Count - 1, fixedExpression, forcesNotification, -1, ownEqualReads, fixedSubexpressions.Count - 1);
     }
 
     DirectObservableExpression<TArgument, TResult> Build<TArgument, TResult>(DirectEvaluator evaluator, TArgument argument, object?[] state)
@@ -288,7 +411,7 @@ sealed class DirectEngine
     DirectEvaluator? CompileTypedShared(SharedSubexpression shared)
     {
         var resultType = shared.Body.Type;
-        var evaluator = (DirectEvaluator?)compileTypedSharedMethod.MakeGenericMethod(resultType).Invoke(this, [shared]);
+        var evaluator = (DirectEvaluator?)compileTypedSharedMethod.MakeGenericMethod(resultType).Invoke(this, BindingFlags.DoNotWrapExceptions, null, [shared], null);
         shared.TypedBuild = (Func<DirectEvaluator, object?[], ObservableExpression>)buildTypedSharedMethod.MakeGenericMethod(resultType).CreateDelegate(typeof(Func<DirectEvaluator, object?[], ObservableExpression>), this);
         return evaluator;
     }
@@ -306,8 +429,8 @@ sealed class DirectEngine
         return shared;
     }
 
-    static readonly MethodInfo compileTypedSharedMethod = typeof(DirectEngine).GetMethod(nameof(CompileTypedSharedOf), BindingFlags.Instance | BindingFlags.NonPublic)!;
-    static readonly MethodInfo buildTypedSharedMethod = typeof(DirectEngine).GetMethod(nameof(BuildTypedShared), BindingFlags.Instance | BindingFlags.NonPublic)!;
+    static readonly MethodInfo compileTypedSharedMethod = OwedInterrupts.Once(static () => typeof(DirectEngine).GetMethod(nameof(CompileTypedSharedOf), BindingFlags.Instance | BindingFlags.NonPublic)!);
+    static readonly MethodInfo buildTypedSharedMethod = OwedInterrupts.Once(static () => typeof(DirectEngine).GetMethod(nameof(BuildTypedShared), BindingFlags.Instance | BindingFlags.NonPublic)!);
 
     internal ObservableExpression BuildShared(DirectEvaluator evaluator, object?[] values)
     {
@@ -317,21 +440,20 @@ sealed class DirectEngine
     }
 
     /// <summary>
+    /// Prepares the slots of a single observation's values which nothing announces, each left unresolved, to be read when an evaluation, an attachment or the taking of a shared subexpression first reaches it
+    /// </summary>
+    static void Pin(DirectEvaluator evaluator, object?[] state) =>
+        Array.Fill(state, DirectObservableExpression.Unresolved, evaluator.ValueOffset, evaluator.FixedSubexpressions.Length);
+
+    /// <summary>
     /// Observes a lambda for an argument by subscribing directly to its change sources, yielding nothing where this engine does not observe lambdas so or the lambda cannot be observed so
     /// </summary>
     internal DirectObservableExpression<TArgument, TResult>? DirectObservation<TArgument, TResult>(Expression<Func<TArgument, TResult>> lambdaExpression, TArgument argument, bool optimize)
     {
         if (!UseObservationAcceleration || CompiledLambda(lambdaExpression, optimize) is not { Sites: not null } evaluator)
             return null;
-        var fixedSubexpressions = evaluator.FixedSubexpressions;
         var state = evaluator.CreateState();
-        if (fixedSubexpressions.Length > 0)
-        {
-            var resolutionArgument = (object?)argument;
-            var valueOffset = evaluator.ValueOffset;
-            for (var i = 0; i < fixedSubexpressions.Length; ++i)
-                state[valueOffset + i] = DirectObservableExpression.Resolve(fixedSubexpressions[i], resolutionArgument);
-        }
+        Pin(evaluator, state);
         var directObservableExpression = Build<TArgument, TResult>(evaluator, argument, state);
         directObservableExpression.Initialize();
         directObservableExpression.TakeFirstEvaluation();
@@ -343,15 +465,8 @@ sealed class DirectEngine
     /// </summary>
     internal DirectObservableExpression<TArgument, TResult> ObserveComparing<TArgument, TResult>(DirectEvaluator comparing, TArgument argument)
     {
-        var fixedSubexpressions = comparing.FixedSubexpressions;
         var state = comparing.CreateState();
-        if (fixedSubexpressions.Length > 0)
-        {
-            var resolutionArgument = (object?)argument;
-            var valueOffset = comparing.ValueOffset;
-            for (var i = 0; i < fixedSubexpressions.Length; ++i)
-                state[valueOffset + i] = DirectObservableExpression.Resolve(fixedSubexpressions[i], resolutionArgument);
-        }
+        Pin(comparing, state);
         var directObservableExpression = BuildComparing<TArgument, TResult>(comparing, argument, state);
         directObservableExpression.Initialize();
         directObservableExpression.TakeFirstEvaluation();

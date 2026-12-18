@@ -5,35 +5,68 @@ class DirectEvaluator
     internal static readonly DirectEvaluator Ineligible = new();
 
     /// <summary>
-    /// Yields where the links, the marks of the deferred groups reached and the resolved values begin in the state of an observation, which the held slots begin, so that the evaluation can be compiled against them before the resolved values have been counted
+    /// What an evaluation writes in the mark of an arm of a branch once the branch has decided which arm to take, which entering the arm overwrites, so that an arm whose mark holds this once the evaluation has returned or thrown was decided against
     /// </summary>
-    internal static (int Link, int Reached, int Value) Offsets(int heldCount, int linkCount, int deferredGroupCount) =>
-        (heldCount, heldCount + 2 * linkCount, heldCount + 2 * linkCount + deferredGroupCount);
+    internal static readonly object ArmDecided = new();
+
+    /// <summary>
+    /// What an evaluation writes in the mark of an arm of a branch as it enters the arm
+    /// </summary>
+    internal static readonly object ArmEntered = new();
+
+    /// <summary>
+    /// Where the state of an observation of a lambda which holds what it makes keeps the record those held slots are read from: the observation's own state, for a single observation, or a unit's record, for an element listener, which sets it before each evaluation
+    /// </summary>
+    internal const int RecordSlot = 0;
+
+    /// <summary>
+    /// Yields how many slots a record of what a lambda holds takes, the slot <see cref="RecordSlot"/> names first and then the held slots, or none where the lambda holds nothing
+    /// </summary>
+    internal static int RecordLength(int heldCount) =>
+        heldCount == 0 ? 0 : heldCount + 1;
+
+    /// <summary>
+    /// Yields where the links, the marks of the deferred groups reached, the marks of the arms of branches and the resolved values begin in the state of an observation, which the record's run begins, so that the evaluation can be compiled against them before the resolved values have been counted
+    /// </summary>
+    internal static (int Link, int Reached, int Arm, int Value) Offsets(int heldCount, int linkCount, int deferredGroupCount, int armCount) =>
+        (RecordLength(heldCount), RecordLength(heldCount) + 2 * linkCount, RecordLength(heldCount) + 2 * linkCount + deferredGroupCount, RecordLength(heldCount) + 2 * linkCount + deferredGroupCount + armCount);
 
     DirectEvaluator()
     {
         DeferredSites = [];
         DisposedHeldSlots = [];
+        RemakeSlots = [];
+        WaitingSlot = -1;
         FixedSubexpressions = [];
         LambdaExpression = null!;
         LinkSites = [];
+        PartReleases = [];
+        PinReleases = [];
+        Releases = [];
         ResultType = null!;
         Shared = [];
     }
 
-    private protected DirectEvaluator(LambdaExpression lambdaExpression, Expression[] fixedSubexpressions, DirectSubscriptionSite[] sites, int deferredGroupCount, int linkCount, Func<Delegate>? settlerFactory, IReadOnlyList<(Expression Expression, bool Disposed)> held, int recapturedCount, SharedSubexpression[] shared, Type? sharedType)
+    private protected DirectEvaluator(LambdaExpression lambdaExpression, Expression[] fixedSubexpressions, DirectSubscriptionSite[] sites, int deferredGroupCount, int linkCount, Func<Delegate>? settlerFactory, IReadOnlyList<(Expression Expression, bool Disposed)> held, int recapturedCount, int unitPinCount, bool recordCanDrift, SharedSubexpression[] shared, Type? sharedType, int armCount, (int Slot, int Span, int[][] Paths)[] releases, (int Pin, int[][] Paths)[] pinReleases, (int Part, int[][] Paths)[] partReleases, int[] remakeSlots)
     {
+        ArmCount = armCount;
+        PartReleases = partReleases;
+        PinReleases = pinReleases;
         DeferredGroupCount = deferredGroupCount;
         DefersShared = Array.Exists(shared, subexpressions => !subexpressions.Eager);
         LambdaExpression = lambdaExpression;
         FixedSubexpressions = fixedSubexpressions;
         HeldCount = held.Count + 2 * recapturedCount;
+        RecordCount = HeldCount + unitPinCount + (remakeSlots.Length == 0 ? 0 : 1);
+        RemakeSlots = remakeSlots;
+        WaitingSlot = remakeSlots.Length == 0 ? -1 : RecordCount;
+        RecordCanDrift = recordCanDrift;
         IsShared = sharedType is not null;
         ResultType = sharedType ?? lambdaExpression.Body.Type;
         var disposedHeldSlots = new List<int>();
         for (var i = 0; i < held.Count; ++i)
             if (held[i].Disposed)
-                disposedHeldSlots.Add(i);
+                disposedHeldSlots.Add(i + 1);
         DisposedHeldSlots = [.. disposedHeldSlots];
         LinkCount = linkCount;
         var deferredSites = new List<int>();
@@ -45,11 +78,12 @@ class DirectEvaluator
                 deferredSites.Add(i);
         DeferredSites = [.. deferredSites];
         LinkSites = [.. linkSites];
+        Releases = releases;
         settler = settlerFactory;
         Shared = shared;
         Sites = sites;
         ValueCount = fixedSubexpressions.Length + 2 * shared.Length;
-        (LinkOffset, ReachedOffset, ValueOffset) = Offsets(HeldCount, linkCount, deferredGroupCount);
+        (LinkOffset, ReachedOffset, ArmOffset, ValueOffset) = Offsets(RecordCount, linkCount, deferredGroupCount, armCount);
         AttachedLinkOffset = LinkOffset + linkCount;
         LinkAttachmentOffset = ValueOffset + ValueCount;
         DeferredAttachmentOffset = LinkAttachmentOffset + LinkSites.Length;
@@ -60,6 +94,31 @@ class DirectEvaluator
     /// What settles the links an evaluation did not reach, or until it is first needed what compiles it, so that a lambda none of whose evaluations leaves a link behind never compiles it
     /// </summary>
     object? settler;
+
+    /// <summary>
+    /// How many arms of branches the evaluation marks, each with a slot of the state from <see cref="ArmOffset"/>, which none is where the lambda holds nothing
+    /// </summary>
+    internal readonly int ArmCount;
+
+    /// <summary>
+    /// Where the marks of the arms of branches begin in the state of an observation
+    /// </summary>
+    internal readonly int ArmOffset;
+
+    /// <summary>
+    /// The slots of the record a unit lets go of once its evaluation decided against every branch they lie in: where each begins, how many slots it takes and, for each place the lambda reads it, the arms of branches that place lies in, from the outermost; a slot read in some place outside every branch is not here, since it is never let go of so
+    /// </summary>
+    internal readonly (int Slot, int Span, int[][] Paths)[] Releases;
+
+    /// <summary>
+    /// The shared subexpressions an element listener's unit lets go of once its evaluation decided against every branch they are read in, each by its index in <see cref="Shared"/>, with, for each place the lambda reads it, the arms of branches that place lies in; one read in some place outside every branch is not among them
+    /// </summary>
+    internal readonly (int Part, int[][] Paths)[] PartReleases;
+
+    /// <summary>
+    /// The lambda's own values nothing announces which an element listener's unit lets go of once its evaluation decided against every branch they are read in, each by its index in <see cref="FixedSubexpressions"/>, with, for each place the lambda reads it, the arms of branches that place lies in; one read in some place outside every branch is not among them
+    /// </summary>
+    internal readonly (int Pin, int[][] Paths)[] PinReleases;
 
     /// <summary>
     /// Where what each link is attached to begins in the state of an observation, one slot to a link
@@ -79,6 +138,25 @@ class DirectEvaluator
     /// </summary>
     internal readonly bool DefersShared;
     internal readonly int HeldCount;
+    /// <summary>
+    /// How many slots the record of one unit has after <see cref="RecordSlot"/>: the held slots, then the values nothing announces which the lambda reads through its parameter, each pinned for the unit when an evaluation of the unit first reaches it
+    /// </summary>
+    internal readonly int RecordCount;
+
+    /// <summary>
+    /// The held slots of the record whose values are made again when the contents of something they were made from announce a change, each standing for the bit <see cref="DirectRemake.BitOf"/> gives its place
+    /// </summary>
+    internal readonly int[] RemakeSlots;
+
+    /// <summary>
+    /// The slot of the record keeping the values held slots made again replaced or found equal until they are disposed of, the last of the record, or -1 where no slot is made again
+    /// </summary>
+    internal readonly int WaitingSlot;
+
+    /// <summary>
+    /// Whether the record of a unit holds something which a second occurrence of the unit's element, read afresh, could find otherwise without any announcement: a value made and held, or a value read once and kept which is not a field set only as its object was constructed
+    /// </summary>
+    internal readonly bool RecordCanDrift;
     internal readonly int[] DisposedHeldSlots;
     /// <summary>
     /// Whether the lambda is a shared subexpression, whose one observation notifies every observation reading it rather than announcing to a consumer
@@ -127,11 +205,26 @@ class DirectEvaluator
         if (StateCount == 0)
             return [];
         var state = new object?[StateCount];
-        for (var i = 0; i < HeldCount; ++i)
-            state[i] = DirectObservableExpression.Unresolved;
+        if (RecordCount != 0)
+        {
+            state[RecordSlot] = state;
+            for (var i = 1; i <= RecordCount; ++i)
+                state[i] = DirectObservableExpression.Unresolved;
+        }
         for (int i = ValueOffset + FixedSubexpressions.Length, ii = ValueOffset + ValueCount; i < ii; ++i)
             state[i] = DirectObservableExpression.Unresolved;
         return state;
+    }
+
+    /// <summary>
+    /// Makes a record of what a lambda holds for one unit of an element listener, every held slot unresolved
+    /// </summary>
+    internal object?[] CreateRecord()
+    {
+        var record = new object?[RecordLength(RecordCount)];
+        for (var i = 1; i < record.Length; ++i)
+            record[i] = DirectObservableExpression.Unresolved;
+        return record;
     }
 
     /// <summary>
@@ -159,8 +252,8 @@ class DirectEvaluator
 sealed class DirectEvaluator<TArgument, TResult> :
     DirectEvaluator
 {
-    internal DirectEvaluator(LambdaExpression lambdaExpression, Func<TArgument, object?[], TResult> evaluate, Expression[] fixedSubexpressions, DirectSubscriptionSite[] sites, int deferredGroupCount, int linkCount, Func<Delegate>? settlerFactory, IReadOnlyList<(Expression Expression, bool Disposed)> held, int recapturedCount, SharedSubexpression[] shared, Type? sharedType) :
-        base(lambdaExpression, fixedSubexpressions, sites, deferredGroupCount, linkCount, settlerFactory, held, recapturedCount, shared, sharedType) =>
+    internal DirectEvaluator(LambdaExpression lambdaExpression, Func<TArgument, object?[], TResult> evaluate, Expression[] fixedSubexpressions, DirectSubscriptionSite[] sites, int deferredGroupCount, int linkCount, Func<Delegate>? settlerFactory, IReadOnlyList<(Expression Expression, bool Disposed)> held, int recapturedCount, int unitPinCount, bool recordCanDrift, SharedSubexpression[] shared, Type? sharedType, int armCount, (int Slot, int Span, int[][] Paths)[] releases, (int Pin, int[][] Paths)[] pinReleases, (int Part, int[][] Paths)[] partReleases, int[] remakeSlots) :
+        base(lambdaExpression, fixedSubexpressions, sites, deferredGroupCount, linkCount, settlerFactory, held, recapturedCount, unitPinCount, recordCanDrift, shared, sharedType, armCount, releases, pinReleases, partReleases, remakeSlots) =>
         Evaluate = evaluate;
 
     internal readonly Func<TArgument, object?[], TResult> Evaluate;

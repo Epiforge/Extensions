@@ -19,8 +19,11 @@ sealed class ObservableCollectionAllQuery<TElement>(CollectionObserver collectio
             var removedFromCache = observableCollectionQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                Unscoped(unmatched!).UnsubscribeDependent(unmatchedSubscription!);
-                unmatched!.Dispose();
+                if (unmatched is not null)
+                {
+                    Unscoped(unmatched).UnsubscribeDependent(unmatchedSubscription);
+                    unmatched.Dispose();
+                }
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -29,7 +32,7 @@ sealed class ObservableCollectionAllQuery<TElement>(CollectionObserver collectio
     }
 
     void Evaluate() =>
-        Evaluation = unmatched!.OperationFault is { } unmatchedFault ? (unmatchedFault, default) : (null, unmatched.Count == 0);
+        Evaluation = unmatched!.OperationFault is { } unmatchedFault ? (unmatchedFault, default) : (null, ((ObservableCollectionQuery<TElement>)Unscoped(unmatched)).HeldCount == 0);
 
     protected override void OnInitialization()
     {

@@ -67,13 +67,20 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
     }
 
     readonly object access = new();
-    readonly IEqualityComparer<TElement> elementComparer = EqualityComparer<TElement>.Default;
+    /// <summary>
+    /// The number of the last change of the source taken or read, by which a change delivered out of the order the source made it is found
+    /// </summary>
+    long heardNumber;
     int liveEnumerations;
     bool released;
     /// <summary>
     /// The results in order, which an enumeration reads where they are rather than a copy of them, so that enumerating copies nothing unless they change while it is under way
     /// </summary>
     List<TResult> results = [];
+    /// <summary>
+    /// The fault of each result's cast, in the results' order, which the query keeps once a cast first faults so that it takes a leaving occurrence's fault out by reference, running no code of the element's
+    /// </summary>
+    List<EvaluationFaultException?>? castFaults;
     bool resultsLent;
     ObservableQuerySubscription? sourceSubscription;
 
@@ -111,8 +118,16 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
     void CastInto(TElement element, int index, ref FaultList? faultList, Exception? standingFault)
     {
         results.Insert(index, Cast(element, out var fault));
+        EvaluationFaultException? castFault = null;
         if (fault is not null)
-            (faultList ??= new(standingFault)).Add(new EvaluationFaultException(element, fault));
+            (faultList ??= new(standingFault)).Add(castFault = new EvaluationFaultException(element, fault));
+        if (castFaults is { } kept)
+            kept.Insert(index, castFault);
+        else if (castFault is not null)
+        {
+            castFaults = [.. new EvaluationFaultException?[results.Count]];
+            castFaults[index] = castFault;
+        }
     }
 
     protected override bool Dispose(bool disposing)
@@ -121,14 +136,7 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
         {
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
-            {
-                using (ObservedLock.Enter(access, this, LockKind.Access))
-                {
-                    released = true;
-                    source.UnsubscribeDependent(sourceSubscription!);
-                }
-                RemovedFromCache();
-            }
+                TearDown();
             return removedFromCache;
         }
         return true;
@@ -147,8 +155,11 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
         }
     }
 
-    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e) =>
-        SourceCollectionChanged(e);
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
+    {
+        if (PlaceSourceChange(source, DeliveringNumber, ref heardNumber, ref e))
+            SourceCollectionChanged(e);
+    }
 
     void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
@@ -156,8 +167,9 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
         {
             using var changeHold = HoldOwnChanges();
             using (ObservedLock.Enter(access, this, LockKind.Access))
-                if (!released)
-                    InheritOperationFault(source.OperationFault);
+                if (released)
+                    return;
+            InheritOperationFault(source.OperationFault);
         }
     }
 
@@ -170,6 +182,7 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
             CastAllWithAccess(ref faultList);
             OperationFault = faultList?.Fault;
             InheritOperationFault(source.OperationFault);
+            heardNumber = source.ContentsNumber;
             sourceSubscription = source.SubscribeDependent(this);
         }
     }
@@ -178,7 +191,7 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
     {
         if (!source.HasIndexerPenalty)
         {
-            var count = source.Count;
+            var count = source.HeldCount;
             results.Capacity = count;
             for (var i = 0; i < count; ++i)
                 CastInto(source[i], i, ref faultList, null);
@@ -204,6 +217,7 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
     {
         PrepareResultsForChangeWithAccess();
         results.Clear();
+        castFaults = null;
         FaultList? faultList = null;
         CastAllWithAccess(ref faultList);
         OperationFault = faultList?.Fault;
@@ -212,6 +226,8 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
 
     void SourceCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
+        if (e.Action != NotifyCollectionChangedAction.Reset && !NamesItsIndices(e))
+            e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
@@ -236,12 +252,11 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
                         for (var i = 0; i < e.OldItems.Count; ++i)
                         {
                             oldItems.Add(results[e.OldStartingIndex + i]);
-                            var element = (TElement)e.OldItems[i]!;
-                            Cast(element, out var fault);
-                            if (fault is not null)
-                                (faultList ??= new(OwnOperationFault)).RemoveElementOccurrence(element, elementComparer);
+                            if (castFaults?[e.OldStartingIndex + i] is { } castFault)
+                                (faultList ??= new(OwnOperationFault)).Remove(castFault);
                         }
                         results.RemoveRange(e.OldStartingIndex, e.OldItems.Count);
+                        castFaults?.RemoveRange(e.OldStartingIndex, e.OldItems.Count);
                     }
                     var newItems = new ChangedElements<TResult>();
                     if (e.NewItems is not null && e.NewStartingIndex >= 0)
@@ -269,6 +284,8 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
                         for (var i = 0; i < e.OldItems.Count; ++i)
                             movedItems.Add(results[e.OldStartingIndex + i]);
                         ListEdits.MoveRange(results, e.OldStartingIndex, e.NewStartingIndex, e.OldItems.Count);
+                        if (castFaults is { } kept)
+                            ListEdits.MoveRange(kept, e.OldStartingIndex, e.NewStartingIndex, e.OldItems.Count);
                         eventArgs = movedItems.ToMove(e.NewStartingIndex, e.OldStartingIndex);
                     }
                     break;
@@ -279,6 +296,18 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
             if (eventArgs is not null)
                 OnCollectionChanged(eventArgs);
         }
+    }
+
+    private protected override void TearDown()
+    {
+        if (!TryEnterToTearDown(access, out var entered))
+            return;
+        using (entered)
+        {
+            released = true;
+            source.UnsubscribeDependent(sourceSubscription);
+        }
+        RemovedFromCache();
     }
 
     public override string ToString() =>

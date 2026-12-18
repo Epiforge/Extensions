@@ -22,6 +22,8 @@ public class HandlersWhichThrowDuringASourceChange
     [DataRow("dictionary where")]
     public void AQueryHoldsWhatItsSourceDoesThoughAHandlerThrowsAsTheFirstPartOfASourceChangeIsAnnounced(string kind)
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var collectionObserver = ElementObservation.Observer(true);
         var list = new ObservableRangeCollection<int>(new[] { 1, 2, 3, 4 });
         var dictionary = new ObservableDictionary<int, int>(new Dictionary<int, int> { { 1, 10 }, { 2, 20 } });
@@ -81,7 +83,7 @@ public class HandlersWhichThrowDuringASourceChange
                         break;
                 }
                 if (++announcements == 1)
-                    throw new InvalidOperationException("a handler of the query's announcements threw");
+                    throw onPurpose.Keep(new InvalidOperationException("a handler of the query's announcements threw"));
             }
             void dictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e)
             {
@@ -101,12 +103,12 @@ public class HandlersWhichThrowDuringASourceChange
                             announcedByKey[pair.Key!] = $"[{pair.Key}, {pair.Value}]";
                 }
                 if (++announcements == 1)
-                    throw new InvalidOperationException("a handler of the query's announcements threw");
+                    throw onPurpose.Keep(new InvalidOperationException("a handler of the query's announcements threw"));
             }
             if (keyed)
-                ((INotifyDictionaryChanged)query).DictionaryChanged += dictionaryChanged;
+                ((INotifyDictionaryChanged)query).DictionaryChanged += onPurpose.Handler<EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>>>(dictionaryChanged);
             else
-                ((INotifyCollectionChanged)query).CollectionChanged += collectionChanged;
+                ((INotifyCollectionChanged)query).CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(collectionChanged);
             try
             {
                 if (kind == "slice")
@@ -132,6 +134,8 @@ public class HandlersWhichThrowDuringASourceChange
     [TestMethod]
     public void AQueryBuiltOverAnotherHoldsWhatItsSourceDoesThoughAHandlerOfAQueryBuiltOverItBeforeThrows()
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var list = new ObservableRangeCollection<int>(new[] { 1, 2 });
         using var listQuery = ElementObservation.Observer(true).ObserveReadOnlyList(list);
         using var first = listQuery.ObserveSelect(element => element + 1);
@@ -139,8 +143,8 @@ public class HandlersWhichThrowDuringASourceChange
         var announcedBySource = 0;
         listQuery.CollectionChanged += (sender, e) => ++announcedBySource;
         void throwing(object? sender, NotifyCollectionChangedEventArgs e) =>
-            throw new InvalidOperationException("a handler of the first query's announcements threw");
-        first.CollectionChanged += throwing;
+            throw onPurpose.Keep(new InvalidOperationException("a handler of the first query's announcements threw"));
+        first.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwing);
         try
         {
             list.Add(3);
@@ -157,6 +161,8 @@ public class HandlersWhichThrowDuringASourceChange
     [TestMethod]
     public void AQueryAnnouncesAChangeThoughAHandlerOfItsCountChangingThrows()
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var list = new ObservableRangeCollection<int>(new[] { 1, 2 });
         using var listQuery = ElementObservation.Observer(true).ObserveReadOnlyList(list);
         using var query = listQuery.ObserveSelect(element => element + 1);
@@ -170,9 +176,9 @@ public class HandlersWhichThrowDuringASourceChange
         void throwing(object? sender, PropertyChangingEventArgs e)
         {
             if (e.PropertyName == nameof(query.Count))
-                throw new InvalidOperationException("a handler of the query's count changing threw");
+                throw onPurpose.Keep(new InvalidOperationException("a handler of the query's count changing threw"));
         }
-        ((INotifyPropertyChanging)query).PropertyChanging += throwing;
+        ((INotifyPropertyChanging)query).PropertyChanging += onPurpose.Handler<PropertyChangingEventHandler>(throwing);
         try
         {
             list.Add(3);
@@ -189,12 +195,14 @@ public class HandlersWhichThrowDuringASourceChange
     [TestMethod]
     public void AQueryBuiltOverAnotherAfterAHandlerWasAddedToItHoldsWhatItDoesThoughThatHandlerThrows()
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var list = new ObservableRangeCollection<int>(new[] { 1, 2 });
         using var listQuery = ElementObservation.Observer(true).ObserveReadOnlyList(list);
         using var query = listQuery.ObserveSelect(element => element + 1);
         void throwing(object? sender, NotifyCollectionChangedEventArgs e) =>
-            throw new InvalidOperationException("a handler of the query's announcements threw");
-        query.CollectionChanged += throwing;
+            throw onPurpose.Keep(new InvalidOperationException("a handler of the query's announcements threw"));
+        query.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwing);
         using var count = query.ObserveCount();
         using var any = query.ObserveAny(element => element > 3);
         try
@@ -212,12 +220,14 @@ public class HandlersWhichThrowDuringASourceChange
     [TestMethod]
     public void ADictionaryQueryBuiltOverAnotherAfterAHandlerWasAddedToItHoldsWhatItDoesThoughThatHandlerThrows()
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var dictionary = new ObservableDictionary<int, int>(new Dictionary<int, int> { { 1, 10 }, { 2, 20 } });
         using var dictionaryQuery = ElementObservation.Observer(true).ObserveReadOnlyDictionary(dictionary);
         using var query = dictionaryQuery.ObserveSelect((key, value) => key, (key, value) => value + 1, EqualityComparer<int>.Default);
         void throwing(object? sender, NotifyDictionaryChangedEventArgs<int, int> e) =>
-            throw new InvalidOperationException("a handler of the query's announcements threw");
-        ((INotifyDictionaryChanged<int, int>)query).DictionaryChanged += throwing;
+            throw onPurpose.Keep(new InvalidOperationException("a handler of the query's announcements threw"));
+        ((INotifyDictionaryChanged<int, int>)query).DictionaryChanged += onPurpose.Handler<EventHandler<NotifyDictionaryChangedEventArgs<int, int>>>(throwing);
         using var over = query.ObserveWhere((key, value) => value > 0);
         try
         {
@@ -231,12 +241,14 @@ public class HandlersWhichThrowDuringASourceChange
         Assert.AreEqual(3, over.Count, "a dictionary query built over another did not hold what it does, a handler added to that other before it having thrown");
     }
 
-    /// <remarks>
-    /// This pins a limit and not a promise. What a handler throws is thrown, once everything the observer holds has been told, to whoever changed the source, which is out through the source's own event; an event stops at the first of its handlers which throws, so whatever subscribed to the source after the observer, another observer included, is not told of that change. The library does not own the source's event and cannot deliver it
-    /// </remarks>
+    /// <summary>
+    /// What a handler of a query throws is reported, not thrown to whoever changed the source, so the source's own event goes on to whatever subscribed to it after the observer, another observer included, which is told of the change; the limit by which an event stopped at the first of its handlers which threw is lifted
+    /// </summary>
     [TestMethod]
     public void AnObserverSubscribedToASourceAfterAnotherIsNotToldOfAChangeAHandlerOfTheFirstThrewIn()
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var list = new ObservableRangeCollection<int>(new[] { 1, 2 });
         using var firstQuery = ElementObservation.Observer(true).ObserveReadOnlyList(list);
         using var first = firstQuery.ObserveSelect(element => element + 1);
@@ -244,19 +256,22 @@ public class HandlersWhichThrowDuringASourceChange
         using var secondQuery = ElementObservation.Observer(true).ObserveReadOnlyList(list);
         using var second = secondQuery.ObserveSelect(element => element + 1);
         void throwing(object? sender, NotifyCollectionChangedEventArgs e) =>
-            throw new InvalidOperationException("a handler of the first observer's query threw");
-        first.CollectionChanged += throwing;
+            throw onPurpose.Keep(new InvalidOperationException("a handler of the first observer's query threw"));
+        first.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwing);
+        Exception? thrown = null;
         try
         {
             list.Add(3);
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException ex)
         {
+            thrown = ex;
         }
         first.CollectionChanged -= throwing;
+        onPurpose.AssertReported(reported, thrown, "the change", 1);
         CollectionAssert.AreEqual(new[] { 2, 3, 4 }, first.ToArray(), "the query whose handler threw did not hold what its source does");
         CollectionAssert.AreEqual(new[] { 10, 20, 30 }, beside.ToArray(), "a query of the same observer did not hold what its source does, a handler of another of its queries having thrown");
-        CollectionAssert.AreEqual(new[] { 2, 3 }, second.ToArray(), "an observer subscribed to the source after the one whose handler threw was told of the change, which the source's own event, stopped by what was thrown through it, does not do; if this now holds the change, the limit this row pins is gone and its statement should go with it");
+        CollectionAssert.AreEqual(new[] { 2, 3, 4 }, second.ToArray(), "an observer subscribed to the source after the one whose handler threw was not told of the change");
     }
 
     [TestMethod]
@@ -268,6 +283,8 @@ public class HandlersWhichThrowDuringASourceChange
     [DataRow("order by", true)]
     public void AQueryTakesAChangeOfAnElementBackToWhatItWasThoughAHandlerThrewAsTheChangeBeforeItWasAnnounced(string kind, bool observesElementsDirectly)
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var element = new WatchedMember("element", 2);
         var other = new WatchedMember("other", 4);
         var source = new ObservableRangeCollection<WatchedMember>(new[] { element, other });
@@ -284,9 +301,9 @@ public class HandlersWhichThrowDuringASourceChange
             void throwing(object? sender, NotifyCollectionChangedEventArgs e)
             {
                 if (++announcements == 1)
-                    throw new InvalidOperationException("a handler of the query's announcements threw");
+                    throw onPurpose.Keep(new InvalidOperationException("a handler of the query's announcements threw"));
             }
-            ((INotifyCollectionChanged)query).CollectionChanged += throwing;
+            ((INotifyCollectionChanged)query).CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwing);
             try
             {
                 element.Rank = 7;
@@ -310,19 +327,21 @@ public class HandlersWhichThrowDuringASourceChange
     [TestMethod]
     public void AnObservationAnnouncesAChangeBackToWhatItWasThoughAHandlerThrewAsTheChangeBeforeItWasAnnounced()
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var element = new WatchedMember("element", 2);
         var observer = ExpressionObserverHelpers.Create(new ExpressionObserverOptions());
         using var observation = observer.Observe(member => member.Rank, element);
         var announced = new List<int>();
         var calls = 0;
-        observation.PropertyChanged += (sender, e) =>
+        observation.PropertyChanged += onPurpose.Handler<PropertyChangedEventHandler>((sender, e) =>
         {
             if (e.PropertyName != nameof(observation.Evaluation))
                 return;
             announced.Add(observation.Evaluation.Result);
             if (++calls == 1)
-                throw new InvalidOperationException("a handler of the observation's announcements threw");
-        };
+                throw onPurpose.Keep(new InvalidOperationException("a handler of the observation's announcements threw"));
+        });
         try
         {
             element.Rank = 7;
@@ -343,6 +362,8 @@ public class HandlersWhichThrowDuringASourceChange
     [DataRow("order by", true)]
     public void AQueryTakesAChangeAnotherThreadMakesOfAnElementWhileAHandlerOfTheChangeBeforeItIsAboutToThrow(string kind, bool observesElementsDirectly)
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var element = new WatchedMember("element", 978);
         var other = new WatchedMember("other", 700);
         var source = new ObservableRangeCollection<WatchedMember>(new[] { element, other });
@@ -371,9 +392,9 @@ public class HandlersWhichThrowDuringASourceChange
                 {
                     returned = true;
                 }
-                throw new InvalidOperationException("a handler of the query's announcements threw");
+                throw onPurpose.Keep(new InvalidOperationException("a handler of the query's announcements threw"));
             }
-            ((INotifyCollectionChanged)query).CollectionChanged += throwing;
+            ((INotifyCollectionChanged)query).CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwing);
             try
             {
                 element.Rank = 605;
@@ -406,6 +427,8 @@ public class HandlersWhichThrowDuringASourceChange
     [DataRow(true)]
     public void AnObservationHoldsAChangeAHandlerOfItsChangingMadeBeforeThrowing(bool isThreadSafe)
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var element = new WatchedMember("element", 1);
         var observer = ExpressionObserverHelpers.Create(new ExpressionObserverOptions { IsThreadSafe = isThreadSafe });
         using var observation = observer.Observe(member => member.Rank, element);
@@ -415,9 +438,9 @@ public class HandlersWhichThrowDuringASourceChange
             if (e.PropertyName != nameof(observation.Evaluation) || Interlocked.Exchange(ref changed, 1) != 0)
                 return;
             element.Rank = 3;
-            throw new InvalidOperationException("a handler of the observation's changing threw");
+            throw onPurpose.Keep(new InvalidOperationException("a handler of the observation's changing threw"));
         }
-        ((INotifyPropertyChanging)observation).PropertyChanging += changing;
+        ((INotifyPropertyChanging)observation).PropertyChanging += onPurpose.Handler<PropertyChangingEventHandler>(changing);
         try
         {
             element.Rank = 2;
@@ -435,6 +458,8 @@ public class HandlersWhichThrowDuringASourceChange
     [DataRow(true)]
     public void AHandlerOfAnObservationsChangeIsToldThoughAHandlerOfItsChangingThrows(bool isThreadSafe)
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var element = new WatchedMember("element", 1);
         var observer = ExpressionObserverHelpers.Create(new ExpressionObserverOptions { IsThreadSafe = isThreadSafe });
         using var observation = observer.Observe(member => member.Rank, element);
@@ -445,8 +470,8 @@ public class HandlersWhichThrowDuringASourceChange
                 told.Add(observation.Evaluation.Result);
         };
         void changing(object? sender, PropertyChangingEventArgs e) =>
-            throw new InvalidOperationException("a handler of the observation's changing threw");
-        ((INotifyPropertyChanging)observation).PropertyChanging += changing;
+            throw onPurpose.Keep(new InvalidOperationException("a handler of the observation's changing threw"));
+        ((INotifyPropertyChanging)observation).PropertyChanging += onPurpose.Handler<PropertyChangingEventHandler>(changing);
         try
         {
             element.Rank = 2;
@@ -465,6 +490,8 @@ public class HandlersWhichThrowDuringASourceChange
     [TestMethod]
     public void WhatFollowsAScalarQueryIsToldThoughAHandlerOfItsChangingThrows()
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var list = new ObservableRangeCollection<int>(new[] { 1, 2 });
         using var listQuery = ElementObservation.Observer(true).ObserveReadOnlyList(list);
         using var count = listQuery.ObserveCount();
@@ -476,8 +503,8 @@ public class HandlersWhichThrowDuringASourceChange
                 told.Add(count.Evaluation.Result);
         };
         void changing(object? sender, PropertyChangingEventArgs e) =>
-            throw new InvalidOperationException("a handler of the scalar query's changing threw");
-        count.PropertyChanging += changing;
+            throw onPurpose.Keep(new InvalidOperationException("a handler of the scalar query's changing threw"));
+        count.PropertyChanging += onPurpose.Handler<PropertyChangingEventHandler>(changing);
         try
         {
             list.Add(3);
@@ -494,6 +521,8 @@ public class HandlersWhichThrowDuringASourceChange
     [TestMethod]
     public void WhatAHandlerOfAScalarQuerysChangingThrowsIsThrownForThatChangeThoughTheValueCameOutTheSame()
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var list = new ObservableRangeCollection<int>(new[] { 1 });
         using var listQuery = ElementObservation.Observer(true).ObserveReadOnlyList(list);
         using var count = listQuery.ObserveCount();
@@ -502,9 +531,9 @@ public class HandlersWhichThrowDuringASourceChange
         void changing(object? sender, PropertyChangingEventArgs e)
         {
             if (throwing)
-                throw new InvalidOperationException("a handler of the scalar query's changing threw");
+                throw onPurpose.Keep(new InvalidOperationException("a handler of the scalar query's changing threw"));
         }
-        parity.PropertyChanging += changing;
+        parity.PropertyChanging += onPurpose.Handler<PropertyChangingEventHandler>(changing);
         Exception? first = null;
         try
         {
@@ -525,7 +554,7 @@ public class HandlersWhichThrowDuringASourceChange
             later = ex;
         }
         parity.PropertyChanging -= changing;
-        Assert.IsNotNull(first, "what a handler of a scalar query's changing threw was not thrown for that change, its value having come out the same");
+        onPurpose.AssertReported(reported, first, "the change", 1);
         Assert.IsNull(later, "what a handler of a scalar query's changing threw at an earlier change was thrown at a later one");
         Assert.AreEqual(0, parity.Evaluation.Result, "a scalar query did not hold what its source does");
     }
@@ -535,6 +564,8 @@ public class HandlersWhichThrowDuringASourceChange
     [DataRow(true)]
     public void AnObservationHoldsWhatItsMemberHoldsThoughAHandlerOfItsChangingMovesItAwayAndBack(bool throws)
     {
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var shared = new object();
         var element = new Pointing { Target = shared };
         var observer = ExpressionObserverHelpers.Create(new ExpressionObserverOptions { IsThreadSafe = false });
@@ -547,9 +578,9 @@ public class HandlersWhichThrowDuringASourceChange
             element.Target = new object();
             element.Target = shared;
             if (throws)
-                throw new InvalidOperationException("a handler of the observation's changing threw");
+                throw onPurpose.Keep(new InvalidOperationException("a handler of the observation's changing threw"));
         }
-        ((INotifyPropertyChanging)observation).PropertyChanging += changing;
+        ((INotifyPropertyChanging)observation).PropertyChanging += onPurpose.Handler<PropertyChangingEventHandler>(changing);
         try
         {
             element.Target = new object();

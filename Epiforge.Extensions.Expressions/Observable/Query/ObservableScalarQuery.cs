@@ -4,6 +4,22 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
     ObservableQuery(collectionObserver),
     IObservableScalarQuery<TResult>
 {
+    /// <summary>
+    /// Compares evaluations by default equality, except that a result of a type which could be disposed of is the same only where it is the very instance, judged by no equality of its own, and one holding a value a held slot made again let go of is never the same as another, so that the query never goes on reporting an instance what it reports from has let go of, which may have been disposed of; a tuple a part of which could be disposed of is the same only where it is equal and its parts which could be are the very instances
+    /// </summary>
+    sealed class EvaluationComparer :
+        IEqualityComparer<(Exception? Fault, TResult Result)>
+    {
+        internal static readonly EvaluationComparer Instance = new();
+        static readonly bool tellsInstancesApart = OwedInterrupts.Once(static () => DirectRemake.KeepsApart<TResult>());
+
+        public bool Equals((Exception? Fault, TResult Result) x, (Exception? Fault, TResult Result) y) =>
+            EqualityComparer<Exception?>.Default.Equals(x.Fault, y.Fault) && (tellsInstancesApart ? DirectRemake.IsSameInstance(x.Result, y.Result) && (!typeof(TResult).IsValueType || EqualityComparer<TResult>.Default.Equals(x.Result, y.Result)) : !DirectRemake.IsRetiring(x.Result, y.Result) && EqualityComparer<TResult>.Default.Equals(x.Result, y.Result));
+
+        public int GetHashCode((Exception? Fault, TResult Result) obj) =>
+            obj.GetHashCode();
+    }
+
     Dictionary<Expression, ObservableQuery>? cachedTransformQueries;
     (Exception? Fault, TResult Result) evaluation;
     Exception? ownFault;
@@ -26,7 +42,7 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
         {
             if (value.Fault is AggregateException && FaultList.DescribeTheSame(evaluation.Fault, value.Fault))
                 value = (evaluation.Fault, value.Result);
-            if (SetBackedPropertyPastAThrow(ref evaluation, in value, ObservableExpression.EvaluationPropertyChangingEventArgs, ObservableExpression.EvaluationPropertyChangedEventArgs) && Logger is { } logger && logger.IsEnabled(LogLevel.Trace))
+            if (SetBackedPropertyByComparerPastAThrow(ref evaluation, value, EvaluationComparer.Instance, ObservableExpression.EvaluationPropertyChangingEventArgs, ObservableExpression.EvaluationPropertyChangedEventArgs) && Logger is { } logger && logger.IsEnabled(LogLevel.Trace))
             {
                 if (value.Fault is { } fault)
                     logger.LogTrace(EventIds.Epiforge_Extensions_Expressions_QueryFaulted, fault, "{ScalarQuery} faulted: {Fault}", this, fault);
@@ -38,6 +54,15 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
 
     internal IObservableScalarQuery<TResult> AsScoped() =>
         new ScopedObservableScalarQuery<TResult>(this);
+
+    private protected override IObservableQuery MakeReportHandle() =>
+        new ScopedObservableScalarQuery<TResult>(this, false);
+
+    private protected override void TellWhole(ObservableQuerySubscription subscription, ref ExceptionDispatchInfo? thrown) =>
+        TellOf(subscription, ObservableExpression.EvaluationPropertyChangingEventArgs, ObservableExpression.EvaluationPropertyChangedEventArgs, ref thrown);
+
+    private protected override void RaiseWhole(ref ExceptionDispatchInfo? thrown) =>
+        RaiseBothOf(ObservableExpression.EvaluationPropertyChangingEventArgs, ObservableExpression.EvaluationPropertyChangedEventArgs, ref thrown);
 
     public IObservableScalarQuery<TTransform> ObserveTransform<TTransform>(Expression<Func<TResult, TTransform>> transform)
     {
@@ -54,7 +79,7 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
         var built = new ObservableScalarTransformQuery<TResult, TTransform>(collectionObserver, this, transform);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedTransformQueries ??= new(ExpressionEqualityComparer.Default), transform, out var exists);
             if (!exists)
@@ -81,7 +106,9 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
 
     internal bool QueryDisposed<TTransform>(ObservableScalarTransformQuery<TResult, TTransform> query)
     {
-        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
+        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
+            return query.OweRelease();
+        using (entered)
         {
             var remaining = --query.Observations;
             if (remaining < 0)

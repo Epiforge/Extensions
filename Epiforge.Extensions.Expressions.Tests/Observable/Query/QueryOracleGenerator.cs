@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 
 /// <summary>
-/// The shapes of lambda the generator makes: the common direct shapes, the refusals R1 to R7 and the attach cases A1 to A5 of the direct-only study, the guarded pinned read, ignored members, value-equal elements and faults
+/// The shapes of lambda the generator makes: the common direct shapes, the refusals R1 to R7 and the attach cases A1 to A5 of the direct-only study, the guarded pinned read, ignored members, value-equal elements, faults, a pinned read past an operand which can throw, and sums of values nothing announces and parts read in and out of branches
 /// </summary>
 public enum OracleShape
 {
@@ -23,7 +23,9 @@ public enum OracleShape
     R7,
     Ignored,
     Valued,
-    Faulting
+    Faulting,
+    PastAFault,
+    BasePins
 }
 
 /// <summary>
@@ -57,7 +59,14 @@ public enum OracleTrigger
     QuietWithPivot,
     ValuedChanged,
     FaultEntered,
-    FaultPinned
+    FaultPinned,
+    MovedDuringAFault,
+    BasePinMovedBetweenArrivals,
+    BranchLetGoAndReentered,
+    FaultBeforeBasePin,
+    MemberReadUnderTwoPinsChanged,
+    IndexlessReplaced,
+    DisposedMidRun
 }
 
 /// <summary>
@@ -109,7 +118,9 @@ public enum OracleActionKind
     Limit,
     ArmGetter,
     ArmHandler,
-    ScoreUnnamed
+    ScoreUnnamed,
+    PinFrom,
+    DisposeMidRun
 }
 
 /// <summary>
@@ -132,6 +143,8 @@ public readonly record struct OracleAction(OracleActionKind Kind, int A = 0, int
             OracleActionKind.AddRange => $"add {C} from e{B}",
             OracleActionKind.ArmGetter => $"next read of e{A}.Rank does {(OracleActionKind)B} {C}",
             OracleActionKind.ArmHandler => $"next announcement does {(OracleActionKind)A} {B} {C}",
+            OracleActionKind.PinFrom => $"pin {A} from pool value {B}",
+            OracleActionKind.DisposeMidRun => $"next read of e{A}.Rank disposes of the query",
             _ => $"{Kind} {A} {B} {C}"
         } + (Trigger == OracleTrigger.None ? "" : $" [{Trigger}]");
 }
@@ -171,6 +184,21 @@ public sealed record OraclePlan(int Seed, OracleOperator Operator, OracleShape S
     /// </summary>
     public bool Indexless { get; init; }
 
+    /// <summary>
+    /// Whether the source announces its replacements, and only those, with no index, which the query answers with a Reset and the model takes as one
+    /// </summary>
+    public bool IndexlessReplacements { get; init; }
+
+    /// <summary>
+    /// Whether the source announces its moves, and only those, with no old index, which the query answers with a Reset and the model takes as one
+    /// </summary>
+    public bool IndexlessMoves { get; init; }
+
+    /// <summary>
+    /// Whether the plan is checked against the model which lets a unit's pin go once an evaluation decided against every place it is read on either subject, where otherwise only a plan of base pins on a query observing its elements itself is; a plan of the guarded shape on a query observing its elements itself is checked against it as well, while one on a query observing each element keeps the model which pins for the unit's life
+    /// </summary>
+    public bool RuledOnEitherSubject { get; init; }
+
     public bool IsBag =>
         Shape == OracleShape.A3;
 
@@ -186,7 +214,15 @@ public sealed record OraclePlan(int Seed, OracleOperator Operator, OracleShape S
 /// </summary>
 static class OracleGenerator
 {
-    static readonly OracleShape[] shapes = Enum.GetValues<OracleShape>();
+    /// <summary>
+    /// The shapes a seed chooses among where no shape is specified, which leave out the ones added since the seeds were first played, so that each seed makes the plan it always made
+    /// </summary>
+    static readonly OracleShape[] shapes = [.. Enum.GetValues<OracleShape>().Where(shape => shape is not OracleShape.PastAFault and not OracleShape.BasePins)];
+
+    /// <summary>
+    /// The values a plan of base pins moves its threshold among, so that values repeat and alternate
+    /// </summary>
+    public static readonly int[] ThresholdPool = [2, 5, 7];
 
     /// <summary>
     /// The triggers each shape is played by
@@ -211,6 +247,8 @@ static class OracleGenerator
             OracleShape.R7 => [OracleTrigger.DeepOperandFlipped],
             OracleShape.Ignored => [OracleTrigger.Drift, OracleTrigger.QuietWithPivot],
             OracleShape.Valued => [OracleTrigger.ValuedChanged],
+            OracleShape.PastAFault => [OracleTrigger.MovedDuringAFault],
+            OracleShape.BasePins => [OracleTrigger.BasePinMovedBetweenArrivals, OracleTrigger.BranchLetGoAndReentered, OracleTrigger.FaultBeforeBasePin, OracleTrigger.MemberReadUnderTwoPinsChanged, OracleTrigger.IndexlessReplaced, OracleTrigger.DisposedMidRun],
             _ => [OracleTrigger.FaultEntered, OracleTrigger.FaultPinned]
         };
 
@@ -231,7 +269,7 @@ static class OracleGenerator
         var source = Enumerable.Range(0, random.Next(3, 8)).Select(_ => random.Next(poolSize)).Select(i => chosenShape == OracleShape.A5 && i == 1 ? 2 : i).ToArray();
         var plain = chosenOperator == OracleOperator.Select && chosenResult is OracleResult.Plain or OracleResult.Lease;
         var actions = new List<OracleAction>();
-        var triggers = TriggersOf(chosenShape);
+        IReadOnlyList<OracleTrigger> triggers = chosenShape == OracleShape.BasePins ? [.. TriggersOf(chosenShape).Where(trigger => trigger != OracleTrigger.DisposedMidRun)] : TriggersOf(chosenShape);
         for (var i = 0; i < steps; ++i)
         {
             if (random.Next(3) == 0)
@@ -239,7 +277,16 @@ static class OracleGenerator
             else
                 actions.Add(CommonStep(random, chosenShape, poolSize, targets, plain));
         }
-        return new OraclePlan(seed, chosenOperator, chosenShape, chosenResult, descending, poolSize, targets, source, actions);
+        if (chosenShape != OracleShape.BasePins)
+            return new OraclePlan(seed, chosenOperator, chosenShape, chosenResult, descending, poolSize, targets, source, actions);
+        if (random.Next(4) == 0)
+            actions.AddRange(TriggerSteps(random, chosenShape, OracleTrigger.DisposedMidRun, poolSize, targets));
+        var indexlessReplacements = chosenOperator != OracleOperator.OrderBy && random.Next(3) == 0;
+        if (!indexlessReplacements)
+            for (var i = 0; i < actions.Count; ++i)
+                if (actions[i].Trigger == OracleTrigger.IndexlessReplaced)
+                    actions[i] = actions[i] with { Trigger = OracleTrigger.None };
+        return new OraclePlan(seed, chosenOperator, chosenShape, chosenResult, descending, poolSize, targets, source, actions) { IndexlessReplacements = indexlessReplacements };
     }
 
     static OracleAction CommonStep(Random random, OracleShape shape, int poolSize, int targets, bool plain)
@@ -404,6 +451,54 @@ static class OracleGenerator
             case OracleTrigger.FaultEntered:
                 yield return new(OracleActionKind.Rank, e, 3, 0, trigger);
                 break;
+            case OracleTrigger.BasePinMovedBetweenArrivals:
+                yield return new(OracleActionKind.Insert, random.Next(100), e);
+                yield return new(OracleActionKind.PinFrom, random.Next(4), random.Next(3));
+                yield return new(OracleActionKind.Insert, random.Next(100), random.Next(2) == 0 ? e : random.Next(poolSize), 0, trigger);
+                yield return new(OracleActionKind.Rank, e, random.Next(10));
+                break;
+            case OracleTrigger.BranchLetGoAndReentered:
+                var through = random.Next(3);
+                yield return through switch
+                {
+                    0 => new(OracleActionKind.Use, e, 0),
+                    1 => new(OracleActionKind.Maybe, e, random.Next(3)),
+                    _ => new(OracleActionKind.Rank, e, 4 + random.Next(6))
+                };
+                yield return new(OracleActionKind.PinFrom, random.Next(4), random.Next(3));
+                yield return through switch
+                {
+                    0 => new(OracleActionKind.Use, e, 1, 0, trigger),
+                    1 => new(OracleActionKind.Maybe, e, -1, 0, trigger),
+                    _ => new(OracleActionKind.Rank, e, 3, 0, trigger)
+                };
+                break;
+            case OracleTrigger.FaultBeforeBasePin:
+                yield return new(OracleActionKind.Rank, e, 3);
+                yield return new(OracleActionKind.PinFrom, random.Next(4), random.Next(3));
+                yield return new(OracleActionKind.Rank, e, 4 + random.Next(6), 0, trigger);
+                break;
+            case OracleTrigger.MemberReadUnderTwoPinsChanged:
+                yield return new(OracleActionKind.TargetRank, 0, random.Next(10), 0, trigger);
+                break;
+            case OracleTrigger.IndexlessReplaced:
+                yield return new(OracleActionKind.Replace, random.Next(100), e, 0, trigger);
+                break;
+            case OracleTrigger.DisposedMidRun:
+                yield return new(OracleActionKind.DisposeMidRun, e, 0, 0, trigger);
+                break;
+            case OracleTrigger.MovedDuringAFault:
+                yield return new(OracleActionKind.Rank, e, 3);
+                yield return new(OracleActionKind.Insert, random.Next(100), e);
+                yield return random.Next(4) switch
+                {
+                    0 => new(OracleActionKind.Threshold, random.Next(10)),
+                    1 => new(OracleActionKind.StaticThreshold, random.Next(10)),
+                    2 => new(OracleActionKind.TargetWeight, random.Next(targets), random.Next(10)),
+                    _ => new(OracleActionKind.Weight, e, random.Next(10))
+                };
+                yield return new(OracleActionKind.Rank, e, 4 + random.Next(6), 0, trigger);
+                break;
             default:
                 yield return new(OracleActionKind.Limit, random.Next(10), 1);
                 yield return new(OracleActionKind.Insert, random.Next(100), e, 0, trigger);
@@ -431,7 +526,7 @@ static class OracleLambdas
         var random = new Random(plan.Seed ^ 0x51ab);
         var x = Expression.Parameter(plan.IsBag ? typeof(OracleBag) : typeof(OracleItem), "x");
         var (core, isBoolean) = Core(plan, random, x, scene);
-        if (!isBoolean && plan.Shape is not OracleShape.R2 and not OracleShape.Ignored && !plan.IsBag)
+        if (!isBoolean && plan.Shape is not OracleShape.R2 and not OracleShape.Ignored and not OracleShape.BasePins && !plan.IsBag)
             for (var depth = random.Next(3); depth > 0; --depth)
                 core = Decorate(random, core, x);
         if (plan.Shape == OracleShape.Ignored && !isBoolean && core.Type == typeof(int) && random.Next(2) == 0)
@@ -537,6 +632,17 @@ static class OracleLambdas
                     1 => (Expression.AndAlso(Member(pivot, nameof(OracleItem.Use)), Expression.GreaterThan(quiet, Expression.Constant(1))), true),
                     _ => (Expression.Add(rank, Rank(pivot)), false)
                 };
+            case OracleShape.BasePins:
+                return (BasePins(random, x, scene), false);
+            case OracleShape.PastAFault:
+                return (Expression.Add(Expression.Divide(Expression.Constant(12), Expression.Subtract(rank, Expression.Constant(3))), random.Next(5) switch
+                {
+                    0 => Member(holder, nameof(OracleHolder.Threshold)),
+                    4 => Member(Expression.Constant(scene.PlainHolder), nameof(OraclePlainHolder.Threshold)),
+                    1 => Expression.Field(null, typeof(OracleStatics).GetField(nameof(OracleStatics.Threshold))!),
+                    2 => Member(x, nameof(OracleItem.Weight)),
+                    _ => Member(Member(x, nameof(OracleItem.Team)), nameof(OracleTarget.Weight))
+                }), false);
             case OracleShape.Faulting:
                 return random.Next(3) switch
                 {
@@ -547,6 +653,43 @@ static class OracleLambdas
             default:
                 return (rank, false);
         }
+    }
+
+    /// <summary>
+    /// A sum of the element's rank and one to four terms, each a value nothing announces or a part, read in or out of a branch: a pinned value, a static, a value of a holder announcing nothing, a key the runtime does not compare, a part reached through a pin, a part with no pin, a part reading one member under either of two pins, with, at times, a part with no pin first, which nothing before it can keep from being taken
+    /// </summary>
+    static Expression BasePins(Random random, ParameterExpression x, OracleScene scene)
+    {
+        var pins = Expression.Constant(scene.PinHolder);
+        var rank = Member(x, nameof(OracleItem.Rank));
+        Expression Rank(Expression target) =>
+            Member(target, nameof(OracleTarget.Rank));
+        Expression Term(int kind) =>
+            kind switch
+            {
+                0 => Expression.Field(pins, nameof(OraclePinHolder.Threshold)),
+                1 => Expression.Field(null, typeof(OracleStatics).GetField(nameof(OracleStatics.Threshold))!),
+                2 => Expression.Field(Expression.Constant(scene.PlainHolder), nameof(OraclePlainHolder.Threshold)),
+                3 => Expression.Property(Expression.Field(pins, nameof(OraclePinHolder.Key)), nameof(OraclePinKey.Value)),
+                4 => Rank(Expression.Field(pins, nameof(OraclePinHolder.TargetA))),
+                5 => Rank(Expression.Constant(scene.Targets[1])),
+                _ => Expression.Add(Rank(Expression.Field(pins, random.Next(2) == 0 ? nameof(OraclePinHolder.TargetA) : nameof(OraclePinHolder.TargetB))), Rank(Expression.Constant(scene.Targets[0])))
+            };
+        Expression Faulting() =>
+            Expression.Divide(Expression.Constant(12), Expression.Subtract(rank, Expression.Constant(3)));
+        Expression Wrap(Expression term, int how) =>
+            how switch
+            {
+                0 => term,
+                1 => Expression.Condition(Member(x, nameof(OracleItem.Use)), term, Expression.Constant(0)),
+                2 => Expression.Coalesce(Member(x, nameof(OracleItem.Maybe)), term),
+                3 => Expression.TryCatch(Faulting(), Expression.Catch(typeof(ArithmeticException), term)),
+                _ => Expression.Add(Faulting(), term)
+            };
+        Expression body = random.Next(3) == 0 ? Expression.Add(Term(5), rank) : rank;
+        for (var terms = random.Next(1, 5); terms > 0; --terms)
+            body = Expression.Add(body, Wrap(Term(random.Next(7)), random.Next(5)));
+        return body;
     }
 
     static Expression Decorate(Random random, Expression core, ParameterExpression x)

@@ -6,6 +6,7 @@ sealed class ObservableMethodCallExpression(ExpressionObserver observer, MethodC
 {
     ReadOnlyCollection<ObservableExpression>? arguments;
     ObservableExpressionSubscription?[]? argumentSubscriptions;
+    readonly bool couldHandBack = MadeInstance.CouldHandBack(methodCallExpression);
     MethodInfo? method;
     FastInvoker? methodInvoker;
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
@@ -20,6 +21,14 @@ sealed class ObservableMethodCallExpression(ExpressionObserver observer, MethodC
         if (removedFromCache)
             Retire();
         return removedFromCache;
+    }
+
+    internal override void GatherRefused(RefusedRecords gathered)
+    {
+        @object?.GatherRefused(gathered);
+        if (arguments is { } operands)
+            foreach (var operand in operands)
+                operand?.GatherRefused(gathered);
     }
 
     private protected override void TearDown()
@@ -57,7 +66,7 @@ sealed class ObservableMethodCallExpression(ExpressionObserver observer, MethodC
             }
             else
             {
-                var value = methodInvoker is { } invoker ? Invoke(invoker, objectResult, arguments) : null;
+                var value = methodInvoker is not { } invoker ? null : couldHandBack && arguments is { } operands ? InvokeHandingBack(invoker, objectResult, operands) : Invoke(invoker, objectResult, arguments);
                 Evaluation = (null, value);
                 observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{MethodCallExpression} evaluated: {Value}", MethodCallExpression, value);
             }
@@ -101,21 +110,12 @@ sealed class ObservableMethodCallExpression(ExpressionObserver observer, MethodC
         }
         catch (Exception ex)
         {
+            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
             DisposeValueIfNecessaryAndPossible();
-            if (@object is not null)
-            {
-                if (objectSubscription is { } objectDependency)
-                    @object.UnsubscribeDependent(objectDependency);
-                @object.Release();
-            }
+            ReleaseOperand(@object, objectSubscription, ref thrown);
             for (int i = 0, ii = argumentsList.Count; i < ii; ++i)
-            {
-                var argument = argumentsList[i];
-                if (argumentSubscriptions?[i] is { } argumentDependency)
-                    argument.UnsubscribeDependent(argumentDependency);
-                argument.Release();
-            }
-            ExceptionDispatchInfo.Capture(ex).Throw();
+                ReleaseOperand(argumentsList[i], argumentSubscriptions?[i], ref thrown);
+            thrown?.Throw();
         }
     }
 

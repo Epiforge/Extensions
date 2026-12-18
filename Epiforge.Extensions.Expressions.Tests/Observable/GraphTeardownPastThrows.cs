@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Tests.Observable;
 
 /// <summary>
-/// A graph node of each kind which reads two sources through its operands, let go of while removing a handler from either source throws, still lets go of both, and the first exception reaches the caller
+/// A graph node of each kind which reads two sources through its operands, let go of while removing a handler from either source throws, still lets go of both, and what letting go of each threw is reported, not thrown into the Dispose
 /// </summary>
 [TestClass]
 public class GraphTeardownPastThrows
@@ -37,6 +37,7 @@ public class GraphTeardownPastThrows
     {
         int handlerCount;
         PropertyChangedEventHandler? handlers;
+        ThrownOnPurpose? onPurpose;
         int throwsOnRemove;
 
         public int HandlerCount =>
@@ -71,12 +72,15 @@ public class GraphTeardownPastThrows
                         --handlerCount;
                 }
                 if (Volatile.Read(ref throwsOnRemove) != 0)
-                    throw new SourceRemovalException();
+                    throw Volatile.Read(ref onPurpose)!.Keep(new SourceRemovalException(), this);
             }
         }
 
-        public void ThrowOnEveryRemove() =>
+        internal void ThrowOnEveryRemove(ThrownOnPurpose keeping)
+        {
+            Volatile.Write(ref onPurpose, keeping);
             Volatile.Write(ref throwsOnRemove, 1);
+        }
     }
 
     public sealed class SourceRemovalException :
@@ -106,9 +110,23 @@ public class GraphTeardownPastThrows
         Assert.AreNotEqual(0, read.HandlerCount, "nothing subscribed to the argument, so this row does not try what it is for");
         Assert.AreNotEqual(0, other.HandlerCount, "nothing subscribed to the other source, so this row does not try what it is for");
         Assert.AreNotEqual(0, observer.CachedObservableExpressions, "the observation was not built by the graph, so this row does not try what it is for");
-        read.ThrowOnEveryRemove();
-        other.ThrowOnEveryRemove();
-        var thrown = Assert.ThrowsExactly<SourceRemovalException>(observation.Dispose, "letting go did not throw, so this row does not try what it is for");
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+        onPurpose.About(read);
+        onPurpose.About(other);
+        using var reported = onPurpose.Expect();
+        read.ThrowOnEveryRemove(onPurpose);
+        other.ThrowOnEveryRemove(onPurpose);
+        Exception? reached = null;
+        try
+        {
+            observation.Dispose();
+        }
+        catch (Exception ex)
+        {
+            reached = ex;
+        }
+        onPurpose.AssertReported(reported, reached, "letting go");
+        var thrown = onPurpose.Thrown[0];
         Assert.AreEqual(0, read.HandlerCount, $"the observation kept a handler on the argument; what was thrown: {thrown.StackTrace}");
         Assert.AreEqual(0, other.HandlerCount, $"the observation kept a handler on the other source, letting go of one operand having thrown; what was thrown: {thrown.StackTrace}");
         if (recorder is not null)

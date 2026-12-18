@@ -4,8 +4,6 @@ sealed class ObservableScalarTransformQuery<TResult, TTransform>(CollectionObser
     ObservableScalarQuery<TTransform>(collectionObserver),
     IObservableQueryDependent
 {
-    static readonly ConcurrentDictionary<Expression<Func<TResult, TTransform>>, Func<TResult, TTransform>> compiledTransformCache = new(ExpressionEqualityComparer.Default);
-
     static Func<TResult, TTransform> CompileTransform(Expression<Func<TResult, TTransform>> transform)
     {
 #if IS_NET_8_0_OR_GREATER
@@ -27,7 +25,7 @@ sealed class ObservableScalarTransformQuery<TResult, TTransform>(CollectionObser
             var removedFromCache = sourceQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                sourceQuery.UnsubscribeDependent(sourceQuerySubscription!);
+                sourceQuery.UnsubscribeDependent(sourceQuerySubscription);
             }
             return removedFromCache;
         }
@@ -45,7 +43,7 @@ sealed class ObservableScalarTransformQuery<TResult, TTransform>(CollectionObser
             {
                 Evaluation = (null, transformDelegate!(sourceResult));
             }
-            catch (Exception ex)
+            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
             {
                 Evaluation = (ex, default!);
             }
@@ -54,7 +52,7 @@ sealed class ObservableScalarTransformQuery<TResult, TTransform>(CollectionObser
 
     protected override void OnInitialization()
     {
-        transformDelegate = ExpressionKeyStability.IsStable(Transform) ? compiledTransformCache.GetOrAdd(Transform, CompileTransform) : CompileTransform(Transform);
+        transformDelegate = collectionObserver.Engine.CompiledTransform(Transform, CompileTransform);
         using var changeHold = HoldChangesOf(sourceQuery);
         sourceQuerySubscription = sourceQuery.SubscribeDependent(this);
         Evaluate();

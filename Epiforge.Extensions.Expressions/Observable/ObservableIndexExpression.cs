@@ -12,6 +12,7 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
     string? conventionalIndexerName;
     SourceNotificationAttachment? contentsAttachment;
     SourceNotificationAttachment? propertyAttachment;
+    readonly bool couldHandBack = MadeInstance.CouldHandBack(indexExpression);
     MethodInfo? getMethod;
     FastInvoker? getMethodInvoker;
     PropertyInfo? indexer;
@@ -30,6 +31,16 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
         return removedFromCache;
     }
 
+    internal override void GatherRefused(RefusedRecords gathered)
+    {
+        @object?.GatherRefused(gathered);
+        if (arguments is { } operands)
+            foreach (var operand in operands)
+                operand?.GatherRefused(gathered);
+        gathered.Gather(Volatile.Read(ref propertyAttachment));
+        gathered.Gather(Volatile.Read(ref contentsAttachment));
+    }
+
     private protected override void TearDown()
     {
         ExceptionDispatchInfo? thrown = null;
@@ -40,7 +51,7 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
         }
         catch (Exception ex)
         {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
+            Keep(ref thrown, ex);
         }
         ReleaseOperand(@object, objectSubscription, ref thrown);
         if (arguments is { } nonNullArguments)
@@ -81,7 +92,7 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
                 }
                 else
                 {
-                    var value = getMethodInvoker is { } invoker ? arguments is { } evaluatedArguments ? InvokeWithEach(invoker, this.objectResult, evaluatedArguments) : invoker.Invoke(this.objectResult) : null;
+                    var value = getMethodInvoker is { } invoker ? arguments is { } evaluatedArguments ? couldHandBack ? InvokeHandingBack(invoker, this.objectResult, evaluatedArguments) : InvokeWithEach(invoker, this.objectResult, evaluatedArguments) : invoker.Invoke(this.objectResult) : null;
                     Evaluation = (null, value);
                     observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{IndexExpression} evaluated: {Value}", IndexExpression, value);
                 }
@@ -89,7 +100,7 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
         }
         catch (Exception ex)
         {
-            Evaluation = (ex, defaultResult);
+            Evaluation = (SourceIdentityException.Unwrap(ex), defaultResult);
             observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, ex, "{IndexExpression} faulted: {Fault}", IndexExpression, ex);
         }
     }
@@ -169,7 +180,7 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
     void ObjectValuePropertyChanged(object? sender, EventArgs eventArgs)
     {
         var e = (PropertyChangedEventArgs)eventArgs;
-        if (e.PropertyName == indexer?.Name || e.PropertyName == conventionalIndexerName)
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == indexer?.Name || e.PropertyName == conventionalIndexerName)
             EvaluateOnce(true);
     }
 
@@ -201,33 +212,24 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
         }
         catch (Exception ex)
         {
+            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
             DisposeValueIfNecessaryAndPossible();
             UnsubscribeFromObjectValueNotifications();
-            if (@object is not null)
-            {
-                if (objectSubscription is { } objectDependency)
-                    @object.UnsubscribeDependent(objectDependency);
-                @object.Release();
-            }
+            ReleaseOperand(@object, objectSubscription, ref thrown);
             for (int i = 0, ii = argumentsList.Count; i < ii; ++i)
-            {
-                var argument = argumentsList[i];
-                if (argumentSubscriptions?[i] is { } argumentDependency)
-                    argument.UnsubscribeDependent(argumentDependency);
-                argument.Release();
-            }
-            ExceptionDispatchInfo.Capture(ex).Throw();
+                ReleaseOperand(argumentsList[i], argumentSubscriptions?[i], ref thrown);
+            thrown?.Throw();
         }
     }
 
     void SubscribeToObjectValueNotifications()
     {
         if (objectResult is INotifyDictionaryChanged)
-            contentsAttachment = observer.SourceNotifications.Attach(objectResult, SourceNotificationKind.DictionaryChanged, ObjectValueDictionaryChanged);
+            contentsAttachment = observer.SourceNotifications.Attach(objectResult, SourceNotificationKind.DictionaryChanged, ObjectValueDictionaryChanged, this);
         else if (objectResult is INotifyCollectionChanged)
-            contentsAttachment = observer.SourceNotifications.Attach(objectResult, SourceNotificationKind.CollectionChanged, ObjectValueCollectionChanged);
+            contentsAttachment = observer.SourceNotifications.Attach(objectResult, SourceNotificationKind.CollectionChanged, ObjectValueCollectionChanged, this);
         if (objectResult is INotifyPropertyChanged)
-            propertyAttachment = observer.SourceNotifications.Attach(objectResult, SourceNotificationKind.PropertyChanged, ObjectValuePropertyChanged);
+            propertyAttachment = observer.SourceNotifications.Attach(objectResult, SourceNotificationKind.PropertyChanged, ObjectValuePropertyChanged, this);
     }
 
     void UnsubscribeFromObjectValueNotifications()

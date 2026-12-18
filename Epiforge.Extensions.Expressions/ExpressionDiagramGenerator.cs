@@ -31,7 +31,7 @@ static class ExpressionDiagramGenerator
 
     static readonly object boxedFalse = false;
     static readonly object boxedTrue = true;
-    static readonly object[] boxedNodeTypes = CreateBoxedNodeTypes();
+    static readonly object[] boxedNodeTypes = Observable.OwedInterrupts.Once(CreateBoxedNodeTypes);
 
     static object[] CreateBoxedNodeTypes()
     {
@@ -58,7 +58,7 @@ static class ExpressionDiagramGenerator
         constantsSubstitutedForArguments.TryGetValue(constantExpression, out _);
 
     internal static void NoteConstantSubstitutedForArgument(ConstantExpression constantExpression) =>
-        constantsSubstitutedForArguments.AddOrUpdate(constantExpression, constantSubstitutedForArgument);
+        Observable.OwedInterrupts.Leaf(constantExpression, static constantExpression => constantsSubstitutedForArguments.AddOrUpdate(constantExpression, constantSubstitutedForArgument));
 
     [ThreadStatic]
     static List<object?>? scratch;

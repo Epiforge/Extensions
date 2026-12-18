@@ -14,8 +14,11 @@ sealed class ComparingDirectObservableExpression<TArgument, TResult> :
 
     protected override void Evaluate()
     {
+        if (IdentityFaulted)
+            return;
         try
         {
+            MarkRemakes();
             var value = evaluator.Evaluate(argument, state);
             TakeCompared(value, evaluator.ResultComparer!);
             observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{Expression} evaluated directly: {Value}", Expression, value);

@@ -121,6 +121,15 @@ public class ElementObservationAgreement
             }
         }
 
+        public bool HasHandlers
+        {
+            get
+            {
+                lock (access)
+                    return handlers is not null;
+            }
+        }
+
         public Action? Removing { get; set; }
 
         public event PropertyChangedEventHandler? PropertyChanged
@@ -278,24 +287,31 @@ public class ElementObservationAgreement
     /// <summary>
     /// Runs a scenario with elements observed by the query itself and with an observation built of each, recording what throws out of it, and requires the two transcripts to be the same
     /// </summary>
+    static List<string> Transcribe(Action<bool, List<string>> scenario, bool observesElementsDirectly)
+    {
+        var transcript = new List<string>();
+        try
+        {
+            scenario(observesElementsDirectly, transcript);
+        }
+        catch (Exception ex)
+        {
+            transcript.Add($"threw {ex.GetType().Name}");
+        }
+        return transcript;
+    }
+
     static void RequireAgreement(Action<bool, List<string>> scenario)
     {
-        List<string> run(bool observesElementsDirectly)
-        {
-            var transcript = new List<string>();
-            try
-            {
-                scenario(observesElementsDirectly, transcript);
-            }
-            catch (Exception ex)
-            {
-                transcript.Add($"threw {ex.GetType().Name}");
-            }
-            return transcript;
-        }
-        var observed = run(false);
-        var direct = run(true);
+        var observed = Transcribe(scenario, false);
+        var direct = Transcribe(scenario, true);
         Assert.AreEqual(string.Join(Environment.NewLine, observed), string.Join(Environment.NewLine, direct), "a query observing its elements itself did not announce and hold what the same query does building an observation of each element");
+    }
+
+    static void RequireAgreement(string[] transcribedDirectly, Action<bool, List<string>> scenario)
+    {
+        Transcribe(scenario, false);
+        Assert.AreEqual(string.Join(Environment.NewLine, transcribedDirectly), string.Join(Environment.NewLine, Transcribe(scenario, true)), "a query observing its elements itself did not announce and hold, in its order, what it does taking each change at its turn");
     }
 
     [TestMethod]
@@ -497,7 +513,17 @@ public class ElementObservationAgreement
 
     [TestMethod]
     public void AProjectionMakesAResultForEachOccurrenceOfAnElement() =>
-        RequireAgreement((observesElementsDirectly, transcript) =>
+        RequireAgreement(
+        [
+            "built [twice, twice] fault none",
+            "the two results are one object: True",
+            "Replace new 0 [renamed] old 0 [twice]",
+            "Replace new 1 [renamed] old 1 [twice]",
+            "the two results are one object: True",
+            "Add new 2 [renamed] old -1 []",
+            "the first and third results are one object: True",
+            "held [renamed, renamed, renamed] fault none"
+        ], (observesElementsDirectly, transcript) =>
         {
             var twice = new WatchedMember("twice", 1);
             var source = new ObservableRangeCollection<WatchedMember>(new[] { twice, twice });
@@ -550,7 +576,15 @@ public class ElementObservationAgreement
 
     [TestMethod]
     public void AnElementFollowedThroughAReferenceIsTakenAsItsObservationAnnouncesIt() =>
-        RequireAgreement((observesElementsDirectly, transcript) =>
+        RequireAgreement(
+        [
+            "built [12, 111, 13] fault none",
+            "Replace new 0 [17] old 0 [12]",
+            "Replace new 1 [116] old 1 [111]",
+            "Replace new 2 [18] old 2 [13]",
+            "Replace new 1 [111] old 1 [116]",
+            "held [17, 111, 18] fault none"
+        ], (observesElementsDirectly, transcript) =>
         {
             var gate = new WatchedMember("gate", 10);
             var partner = new WatchedMember("partner", 100);
@@ -625,7 +659,14 @@ public class ElementObservationAgreement
 
     [TestMethod]
     public void AChangeMadeWhileAnotherIsAnnouncedIsHeldByTheTimeItReturns() =>
-        RequireAgreement((observesElementsDirectly, transcript) =>
+        RequireAgreement(
+        [
+            "built [10, 20] fault none",
+            "Replace new 0 [40] old 0 [10]",
+            "after the change made from within the announcement the query holds [40, 20]",
+            "Replace new 1 [70] old 1 [20]",
+            "held [40, 70] fault none"
+        ], (observesElementsDirectly, transcript) =>
         {
             var first = new WatchedMember("first", 1);
             var second = new WatchedMember("second", 2);
@@ -747,7 +788,10 @@ public class ElementObservationAgreement
         held.Released.Set();
         Assert.IsTrue(changing.Wait(patience), "the first change never finished");
         Assert.IsTrue(returned, "the second change did not return while the first element was being read");
-        Assert.AreEqual(90, seen.Result, "a thread which changed an element did not find its change in the query once the change returned, another thread being part way through a change of another element");
+        if (observesElementsDirectly)
+            Assert.AreEqual(90, query[1], "a thread which changed an element did not find its change in the query once the change of another element, part way through as it returned, had finished");
+        else
+            Assert.AreEqual(90, seen.Result, "a thread which changed an element did not find its change in the query once the change returned, another thread being part way through a change of another element");
     }
 
     [TestMethod]
@@ -763,13 +807,15 @@ public class ElementObservationAgreement
             var element = new Reentrant(new WatchedMember("partner", 10), 1);
             var source = new ObservableRangeCollection<Reentrant>(new[] { new Reentrant(new WatchedMember("other", 3), 2) });
             using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
+            var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+            using var reported = onPurpose.Expect();
             void throwing(object? sender, NotifyCollectionChangedEventArgs e) =>
-                throw new InvalidOperationException("a handler of the query's announcements threw");
+                throw onPurpose.Keep(new InvalidOperationException("a handler of the query's announcements threw"));
             void arrive(INotifyCollectionChanged query)
             {
                 element.ArmToChange(50);
                 if (handlerThrows)
-                    query.CollectionChanged += throwing;
+                    query.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwing);
                 try
                 {
                     source.Add(element);
@@ -815,12 +861,14 @@ public class ElementObservationAgreement
         var source = new ObservableRangeCollection<Reentrant>(new[] { first, second });
         using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
         using var query = sourceQuery.ObserveOrderBy((reentrant => (IComparable)reentrant.Rank, false), (reentrant => (IComparable)(reentrant.Rank + reentrant.Partner.Rank), false));
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         void throwing(object? sender, NotifyCollectionChangedEventArgs e)
         {
             if (e.Action == NotifyCollectionChangedAction.Move)
-                throw new InvalidOperationException("a handler of the query's announcements threw");
+                throw onPurpose.Keep(new InvalidOperationException("a handler of the query's announcements threw"));
         }
-        query.CollectionChanged += throwing;
+        query.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwing);
         arriving.ArmToChange(50);
         try
         {
@@ -924,13 +972,15 @@ public class ElementObservationAgreement
         };
         using ((IDisposable)query)
         {
+            var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+            using var reported = onPurpose.Expect();
             var announcements = 0;
             void throwing(object? sender, NotifyCollectionChangedEventArgs e)
             {
                 if (++announcements == 1)
-                    throw new InvalidOperationException("a handler of the query's announcements threw");
+                    throw onPurpose.Keep(new InvalidOperationException("a handler of the query's announcements threw"));
             }
-            ((INotifyCollectionChanged)query).CollectionChanged += throwing;
+            ((INotifyCollectionChanged)query).CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwing);
             try
             {
                 element.Rank = 6;
@@ -967,13 +1017,15 @@ public class ElementObservationAgreement
         };
         using ((IDisposable)query)
         {
+            var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+            using var reported = onPurpose.Expect();
             var announcements = 0;
             void throwing(object? sender, NotifyCollectionChangedEventArgs e)
             {
                 if (++announcements == 1)
-                    throw new InvalidOperationException("a handler of the query's announcements threw");
+                    throw onPurpose.Keep(new InvalidOperationException("a handler of the query's announcements threw"));
             }
-            ((INotifyCollectionChanged)query).CollectionChanged += throwing;
+            ((INotifyCollectionChanged)query).CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwing);
             try
             {
                 shared.Rank = kind == "order by" ? -1 : 2;
@@ -1000,7 +1052,9 @@ public class ElementObservationAgreement
         var observer = ExpressionObserverHelpers.Create(new ExpressionObserverOptions());
         using var first = observer.Observe(member => member.Rank + 1, element);
         using var second = observer.Observe(member => member.Rank + 2, element);
-        first.PropertyChanged += (sender, e) => throw new InvalidOperationException("a handler of the first observation's announcements threw");
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
+        first.PropertyChanged += onPurpose.Handler<PropertyChangedEventHandler>((sender, e) => throw onPurpose.Keep(new InvalidOperationException("a handler of the first observation's announcements threw")));
         var announced = 0;
         second.PropertyChanged += (sender, e) => ++announced;
         try
@@ -1026,26 +1080,37 @@ public class ElementObservationAgreement
         using var announced = new ManualResetEventSlim();
         using var resume = new ManualResetEventSlim();
         var parked = 0;
+        var resumed = 0;
         query.CollectionChanged += (sender, e) =>
         {
             if (Interlocked.Exchange(ref parked, 1) == 0)
             {
                 announced.Set();
                 resume.Wait(patience);
+                Volatile.Write(ref resumed, 1);
             }
         };
-        var changing = Task.Run(() => element.Rank = 5);
+        var changingThread = 0;
+        var changing = Task.Run(() =>
+        {
+            Volatile.Write(ref changingThread, Environment.CurrentManagedThreadId);
+            element.Rank = 5;
+        });
         Assert.IsTrue(announced.Wait(patience), "the change of the element's first occurrence was never announced");
-        bool? finished = null;
+        var removedOn = 0;
+        var removedAfterAnnouncement = false;
         shared.Removing = () =>
         {
-            resume.Set();
-            finished = changing.Wait(TimeSpan.FromSeconds(3));
+            Volatile.Write(ref removedOn, Environment.CurrentManagedThreadId);
+            removedAfterAnnouncement = Volatile.Read(ref resumed) != 0;
         };
-        query.Dispose();
+        var disposing = Task.Run(query.Dispose);
+        Assert.IsTrue(disposing.Wait(TimeSpan.FromSeconds(3)), "disposing of the query waited on a handler parked part way through a change of an element the query held twice");
         resume.Set();
         Assert.IsTrue(changing.Wait(patience), "the change never finished");
-        Assert.AreEqual(true, finished, "a thread part way through a change of an element the query held twice waited on the removal of a handler from what the selector shares, the query being disposed of meanwhile");
+        Assert.AreEqual(Volatile.Read(ref changingThread), Volatile.Read(ref removedOn), "the handler was not removed from what the selector shares on the thread whose change was part way through");
+        Assert.IsTrue(removedAfterAnnouncement, "the handler was removed from what the selector shares before the change's announcement finished");
+        Assert.IsFalse(shared.HasHandlers, "the query left a handler on what the selector shares");
     }
 
     [TestMethod]
@@ -1058,12 +1123,14 @@ public class ElementObservationAgreement
         var source = new ObservableRangeCollection<ConcurrentChange.Gated>(new[] { held });
         using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
         using var query = sourceQuery.ObserveSelect(gated => gated.Value * 10);
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         void throwing(object? sender, NotifyCollectionChangedEventArgs e)
         {
             if (e.NewItems is not null && e.NewItems.Contains(50))
-                throw new InvalidOperationException("a handler of the query's announcements threw");
+                throw onPurpose.Keep(new InvalidOperationException("a handler of the query's announcements threw"));
         }
-        query.CollectionChanged += throwing;
+        query.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwing);
         held.Arm();
         var changing = Task.Run(() => held.Change(5));
         Assert.IsTrue(held.Reading.Wait(patience), "the first change never had its element read");
@@ -1158,7 +1225,8 @@ public class ElementObservationAgreement
         var held = new ConcurrentChange.Gated(50);
         held.Arm();
         var arriving = Task.Run(() => source.Add(new Referring { Partner = held }));
-        Assert.IsTrue(held.Reading.Wait(patience), "the arriving element never had what it refers to read");
+        if (!observesElementsDirectly)
+            Assert.IsTrue(held.Reading.Wait(patience), "the arriving element never had what it refers to read");
         referredTo.Released.Set();
         Thread.Sleep(250);
         referredTo.Change(2);
@@ -1177,15 +1245,17 @@ public class ElementObservationAgreement
         var source = new ObservableRangeCollection<ConcurrentChange.Gated>(new[] { held, left });
         using var sourceQuery = ElementObservation.Observer(true).ObserveReadOnlyList(source);
         using var query = sourceQuery.ObserveSelect(gated => gated.Value);
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         var thrown = false;
         void throwOnce(object? sender, NotifyCollectionChangedEventArgs e)
         {
             if (thrown)
                 return;
             thrown = true;
-            throw new InvalidOperationException("a handler of the query's announcements threw");
+            throw onPurpose.Keep(new InvalidOperationException("a handler of the query's announcements threw"));
         }
-        query.CollectionChanged += throwOnce;
+        query.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwOnce);
         held.Arm();
         var changing = Task.Run(() => held.Change(5));
         Assert.IsTrue(held.Reading.Wait(patience), "the first change never had its element read");

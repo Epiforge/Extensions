@@ -7,11 +7,12 @@ sealed class ObservableCollectionQueryEnumerable(CollectionObserver collectionOb
     /// The handler subscribed to the collection, which is the one unsubscribed, since unsubscribing another made from the same method would allocate it
     /// </summary>
     NotifyCollectionChangedEventHandler? collectionChangedHandler;
-    List<object?>? copy;
+    SequenceCopy<object?>? copy;
+    bool collectionChangedSubscribed;
     internal readonly IEnumerable Enumerable = enumerable;
 
     public override object? this[int index] =>
-        copy is { } kept ? kept[index] : Enumerable.Cast<object?>().ElementAt(index);
+        copy is { } kept ? kept.ElementAt(index, HoldsOwnChanges) : Enumerable.Cast<object?>().ElementAt(index);
 
     private protected override bool AnnouncesCount =>
         copy is not null;
@@ -25,10 +26,16 @@ sealed class ObservableCollectionQueryEnumerable(CollectionObserver collectionOb
     internal override bool HasIndexerPenalty =>
         true;
 
+    void CollectionChangedNotifierCollectionChangedWithinCall(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        FollowChange(copy!, e);
+    }
+
     void CollectionChangedNotifierCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        using var changeHold = HoldOwnChanges();
-        FollowChange(ref copy, e, Enumerable);
+        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
+        CollectionChangedNotifierCollectionChangedWithinCall(sender, e);
+        call.Done();
     }
 
     protected override bool Dispose(bool disposing)
@@ -38,8 +45,9 @@ sealed class ObservableCollectionQueryEnumerable(CollectionObserver collectionOb
             var removedFromCache = collectionObserver.QueryDisposed(this);
             if (removedFromCache)
             {
-                if (Enumerable is INotifyCollectionChanged collectionChangedNotifier)
-                    collectionChangedNotifier.CollectionChanged -= collectionChangedHandler;
+                ExceptionDispatchInfo? thrown = null;
+                LetGoOfSource(ref thrown);
+                thrown?.Throw();
             }
             return removedFromCache;
         }
@@ -48,28 +56,47 @@ sealed class ObservableCollectionQueryEnumerable(CollectionObserver collectionOb
     }
 
     public override IEnumerator<object?> GetEnumerator() =>
-        copy is { } kept ? ((IEnumerable<object?>)kept).GetEnumerator() : Enumerable.Cast<object?>().GetEnumerator();
+        copy is { } kept ? kept.GetEnumerator() : Enumerable.Cast<object?>().GetEnumerator();
 
     protected override void OnInitialization()
     {
-        if (Enumerable is INotifyCollectionChanged collectionChangedNotifier)
+        try
         {
-            copy = [.. Enumerable.Cast<object?>()];
-            collectionChangedHandler = CollectionChangedNotifierCollectionChanged;
-            collectionChangedNotifier.CollectionChanged += collectionChangedHandler;
+            if (Enumerable is INotifyCollectionChanged collectionChangedNotifier)
+            {
+                copy = new(this, Enumerable);
+                collectionChangedHandler = CollectionChangedNotifierCollectionChanged;
+                Subscribe(Enumerable, () =>
+                {
+                    collectionChangedNotifier.CollectionChanged += collectionChangedHandler;
+                    collectionChangedSubscribed = true;
+                });
+                ObservableQuerySeams.TakingUp?.Invoke(Enumerable);
+                copy.Take();
+            }
         }
+        catch
+        {
+            ExceptionDispatchInfo? thrown = null;
+            LetGoOfSource(ref thrown);
+            if (thrown is not null)
+                Report(thrown.SourceException, ObserverFaultKind.LibraryDefect);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Lets go of the handlers this query subscribed to its source's events, past what any of the source's accessors throws
+    /// </summary>
+    void LetGoOfSource(ref ExceptionDispatchInfo? thrown)
+    {
+        if (collectionChangedSubscribed && Enumerable is INotifyCollectionChanged collectionChangedNotifier)
+            LetGoOf(Enumerable, () => collectionChangedNotifier.CollectionChanged -= collectionChangedHandler, ref thrown);
     }
 
     public override string ToString() =>
         $"enumerable of object elements (hash code {Enumerable.GetHashCode()})";
 
-    private protected override bool TryCopyTo(object?[] array, int arrayIndex)
-    {
-        if (copy is not { } kept)
-            return base.TryCopyTo(array, arrayIndex);
-        if (array.Length - arrayIndex < kept.Count)
-            return false;
-        kept.CopyTo(array, arrayIndex);
-        return true;
-    }
+    private protected override bool TryCopyTo(object?[] array, int arrayIndex) =>
+        copy?.TryCopyTo(array, arrayIndex) ?? base.TryCopyTo(array, arrayIndex);
 }

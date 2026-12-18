@@ -20,9 +20,12 @@ sealed class ObservableDictionaryAllQuery<TKey, TValue>(CollectionObserver colle
             var removeFromCache = observableDictionaryQuery.QueryDisposed(this);
             if (removeFromCache)
             {
-                observableDictionaryQuery.UnsubscribeDictionaryDependent(observableDictionaryQuerySubscription!);
-                ((ObservableDictionaryQuery<TKey, TValue>)Unscoped(where!)).UnsubscribeDictionaryDependent(whereSubscription!);
-                where!.Dispose();
+                observableDictionaryQuery.UnsubscribeDictionaryDependent(observableDictionaryQuerySubscription);
+                if (where is not null)
+                {
+                    ((ObservableDictionaryQuery<TKey, TValue>)Unscoped(where)).UnsubscribeDictionaryDependent(whereSubscription);
+                    where.Dispose();
+                }
                 RemovedFromCache();
             }
             return removeFromCache;
@@ -31,12 +34,12 @@ sealed class ObservableDictionaryAllQuery<TKey, TValue>(CollectionObserver colle
     }
 
     void Evaluate() =>
-        Evaluation = where!.OperationFault is { } whereFault ? (whereFault, default) : (null, observableDictionaryQueryCount == where.Count);
+        Evaluation = where!.OperationFault is { } whereFault ? (whereFault, default) : (null, observableDictionaryQueryCount == ((ObservableDictionaryQuery<TKey, TValue>)Unscoped(where)).HeldCount);
 
     void ObservableDictionaryQueryDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         using var changeHold = HoldOwnChanges();
-        observableDictionaryQueryCount = e.Action is NotifyDictionaryChangedAction.Reset ? observableDictionaryQuery.Count : observableDictionaryQueryCount + (e.NewItems?.Count ?? 0) - (e.OldItems?.Count ?? 0);
+        observableDictionaryQueryCount = e.Action is NotifyDictionaryChangedAction.Reset ? observableDictionaryQuery.HeldCount : observableDictionaryQueryCount + (e.NewItems?.Count ?? 0) - (e.OldItems?.Count ?? 0);
         Evaluate();
     }
 
@@ -67,7 +70,7 @@ sealed class ObservableDictionaryAllQuery<TKey, TValue>(CollectionObserver colle
     {
         where = observableDictionaryQuery.ObserveWhere(Predicate);
         using var changeHold = HoldChangesOf(observableDictionaryQuery, Unscoped(where));
-        observableDictionaryQueryCount = observableDictionaryQuery.Count;
+        observableDictionaryQueryCount = observableDictionaryQuery.HeldCount;
         whereSubscription = ((ObservableDictionaryQuery<TKey, TValue>)Unscoped(where)).SubscribeDictionaryDependent(this);
         observableDictionaryQuerySubscription = observableDictionaryQuery.SubscribeDictionaryDependent(this);
         Evaluate();

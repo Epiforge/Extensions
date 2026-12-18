@@ -17,7 +17,7 @@ sealed class ObservableDictionaryValueForQuery<TKey, TValue>(CollectionObserver 
             var removedFromCache = observableDictionaryQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                observableDictionaryQuery.UnsubscribeDictionaryDependent(observableDictionaryQuerySubscription!);
+                observableDictionaryQuery.UnsubscribeDictionaryDependent(observableDictionaryQuerySubscription);
                 RemovedFromCache();
             }
             return removedFromCache;

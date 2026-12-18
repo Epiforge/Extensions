@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Tests.Observable;
 
 /// <summary>
-/// A node held as faulted because what it reads announced a change every time it was read lets go of the value it held as it takes the fault; where disposing of that value throws, the exception reaches whatever made the change, and the node still takes later changes
+/// A node held as faulted because what it reads announced a change every time it was read lets go of the value it held as it takes the fault; where disposing of that value throws, what it threw is reported, not thrown into whatever made the change, and the node still takes later changes
 /// </summary>
 [TestClass]
 public class NeverSettledPastThrows
@@ -10,6 +10,7 @@ public class NeverSettledPastThrows
         IDisposable
     {
         int throwsOnDispose;
+        ThrownOnPurpose? onPurpose;
 
         public int Rank =>
             rank;
@@ -17,14 +18,17 @@ public class NeverSettledPastThrows
         public void Dispose()
         {
             if (Interlocked.Exchange(ref throwsOnDispose, 0) != 0)
-                throw new ThingDisposalException();
+                throw onPurpose!.Keep(new ThingDisposalException(), this);
         }
 
         public void Disarm() =>
             Volatile.Write(ref throwsOnDispose, 0);
 
-        public void ThrowOnDispose() =>
+        internal void ThrowOnDispose(ThrownOnPurpose onPurpose)
+        {
+            this.onPurpose = onPurpose;
             Volatile.Write(ref throwsOnDispose, 1);
+        }
     }
 
     public sealed class ThingDisposalException :
@@ -77,12 +81,15 @@ public class NeverSettledPastThrows
         try
         {
             Assert.AreEqual(1, observation.Evaluation.Result);
-            replacement.ThrowOnDispose();
+            var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ValueDisposal);
+            onPurpose.About(replacement);
+            using var reported = onPurpose.Expect();
+            replacement.ThrowOnDispose(onPurpose);
             holder.Echo(1000);
             var changing = Task.Factory.StartNew(() => holder.Item = replacement, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             Assert.IsTrue(((IAsyncResult)changing).AsyncWaitHandle.WaitOne(patience), "the change of a holder which announces its item as it is read never finished");
             holder.Echo(0);
-            Assert.IsInstanceOfType<ThingDisposalException>(changing.Exception?.InnerException, $"the change did not throw what disposing of the value held as the node took its fault threw, so this row does not try what it is for; it threw {changing.Exception?.InnerException?.GetType().Name ?? "nothing"}");
+            onPurpose.AssertReported(reported, changing.Exception?.InnerException, "the change", 1);
             StringAssert.Contains(observation.Evaluation.Fault?.Message ?? string.Empty, "never settled", "the node was not held as faulted");
             var later = Task.Factory.StartNew(() => holder.Item = new Thing(3), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             Assert.IsTrue(((IAsyncResult)later).AsyncWaitHandle.WaitOne(patience), "a later change never finished");

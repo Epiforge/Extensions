@@ -103,7 +103,7 @@ sealed class UnheardLambda<TArgument, TResult>
     static object? KeptBeside(object?[] slotAndArguments) =>
         throw new NotSupportedException("a read kept beside its arguments was evaluated rather than taken apart");
 
-    static readonly MethodInfo keptBesideMethod = typeof(UnheardLambda<TArgument, TResult>).GetMethod(nameof(KeptBeside), BindingFlags.NonPublic | BindingFlags.Static)!;
+    static readonly MethodInfo keptBesideMethod = OwedInterrupts.Once(static () => typeof(UnheardLambda<TArgument, TResult>).GetMethod(nameof(KeptBeside), BindingFlags.NonPublic | BindingFlags.Static)!);
 
     /// <summary>
     /// Takes the arguments kept beside each read of the element out of the lambda, once its branches have been pruned, leaving the read's slot where it stood, so that an observation of the lambda and of the arguments of reads its branches reach hears them

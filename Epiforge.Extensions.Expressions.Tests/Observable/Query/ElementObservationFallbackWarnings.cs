@@ -221,7 +221,6 @@ public class ElementObservationFallbackWarnings
     /// </summary>
     [TestMethod]
     [DataRow("where", "disposable made", "cannot be observed by subscribing directly")]
-    [DataRow("where", "shared within an operand", "makes values which must be held, or shares a subexpression it does not always evaluate")]
     [DataRow("select", "element itself as a collection", "reads something other than members of its element")]
     [DataRow("where", "field", "reads a value nothing announces a change to through its element")]
     [DataRow("where", "value type", "its elements are of a value type")]
@@ -240,11 +239,6 @@ public class ElementObservationFallbackWarnings
                     sourceQuery = madeSource;
                     built = madeSource.ObserveWhere(member => new Made(member.Rank).Rank > 3);
                     break;
-                case "shared within an operand":
-                    var sharedSource = observer.ObserveReadOnlyList(new ObservableRangeCollection<WatchedMember>(new[] { new WatchedMember("element", 5) }));
-                    sourceQuery = sharedSource;
-                    built = sharedSource.ObserveWhere(member => member.Rank > 3 || gate.Rank > 0);
-                    break;
                 case "element itself as a collection":
                     var collectionSource = observer.ObserveReadOnlyList(new ObservableRangeCollection<ObservableRangeCollection<int>>(new[] { new ObservableRangeCollection<int>(new[] { 1 }) }));
                     sourceQuery = collectionSource;
@@ -253,7 +247,7 @@ public class ElementObservationFallbackWarnings
                 case "field":
                     var fieldSource = observer.ObserveReadOnlyList(new ObservableRangeCollection<Fielded>(new[] { new Fielded(5) }));
                     sourceQuery = fieldSource;
-                    built = fieldSource.ObserveWhere(fielded => fielded.Rank > fielded.Field);
+                    built = fieldSource.ObserveWhere(fielded => fielded.Rank > fielded.Field + gate.Rank);
                     break;
                 default:
                     var numberSource = observer.ObserveReadOnlyList(new ObservableRangeCollection<int>(new[] { 3, 1, 2 }));

@@ -125,7 +125,7 @@ sealed class InvocationReducer :
                 continue;
             }
             var variable = Expression.Variable(parameter.Type, parameter.Name);
-            letVariables.AddOrUpdate(variable, references > 0 ? read : unread);
+            OwedInterrupts.Leaf((variable, use: references > 0 ? read : unread), static reading => letVariables.AddOrUpdate(reading.variable, reading.use));
             variables.Add(variable);
             expressions.Add(Expression.Assign(variable, argument));
             substitutions[i] = variable;

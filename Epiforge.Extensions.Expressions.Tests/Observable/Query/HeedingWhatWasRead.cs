@@ -530,12 +530,14 @@ public class HeedingWhatWasRead
                     arriving.B = true;
             };
             var announcements = 0;
+            var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+            using var reported = onPurpose.Expect();
             void throwing(object? sender, NotifyCollectionChangedEventArgs e)
             {
                 if (++announcements == 1)
-                    throw new InvalidOperationException("a handler of the query's announcements threw");
+                    throw onPurpose.Keep(new InvalidOperationException("a handler of the query's announcements threw"));
             }
-            ((INotifyCollectionChanged)query).CollectionChanged += throwing;
+            ((INotifyCollectionChanged)query).CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>(throwing);
             try
             {
                 source[0] = arriving;
@@ -665,13 +667,15 @@ public class HeedingWhatWasRead
         followingAnnounced = 0;
         besideAnnounced = 0;
         var removed = 0;
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
         void throwing(object? sender, PropertyChangedEventArgs e) =>
-            throw new NotSupportedException("a handler of the observation threw");
+            throw onPurpose.Keep(new NotSupportedException("a handler of the observation threw"));
         next.Removing = () =>
         {
             if (Interlocked.Exchange(ref removed, 1) != 0)
                 return;
-            following.PropertyChanged += throwing;
+            following.PropertyChanged += onPurpose.Handler<PropertyChangedEventHandler>(throwing);
             subject.Rank = 1;
             throw new InvalidOperationException("removing a handler threw");
         };

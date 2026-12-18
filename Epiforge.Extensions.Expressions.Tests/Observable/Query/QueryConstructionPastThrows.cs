@@ -19,9 +19,22 @@ public class QueryConstructionPastThrows
         int addsBeforeThrow;
         int throwOnAdd;
         int throwOnRemove;
+        readonly List<FragileAdditionException> refusals = [];
 
         public int HandlerCount =>
             Volatile.Read(ref handlerCount);
+
+        /// <summary>
+        /// Gets what the element threw each time it refused a handler, in order
+        /// </summary>
+        public IReadOnlyList<FragileAdditionException> Refusals
+        {
+            get
+            {
+                lock (refusals)
+                    return [.. refusals];
+            }
+        }
 
         public int Rank
         {
@@ -42,7 +55,12 @@ public class QueryConstructionPastThrows
             add
             {
                 if (Interlocked.Exchange(ref throwOnAdd, 0) != 0 || Volatile.Read(ref addsBeforeThrow) > 0 && Interlocked.Decrement(ref addsBeforeThrow) == 0)
-                    throw new FragileAdditionException();
+                {
+                    var refusal = new FragileAdditionException();
+                    lock (refusals)
+                        refusals.Add(refusal);
+                    throw refusal;
+                }
                 lock (this)
                 {
                     handlers += value;
@@ -129,12 +147,16 @@ public class QueryConstructionPastThrows
         try
         {
             elements[1].ThrowOnNextAdd();
-            Assert.ThrowsExactly<FragileAdditionException>(() => Query(kind, sourceQuery), "building the query did not throw, so this row does not try what it is for");
-            for (var i = 0; i < elements.Length; ++i)
-                Assert.AreEqual(0, elements[i].HandlerCount, $"the query whose building threw kept a handler on element {i}");
-            var query = Query(kind, sourceQuery);
+            using var reported = ExpectRefusals(elements[1]);
+            IDisposable? built = null;
+            var thrown = Caught(() => built = Query(kind, sourceQuery));
+            AssertRefusalsReported(reported, elements[1].Refusals, 1, thrown, "building the query");
+            var query = built!;
             try
             {
+                for (var i = 0; i < elements.Length; ++i)
+                    Assert.AreEqual(i == 1 ? 0 : 1, elements[i].HandlerCount, $"the query built past a refusal does not listen to element {i} as it listens to every element but the refusing one");
+                query = Query(kind, sourceQuery);
                 CollectionAssert.AreEqual(kind == "order by" ? new[] { 3, 5, 7 } : new[] { 5, 3, 7 }, Ranks(kind, query), "the query built again does not hold what its source does");
                 elements[0].Rank = 1;
                 CollectionAssert.AreEqual(new[] { 1, 3, 7 }, Ranks(kind, query), "the query built again does not follow an element");
@@ -142,6 +164,8 @@ public class QueryConstructionPastThrows
             finally
             {
                 query.Dispose();
+                if (!ReferenceEquals(query, built))
+                    built!.Dispose();
             }
             for (var i = 0; i < elements.Length; ++i)
                 Assert.AreEqual(0, elements[i].HandlerCount, $"something kept a handler on element {i} once the query built again was disposed of");
@@ -202,6 +226,31 @@ public class QueryConstructionPastThrows
     }
 
     /// <summary>
+    /// Declares that the row expects every refusal of a handler <paramref name="refusals"/> gives to be reported as what an event accessor threw, with a subject <paramref name="isSubject"/> accepts
+    /// </summary>
+    internal static UnhandledReports.Expectation ExpectRefusals(Func<IReadOnlyList<FragileAdditionException>> refusals, Func<object?, bool> isSubject) =>
+        UnhandledReports.Expect(report => report.Kind == ObserverFaultKind.EventAccessor && isSubject(report.Subject) && refusals().Contains(report.Exception));
+
+    /// <summary>
+    /// Declares that the row expects every refusal of a handler by <paramref name="refusing"/> to be reported as what an event accessor threw, with the element as its subject
+    /// </summary>
+    internal static UnhandledReports.Expectation ExpectRefusals(Fragile refusing) =>
+        ExpectRefusals(() => refusing.Refusals, subject => ReferenceEquals(subject, refusing));
+
+    /// <summary>
+    /// Asserts that the element refused a handler the specified number of times so far, that <paramref name="thrown"/>, what the call in which it refused threw, is nothing, and that each refusal was reported once, in order, under <paramref name="expected"/>
+    /// </summary>
+    internal static void AssertRefusalsReported(UnhandledReports.Expectation expected, IReadOnlyList<FragileAdditionException> refusals, int? count, Exception? thrown, string call)
+    {
+        if (count is { } times)
+            Assert.AreEqual(times, refusals.Count, $"the element did not refuse a handler as often as {call} asked of it, so this row does not try what it is for");
+        else
+            Assert.AreNotEqual(0, refusals.Count, $"the element refused no handler in {call}, so this row does not try what it is for");
+        Assert.IsNull(thrown, $"{call} threw {thrown?.GetType().Name}: {thrown?.Message}");
+        CollectionAssert.AreEqual(refusals.ToList(), expected.Reports.Select(report => report.Exception).Where(exception => exception is FragileAdditionException refusal && refusals.Contains(refusal)).ToList(), $"the element's refusals in {call} were not each reported once, as what its accessor threw, with the element as the subject");
+    }
+
+    /// <summary>
     /// A query observing its elements itself, to which an element arrives which refuses its handler, finishes the change, holds the element as it is, and listens to the element once it arrives again
     /// </summary>
     [TestMethod]
@@ -222,13 +271,14 @@ public class QueryConstructionPastThrows
             var arriving = new Fragile(9);
             var after = new Fragile(4);
             arriving.ThrowOnNextAdd();
+            using var reported = ExpectRefusals(arriving);
             var thrown = Caught(change switch
             {
                 "add" => () => source.Add(arriving),
                 "replace" => () => source[1] = arriving,
                 _ => () => source.AddRange(new[] { arriving, after })
             });
-            Assert.IsInstanceOfType<FragileAdditionException>(thrown, $"the change did not throw what the element's accessor threw, so this row does not try what it is for; it threw {thrown?.GetType().Name ?? "nothing"}");
+            AssertRefusalsReported(reported, arriving.Refusals, 1, thrown, "the change");
             var expected = change switch
             {
                 "add" => new[] { 5, 3, 7, 9 },
@@ -299,6 +349,7 @@ public class QueryConstructionPastThrows
         try
         {
             arriving.ThrowOnNextAdd();
+            using var reported = ExpectRefusals(arriving);
             var thrown = Caught(change switch
             {
                 "add" => () => source.Add(arriving),
@@ -306,7 +357,7 @@ public class QueryConstructionPastThrows
                 "batch" => () => source.AddRange(new[] { arriving, new Fragile(4) }),
                 _ => () => source.Reset(new[] { new Fragile(2), arriving, new Fragile(4) })
             });
-            Assert.IsInstanceOfType<FragileAdditionException>(thrown, $"the change did not throw what the element's accessor threw, so this row does not try what it is for; it threw {thrown?.GetType().Name ?? "nothing"}");
+            AssertRefusalsReported(reported, arriving.Refusals, 1, thrown, "the change");
             CollectionAssert.AreEqual(Expected(kind, source), Ranks(kind, query), "the query did not finish the change in which the element refused its handler holding what its source does");
             thrown = Caught(() => source.Add(arriving));
             Assert.IsNull(thrown, $"the element's next arrival threw {thrown?.GetType().Name}: {thrown?.Message}");
@@ -349,18 +400,22 @@ public class QueryConstructionPastThrows
         try
         {
             arriving.ThrowOnNextAdd();
-            Assert.IsInstanceOfType<FragileAdditionException>(Caught(() => source.Add(arriving)), "the first arrival did not throw what the element's accessor threw, so this row does not try what it is for");
+            using var reported = ExpectRefusals(arriving);
+            var arrival = Caught(() => source.Add(arriving));
+            AssertRefusalsReported(reported, arriving.Refusals, 1, arrival, "the first arrival");
             if (history == "twice")
             {
                 arriving.ThrowOnNextAdd();
-                Assert.IsInstanceOfType<FragileAdditionException>(Caught(() => source.Add(arriving)), "the second arrival did not throw what the element's accessor threw, so this row does not try what it is for");
+                arrival = Caught(() => source.Add(arriving));
+                AssertRefusalsReported(reported, arriving.Refusals, 2, arrival, "the second arrival");
                 var thrown = Caught(() => source.Add(arriving));
                 Assert.IsNull(thrown, $"the element's third arrival threw {thrown?.GetType().Name}: {thrown?.Message}");
             }
             else
             {
                 arriving.ThrowOnNextAdd();
-                Assert.IsInstanceOfType<FragileAdditionException>(Caught(() => source.AddRange(new[] { arriving, arriving })), "the batch did not throw what the element's accessor threw, so this row does not try what it is for");
+                arrival = Caught(() => source.AddRange(new[] { arriving, arriving }));
+                AssertRefusalsReported(reported, arriving.Refusals, 2, arrival, "the batch");
             }
             CollectionAssert.AreEqual(Expected(kind, source), Ranks(kind, query), "the query does not hold what its source does once the element was heard again");
             arriving.Rank = 8;
@@ -392,11 +447,24 @@ public class QueryConstructionPastThrows
         PropertyChangedEventHandler? handlers;
         int rank = rank;
         int throwOnAdd;
+        readonly List<FragileAdditionException> refusals = [];
 
         public int HandlerCount =>
             Volatile.Read(ref handlerCount);
 
         public string Name { get; } = name;
+
+        /// <summary>
+        /// Gets what the element threw each time it refused a handler, in order
+        /// </summary>
+        public IReadOnlyList<FragileAdditionException> Refusals
+        {
+            get
+            {
+                lock (refusals)
+                    return [.. refusals];
+            }
+        }
 
         public int Rank
         {
@@ -413,7 +481,12 @@ public class QueryConstructionPastThrows
             add
             {
                 if (Interlocked.Exchange(ref throwOnAdd, 0) != 0)
-                    throw new FragileAdditionException();
+                {
+                    var refusal = new FragileAdditionException();
+                    lock (refusals)
+                        refusals.Add(refusal);
+                    throw refusal;
+                }
                 lock (this)
                 {
                     handlers += value;
@@ -464,7 +537,9 @@ public class QueryConstructionPastThrows
         try
         {
             refusing.ThrowOnNextAdd();
-            Assert.IsInstanceOfType<FragileAdditionException>(Caught(() => source.Add(refusing)), "the element's arrival did not throw what its accessor threw, so this row does not try what it is for");
+            using var reported = ExpectRefusals(() => refusing.Refusals, subject => ReferenceEquals(subject, refusing));
+            var arrival = Caught(() => source.Add(refusing));
+            AssertRefusalsReported(reported, refusing.Refusals, 1, arrival, "the element's arrival");
             var thrown = Caught(() => source.Add(namesake));
             Assert.IsNull(thrown, $"the arrival of an element equal to the one which refused its handler threw {thrown?.GetType().Name}: {thrown?.Message}");
             CollectionAssert.AreEqual(Expected(), Held(), "the query does not hold what its source does once an element equal to the one which refused its handler arrived");
@@ -520,7 +595,9 @@ public class QueryConstructionPastThrows
         try
         {
             owner.ThrowOnNextAdd();
-            Assert.IsInstanceOfType<FragileAdditionException>(Caught(() => source.Add(new Owned(owner))), "the element's arrival did not throw what its accessor threw, so this row does not try what it is for");
+            using var reported = ExpectRefusals(() => owner.Refusals, subject => subject is Owned owned && ReferenceEquals(owned.Owner, owner));
+            var arrival = Caught(() => source.Add(new Owned(owner)));
+            AssertRefusalsReported(reported, owner.Refusals, 1, arrival, "the element's arrival");
             var thrown = Caught(() => source.Add(new Owned(owner)));
             Assert.IsNull(thrown, $"the element's next arrival threw {thrown?.GetType().Name}: {thrown?.Message}");
             CollectionAssert.AreEqual(Expected(), Held(), "the query does not hold what its source does once the element arrived again");
@@ -588,7 +665,9 @@ public class QueryConstructionPastThrows
         try
         {
             owner.ThrowOnNextAdd();
-            Assert.IsInstanceOfType<FragileAdditionException>(Caught(() => source.Add(new Labeled(owner, "a"))), "the element's arrival did not throw what its accessor threw, so this row does not try what it is for");
+            using var reported = ExpectRefusals(() => owner.Refusals, subject => subject is Labeled labeled && ReferenceEquals(labeled.Owner, owner));
+            var arrival = Caught(() => source.Add(new Labeled(owner, "a")));
+            AssertRefusalsReported(reported, owner.Refusals, 1, arrival, "the element's arrival");
             var thrown = Caught(() => source.Add(new Labeled(owner, "b")));
             Assert.IsNull(thrown, $"the arrival of an element equal to the one which refused its handler threw {thrown?.GetType().Name}: {thrown?.Message}");
             CollectionAssert.AreEqual(Expected(), Held(), "the query does not hold each occurrence as its own element once the element was heard again");
@@ -625,8 +704,9 @@ public class QueryConstructionPastThrows
                 refusing.ThrowOnAddAfter(1);
             else
                 refusing.ThrowOnNextAdd();
+            using var reported = ExpectRefusals(refusing);
             var thrown = Caught(() => source.Reset(replacements));
-            Assert.IsInstanceOfType<FragileAdditionException>(thrown, $"the reset did not throw what the element's accessor threw, so this row does not try what it is for; it threw {thrown?.GetType().Name ?? "nothing"}");
+            AssertRefusalsReported(reported, refusing.Refusals, 1, thrown, "the reset");
             CollectionAssert.AreEqual(rankKind == "order by" ? new[] { 2, 4, 9 } : new[] { 2, 9, 4 }, Ranks(rankKind, query), "the query did not finish the reset");
             replacements[2].Rank = 6;
             CollectionAssert.AreEqual(rankKind == "order by" ? new[] { 2, 6, 9 } : new[] { 2, 9, 6 }, Ranks(rankKind, query), "the query does not follow an element of the reset");

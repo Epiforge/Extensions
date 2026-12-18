@@ -15,7 +15,7 @@ public class SharedChangeTeardown
         INotifyPropertyChanged
     {
         PropertyChangedEventHandler? handlers;
-        bool throwsOnRemove;
+        ThrownOnPurpose? throwsOnRemove;
 
         public int Value { get; } = 1;
 
@@ -30,17 +30,17 @@ public class SharedChangeTeardown
             {
                 lock (this)
                 {
-                    if (throwsOnRemove)
-                        throw new InvalidOperationException("removing a handler threw");
+                    if (throwsOnRemove is { } onPurpose)
+                        throw onPurpose.Keep(new InvalidOperationException("removing a handler threw"), this);
                     handlers -= value;
                 }
             }
         }
 
-        public void ThrowOnRemove(bool throws)
+        internal void ThrowOnRemove(ThrownOnPurpose? onPurpose)
         {
             lock (this)
-                throwsOnRemove = throws;
+                throwsOnRemove = onPurpose;
         }
     }
 
@@ -62,35 +62,39 @@ public class SharedChangeTeardown
     }
 
     /// <summary>
-    /// The arrays the calling thread's innermost change of a shared value rented, by name, for the query type specified
+    /// Hands the test the array of units the first take of a change of a shared value by the query specified rents, until disposed of
     /// </summary>
-    static Dictionary<string, Array> RentedByTake(Type query, params string[] names)
+    public sealed class Renting :
+        IDisposable
     {
-        var take = query.GetField("currentTake", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null);
-        Assert.IsNotNull(take, "no change of the shared value was being taken where its arrays were to be read");
-        var rented = new Dictionary<string, Array>();
-        foreach (var name in names)
-            rented[name] = (Array)take.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(take)!;
-        return rented;
-    }
+        static readonly FieldInfo seam = library.GetType("Epiforge.Extensions.Expressions.Observable.Query.SharedChangeSeams")!.GetField("Rented", BindingFlags.Static | BindingFlags.NonPublic)!;
 
-    static void AssertHoldNothing(Dictionary<string, Array>? rented)
-    {
-        Assert.IsNotNull(rented, "the change's arrays were never read while it was taken");
-        foreach (var (name, array) in rented)
+        public Renting(object query)
         {
-            var type = array.GetType().GetElementType()!;
-            var nothing = type.IsValueType ? Activator.CreateInstance(type) : null;
-            for (var i = 0; i < array.Length; ++i)
-                Assert.AreEqual(nothing, array.GetValue(i), $"once the change had ended, {name} still held something at {i}");
+            var taking = query.GetType().GetField("query", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(query) ?? query;
+            seam.SetValue(null, (Action<object, Array, Array>)((taker, units, order) =>
+            {
+                if (ReferenceEquals(taker, taking))
+                    Interlocked.CompareExchange(ref this.units, units, null);
+            }));
         }
+
+        Array? units;
+
+        public Array? Units =>
+            Volatile.Read(ref units);
+
+        public void Dispose() =>
+            seam.SetValue(null, null);
     }
 
-    static Type WhereQuery<TElement>() =>
-        library.GetType("Epiforge.Extensions.Expressions.Observable.Query.ObservableCollectionElementWhereQuery`1")!.MakeGenericType(typeof(TElement));
-
-    static Type SelectQuery<TElement, TResult>() =>
-        library.GetType("Epiforge.Extensions.Expressions.Observable.Query.ObservableCollectionElementSelectQuery`2")!.MakeGenericType(typeof(TElement), typeof(TResult));
+    static void AssertHoldsNothing(Renting renting)
+    {
+        var units = renting.Units;
+        Assert.IsNotNull(units, "no take of a change of the shared value rented anything, so this row does not try what it is for");
+        for (var i = 0; i < units.Length; ++i)
+            Assert.IsNull(units.GetValue(i), $"once the change had ended, its units still held something at {i}");
+    }
 
     static SharedChangeRuns.Counted[] Ranked(int count, Func<int, int> rank)
     {
@@ -114,16 +118,17 @@ public class SharedChangeTeardown
         using var sourceQuery = ElementObservation.Observer(true).ObserveReadOnlyList(source);
         using var query = sourceQuery.ObserveWhere(counted => 10 / counted.Rank > shared.Rank);
         ElementObservation.AssertObserves(query, true);
-        Dictionary<string, Array>? rented = null;
+        using var renting = new Renting(query);
         var removals = 0;
-        query.CollectionChanged += (_, e) =>
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
+        query.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, e) =>
         {
             if (e.Action != NotifyCollectionChangedAction.Remove)
                 return;
-            rented ??= RentedByTake(WhereQuery<SharedChangeRuns.Counted>(), "Changes", "Faults");
             if (handlerThrows && ++removals == 2)
-                throw new InvalidOperationException("a handler threw part way through the shared change");
-        };
+                throw onPurpose.Keep(new InvalidOperationException("a handler threw part way through the shared change"));
+        });
         try
         {
             shared.Rank = 5;
@@ -131,7 +136,7 @@ public class SharedChangeTeardown
         catch (InvalidOperationException) when (handlerThrows)
         {
         }
-        AssertHoldNothing(rented);
+        AssertHoldsNothing(renting);
     }
 
     /// <summary>
@@ -148,14 +153,9 @@ public class SharedChangeTeardown
         using var sourceQuery = ElementObservation.Observer(true).ObserveReadOnlyList(source);
         using var query = sourceQuery.ObserveWhere(echoing => echoing.Rank > shared.Rank && echoing.Other > 0);
         ElementObservation.AssertObserves(query, true);
-        Dictionary<string, Array>? rented = null;
-        query.CollectionChanged += (_, e) =>
-        {
-            if (e.Action == NotifyCollectionChangedAction.Remove)
-                rented ??= RentedByTake(WhereQuery<SelfAnnouncingElements.Echoing>(), "Changes", "Faults");
-        };
+        using var renting = new Renting(query);
         shared.Rank = 6;
-        AssertHoldNothing(rented);
+        AssertHoldsNothing(renting);
         CollectionAssert.AreEqual(elements.Where(echoing => echoing.Rank > shared.Rank && echoing.Other > 0).ToList(), query.ToList(), "the filter does not hold what its source does");
     }
 
@@ -173,16 +173,17 @@ public class SharedChangeTeardown
         using var sourceQuery = ElementObservation.Observer(true).ObserveReadOnlyList(source);
         using var query = sourceQuery.ObserveSelect(counted => $"{counted.Label}:{(10 / counted.Rank > shared.Rank ? 1 : 0)}");
         ElementObservation.AssertObserves(query, true);
-        Dictionary<string, Array>? rented = null;
+        using var renting = new Renting(query);
         var replacements = 0;
-        query.CollectionChanged += (_, e) =>
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
+        using var reported = onPurpose.Expect();
+        query.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, e) =>
         {
             if (e.Action != NotifyCollectionChangedAction.Replace)
                 return;
-            rented ??= RentedByTake(SelectQuery<SharedChangeRuns.Counted, string>(), "Changes", "ComparingThrew", "Faults", "Results");
             if (handlerThrows && ++replacements == 2)
-                throw new InvalidOperationException("a handler threw part way through the shared change");
-        };
+                throw onPurpose.Keep(new InvalidOperationException("a handler threw part way through the shared change"));
+        });
         try
         {
             shared.Rank = 5;
@@ -190,7 +191,7 @@ public class SharedChangeTeardown
         catch (InvalidOperationException) when (handlerThrows)
         {
         }
-        AssertHoldNothing(rented);
+        AssertHoldsNothing(renting);
     }
 
     /// <summary>
@@ -205,21 +206,17 @@ public class SharedChangeTeardown
         using var sourceQuery = ElementObservation.Observer(true).ObserveReadOnlyList(source);
         var query = sourceQuery.ObserveSelect(counted => $"{counted.Label}:{(counted.Rank > shared.Rank ? 1 : 0)}");
         ElementObservation.AssertObserves(query, true);
-        Dictionary<string, Array>? rented = null;
+        using var renting = new Renting(query);
         var replacements = 0;
         query.CollectionChanged += (_, e) =>
         {
             if (e.Action != NotifyCollectionChangedAction.Replace)
                 return;
-            ++replacements;
-            if (rented is null)
-            {
-                rented = RentedByTake(SelectQuery<SharedChangeRuns.Counted, string>(), "Changes", "ComparingThrew", "Faults", "Results");
+            if (++replacements == 1)
                 query.Dispose();
-            }
         };
         shared.Rank = 6;
-        AssertHoldNothing(rented);
+        AssertHoldsNothing(renting);
         Assert.IsTrue(replacements < 20, "the projection announced every occurrence the change moved, so none was left uncommitted");
     }
 
@@ -238,15 +235,19 @@ public class SharedChangeTeardown
         using var sourceQuery = ElementObservation.Observer(true).ObserveReadOnlyList(source);
         var query = sourceQuery.ObserveSelect(partnered => partnered.Rank > shared.Rank ? partnered.Partner.Value : -1);
         ElementObservation.AssertObserves(query, true);
-        Dictionary<string, Array>? rented = null;
+        using var renting = new Renting(query);
+        var disposed = 0;
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+        foreach (var partner in partners)
+            onPurpose.About(partner);
+        using var reported = onPurpose.Expect();
         query.CollectionChanged += (_, e) =>
         {
-            if (e.Action != NotifyCollectionChangedAction.Replace || rented is not null)
+            if (e.Action != NotifyCollectionChangedAction.Replace || Interlocked.Exchange(ref disposed, 1) != 0)
                 return;
-            rented = RentedByTake(SelectQuery<Partnered, int>(), "Changes");
             query.Dispose();
             foreach (var partner in partners)
-                partner.ThrowOnRemove(true);
+                partner.ThrowOnRemove(onPurpose);
         };
         Exception? surfaced = null;
         try
@@ -260,12 +261,9 @@ public class SharedChangeTeardown
         finally
         {
             foreach (var partner in partners)
-                partner.ThrowOnRemove(false);
+                partner.ThrowOnRemove(null);
         }
-        var removing = surfaced;
-        while (removing is not null && removing.Message != "removing a handler threw")
-            removing = removing.InnerException;
-        Assert.IsNotNull(removing, $"letting go of what was built for an occurrence never committed did not throw as the change ended; what surfaced was {surfaced?.ToString() ?? "nothing"}");
-        AssertHoldNothing(rented);
+        onPurpose.AssertReported(reported, surfaced, "the change");
+        AssertHoldsNothing(renting);
     }
 }

@@ -39,6 +39,11 @@ sealed class ObservableTypeBinaryExpression(ExpressionObserver observer, TypeBin
         return removedFromCache;
     }
 
+    internal override void GatherRefused(RefusedRecords gathered)
+    {
+        expression?.GatherRefused(gathered);
+    }
+
     private protected override void TearDown()
     {
         ExceptionDispatchInfo? thrown = null;
@@ -79,13 +84,9 @@ sealed class ObservableTypeBinaryExpression(ExpressionObserver observer, TypeBin
         }
         catch (Exception ex)
         {
-            if (expression is not null)
-            {
-                if (expressionSubscription is { } expressionDependency)
-                    expression.UnsubscribeDependent(expressionDependency);
-                expression.Release();
-            }
-            ExceptionDispatchInfo.Capture(ex).Throw();
+            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
+            ReleaseOperand(expression, expressionSubscription, ref thrown);
+            thrown?.Throw();
         }
     }
 }

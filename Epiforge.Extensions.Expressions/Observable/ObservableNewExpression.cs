@@ -33,6 +33,13 @@ sealed class ObservableNewExpression(ExpressionObserver observer, NewExpression 
         return removedFromCache;
     }
 
+    internal override void GatherRefused(RefusedRecords gathered)
+    {
+        if (arguments is { } operands)
+            foreach (var operand in operands)
+                operand?.GatherRefused(gathered);
+    }
+
     private protected override void TearDown()
     {
         ExceptionDispatchInfo? thrown = null;
@@ -97,15 +104,11 @@ sealed class ObservableNewExpression(ExpressionObserver observer, NewExpression 
         }
         catch (Exception ex)
         {
+            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
             DisposeValueIfNecessaryAndPossible();
             for (int i = 0, ii = argumentsList.Count; i < ii; ++i)
-            {
-                var argument = argumentsList[i];
-                if (argumentSubscriptions?[i] is { } argumentDependency)
-                    argument.UnsubscribeDependent(argumentDependency);
-                argument.Release();
-            }
-            ExceptionDispatchInfo.Capture(ex).Throw();
+                ReleaseOperand(argumentsList[i], argumentSubscriptions?[i], ref thrown);
+            thrown?.Throw();
         }
     }
 }

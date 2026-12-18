@@ -304,6 +304,17 @@ public class ProjectionApartChanges
     static void AssertAlike(Func<bool, string> announcements) =>
         Assert.AreEqual(announcements(false), announcements(true), "observing its elements itself, the projection did not announce what one observing each element announces, in its order");
 
+    static void AssertAlike(string? announcedDirectly, Func<bool, string> announcements)
+    {
+        if (announcedDirectly is null)
+        {
+            AssertAlike(announcements);
+            return;
+        }
+        announcements(false);
+        Assert.AreEqual(announcedDirectly, announcements(true), "observing its elements itself, the projection did not announce, in its order, what it announces taking each change at its turn");
+    }
+
     static Action<string, Dictionary<string, Person>> Once(string announcement, Action<Dictionary<string, Person>> act)
     {
         var done = false;
@@ -362,7 +373,7 @@ public class ProjectionApartChanges
 
     [TestMethod]
     public void ATargetChangeWhereAHandlerGivesAWaitingReaderAFaultIsProjectedAlike() =>
-        AssertAlike(direct => TeamAnnouncements(direct, Once("Replace 0>0 [p0:1]>[p0:0]", byLabel => byLabel["p2"].Team = null)));
+        AssertAlike("Replace 0>0 [p0:1]>[p0:0] Replace 1>1 [p1:1]>[p1:0] Replace 2>2 [p2:1]>[] Replace 3>3 [p3:1]>[p3:0] fault p0:0,p1:0,none,p3:0,p4:1", direct => TeamAnnouncements(direct, Once("Replace 0>0 [p0:1]>[p0:0]", byLabel => byLabel["p2"].Team = null)));
 
     [TestMethod]
     public void ATargetChangeWhereAHandlerMakesAWaitingReaderKeepItsResultAfterAllIsProjectedAlike() =>
@@ -370,15 +381,15 @@ public class ProjectionApartChanges
 
     [TestMethod]
     public void ATargetChangeWhereAHandlerChangesAReaderTheChangeLeftAsItWasIsProjectedAlike() =>
-        AssertAlike(direct => TeamAnnouncements(direct, Once("Replace 0>0 [p0:1]>[p0:0]", byLabel => byLabel["p4"].Rank = 0)));
+        AssertAlike("Replace 0>0 [p0:1]>[p0:0] Replace 1>1 [p1:1]>[p1:0] Replace 2>2 [p2:1]>[p2:0] Replace 3>3 [p3:1]>[p3:0] Replace 4>4 [p4:1]>[p4:0] no fault p0:0,p1:0,p2:0,p3:0,p4:0", direct => TeamAnnouncements(direct, Once("Replace 0>0 [p0:1]>[p0:0]", byLabel => byLabel["p4"].Rank = 0)));
 
     [TestMethod]
     public void ATargetChangeWhereAHandlerChangesAReaderWhoseTurnHasPassedIsProjectedAlike() =>
-        AssertAlike(direct => TeamAnnouncements(direct, Once("Replace 2>2 [p2:1]>[p2:0]", byLabel => byLabel["p0"].Rank = 10)));
+        AssertAlike("Replace 0>0 [p0:1]>[p0:0] Replace 1>1 [p1:1]>[p1:0] Replace 2>2 [p2:1]>[p2:0] Replace 3>3 [p3:1]>[p3:0] Replace 0>0 [p0:0]>[p0:1] no fault p0:1,p1:0,p2:0,p3:0,p4:1", direct => TeamAnnouncements(direct, Once("Replace 2>2 [p2:1]>[p2:0]", byLabel => byLabel["p0"].Rank = 10)));
 
     [TestMethod]
     public void ATargetChangeWhereAGetterChangesAReaderItLeftAsItWasIsProjectedAlike() =>
-        AssertAlike(direct => TeamAnnouncements(direct, (_, _) => { }, byLabel => byLabel["p1"].OnNextRankRead(() => byLabel["p4"].Rank = 0)));
+        AssertAlike("Replace 0>0 [p0:1]>[p0:0] Replace 1>1 [p1:1]>[p1:0] Replace 2>2 [p2:1]>[p2:0] Replace 3>3 [p3:1]>[p3:0] Replace 4>4 [p4:1]>[p4:0] no fault p0:0,p1:0,p2:0,p3:0,p4:0", direct => TeamAnnouncements(direct, (_, _) => { }, byLabel => byLabel["p1"].OnNextRankRead(() => byLabel["p4"].Rank = 0)));
 
     [TestMethod]
     public void ATargetChangeWhereAGetterChangesALaterReaderIsProjectedAlike() =>

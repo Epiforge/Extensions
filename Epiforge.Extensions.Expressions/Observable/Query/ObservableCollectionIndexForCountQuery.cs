@@ -15,7 +15,7 @@ sealed class ObservableCollectionIndexForCountQuery<TElement>(CollectionObserver
             var removedFromCache = observableCollectionQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                observableCollectionQuery.UnsubscribeDependent(observableCollectionQuerySubscription!);
+                observableCollectionQuery.UnsubscribeDependent(observableCollectionQuerySubscription);
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -32,7 +32,7 @@ sealed class ObservableCollectionIndexForCountQuery<TElement>(CollectionObserver
         {
             try
             {
-                var count = observableCollectionQuery.Count;
+                var count = observableCollectionQuery.ShownCount;
                 if (count == 0)
                     Evaluation = (OwnFault(ExceptionHelper.SequenceContainsNoElements), default!);
                 else
@@ -44,7 +44,7 @@ sealed class ObservableCollectionIndexForCountQuery<TElement>(CollectionObserver
                         Evaluation = (null, observableCollectionQuery.HasIndexerPenalty ? observableCollectionQuery.ElementAt(index) : observableCollectionQuery[index]);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
             {
                 Evaluation = (ex, default!);
             }

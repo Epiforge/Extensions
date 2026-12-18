@@ -5,7 +5,13 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
     IObservableQueryDependent
 {
     readonly object access = new();
-    Dictionary<IEnumerable<TResult>, List<TResult>>? copies;
+    /// <summary>
+    /// What this query was told each sequence which announces its changes holds, and how far into those changes that is
+    /// </summary>
+    /// <summary>
+    /// What is kept of each sequence which announces its changes, and whether a change was not made to it since the sequence could not be read again, so that the sequence is to be read for the next
+    /// </summary>
+    Dictionary<IEnumerable<TResult>, (List<TResult> Elements, TakenUpSequence TakenUp, bool IsBehind)>? copies;
     int count;
     /// <summary>
     /// Where each enumerable a projection yielded sits, made with the first of them, since a query built over a source with nothing in it often never has one
@@ -34,7 +40,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                     throw new IndexOutOfRangeException();
                 offset = index - positions.PrefixWeightBefore(node);
                 if (copies is not null && copies.TryGetValue(spanningEnumerable, out var copy))
-                    return copy[offset];
+                    return copy.Elements[offset];
                 enumerable = spanningEnumerable;
             }
             return enumerable.ElementAt(offset);
@@ -47,18 +53,79 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
     internal override bool HasIndexerPenalty =>
         true;
 
+    void CollectionChangedNotifierCollectionChangedWithinCall(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        try
+        {
+            TakeInnerChange(sender, e);
+        }
+        catch (Exception ex) when (CutHearing(selectSubscription, ex))
+        {
+            ((ScopedObservableCollectionQuery<IEnumerable<TResult>>)select!).query.OweWhole(selectSubscription!, ex);
+        }
+    }
+
     void CollectionChangedNotifierCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
+        CollectionChangedNotifierCollectionChangedWithinCall(sender, e);
+        call.Done();
+    }
+
+    void TakeInnerChange(object? sender, NotifyCollectionChangedEventArgs e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IEnumerable<TResult> enumerable)
             return;
+        ExceptionDispatchInfo? thrown = null;
+        if (enumerable is not IObservableQueryHandle)
+            try
+            {
+                e = ChangeDescription.Read<TResult>(e);
+            }
+            catch (Exception ex)
+            {
+                thrown = ExceptionDispatchInfo.Capture(ex);
+                e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
+            }
+        FollowInnerChange(enumerable, e, ref thrown);
+        thrown?.Throw();
+    }
+
+    /// <summary>
+    /// Takes a change a sequence announced, which is answered with a reset where it does not say precisely what changed, or where taking it throws, what that is being kept in the place specified
+    /// </summary>
+    void FollowInnerChange(IEnumerable<TResult> enumerable, NotifyCollectionChangedEventArgs e, ref ExceptionDispatchInfo? thrown)
+    {
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
-            if (enumerableNodes is null || !enumerableNodes.TryGetValue(enumerable, out var nodes) || copies is null || !copies.TryGetValue(enumerable, out var copy))
+            if (enumerableNodes is null || !enumerableNodes.TryGetValue(enumerable, out var nodes) || copies is null || !copies.TryGetValue(enumerable, out var copy) || !copy.TakenUp.Place(ref e))
                 return;
             enumerationSnapshot = null;
-            copies[enumerable] = copy = FollowInnerChange(copy, e, enumerable);
-            var newWeight = copy.Count;
+            if (copy.IsBehind || e.Action is not NotifyCollectionChangedAction.Reset && !ChangeDescription.IsPrecise(e, copy.Elements.Count))
+                e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
+            try
+            {
+                copy.Elements = FollowInnerChange(copy.Elements, ref copy.TakenUp, e, enumerable);
+            }
+            catch (Exception ex)
+            {
+                Keep(ref thrown, ex);
+                e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
+                try
+                {
+                    copy.Elements = copy.TakenUp.Read(enumerable);
+                }
+                catch
+                {
+                    copy.IsBehind = true;
+                    copies[enumerable] = copy;
+                    throw;
+                }
+            }
+            copy.IsBehind = false;
+            copies[enumerable] = copy;
+            var newWeight = copy.Elements.Count;
             if (e.Action is NotifyCollectionChangedAction.Reset || nodes.Count > 1)
             {
                 for (int i = 0, ii = nodes.Count; i < ii; ++i)
@@ -76,7 +143,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
     /// Gets what this query has been told the specified sequence holds, which is its copy of it where the sequence announces its changes
     /// </summary>
     IEnumerable<TResult> ContentsWithAccess(IEnumerable<TResult> enumerable) =>
-        copies is not null && copies.TryGetValue(enumerable, out var copy) ? copy : enumerable;
+        copies is not null && copies.TryGetValue(enumerable, out var copy) ? copy.Elements : enumerable;
 
     protected override bool Dispose(bool disposing)
     {
@@ -84,27 +151,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
         {
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
-            {
-                ExceptionDispatchInfo? thrown = null;
-                using (ObservedLock.Enter(access, this, LockKind.Access))
-                {
-                    if (enumerableNodes is { } observedEnumerables)
-                        foreach (var (enumerable, _) in observedEnumerables)
-                            if (enumerable is INotifyCollectionChanged collectionChangedNotifier)
-                                try
-                                {
-                                    collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
-                                }
-                                catch (Exception ex)
-                                {
-                                    thrown ??= ExceptionDispatchInfo.Capture(ex);
-                                }
-                    ((ScopedObservableCollectionQuery<IEnumerable<TResult>>)select!).query.UnsubscribeDependent(selectSubscription!);
-                    DisposePastAThrow(select, ref thrown);
-                    RemovedFromCache();
-                }
-                thrown?.Throw();
-            }
+                TearDown();
             return removedFromCache;
         }
         return true;
@@ -113,7 +160,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
     /// <summary>
     /// Applies an announced change to a copy of the sequence which announced it, reading the sequence again only when the change cannot be applied to the copy
     /// </summary>
-    static List<TResult> FollowInnerChange(List<TResult> copy, NotifyCollectionChangedEventArgs e, IEnumerable<TResult> enumerable)
+    static List<TResult> FollowInnerChange(List<TResult> copy, ref TakenUpSequence takenUp, NotifyCollectionChangedEventArgs e, IEnumerable<TResult> enumerable)
     {
         switch (e.Action)
         {
@@ -137,7 +184,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                 ListEdits.MoveRange(copy, e.OldStartingIndex, e.NewStartingIndex, movedItems.Count);
                 return copy;
             default:
-                return [.. enumerable];
+                return takenUp.Read(enumerable);
         }
     }
 
@@ -179,24 +226,88 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
             nodes.Add(positions.Insert(index, enumerable, ContentsWithAccess(enumerable).Count()));
         else if (enumerable is INotifyCollectionChanged collectionChangedNotifier)
         {
-            List<TResult> copy = [.. enumerable];
-            (copies ??= []).Add(enumerable, copy);
+            try
+            {
+                collectionChangedNotifier.CollectionChanged += CollectionChangedNotifierCollectionChanged;
+            }
+            catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, collectionChangedNotifier))
+            {
+            }
+            catch (Exception ex)
+            {
+                KeepWhileMutating(ExceptionDispatchInfo.Capture(ex));
+            }
+            ObservableQuerySeams.TakingUp?.Invoke(enumerable);
+            var takenUp = new TakenUpSequence(enumerable);
+            List<TResult> copy;
+            try
+            {
+                copy = takenUp.Read(enumerable);
+            }
+            catch (ThreadInterruptedException)
+            {
+                OwedInterrupts.Leaf((collectionChangedNotifier, this), static hearing => hearing.collectionChangedNotifier.CollectionChanged -= hearing.Item2.CollectionChangedNotifierCollectionChanged);
+                throw;
+            }
+            (copies ??= []).Add(enumerable, (copy, takenUp, false));
             (enumerableNodes ??= []).Add(enumerable, new(positions.Insert(index, enumerable, copy.Count)));
-            collectionChangedNotifier.CollectionChanged += CollectionChangedNotifierCollectionChanged;
         }
         else
             (enumerableNodes ??= []).Add(enumerable, new(positions.Insert(index, enumerable, enumerable.Count())));
     }
 
+    /// <summary>
+    /// Stops hearing every sequence the query hears, the first exception doing so throws being kept in the place specified
+    /// </summary>
+    void StopHearingWithAccess(ref ExceptionDispatchInfo? thrown)
+    {
+        if (enumerableNodes is { } observedEnumerables)
+            foreach (var (enumerable, _) in observedEnumerables)
+                if (enumerable is INotifyCollectionChanged collectionChangedNotifier)
+                    try
+                    {
+                        collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
+                    }
+                    catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
+                    {
+                        OweStoppingHearing(collectionChangedNotifier);
+                    }
+                    catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, collectionChangedNotifier))
+                    {
+                    }
+                    catch (Exception ex)
+                    {
+                        Keep(ref thrown, ex);
+                    }
+    }
+
+    void OweStoppingHearing(INotifyCollectionChanged collectionChangedNotifier) =>
+        OweLettingGo(() => collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged);
+
+    /// <summary>
+    /// Has the query's handler taken off a sequence it stopped hearing as it changed, which an interrupt kept the sequence from doing, when the engine is next used, leaving the sequence with the handler once where the query hears it again by then and with none otherwise, since the sequence may have let go of it all the same
+    /// </summary>
+    void OweHearingSettled(IEnumerable<TResult> enumerable, INotifyCollectionChanged collectionChangedNotifier) =>
+        OweLettingGo(() =>
+        {
+            using (ObservedLock.Enter(access, this, LockKind.Access))
+            {
+                collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
+                if (Unsafe.IsNullRef(ref NodesOfWithAccess(enumerable)))
+                    return;
+                collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
+                collectionChangedNotifier.CollectionChanged += CollectionChangedNotifierCollectionChanged;
+            }
+        });
+
     protected override void OnInitialization()
     {
-        var projections = source.ObserveSelect(Selector);
-        using var changeHold = HoldChangesOf(((ScopedObservableCollectionQuery<IEnumerable<TResult>>)projections).query);
+        select = source.ObserveSelect(Selector);
+        using var changeHold = HoldChangesOf(((ScopedObservableCollectionQuery<IEnumerable<TResult>>)select).query);
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
-            select = projections;
             OperationFault = select.OperationFault;
-            for (int i = 0, ii = select.Count; i < ii; ++i)
+            for (int i = 0, ii = ((ScopedObservableCollectionQuery<IEnumerable<TResult>>)select).query.HeldCount; i < ii; ++i)
                 ObserveProjectionWithAccess(positions.Count, select[i]);
             count = positions.TotalWeight;
             selectSubscription = ((ScopedObservableCollectionQuery<IEnumerable<TResult>>)select).query.SubscribeDependent(this);
@@ -219,6 +330,13 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                 try
                 {
                     collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
+                }
+                catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
+                {
+                    OweHearingSettled(enumerable, collectionChangedNotifier);
+                }
+                catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, collectionChangedNotifier))
+                {
                 }
                 catch (Exception ex)
                 {
@@ -321,9 +439,16 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                                 {
                                     collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
                                 }
+                                catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
+                                {
+                                    OweHearingSettled(enumerable, collectionChangedNotifier);
+                                }
+                                catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, collectionChangedNotifier))
+                                {
+                                }
                                 catch (Exception ex)
                                 {
-                                    thrown ??= ExceptionDispatchInfo.Capture(ex);
+                                    Keep(ref thrown, ex);
                                 }
                         resetEnumerables.Clear();
                         KeepWhileMutating(thrown);
@@ -344,6 +469,25 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                 OnCollectionChanged(eventArgs);
             }
         }
+    }
+
+    private protected override void TearDown()
+    {
+        if (!TryEnterToTearDown(access, out var entered))
+            return;
+        ExceptionDispatchInfo? thrown = null;
+        using (entered)
+        {
+            StopHearingWithAccess(ref thrown);
+            enumerableNodes = null;
+            if (select is not null)
+            {
+                ((ScopedObservableCollectionQuery<IEnumerable<TResult>>)select).query.UnsubscribeDependent(selectSubscription);
+                DisposePastAThrow(select, ref thrown);
+            }
+            RemovedFromCache();
+        }
+        thrown?.Throw();
     }
 
     public override string ToString() =>

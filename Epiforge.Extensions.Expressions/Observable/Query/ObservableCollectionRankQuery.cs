@@ -21,7 +21,7 @@ sealed class ObservableCollectionRankQuery<TElement>(CollectionObserver collecti
             var removedFromCache = orderByQuery.QueryDisposed(this);
             if (removedFromCache)
             {
-                orderByQuery.UnsubscribeDependent(orderByQuerySubscription!);
+                orderByQuery.UnsubscribeDependent(orderByQuerySubscription);
                 RemovedFromCache();
             }
             return removedFromCache;

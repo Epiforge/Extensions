@@ -34,7 +34,7 @@ readonly ref struct PropagationScope
     }
 
     /// <summary>
-    /// Evaluates every observation recorded to be evaluated, and every one recorded while doing so, as the outermost scope ends, going past what an evaluation throws so that no observation is left unevaluated or marked as recorded, and throwing the first exception once every one has been evaluated
+    /// Evaluates every observation recorded to be evaluated, and every one recorded while doing so, as the outermost scope ends, going past what an evaluation throws so that no observation is left unevaluated or marked as recorded; what an evaluation throws is reported through its observation, and only what nothing takes is thrown, the first once every one has been evaluated
     /// </summary>
     [SuppressMessage("Code Analysis", "CA1508: Avoid dead conditional code", Justification = "evaluating an observation can record another, which assigns the field, and the analyzer cannot see that")]
     static void EvaluateDeferred()
@@ -47,6 +47,9 @@ readonly ref struct PropagationScope
                 try
                 {
                     evaluating[i].EvaluateDeferred();
+                }
+                catch (Exception ex) when (ex is not ThreadAbortException && evaluating[i].ReportsHousekeeping(ex))
+                {
                 }
                 catch (Exception ex)
                 {
@@ -64,12 +67,37 @@ readonly ref struct PropagationScope
     internal static void Enlist(IEvaluationAnnouncer announcer) =>
         (pending ??= []).Add(announcer);
 
+    [Obsolete("a scope names the engine which counts the thread", true)]
     public PropagationScope() =>
-        ++depth;
+        throw new NotSupportedException();
 
-    [SuppressMessage("Code Analysis", "CA1508: Avoid dead conditional code", Justification = "raising a notification can reenter this scope and assign the field, which the analyzer cannot see")]
+    /// <summary>
+    /// Begins a scope for the engine whose made values are specified, which counts the thread, or for none where nothing is left to be told of the change
+    /// </summary>
+    internal PropagationScope(MadeValues? values)
+    {
+        ObserverReports.Begin(values);
+        ++depth;
+    }
+
     [SuppressMessage("Code Analysis", "CA1822: Mark members as static", Justification = "the using statement binds to an instance method, so a scope whose whole state is thread-static still cannot be static")]
     public void Dispose()
+    {
+        try
+        {
+            End();
+        }
+        finally
+        {
+            ObserverReports.End();
+        }
+    }
+
+    /// <summary>
+    /// Ends this scope, evaluating what was recorded and announcing what was held back where it is the outermost
+    /// </summary>
+    [SuppressMessage("Code Analysis", "CA1508: Avoid dead conditional code", Justification = "raising a notification can reenter this scope and assign the field, which the analyzer cannot see")]
+    static void End()
     {
         ExceptionDispatchInfo? thrown = null;
         if (depth == 1 && deferred is { Count: > 0 })
@@ -94,9 +122,9 @@ readonly ref struct PropagationScope
             {
                 flushing[i].RaisePendingNotification();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not ThreadAbortException)
             {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
+                EvaluationAnnouncement.Report(flushing[i], ex);
             }
         flushing.Clear();
         pending ??= flushing;

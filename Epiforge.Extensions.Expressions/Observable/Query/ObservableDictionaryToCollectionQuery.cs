@@ -12,9 +12,17 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
     PropertyChangedEventHandler? observableExpressionPropertyChangedHandler;
     readonly Dictionary<TKey, (IObservableExpression<KeyValuePair<TKey, TValue>, TElement> ObservableExpression, Exception? CommittedFault, TElement CommittedElement)> observableExpressions = new(source.KeyComparer);
     readonly Dictionary<TKey, int> positionsByKey = new(source.KeyComparer);
-    internal readonly Expression<Func<KeyValuePair<TKey, TValue>, TElement>> Selector = selector;
+    internal readonly Expression<Func<KeyValuePair<TKey, TValue>, TElement>> Selector = collectionObserver.Engine.Observable(selector);
+    /// <summary>
+    /// Whether the query was let go of from within a change of the source on the thread following it, so that the observations it holds, and those the change goes on to make, are let go of once the change has been followed to its end rather than from under it
+    /// </summary>
+    bool releasePending;
     bool released;
     ObservableQuerySubscription? sourceSubscription;
+    /// <summary>
+    /// How deep the thread following a change of the source is within following it, with the lock held to change it
+    /// </summary>
+    int takingSource;
 
     public override TElement this[int index]
     {
@@ -50,22 +58,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
         {
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
-            {
-                ExceptionDispatchInfo? thrown = null;
-                using (ObservedLock.Enter(access, this, LockKind.Access))
-                {
-                    released = true;
-                    foreach (var (observableExpression, _, _) in observableExpressions.Values)
-                    {
-                        observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
-                        DisposePastAThrow(observableExpression, ref thrown);
-                    }
-                    source.UnsubscribeDictionaryDependent(sourceSubscription!);
-                    elements.CollectionChanged -= ElementsCollectionChanged;
-                    ((INotifyPropertyChanged)elements).PropertyChanged -= ElementsPropertyChanged;
-                }
-                thrown?.Throw();
-            }
+                TearDown();
             return removedFromCache;
         }
         return true;
@@ -96,6 +89,18 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
 
     void ObservableExpressionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        try
+        {
+            TakeObservationChange(sender, e);
+        }
+        catch (Exception ex) when (CutHearing(sourceSubscription, ex))
+        {
+            source.OweWhole(sourceSubscription!, ex);
+        }
+    }
+
+    void TakeObservationChange(object? sender, PropertyChangedEventArgs e)
+    {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<KeyValuePair<TKey, TValue>, TElement> observableExpression || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
@@ -125,10 +130,9 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             var faultList = new FaultList();
-            var expressionObserver = collectionObserver.ExpressionObserver;
             foreach (var keyValuePair in source)
             {
-                var observableExpression = expressionObserver.ObserveWithoutOptimization(Selector, keyValuePair);
+                var observableExpression = ObserveForThis(Selector, keyValuePair);
                 observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
                 var (fault, element) = observableExpression.Evaluation;
                 if (!faultList.Check(observableExpression))
@@ -173,6 +177,31 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
         }
     }
 
+    /// <summary>
+    /// Ends following a change of the source on this thread, with the lock held; where the query was let go of from within it, as by a getter, it lets go of every observation it holds, the change's own among them, once the outermost following has ended
+    /// </summary>
+    void EndTakingSourceWithAccess()
+    {
+        if (--takingSource != 0 || !releasePending)
+            return;
+        releasePending = false;
+        ExceptionDispatchInfo? thrown = null;
+        ReleaseObservationsWithAccess(ref thrown);
+        KeepWhileMutating(thrown);
+    }
+
+    /// <summary>
+    /// Lets go of every observation the query holds, one whose letting go throws not keeping the others from being let go of, the first exception being kept in the place specified
+    /// </summary>
+    void ReleaseObservationsWithAccess(ref ExceptionDispatchInfo? thrown)
+    {
+        foreach (var (observableExpression, _, _) in observableExpressions.Values)
+        {
+            observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
+            DisposePastAThrow(observableExpression, ref thrown);
+        }
+    }
+
     void SourceDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
@@ -180,66 +209,97 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
         {
             if (released)
                 return;
-            var expressionObserver = collectionObserver.ExpressionObserver;
-            if (e.Action is NotifyDictionaryChangedAction.Reset)
+            ++takingSource;
+            try
             {
-                foreach (var (observableExpression, _, _) in observableExpressions.Values)
-                {
-                    observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
-                    DisposeWhileMutating(observableExpression);
-                }
-                observableExpressions.Clear();
-                keysByPosition.Clear();
-                positionsByKey.Clear();
-                var newElements = new List<TElement>();
-                var faultList = new FaultList();
-                foreach (var keyValuePair in source)
-                {
-                    var observableExpression = expressionObserver.ObserveWithoutOptimization(Selector, keyValuePair);
-                    observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
-                    var (fault, element) = observableExpression.Evaluation;
-                    if (!faultList.Check(observableExpression))
-                        AppendElementWithAccess(keyValuePair.Key, element, newElements);
-                    observableExpressions.Add(keyValuePair.Key, (observableExpression, fault, element));
-                }
-                elements.Reset(newElements);
-                OperationFault = faultList.Fault;
+                FollowSourceChangeWithAccess(e);
             }
-            else
+            finally
             {
-                FaultList? faultList = null;
-                foreach (var keyValuePair in e.OldItems)
-                {
-                    if (!observableExpressions.TryGetValue(keyValuePair.Key, out var committed))
-                        continue;
-                    if (committed.CommittedFault is not null)
-                    {
-                        faultList ??= new FaultList(OwnOperationFault);
-                        faultList.RemoveKey(keyValuePair.Key, source.KeyComparer);
-                    }
-                    else
-                        RemoveElementWithAccess(keyValuePair.Key);
-                    committed.ObservableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
-                    observableExpressions.Remove(keyValuePair.Key);
-                    DisposeWhileMutating(committed.ObservableExpression);
-                }
-                foreach (var keyValuePair in e.NewItems)
-                {
-                    var observableExpression = expressionObserver.ObserveWithoutOptimization(Selector, keyValuePair);
-                    observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
-                    var (fault, element) = observableExpression.Evaluation;
-                    if (fault is not null)
-                    {
-                        faultList ??= new FaultList(OwnOperationFault);
-                        faultList.Check(observableExpression);
-                    }
-                    else
-                        AppendElementWithAccess(keyValuePair.Key, element, elements);
-                    observableExpressions.Add(keyValuePair.Key, (observableExpression, fault, element));
-                }
-                if (faultList is not null)
-                    OperationFault = faultList.Fault;
+                EndTakingSourceWithAccess();
             }
         }
+    }
+
+    void FollowSourceChangeWithAccess(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
+    {
+        if (e.Action is NotifyDictionaryChangedAction.Reset)
+        {
+            foreach (var (observableExpression, _, _) in observableExpressions.Values)
+            {
+                observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
+                DisposeWhileMutating(observableExpression);
+            }
+            observableExpressions.Clear();
+            keysByPosition.Clear();
+            positionsByKey.Clear();
+            var newElements = new List<TElement>();
+            var faultList = new FaultList();
+            foreach (var keyValuePair in source)
+            {
+                var observableExpression = ObserveForThis(Selector, keyValuePair);
+                observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
+                var (fault, element) = observableExpression.Evaluation;
+                if (!faultList.Check(observableExpression))
+                    AppendElementWithAccess(keyValuePair.Key, element, newElements);
+                observableExpressions.Add(keyValuePair.Key, (observableExpression, fault, element));
+            }
+            elements.Reset(newElements);
+            OperationFault = faultList.Fault;
+        }
+        else
+        {
+            FaultList? faultList = null;
+            foreach (var keyValuePair in e.OldItems)
+            {
+                if (!observableExpressions.TryGetValue(keyValuePair.Key, out var committed))
+                    continue;
+                if (committed.CommittedFault is not null)
+                {
+                    faultList ??= new FaultList(OwnOperationFault);
+                    faultList.RemoveKey(keyValuePair.Key, source.KeyComparer);
+                }
+                else
+                    RemoveElementWithAccess(keyValuePair.Key);
+                committed.ObservableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
+                observableExpressions.Remove(keyValuePair.Key);
+                DisposeWhileMutating(committed.ObservableExpression);
+            }
+            foreach (var keyValuePair in e.NewItems)
+            {
+                var observableExpression = ObserveForThis(Selector, keyValuePair);
+                observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
+                var (fault, element) = observableExpression.Evaluation;
+                if (fault is not null)
+                {
+                    faultList ??= new FaultList(OwnOperationFault);
+                    faultList.Check(observableExpression);
+                }
+                else
+                    AppendElementWithAccess(keyValuePair.Key, element, elements);
+                observableExpressions.Add(keyValuePair.Key, (observableExpression, fault, element));
+            }
+            if (faultList is not null)
+                OperationFault = faultList.Fault;
+        }
+    }
+
+    private protected override void TearDown()
+    {
+        if (!TryEnterToTearDown(access, out var entered))
+            return;
+        ExceptionDispatchInfo? thrown = null;
+        using (entered)
+        {
+            released = true;
+            if (takingSource > 0)
+                releasePending = true;
+            else
+                ReleaseObservationsWithAccess(ref thrown);
+            source.UnsubscribeDictionaryDependent(sourceSubscription);
+            elements.CollectionChanged -= ElementsCollectionChanged;
+            ((INotifyPropertyChanged)elements).PropertyChanged -= ElementsPropertyChanged;
+        }
+        thrown?.Throw();
     }
 }

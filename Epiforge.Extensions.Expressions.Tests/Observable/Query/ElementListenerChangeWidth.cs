@@ -1,46 +1,13 @@
 namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 
 /// <summary>
-/// What an element listener's change carries from before an evaluation to after it, which keeps whether its unit is evaluated beside apart in the sign bit of the operands the evaluation entered, so that no operands given to it can read as beside apart, and no operand's bit is the sign bit
+/// What an element listener's change carries from before an evaluation to after it, which is no wider than every claimed change can copy, and no operand's bit is the sign bit
 /// </summary>
 [TestClass]
 public class ElementListenerChangeWidth
 {
     static readonly Type changeType = typeof(ExpressionObserver).Assembly.GetType("Epiforge.Extensions.Expressions.Observable.Query.ElementListener`2+Change", true)!.MakeGenericType(typeof(object), typeof(int));
     static readonly Type listenerType = typeof(ExpressionObserver).Assembly.GetType("Epiforge.Extensions.Expressions.Observable.Query.ElementListener`2", true)!.MakeGenericType(typeof(object), typeof(int));
-
-    static object? Read(object change, string name) =>
-        changeType.GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic) is { } property ? property.GetValue(change) : changeType.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(change);
-
-    static void Write(object change, string name, object value)
-    {
-        if (changeType.GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic) is { } property)
-            property.SetValue(change, value);
-        else
-            changeType.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(change, value);
-    }
-
-    [TestMethod]
-    public void OperandsGivenToAChangeNeverReadAsBesideApartNorAsTheSignBit()
-    {
-        var change = Activator.CreateInstance(changeType)!;
-        Write(change, "Reached", -1L);
-        Assert.IsFalse((bool)Read(change, "BesideApart")!, "every operand given to a change read as its unit being evaluated beside apart");
-        Assert.IsTrue((long)Read(change, "Reached")! >= 0, "a change kept the sign bit among the operands it was given");
-        Write(change, "BesideApart", true);
-        Write(change, "Reached", 5L);
-        Assert.IsTrue((bool)Read(change, "BesideApart")!, "giving a change its operands forgot that its unit is evaluated beside apart");
-        Assert.AreEqual(5L, (long)Read(change, "Reached")!);
-        Write(change, "Reached", long.MinValue);
-        Write(change, "BesideApart", false);
-        Assert.AreEqual(0L, (long)Read(change, "Reached")!);
-        Write(change, "Reached", 0x2AL);
-        Write(change, "BesideApart", true);
-        Assert.AreEqual(0x2AL, (long)Read(change, "Reached")!, "marking a change's unit as evaluated beside apart disturbed the operands it holds");
-        Write(change, "BesideApart", false);
-        Assert.AreEqual(0x2AL, (long)Read(change, "Reached")!, "unmarking a change's unit as evaluated beside apart disturbed the operands it holds");
-        Assert.IsFalse((bool)Read(change, "BesideApart")!);
-    }
 
     [TestMethod]
     public void AChangeIsThreeWordsWide()

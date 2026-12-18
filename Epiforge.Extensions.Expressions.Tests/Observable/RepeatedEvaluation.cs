@@ -14,7 +14,18 @@ public class RepeatedEvaluation
 {
     public sealed class Counter
     {
+        public static int StaticCalls;
+
         public int Calls;
+
+        /// <summary>
+        /// A static call the analyzer admits and does not hold, which reads nothing an observation could subscribe to
+        /// </summary>
+        public static int StaticScale()
+        {
+            Interlocked.Increment(ref StaticCalls);
+            return 2;
+        }
 
         /// <summary>
         /// A call the analyzer admits and does not hold, its return type being sealed and implementing neither disposal interface
@@ -60,6 +71,27 @@ public class RepeatedEvaluation
     /// <summary>
     /// A call reading nothing of the argument is made once by the graph and, being shared, once by the fast path
     /// </summary>
+    /// <summary>
+    /// A static call reading nothing is made once by the graph and, being shared, once by the fast path
+    /// </summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public void NeitherMechanismRepeatsAStaticCall()
+    {
+        foreach (var useDirectSubscription in new[] { false, true })
+        {
+            Interlocked.Exchange(ref Counter.StaticCalls, 0);
+            var subject = new Recorded(new SubscriptionLog()) { Rank = 1 };
+            using (var expression = ExpressionObserverHelpers.Create(useDirectSubscription).Observe(s => s.Rank + Counter.StaticScale(), subject))
+                for (var change = 1; change <= 5; ++change)
+                {
+                    subject.Rank = change + 1;
+                    Assert.AreEqual(change + 3, expression.Evaluation.Result, "the observation did not follow the source it was reading");
+                }
+            Assert.AreEqual(1, Volatile.Read(ref Counter.StaticCalls), useDirectSubscription ? "the fast path made a static call again which reads nothing" : "the graph made a static call again whose operands had not moved");
+        }
+    }
+
     [TestMethod]
     public void NeitherMechanismRepeatsACallReadingNothingOfTheArgument()
     {

@@ -7,12 +7,19 @@
 public class ElementWhereRemovalCutShort
 {
     /// <summary>
-    /// An element whose flag can be made to throw when read, and which can be made to throw when compared
+    /// An element whose flag can be made to throw when read, and which can be made to throw when compared, counting how often it is compared
     /// </summary>
     public sealed class Member(string name) :
         INotifyPropertyChanged
     {
+        int equalsCalls;
         bool flag;
+
+        /// <summary>
+        /// Gets how many times the element was compared by its Equals
+        /// </summary>
+        public int EqualsCalls =>
+            Volatile.Read(ref equalsCalls);
 
         public bool Flag
         {
@@ -31,8 +38,11 @@ public class ElementWhereRemovalCutShort
 
         public event PropertyChangedEventHandler? PropertyChanged;
 
-        public override bool Equals(object? obj) =>
-            IsIncomparable ? throw new InvalidOperationException($"{name} cannot be compared") : ReferenceEquals(this, obj);
+        public override bool Equals(object? obj)
+        {
+            Interlocked.Increment(ref equalsCalls);
+            return IsIncomparable ? throw new InvalidOperationException($"{name} cannot be compared") : ReferenceEquals(this, obj);
+        }
 
         public override int GetHashCode() =>
             RuntimeHelpers.GetHashCode(this);
@@ -52,9 +62,9 @@ public class ElementWhereRemovalCutShort
         using var query = sourceQuery.ObserveWhere(member => member.Flag);
         var changes = new List<string>();
         query.CollectionChanged += (sender, e) => changes.Add($"{e.Action} new {e.NewStartingIndex} old {e.OldStartingIndex}");
-        faulted.IsIncomparable = true;
-        Assert.ThrowsExactly<InvalidOperationException>(() => source.RemoveRange(0, 2));
-        faulted.IsIncomparable = false;
+        var equalsCalls = faulted.EqualsCalls;
+        source.RemoveRange(0, 2);
+        Assert.AreEqual(equalsCalls, faulted.EqualsCalls, "removing the faulted element compared it by its Equals");
         first.Flag = true;
         Assert.AreEqual(0, query.Count, "a change of an element whose place had left was taken");
         Assert.AreEqual(0, changes.Count, string.Join("; ", changes));

@@ -7,7 +7,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     ObservedElementKeys<TElement, TKey>.IOwner
     where TKey : notnull
 {
-    static readonly Expression<Func<IObservableGrouping<TKey, TElement>, TKey>> groupingKey = grouping => grouping.Key;
+    static readonly Expression<Func<IObservableGrouping<TKey, TElement>, TKey>> groupingKey = OwedInterrupts.Once<Expression<Func<IObservableGrouping<TKey, TElement>, TKey>>>(static () => grouping => grouping.Key);
 
     public ObservableCollectionLookupQuery(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> source, Expression<Func<TElement, TKey>> keySelector, IEqualityComparer<TKey> keyEqualityComparer) :
         base(collectionObserver)
@@ -33,8 +33,16 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     readonly ObservableRangeCollection<IObservableGrouping<TKey, TElement>> groupings;
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     readonly IObservableCollectionQuery<IObservableGrouping<TKey, TElement>> groupingsQuery;
+    /// <summary>
+    /// The number of the last change of the source taken or read, by which a change delivered out of the order the source made it is found
+    /// </summary>
+    long heardNumber;
     PropertyChangedEventHandler? keyEvaluationChangedHandler;
     readonly ObservedElementKeys<TElement, TKey> keys;
+    /// <summary>
+    /// What disposes of the instance of its key each group stands on which no element's observation holds any longer, the group having taken it over as its last element left, so that an empty group keeps an undisposed key until an element arriving with it stands the group on its own instance or the query is disposed of
+    /// </summary>
+    Dictionary<IObservableGrouping<TKey, TElement>, RelinquishedValues>? keptKeys;
     bool released;
     readonly ObservableCollectionQuery<TElement> source;
     ObservableQuerySubscription? sourceSubscription;
@@ -96,6 +104,9 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     /// <summary>
     /// Yields the one handler this query attaches to every key it observes, since a method group converts to a new delegate at each conversion
     /// </summary>
+    bool ObservedElementKeys<TElement, TKey>.IOwner.IsReleased =>
+        released;
+
     PropertyChangedEventHandler ObservedElementKeys<TElement, TKey>.IOwner.KeyEvaluationChangedHandler =>
         keyEvaluationChangedHandler ??= KeyEvaluationChanged;
 
@@ -187,7 +198,11 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
             groupings.Add(grouping);
         }
         else
+        {
             collection = collectionAndGrouping.collection;
+            if (keptKeys is not null && keptKeys.ContainsKey(collectionAndGrouping.grouping) && !DirectRemake.IsSameInstance(collectionAndGrouping.grouping.Key, key))
+                StandOnWithAccess(key, collectionAndGrouping);
+        }
         collection.Add(element);
     }
 
@@ -218,27 +233,14 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         {
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
-            {
-                ExceptionDispatchInfo? thrown = null;
-                using (ObservedLock.Enter(access, this, LockKind.Access))
-                {
-                    released = true;
-                    DisposePastAThrow(groupingByKey, ref thrown);
-                    DisposePastAThrow(groupingsQuery, ref thrown);
-                    foreach (var (_, grouping) in collectionAndGroupingByKey.Values)
-                        ((ObservableGrouping<TKey, TElement>)grouping).InternalDispose();
-                    groupings.CollectionChanged -= GroupingsCollectionChanged;
-                    keys.Clear(ref thrown);
-                    if (sourceSubscription is not null)
-                        source.UnsubscribeDependent(sourceSubscription);
-                    RemovedFromCache();
-                }
-                thrown?.Throw();
-            }
+                TearDown();
             return removedFromCache;
         }
         return true;
     }
+
+    void ObservedElementKeys<TElement, TKey>.IOwner.TryAgainRefusedBy(IObservableExpression observation) =>
+        TryAgainRefusedBy(observation);
 
     void ObservedElementKeys<TElement, TKey>.IOwner.ElementGainedKey(TElement element, TKey key)
     {
@@ -258,6 +260,40 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
 
     void ObservedElementKeys<TElement, TKey>.IOwner.ElementLostKey(TElement element, TKey key, bool isOnlyOccurrence) =>
         RemoveElement(element, key, isOnlyOccurrence);
+
+    void ObservedElementKeys<TElement, TKey>.IOwner.ElementKeyReplaced(TElement element, TKey replaced, TKey key)
+    {
+        if (elementsByKeyBeingRebuilt is null && collectionAndGroupingByKey.TryGetValue(key, out var collectionAndGrouping) && StandsOn(collectionAndGrouping.grouping.Key, replaced, key))
+            StandOnWithAccess(key, collectionAndGrouping);
+    }
+
+    /// <summary>
+    /// Determines whether a group stands on the instance of its key an element let go of
+    /// </summary>
+    static bool StandsOn(TKey standing, TKey replaced, TKey key) =>
+        DirectRemake.KeepsApart<TKey>() && DirectRemake.IsSameInstance(standing, replaced);
+
+    /// <summary>
+    /// Stands a group on another instance of its key
+    /// </summary>
+    void ObservedElementKeys<TElement, TKey>.IOwner.LetGoOf(IObservableExpression observation, TKey key, bool observedKey)
+    {
+        if (observedKey && key is not null && DirectRemake.HandsOver<TKey>() && collectionAndGroupingByKey.TryGetValue(key, out var collectionAndGrouping) && DirectRemake.IsSameInstance(collectionAndGrouping.grouping.Key, key) && observation is IRelinquishesMade relinquishing && relinquishing.Relinquish(key) is { } kept)
+            (keptKeys ??= [])[collectionAndGrouping.grouping] = kept;
+        DisposeWhileMutating(observation);
+    }
+
+    void StandOnWithAccess(TKey key, (GroupCollection<TElement> collection, IObservableGrouping<TKey, TElement> grouping) collectionAndGrouping)
+    {
+        RelinquishedValues? kept = null;
+        if (keptKeys is not null && keptKeys.Remove(collectionAndGrouping.grouping, out kept))
+            kept.Retire();
+        collectionAndGroupingByKey.Remove(key);
+        collectionAndGroupingByKey.Add(key, collectionAndGrouping);
+        ((ObservableGrouping<TKey, TElement>)collectionAndGrouping.grouping).ReplaceKey(key);
+        if (kept is not null)
+            DisposeWhileMutating(kept);
+    }
 
     public override IEnumerator<IObservableGrouping<TKey, TElement>> GetEnumerator()
     {
@@ -285,6 +321,18 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
 
     void KeyEvaluationChanged(object? sender, PropertyChangedEventArgs e)
     {
+        try
+        {
+            TakeKeyChange(sender, e);
+        }
+        catch (Exception ex) when (CutHearing(sourceSubscription, ex))
+        {
+            source.OweWhole(sourceSubscription!, ex);
+        }
+    }
+
+    void TakeKeyChange(object? sender, PropertyChangedEventArgs e)
+    {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<TElement, TKey> observation || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
@@ -300,7 +348,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     void ObserveSourceWithAccess()
     {
         if (!source.HasIndexerPenalty)
-            for (int i = 0, ii = source.Count; i < ii; ++i)
+            for (int i = 0, ii = source.HeldCount; i < ii; ++i)
                 keys.Add(source[i]);
         else
             foreach (var element in source)
@@ -330,12 +378,15 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
                 AddElements(key, elementsByKey[key]);
             TakeKeyFaultWithAccess();
             InheritOperationFault(source.OperationFault);
+            heardNumber = source.ContentsNumber;
             sourceSubscription = source.SubscribeDependent(this);
         }
     }
 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
+        if (!PlaceSourceChange(source, DeliveringNumber, ref heardNumber, ref e))
+            return;
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
@@ -386,8 +437,9 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         {
             using var changeHold = HoldOwnChanges();
             using (ObservedLock.Enter(access, this, LockKind.Access))
-                if (!released)
-                    InheritOperationFault(source.OperationFault);
+                if (released)
+                    return;
+            InheritOperationFault(source.OperationFault);
         }
     }
 
@@ -402,18 +454,32 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     /// </summary>
     void EmptyWithAccess()
     {
-        ExceptionDispatchInfo? thrown = null;
-        keys.Clear(ref thrown);
-        KeepWhileMutating(thrown);
+        keys.LetGoOfAll();
         foreach (var (_, (collection, _)) in collectionAndGroupingByKey)
             collection.RemoveRange(0, collection.Count);
     }
 
+    /// <summary>
+    /// Brings the groups into line with the groups by their keys, which an interrupt may have left one more of than of the others
+    /// </summary>
+    void AlignGroupingsWithAccess()
+    {
+        var strays = new HashSet<IObservableGrouping<TKey, TElement>>(groupings, ReferenceEqualityComparer.Instance);
+        foreach (var (_, (_, grouping)) in collectionAndGroupingByKey.ToList())
+            if (!strays.Remove(grouping))
+                groupings.Add(grouping);
+        foreach (var stray in strays)
+        {
+            groupings.Remove(stray);
+            ((ObservableGrouping<TKey, TElement>)stray).InternalDispose();
+        }
+    }
+
     void RebuildWithAccess()
     {
-        ExceptionDispatchInfo? thrown = null;
-        keys.Clear(ref thrown);
-        KeepWhileMutating(thrown);
+        if (DeliveringNumber == 0)
+            AlignGroupingsWithAccess();
+        keys.LetGoOfAll();
         var elementsByKey = new Dictionary<TKey, List<TElement>>(KeyEqualityComparer);
         elementsByKeyBeingRebuilt = elementsByKey;
         try
@@ -431,8 +497,10 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
             collectionAndGrouping.collection.Reset(retained);
         }
         foreach (var (key, keyElements) in elementsByKey)
-            if (!collectionAndGroupingByKey.ContainsKey(key))
+            if (!collectionAndGroupingByKey.TryGetValue(key, out var kept))
                 AddElements(key, keyElements);
+            else if (DirectRemake.KeepsApart<TKey>() && !DirectRemake.IsSameInstance(kept.grouping.Key, key))
+                StandOnWithAccess(key, kept);
     }
 
     bool ICollection<KeyValuePair<TKey, IObservableGrouping<TKey, TElement>>>.Remove(KeyValuePair<TKey, IObservableGrouping<TKey, TElement>> item) =>
@@ -447,6 +515,14 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         {
             var collection = collectionAndGrouping.collection;
             collection.RemoveInstance(element, isOnlyOccurrence);
+            if (DirectRemake.IsSameInstance(collectionAndGrouping.grouping.Key, key) && keys.TryGetStandingKey(element, key, isOnlyOccurrence, collection, out var standing))
+            {
+                if (isOnlyOccurrence && DirectRemake.HandsOver<TKey>())
+                    keys.MarkRetiring(element, collectionAndGrouping.grouping.Key);
+                StandOnWithAccess(standing, collectionAndGrouping);
+            }
+            else if (collection.Count == 0 && DirectRemake.HandsOver<TKey>() && DirectRemake.IsSameInstance(collectionAndGrouping.grouping.Key, key) && (keptKeys is null || !keptKeys.ContainsKey(collectionAndGrouping.grouping)) && keys.Relinquish(element, key) is { } kept)
+                (keptKeys ??= [])[collectionAndGrouping.grouping] = kept;
         }
     }
 
@@ -454,6 +530,33 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     {
         if (keys.TryTakeFault(out var fault))
             OperationFault = fault;
+    }
+
+    private protected override void TearDown()
+    {
+        if (!TryEnterToTearDown(access, out var entered))
+            return;
+        ExceptionDispatchInfo? thrown = null;
+        using (entered)
+        {
+            released = true;
+            DisposePastAThrow(groupingByKey, ref thrown);
+            DisposePastAThrow(groupingsQuery, ref thrown);
+            foreach (var (_, grouping) in collectionAndGroupingByKey.Values)
+                ((ObservableGrouping<TKey, TElement>)grouping).InternalDispose();
+            groupings.CollectionChanged -= GroupingsCollectionChanged;
+            keys.Clear(ref thrown);
+            if (keptKeys is not null)
+            {
+                foreach (var kept in keptKeys.Values)
+                    DisposePastAThrow(kept, ref thrown);
+                keptKeys = null;
+            }
+            if (sourceSubscription is not null)
+                source.UnsubscribeDependent(sourceSubscription);
+            RemovedFromCache();
+        }
+        thrown?.Throw();
     }
 
     public override string ToString() =>

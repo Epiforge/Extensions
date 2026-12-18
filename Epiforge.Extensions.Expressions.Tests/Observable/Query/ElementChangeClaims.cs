@@ -27,6 +27,7 @@ public class ElementChangeClaims
         int reentering;
         int reenteringOther;
         int throwOnRemove;
+        readonly List<ClaimedRemovalException> removals = [];
 
         public int HandlerCount =>
             Volatile.Read(ref handlerCount);
@@ -81,6 +82,23 @@ public class ElementChangeClaims
         /// </summary>
         public ConcurrentQueue<string> Subscribers { get; } = new();
 
+        /// <summary>
+        /// Gets or sets where what the element throws as a handler is removed is kept
+        /// </summary>
+        internal ThrownOnPurpose? OnPurpose { get; set; }
+
+        /// <summary>
+        /// Gets what removing a handler threw each time it did, in order
+        /// </summary>
+        public IReadOnlyList<ClaimedRemovalException> Removals
+        {
+            get
+            {
+                lock (removals)
+                    return [.. removals];
+            }
+        }
+
         public event PropertyChangedEventHandler? PropertyChanged
         {
             add
@@ -100,7 +118,13 @@ public class ElementChangeClaims
                     --handlerCount;
                 }
                 if (Interlocked.Exchange(ref throwOnRemove, 0) == 1)
-                    throw new ClaimedRemovalException();
+                {
+                    var removal = new ClaimedRemovalException();
+                    lock (removals)
+                        removals.Add(removal);
+                    OnPurpose?.Keep(removal, this);
+                    throw removal;
+                }
             }
         }
 
@@ -149,9 +173,27 @@ public class ElementChangeClaims
         int handlerCount;
         PropertyChangedEventHandler? handlers;
         int throwOnRemove;
+        readonly List<GateRemovalException> removals = [];
 
         public int HandlerCount =>
             Volatile.Read(ref handlerCount);
+
+        /// <summary>
+        /// Gets or sets where what the value throws as a handler is removed is kept
+        /// </summary>
+        internal ThrownOnPurpose? OnPurpose { get; set; }
+
+        /// <summary>
+        /// Gets what removing a handler threw each time it did, in order
+        /// </summary>
+        public IReadOnlyList<GateRemovalException> Removals
+        {
+            get
+            {
+                lock (removals)
+                    return [.. removals];
+            }
+        }
 
         public int Rank { get; set; }
 
@@ -173,7 +215,13 @@ public class ElementChangeClaims
                     --handlerCount;
                 }
                 if (Interlocked.Exchange(ref throwOnRemove, 0) == 1)
-                    throw new GateRemovalException();
+                {
+                    var removal = new GateRemovalException();
+                    lock (removals)
+                        removals.Add(removal);
+                    OnPurpose?.Keep(removal, this);
+                    throw removal;
+                }
             }
         }
 
@@ -191,6 +239,19 @@ public class ElementChangeClaims
 
     static readonly TimeSpan patience = TimeSpan.FromSeconds(10);
 
+    static Exception? Caught(Action action)
+    {
+        try
+        {
+            action();
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+    }
+
     static bool IsObservedDirectly(Claimed element) =>
         element.Subscribers.Any(subscriber => subscriber.StartsWith("ElementListener", StringComparison.Ordinal) || subscriber.StartsWith("ObservableCollectionElement", StringComparison.Ordinal));
 
@@ -200,6 +261,15 @@ public class ElementChangeClaims
     /// <summary>
     /// Sets the rank of an element on another thread, holding the evaluation that change starts at its read of the rank until the caller releases it
     /// </summary>
+    /// <summary>
+    /// Sets the rank of an element on another thread with its reading held, without waiting for it to be read, since a query observing its elements itself evaluates one change at a time and one held keeps the others waiting
+    /// </summary>
+    static Task SetRankArmed(Claimed element, int rank)
+    {
+        element.ArmRank();
+        return SetOnAnotherThread(() => element.Rank = rank);
+    }
+
     static Task SetRankHeld(Claimed element, int rank)
     {
         element.ArmRank();
@@ -423,7 +493,7 @@ public class ElementChangeClaims
         var query = GatedQuery(kind, sourceQuery, gate);
         Assert.AreEqual(observesElementsDirectly, IsObservedDirectly(elements[0]));
         Assert.AreNotEqual(0, gate.HandlerCount, "nothing subscribed to what every element's lambda shares, so this row does not try what it is for");
-        var settings = elements.Select(element => SetRankHeld(element, element.Rank + 10)).ToArray();
+        var settings = elements.Select((element, i) => observesElementsDirectly && i > 0 ? SetRankArmed(element, element.Rank + 10) : SetRankHeld(element, element.Rank + 10)).ToArray();
         if (disposedWhileEvaluating)
             query.Dispose();
         foreach (var element in elements)
@@ -456,10 +526,14 @@ public class ElementChangeClaims
         Assert.AreEqual(observesElementsDirectly, IsObservedDirectly(element));
         var setting = SetRankHeld(element, 6);
         query.Dispose();
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+        onPurpose.About(gate);
+        using var reported = onPurpose.Expect();
+        gate.OnPurpose = onPurpose;
         gate.ThrowOnNextRemove();
         element.ReleasedRank.Set();
         Assert.IsTrue(((IAsyncResult)setting).AsyncWaitHandle.WaitOne(patience), "the change never finished");
-        Assert.IsInstanceOfType<GateRemovalException>(setting.Exception?.InnerException, "what letting go of the shared value threw did not reach the change being evaluated, so this row does not try what it is for");
+        onPurpose.AssertReported(reported, setting.Exception?.InnerException, "the change being evaluated", 1);
         Assert.AreEqual(0, element.HandlerCount);
         sourceQuery.Dispose();
     }
@@ -485,8 +559,13 @@ public class ElementChangeClaims
         Assert.IsTrue(IsObservedDirectly(shared), "the query did not observe its elements itself, so this row does not try what it is for");
         Assert.AreNotEqual(0, partner.HandlerCount, "nothing observed the element's partner, so this row does not try what it is for");
         shared.Rank = 4;
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+        onPurpose.About(partner);
+        using var reported = onPurpose.Expect();
+        partner.OnPurpose = onPurpose;
         partner.ThrowOnNextRemove();
-        Assert.ThrowsExactly<ClaimedRemovalException>(query.Dispose, "letting go of the partner did not throw, so this row does not try what it is for");
+        var thrown = Caught(query.Dispose);
+        onPurpose.AssertReported(reported, thrown, "letting go of the query", 1);
         sourceQuery.Dispose();
         Assert.AreEqual(0, gate.HandlerCount, "something the query held of what every element's lambda shares was never let go, the letting go of an element observed apart having thrown");
     }
@@ -512,9 +591,16 @@ public class ElementChangeClaims
         Assert.AreNotEqual(0, first.HandlerCount, "nothing subscribed to the first shared value, so this row does not try what it is for");
         Assert.AreNotEqual(0, second.HandlerCount, "nothing subscribed to the second shared value, so this row does not try what it is for");
         element.Rank = 6;
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.EventAccessor);
+        onPurpose.About(first);
+        onPurpose.About(second);
+        using var reported = onPurpose.Expect();
+        first.OnPurpose = onPurpose;
+        second.OnPurpose = onPurpose;
         first.ThrowOnNextRemove();
         second.ThrowOnNextRemove();
-        Assert.ThrowsExactly<GateRemovalException>(query.Dispose, "letting go of the shared values did not throw, so this row does not try what it is for");
+        var thrown = Caught(query.Dispose);
+        onPurpose.AssertReported(reported, thrown, "letting go of the query", 2);
         sourceQuery.Dispose();
         Assert.AreEqual(0, first.HandlerCount, "the query did not let go of the first shared value");
         Assert.AreEqual(0, second.HandlerCount, "the query did not let go of the second shared value, the letting go of the first having thrown");

@@ -24,6 +24,13 @@ sealed class ObservableConditionalExpression(ExpressionObserver observer, Condit
         return removedFromCache;
     }
 
+    internal override void GatherRefused(RefusedRecords gathered)
+    {
+        test?.GatherRefused(gathered);
+        ifTrue?.GatherRefused(gathered);
+        ifFalse?.GatherRefused(gathered);
+    }
+
     private protected override void TearDown()
     {
         ExceptionDispatchInfo? thrown = null;
@@ -72,25 +79,11 @@ sealed class ObservableConditionalExpression(ExpressionObserver observer, Condit
         }
         catch (Exception ex)
         {
-            if (test is not null)
-            {
-                if (testSubscription is { } testDependency)
-                    test.UnsubscribeDependent(testDependency);
-                test.Release();
-            }
-            if (ifTrue is not null)
-            {
-                if (ifTrueSubscription is { } ifTrueDependency)
-                    ifTrue.UnsubscribeDependent(ifTrueDependency);
-                ifTrue.Release();
-            }
-            if (ifFalse is not null)
-            {
-                if (ifFalseSubscription is { } ifFalseDependency)
-                    ifFalse.UnsubscribeDependent(ifFalseDependency);
-                ifFalse.Release();
-            }
-            ExceptionDispatchInfo.Capture(ex).Throw();
+            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
+            ReleaseOperand(test, testSubscription, ref thrown);
+            ReleaseOperand(ifTrue, ifTrueSubscription, ref thrown);
+            ReleaseOperand(ifFalse, ifFalseSubscription, ref thrown);
+            thrown?.Throw();
         }
     }
 

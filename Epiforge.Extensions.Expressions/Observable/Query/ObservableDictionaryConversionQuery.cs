@@ -115,19 +115,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
         {
             var removedFromCache = source.QueryDisposed(this);
             if (removedFromCache)
-            {
-                using (ObservedLock.Enter(access, this, LockKind.Access))
-                {
-                    released = true;
-                    source.UnsubscribeDictionaryDependent(sourceSubscription!);
-                    result.CollectionChanged -= ResultCollectionChanged;
-                    ((INotifyDictionaryChanged)result).DictionaryChanged -= ResultDictionaryChangedBoxed;
-                    result.DictionaryChanged -= ResultDictionaryChanged;
-                    result.PropertyChanging -= ResultPropertyChanging;
-                    result.PropertyChanged -= ResultPropertyChanged;
-                }
-                RemovedFromCache();
-            }
+                TearDown();
             return removedFromCache;
         }
         return true;
@@ -183,7 +171,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             FaultList? faultList = null;
-            result = new(source.Count, source.KeyComparer);
+            result = new(source.HeldCount, source.KeyComparer);
             foreach (var keyValuePair in source)
                 ConvertInto(keyValuePair, result, ref faultList, null);
             OperationFault = faultList?.Fault;
@@ -222,7 +210,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
                 if (released)
                     return;
                 pendingSourceChanges?.Clear();
-                var newResult = new ObservableDictionary<TKey, TResult>(source.Count, source.KeyComparer);
+                var newResult = new ObservableDictionary<TKey, TResult>(source.HeldCount, source.KeyComparer);
                 foreach (var keyValuePair in source)
                     ConvertInto(keyValuePair, newResult, ref faultList, null);
                 DiscardSnapshots();
@@ -305,6 +293,26 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
                 if (!released)
                     InheritOperationFault(source.OperationFault);
         }
+    }
+
+    private protected override void TearDown()
+    {
+        if (!TryEnterToTearDown(access, out var entered))
+            return;
+        using (entered)
+        {
+            released = true;
+            source.UnsubscribeDictionaryDependent(sourceSubscription);
+            if (result is not null)
+            {
+                result.CollectionChanged -= ResultCollectionChanged;
+                ((INotifyDictionaryChanged)result).DictionaryChanged -= ResultDictionaryChangedBoxed;
+                result.DictionaryChanged -= ResultDictionaryChanged;
+                result.PropertyChanging -= ResultPropertyChanging;
+                result.PropertyChanged -= ResultPropertyChanged;
+            }
+        }
+        RemovedFromCache();
     }
 
     public override string ToString() =>

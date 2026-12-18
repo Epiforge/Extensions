@@ -58,6 +58,26 @@ public sealed class PrefixWeightedSequence<T>
         return right;
     }
 
+    /// <summary>
+    /// Does something which waits only for a lock held for a few statements, doing it again past an interrupt of the thread, which is set again once it is done, so that no interrupt ends what the caller is in the middle of
+    /// </summary>
+    static TResult PastInterrupts<TState, TResult>(TState state, Func<TState, TResult> act)
+    {
+        var isInterrupted = false;
+        while (true)
+            try
+            {
+                var result = act(state);
+                if (isInterrupted)
+                    Thread.CurrentThread.Interrupt();
+                return result;
+            }
+            catch (ThreadInterruptedException)
+            {
+                isInterrupted = true;
+            }
+    }
+
     static (PrefixWeightedSequenceNode<T>? First, PrefixWeightedSequenceNode<T>? Remainder) Split(PrefixWeightedSequenceNode<T>? node, int count)
     {
         if (node is null)
@@ -286,7 +306,7 @@ public sealed class PrefixWeightedSequence<T>
         if (count == 0)
             return [];
         var nodes = new PrefixWeightedSequenceNode<T>[count];
-        var spine = ArrayPool<PrefixWeightedSequenceNode<T>>.Shared.Rent(count);
+        var spine = PastInterrupts(count, static count => ArrayPool<PrefixWeightedSequenceNode<T>>.Shared.Rent(count));
         var spineCount = 0;
         for (var i = 0; i < count; ++i)
         {
@@ -304,7 +324,11 @@ public sealed class PrefixWeightedSequence<T>
             spine[spineCount++] = node;
         }
         var built = spine[0];
-        ArrayPool<PrefixWeightedSequenceNode<T>>.Shared.Return(spine, true);
+        PastInterrupts(spine, static spine =>
+        {
+            ArrayPool<PrefixWeightedSequenceNode<T>>.Shared.Return(spine, true);
+            return spine;
+        });
         UpdateSubtree(built);
         built.Parent = null;
         var (first, remainder) = Split(root, index);

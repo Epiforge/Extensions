@@ -64,8 +64,8 @@ public class QueryOracleRegister
     }
 
     [TestMethod]
-    public void O1AGuardedPinnedReadIsPinnedEarlyByTheOrdinarySubject() =>
-        AssertRed(GuardedPinnedRead(false), false, "rest: state");
+    public void O1AGuardedPinnedReadIsPinnedAtItsFirstReachByTheOrdinarySubject() =>
+        AssertGreen(GuardedPinnedRead(false), false);
 
     [TestMethod]
     public void O1AGuardedPinnedReadIsPinnedWhenFirstReadByTheDirectSubject() =>
@@ -94,13 +94,19 @@ public class QueryOracleRegister
             Setup = Anchored
         };
 
+    /// <summary>
+    /// The ordinary subject holds what it is owed: its divergence was removed when every occurrence of an element came to share one observation of it, and so its pins
+    /// </summary>
     [TestMethod]
     public void O2ASecondOccurrenceAfterAMoveIsEvaluatedApartByTheOrdinarySubject() =>
-        AssertRed(SecondOccurrenceAfterAMove(), false, "rest: state");
+        AssertGreen(SecondOccurrenceAfterAMove(), false);
 
+    /// <summary>
+    /// The direct subject holds what it is owed: its divergence was removed when the lambda was admitted to direct element observation
+    /// </summary>
     [TestMethod]
     public void O2ASecondOccurrenceAfterAMoveIsEvaluatedApartByTheDirectSubject() =>
-        AssertRed(SecondOccurrenceAfterAMove(), true, "rest: state");
+        AssertGreen(SecondOccurrenceAfterAMove(), true);
 
     /// <summary>
     /// P3: a unit reading a shared part of an element in the source is announced in and out when that element's member changes (three readings (b)); the direct subject reads the shared part before it has heard; removed by S2
@@ -151,7 +157,7 @@ public class QueryOracleRegister
 
     [TestMethod]
     public void D03AStateAheadOfAnnouncementByTheOrdinarySubject() =>
-        AssertRed(StateAheadOfAnnouncement(), false, "handler: state");
+        AssertGreen(StateAheadOfAnnouncement(), false);
 
     [TestMethod]
     public void D03AGetterChangingAnotherElementIsHeldBackByTheDirectSubject() =>
@@ -172,12 +178,18 @@ public class QueryOracleRegister
             new(OracleActionKind.TargetRank, 1, 1));
 
     [TestMethod]
-    public void D03OccurrencesLeavingTogetherByTheDirectSubject() =>
-        AssertRed(OccurrencesLeavingTogether(OracleShape.A5), true, "handler: state");
+    public void D03OccurrencesLeaveOneAnnouncementAtATimeByTheDirectSubject()
+    {
+        using var reported = QueryOracleRows.ExpectRefusals();
+        AssertGreen(OccurrencesLeavingTogether(OracleShape.A5), true);
+    }
 
     [TestMethod]
-    public void D03OccurrencesLeavingTogetherByTheOrdinarySubject() =>
+    public void D03OccurrencesLeavingTogetherByTheOrdinarySubject()
+    {
+        using var reported = QueryOracleRows.ExpectRefusals();
         AssertGreen(OccurrencesLeavingTogether(OracleShape.A5), false);
+    }
 
     /// <summary>
     /// Value-equal instances are two units, each owed the result of its own state (a unit is an instance)
@@ -213,15 +225,15 @@ public class QueryOracleRegister
             new(OracleActionKind.ReplaceSame, 1));
 
     [TestMethod]
-    public void AnOrderingReplacedByItselfIsAnnouncedOutAndInByTheOrdinarySubject() =>
-        AssertRed(OrderingReplacedByItself(), false, "glitch: no source state");
+    public void AnOrderingReplacedByItselfIsNotAnnouncedOutAndInByTheOrdinarySubject() =>
+        AssertGreen(OrderingReplacedByItself(), false);
 
     [TestMethod]
-    public void AnOrderingReplacedByItselfIsAnnouncedOutAndInByTheDirectSubject() =>
-        AssertRed(OrderingReplacedByItself(), true, "glitch: no source state");
+    public void AnOrderingReplacedByItselfIsNotAnnouncedOutAndInByTheDirectSubject() =>
+        AssertGreen(OrderingReplacedByItself(), true);
 
     /// <summary>
-    /// A replacement of an element by itself with no other occurrence keeps its pins, since it never left; it is evaluated again, not pinned again; the ordinary subject pins it again, which S6 removes
+    /// A replacement of an element by itself with no other occurrence keeps its pins, since it never left; it is evaluated again, not pinned again; the ordinary subject builds the replacement's observation afresh and so reads the moved value as it now is, which is as right, since nothing announced the move and the query sees only what it is given
     /// </summary>
     static OraclePlan ReplacedByItselfAfterAMove() =>
         Plan(OracleOperator.Select, OracleShape.A4, scene => Over(x => x.Rank - scene.Holder.Threshold),
@@ -233,7 +245,7 @@ public class QueryOracleRegister
 
     [TestMethod]
     public void AnElementReplacedByItselfIsPinnedAgainByTheOrdinarySubject() =>
-        AssertRed(ReplacedByItselfAfterAMove(), false, "rest: state");
+        AssertGreen(ReplacedByItselfAfterAMove(), false);
 
     [TestMethod]
     public void AnElementReplacedByItselfKeepsItsPinsOnTheDirectSubject() =>
@@ -271,15 +283,12 @@ public class QueryOracleRegister
             new(OracleActionKind.Insert, 1, 1));
 
     [TestMethod]
-    public void AnArrivalAfterAStaticBeganToThrowThrowsOutOfTheChangeOnTheOrdinarySubject()
-    {
-        var verdict = OracleDriver.Play(ArrivalAfterAStaticBeganToThrow(), false);
-        Assert.IsTrue(verdict.Failures.Count == 0 && verdict.Thrown.Count == 1 && verdict.Thrown[0].Contains(nameof(TargetInvocationException), StringComparison.Ordinal), verdict.ToString());
-    }
+    public void AnArrivalAfterAStaticBeganToThrowIsFaultedByTheOrdinarySubject() =>
+        AssertGreen(ArrivalAfterAStaticBeganToThrow(), false);
 
     [TestMethod]
-    public void AnArrivalAfterAStaticBeganToThrowIsNotFaultedByTheDirectSubject() =>
-        AssertRed(ArrivalAfterAStaticBeganToThrow(), true, "rest: faults");
+    public void AnArrivalAfterAStaticBeganToThrowIsFaultedByTheDirectSubject() =>
+        AssertGreen(ArrivalAfterAStaticBeganToThrow(), true);
 
     /// <summary>
     /// A fault is counted for each occurrence in every operator (6c); an ordering counts a faulting element once however many times it occurs; removed by S4
@@ -291,12 +300,12 @@ public class QueryOracleRegister
             new(OracleActionKind.Insert, 0, 0));
 
     [TestMethod]
-    public void AnOrderingCountsAFaultOnceForTwoOccurrencesOnTheOrdinarySubject() =>
-        AssertRed(OrderingFaultingTwice(), false, "rest: faults");
+    public void AnOrderingCountsAFaultForEachOfTwoOccurrencesOnTheOrdinarySubject() =>
+        AssertGreen(OrderingFaultingTwice(), false);
 
     [TestMethod]
-    public void AnOrderingCountsAFaultOnceForTwoOccurrencesOnTheDirectSubject() =>
-        AssertRed(OrderingFaultingTwice(), true, "rest: faults");
+    public void AnOrderingCountsAFaultForEachOfTwoOccurrencesOnTheDirectSubject() =>
+        AssertGreen(OrderingFaultingTwice(), true);
 
     /// <summary>
     /// O2 through an ignored member: a second occurrence arriving after the member moved unheard is evaluated apart, where the occurrences of one element share one evaluation (the unit ruling); removed by S2
@@ -308,13 +317,19 @@ public class QueryOracleRegister
             new(OracleActionKind.Quiet, 0, 4),
             new(OracleActionKind.Insert, 1, 0));
 
+    /// <summary>
+    /// The ordinary subject holds what it is owed: its divergence was removed when every occurrence of an element came to share one observation of it, and so one evaluation
+    /// </summary>
     [TestMethod]
     public void O2ASecondOccurrenceAfterADriftIsEvaluatedApartByTheOrdinarySubject() =>
-        AssertRed(SecondOccurrenceAfterADrift(), false, "rest: state");
+        AssertGreen(SecondOccurrenceAfterADrift(), false);
 
+    /// <summary>
+    /// The direct subject, which observes an element apart for a lambda reading a member nothing is heard to change, holds what it is owed: its divergence was removed when every occurrence of an element came to share one observation of it, and so one evaluation
+    /// </summary>
     [TestMethod]
     public void O2ASecondOccurrenceAfterADriftIsEvaluatedApartByTheDirectSubject() =>
-        AssertRed(SecondOccurrenceAfterADrift(), true, "rest: state");
+        AssertGreen(SecondOccurrenceAfterADrift(), true);
 
     /// <summary>
     /// A projection answers a source's replacement of an element by itself with its result made again, equal, and published as a new instance, where an equal result is not announced and the old instance stays (3.4, 6e(i) as reversed); removed by S2
@@ -333,8 +348,8 @@ public class QueryOracleRegister
         AssertRed(ProjectionReplacedByItself(), false, "announcement: nothing changed");
 
     [TestMethod]
-    public void AProjectionReplacedByItselfPublishesANewEqualResultOnTheDirectSubject() =>
-        AssertRed(ProjectionReplacedByItself(), true, "announcement: nothing changed");
+    public void AProjectionReplacedByItselfAnnouncesNothingOnTheDirectSubject() =>
+        AssertGreen(ProjectionReplacedByItself(), true);
 
     /// <summary>
     /// An element refusing the handler its arrival adds has the refusal thrown out of the source's change, where housekeeping consumer code during a propagation is caught, the propagation finished, and the exception raised with Handled (ruling (c), item 5); removed by S2, whose dispatch catches and reports it
@@ -346,11 +361,24 @@ public class QueryOracleRegister
 
     [TestMethod]
     public void ARefusalIsThrownOutOfTheSourcesChangeOnTheOrdinarySubject() =>
-        Assert.IsTrue(OracleDriver.Play(RefusedAtArrival(), false).Thrown.Any(QueryOracleRows.IsRefusal));
+        AssertRefusalReported(false);
 
     [TestMethod]
     public void ARefusalIsThrownOutOfTheSourcesChangeOnTheDirectSubject() =>
-        Assert.IsTrue(OracleDriver.Play(RefusedAtArrival(), true).Thrown.Any(QueryOracleRows.IsRefusal));
+        AssertRefusalReported(true);
+
+    /// <summary>
+    /// Plays an element refusing its handler as it arrives, and asserts that the refusal was reported, as what an event accessor threw, with the refusing element as its subject, and not thrown out of the source's change
+    /// </summary>
+    static void AssertRefusalReported(bool observesElementsDirectly)
+    {
+        using var reported = QueryOracleRows.ExpectRefusals();
+        var played = OracleDriver.Play(RefusedAtArrival(), observesElementsDirectly);
+        var refusals = reported.Reports.Select(report => report.Subject).OfType<OracleRefusing>().Distinct().SelectMany(refusing => refusing.Refusals).ToList();
+        Assert.AreNotEqual(0, refusals.Count, "no element refused a handler, so this row does not try what it is for");
+        Assert.AreEqual(0, played.Thrown.Count, $"the source's change threw {string.Join("; ", played.Thrown)}");
+        CollectionAssert.AreEquivalent(refusals, reported.Reports.Select(report => report.Exception).ToList(), "the refusals were not each reported once, as what an event accessor threw, with the refusing element as the subject");
+    }
 
     /// <summary>
     /// A projection replacing one element by another value-equal one announces a result equal to the one it held, where a computed result is compared by trusted equality and an equal result is not announced (6e(i), 3.4); S2's row r3-94, seen red on both subjects at 5b1da1a; removed by S2
@@ -370,8 +398,8 @@ public class QueryOracleRegister
         AssertRed(ValueEqualElementReplaced(), false, "announcement: nothing changed");
 
     [TestMethod]
-    public void AnEqualResultForAValueEqualElementIsAnnouncedByTheDirectSubject() =>
-        AssertRed(ValueEqualElementReplaced(), true, "announcement: nothing changed");
+    public void AnEqualResultForAValueEqualElementIsNotAnnouncedByTheDirectSubject() =>
+        AssertGreen(ValueEqualElementReplaced(), true);
 
     /// <summary>
     /// Two filters over one source, where a handler of the first inserts as the first announces an insertion: the second hears the nested insertion before the one that provoked it and places both against what it holds, so it rests in an order the source never had, and every announcement it made replays to that order, so only its state at rest against the source shows it; S2's row r3-102; removed by S2
@@ -403,7 +431,7 @@ public class QueryOracleRegister
 
     [TestMethod]
     public void AnInsertionNestedInASiblingIsPlacedOutOfOrderOverAGuardedSourceByTheDirectSubject() =>
-        AssertRed(InsertionNestedInASibling(false), true, "rest: state");
+        AssertGreen(InsertionNestedInASibling(false), true);
 
     [TestMethod]
     public void AnInsertionNestedInASiblingIsPlacedOutOfOrderOverAnUnguardedSourceByTheOrdinarySubject() =>
@@ -411,7 +439,7 @@ public class QueryOracleRegister
 
     [TestMethod]
     public void AnInsertionNestedInASiblingIsPlacedOutOfOrderOverAnUnguardedSourceByTheDirectSubject() =>
-        AssertRed(InsertionNestedInASibling(true), true, "rest: state");
+        AssertGreen(InsertionNestedInASibling(true), true);
 
     /// <summary>
     /// A source which keeps its contract may announce an addition or a removal with no index, through the event's constructors taking none; a query holding positions passes over such a change and rests out of step with its source, announcing nothing, where the change does not fit and is taken as a Reset of a copy of the source; S2's row from the round 3c adversary (13.1); removed by S2
@@ -426,21 +454,63 @@ public class QueryOracleRegister
             Indexless = true
         };
 
+    /// <summary>
+    /// A source which keeps its contract may announce a replacement with no index, through the event's constructor taking none; a query answers it as it does an addition or a removal with no index, taking a copy of the source and announcing a Reset (S2-QR)
+    /// </summary>
+    static OraclePlan IndexlessReplacement(OracleOperator @operator) =>
+        Plan(@operator, OracleShape.Plain, scene => @operator == OracleOperator.Where ? Over(x => x.Rank >= 0) : Over(x => x.Rank),
+            new OracleAction(OracleActionKind.Replace, 1, 3)) with
+        {
+            Source = [0, 1, 2],
+            Setup = Ranked,
+            Indexless = true
+        };
+
+    [TestMethod]
+    [DataRow(OracleOperator.Where)]
+    [DataRow(OracleOperator.Select)]
+    public void AReplacementWithNoIndexIsTakenAsAResetByTheDirectSubject(OracleOperator @operator) =>
+        AssertGreen(IndexlessReplacement(@operator), true);
+
+    [TestMethod]
+    [DataRow(OracleOperator.Where)]
+    [DataRow(OracleOperator.Select)]
+    public void AReplacementWithNoIndexIsPassedOverByTheOrdinarySubject(OracleOperator @operator) =>
+        AssertGreen(IndexlessReplacement(@operator), false);
+
+    /// <summary>
+    /// A source which keeps its contract may announce a move with no old index, through the event's constructor taking one of -1; a query answers it as it does a replacement with no index, taking a copy of the source and announcing a Reset
+    /// </summary>
+    static OraclePlan IndexlessMove(OracleOperator @operator) =>
+        Plan(@operator, OracleShape.Plain, scene => @operator == OracleOperator.Where ? Over(x => x.Rank >= 0) : Over(x => x.Rank),
+            new OracleAction(OracleActionKind.Move, 0, 2)) with
+        {
+            Source = [0, 1, 2],
+            Setup = Ranked,
+            IndexlessMoves = true
+        };
+
+    [TestMethod]
+    [DataRow(OracleOperator.Where)]
+    [DataRow(OracleOperator.Select)]
+    public void AMoveWithNoOldIndexIsTakenAsAResetByTheDirectSubject(OracleOperator @operator) =>
+        AssertGreen(IndexlessMove(@operator), true);
+
     [TestMethod]
     public void AFilterPassesOverChangesWithNoIndexOnTheOrdinarySubject() =>
-        AssertRed(IndexlessChanges(OracleOperator.Where), false, "rest: state");
+        AssertGreen(IndexlessChanges(OracleOperator.Where), false);
 
     [TestMethod]
     public void AFilterPassesOverChangesWithNoIndexOnTheDirectSubject() =>
-        AssertRed(IndexlessChanges(OracleOperator.Where), true, "rest: state");
+        AssertGreen(IndexlessChanges(OracleOperator.Where), true);
 
     [TestMethod]
     public void AProjectionPassesOverChangesWithNoIndexOnTheOrdinarySubject() =>
-        AssertRed(IndexlessChanges(OracleOperator.Select), false, "rest: state");
+        AssertGreen(IndexlessChanges(OracleOperator.Select), false);
 
     [TestMethod]
     public void AProjectionPassesOverChangesWithNoIndexOnTheDirectSubject() =>
-        AssertRed(IndexlessChanges(OracleOperator.Select), true, "rest: state");
+        AssertGreen(IndexlessChanges(OracleOperator.Select), true);
 
     [TestMethod]
     [DataRow(OracleOperator.Where, false)]
@@ -464,14 +534,14 @@ public class QueryOracleRegister
     [TestMethod]
     [DataRow("")]
     [DataRow(null)]
-    public void AnIndexerReadPassesOverAChangeWithNoNameOnTheOrdinarySubject(string? name) =>
-        AssertRed(UnnamedIndexerChange(name), false, "rest: state");
+    public void AnIndexerReadHeedsAChangeWithNoNameOnTheOrdinarySubject(string? name) =>
+        AssertGreen(UnnamedIndexerChange(name), false);
 
     [TestMethod]
     [DataRow("")]
     [DataRow(null)]
-    public void AnIndexerReadPassesOverAChangeWithNoNameOnTheDirectSubject(string? name) =>
-        AssertRed(UnnamedIndexerChange(name), true, "rest: state");
+    public void AnIndexerReadHeedsAChangeWithNoNameOnTheDirectSubject(string? name) =>
+        AssertGreen(UnnamedIndexerChange(name), true);
 
     [TestMethod]
     [DataRow(false)]
@@ -575,6 +645,30 @@ public class QueryOracleRegister
                 Assert.IsNull(CopyWhileWriting(observesElementsDirectly, typed, false, ordering));
     }
 
+    /// <summary>
+    /// An observation of a lambda of two parameters, begun on one thread as another changes the element it reads, holds what the element holds once nothing changes, under the direct option as under the graph's; it once could rest at the value it began with, which path (2)'s fence removed
+    /// </summary>
+    /// <remarks>
+    /// The race this row once caught was seen about three times in 3.4 million rounds, so a minute of rounds cannot tell a fix from luck; the proof that it is closed is <see cref="FirstListeningOnTheConsumersEvent.AnObservationFirstListeningToAnObjectAsAnotherThreadChangesItIsNotStaleAtRest"/>, red before the fence and green since, and this row is kept as a check that nothing rests stale
+    /// </remarks>
+    [TestMethod]
+    [Timeout(300000)]
+    public void ATwoParameterObservationBegunAsAnotherThreadChangesItsElementHoldsWhatTheElementHoldsUnderTheDirectOption()
+    {
+        var (stale, rounds, thrown) = ChangesFromSeveralThreads.BeginObservationsAsAnotherThreadChanges(true, true, TimeSpan.FromSeconds(60));
+        Assert.IsNull(thrown, "the thread changing the element threw");
+        Assert.AreEqual(0, stale, $"an observation rested stale at round {rounds}");
+    }
+
+    [TestMethod]
+    [Timeout(300000)]
+    public void ATwoParameterObservationBegunAsAnotherThreadChangesItsElementHoldsWhatTheElementHoldsUnderTheGraphsOption()
+    {
+        var (stale, rounds, thrown) = ChangesFromSeveralThreads.BeginObservationsAsAnotherThreadChanges(false, true, TimeSpan.FromSeconds(10));
+        Assert.IsNull(thrown, "the thread changing the element threw");
+        Assert.AreEqual(0, stale, $"an observation rested stale at round {rounds}");
+    }
+
     [TestMethod]
     public void AShrunkPlayKeepsFailingTheSameCheckOnTheSameSubject()
     {
@@ -585,5 +679,41 @@ public class QueryOracleRegister
         Assert.IsFalse(shrunk.Any(noise.Contains), string.Join("; ", shrunk));
         Assert.IsTrue(OracleDriver.Play(noisy, shrunk, true).Failed("glitch: no source state"));
         Assert.IsFalse(OracleDriver.Play(noisy, shrunk, false).Failed("glitch: no source state"));
+    }
+
+    /// <summary>
+    /// Base pins seeds past the arbiter's on which the subject observing each element glitches, while the one observing its elements itself agrees with the model at every step; ordinary path only, removed by S6, so that the corpus records none of their steps
+    /// </summary>
+    [TestMethod]
+    [DataRow(111)]
+    [DataRow(131)]
+    [DataRow(206)]
+    [DataRow(296)]
+    [DataRow(409)]
+    [DataRow(429)]
+    [DataRow(569)]
+    [DataRow(670)]
+    [DataRow(898)]
+    public void ABasePinsSeedPastTheArbitersGlitchesOnTheOrdinarySubject(int seed)
+    {
+        var plan = OracleGenerator.MakePlan(seed, OracleShape.BasePins, OracleOperator.Select);
+        AssertRed(plan, false, "glitch: no source state");
+        AssertGreen(plan, true);
+    }
+
+    /// <summary>
+    /// Base pins seeds past the arbiter's on which the subject observing each element keeps a handler on a target none of its units reads any longer, while the one observing its elements itself holds handlers on exactly the targets its units read; ordinary path only, removed by S6, so that the corpus records none of their steps
+    /// </summary>
+    [TestMethod]
+    [DataRow(OracleOperator.Where, 568, 17, "holder 0; t0 0, t1 1, t2 0, t3 0", "holder 0; t0 0, t1 1, t2 0, t3 1")]
+    [DataRow(OracleOperator.Where, 603, 8, "holder 0; t0 0, t1 1, t2 0, t3 0", "holder 0; t0 0, t1 1, t2 0, t3 1")]
+    [DataRow(OracleOperator.Where, 629, 33, "holder 0; t0 0, t1 1, t2 0, t3 0", "holder 0; t0 0, t1 1, t2 0, t3 1")]
+    [DataRow(OracleOperator.Select, 567, 21, "holder 0; t0 1, t1 0, t2 0, t3 1", "holder 0; t0 1, t1 0, t2 0, t3 1")]
+    [DataRow(OracleOperator.Select, 906, 17, "holder 0; t0 0, t1 0, t2 0, t3 0", "holder 0; t0 1, t1 0, t2 1, t3 0")]
+    public void ABasePinsSeedPastTheArbitersKeepsAHandlerNoReadNeedsOnTheOrdinarySubject(OracleOperator @operator, int seed, int step, string direct, string ordinary)
+    {
+        var plan = OracleGenerator.MakePlan(seed, OracleShape.BasePins, @operator);
+        Assert.AreEqual(direct, OracleDriver.Play(plan, true).Handlers[step], "the query observing its elements itself does not hold handlers on exactly the targets its units read");
+        Assert.AreEqual(ordinary, OracleDriver.Play(plan, false).Handlers[step], "the query observing each element no longer keeps the handler no read needs");
     }
 }

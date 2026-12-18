@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 
 /// <summary>
-/// Where a handler of a query's change throws as the query hears a change of one of its elements, every other query of that element still hears it, every occurrence of it in the query still takes it, and the change throws what the first handler threw, on both ways of observing elements
+/// Where a handler of a query's change throws as the query hears a change of one of its elements, every other query of that element still hears it, every occurrence of it in the query still takes it, and what each handler threw is reported, not thrown into the change, on both ways of observing elements
 /// </summary>
 [TestClass]
 public class ElementHandlersPastThrows
@@ -70,7 +70,7 @@ public class ElementHandlersPastThrows
     }
 
     /// <summary>
-    /// Three queries over three sources each holding one element: the handler of the first built throws, as does that of the second, and the third only records; a change of the element is heard by all three, each holds what its source does, and the change throws what the first handler threw
+    /// Three queries over three sources each holding one element: the handler of the first built throws, as does that of the second, and the third only records; a change of the element is heard by all three, each holds what its source does, and what the handlers threw is reported, not thrown into the change, the first handler having thrown first
     /// </summary>
     [TestMethod]
     [DataRow("where", false)]
@@ -83,7 +83,7 @@ public class ElementHandlersPastThrows
         EveryQueryHears(kind, observesElementsDirectly, false);
 
     /// <summary>
-    /// As <see cref="EveryQueryOfAnElementHearsItsChangeThoughTheHandlerOfAQueryHearingItBeforeThrows"/>, each query being built by an observer of its own: the change throws what the first handler threw, the first query holds the change, and the others, which a throwing handler of another observer's query keeps from hearing it, are not told and hold what they did before it, on both ways of observing elements, which is a stated limit
+    /// As <see cref="EveryQueryOfAnElementHearsItsChangeThoughTheHandlerOfAQueryHearingItBeforeThrows"/>, each query being built by an observer of its own: what the handlers threw is reported, not thrown into the change, and every query is told of the change and holds it, on both ways of observing elements, the limit by which a throwing handler of another observer's query kept the others from hearing it being lifted
     /// </summary>
     [TestMethod]
     [DataRow("where", false)]
@@ -102,35 +102,35 @@ public class ElementHandlersPastThrows
         var sharedObserver = ElementObservation.Observer(observesElementsDirectly);
         var keep = new List<IDisposable>();
         var calls = new List<string>();
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
         try
         {
+            using var reported = onPurpose.Expect();
             var built = new Built[3];
-            var heldBefore = new string[built.Length];
             for (var i = 0; i < built.Length; ++i)
             {
                 var offset = i;
                 var source = new ObservableRangeCollection<WatchedMember>(kind == "orderBy" ? [element, other] : [element]);
                 built[i] = Build(separateObservers ? ElementObservation.Observer(observesElementsDirectly) : sharedObserver, kind, source, kind == "select" ? x => x.Rank + offset : x => x.Rank, observesElementsDirectly, element, keep);
-                heldBefore[i] = built[i].Held();
                 var label = $"q{i + 1}";
-                built[i].Changes.CollectionChanged += (_, e) =>
+                built[i].Changes.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, e) =>
                 {
                     calls.Add($"{label}:{e.Action}");
                     if (offset == 0)
-                        throw new FirstHandlerException();
+                        throw onPurpose.Keep(new FirstHandlerException());
                     if (offset == 1)
-                        throw new SecondHandlerException();
-                };
+                        throw onPurpose.Keep(new SecondHandlerException());
+                });
             }
             var thrown = Caught(() => element.Rank = 5);
             var record = $"thrown {thrown?.GetType().Name ?? "nothing"}; calls [{string.Join(" ", calls)}]; {string.Join("; ", built.Select((b, i) => $"q{i + 1} held [{b.Held()}] expected [{b.Expected()}]"))}";
             Console.WriteLine(record);
-            Assert.IsInstanceOfType<FirstHandlerException>(thrown, $"the change did not throw what the first handler threw: {record}");
+            onPurpose.AssertReported(reported, thrown, "the change");
+            Assert.IsInstanceOfType<FirstHandlerException>(onPurpose.Thrown[0], $"the first handler did not throw first: {record}");
             for (var i = 0; i < built.Length; ++i)
             {
-                var told = !separateObservers || i == 0;
-                Assert.AreEqual(told, calls.Any(call => call.StartsWith($"q{i + 1}:", StringComparison.Ordinal)), told ? $"q{i + 1} was not told of the change: {record}" : $"q{i + 1} was told of the change, which another observer's query whose handler threw is stated to keep it from: {record}");
-                Assert.AreEqual(told ? built[i].Expected() : heldBefore[i], built[i].Held(), told ? $"q{i + 1} did not hold what its source does: {record}" : $"q{i + 1} did not hold what it did before the change, which it is stated to: {record}");
+                Assert.IsTrue(calls.Any(call => call.StartsWith($"q{i + 1}:", StringComparison.Ordinal)), $"q{i + 1} was not told of the change: {record}");
+                Assert.AreEqual(built[i].Expected(), built[i].Held(), $"q{i + 1} did not hold what its source does: {record}");
             }
         }
         finally
@@ -141,7 +141,7 @@ public class ElementHandlersPastThrows
     }
 
     /// <summary>
-    /// One query over a source holding an element twice and another element reaching it, whose handler throws the first time it is called: every occurrence, and the element reaching it, still takes the change, the change throws what the handler threw, and a later change is taken as well
+    /// One query over a source holding an element twice and another element reaching it, whose handler throws the first time it is called: every occurrence, and the element reaching it, still takes the change, what the handler threw is reported, not thrown into the change, and a later change is taken as well
     /// </summary>
     [TestMethod]
     [DataRow("where", false)]
@@ -159,15 +159,17 @@ public class ElementHandlersPastThrows
         var observer = ElementObservation.Observer(observesElementsDirectly);
         var keep = new List<IDisposable>();
         var calls = new List<string>();
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
         try
         {
+            using var reported = onPurpose.Expect();
             var built = Build(observer, kind, source, x => x.Partner != null ? x.Partner.Rank * 100 + gate.Rank : x.Rank + gate.Rank, observesElementsDirectly, element, keep);
-            built.Changes.CollectionChanged += (_, e) =>
+            built.Changes.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, e) =>
             {
                 calls.Add($"{e.Action}");
                 if (calls.Count == 1)
-                    throw new FirstHandlerException();
-            };
+                    throw onPurpose.Keep(new FirstHandlerException());
+            });
             var thrown = Caught(() => element.Rank = 5);
             var afterFirst = $"thrown {thrown?.GetType().Name ?? "nothing"}; calls [{string.Join(" ", calls)}]; held [{built.Held()}] expected [{built.Expected()}]";
             var heldAfterFirst = built.Held();
@@ -175,7 +177,7 @@ public class ElementHandlersPastThrows
             var thrownLater = Caught(() => element.Rank = 7);
             var record = $"{afterFirst}; later thrown {thrownLater?.GetType().Name ?? "nothing"}, held [{built.Held()}] expected [{built.Expected()}]";
             Console.WriteLine(record);
-            Assert.IsInstanceOfType<FirstHandlerException>(thrown, $"the change did not throw what the handler threw: {record}");
+            onPurpose.AssertReported(reported, thrown, "the change", 1);
             Assert.AreEqual(expectedAfterFirst, heldAfterFirst, $"the query did not hold what its source does once the change was done: {record}");
             Assert.IsNull(thrownLater, $"the later change threw: {record}");
             Assert.AreEqual(built.Expected(), built.Held(), $"the query did not hold what its source does after the later change: {record}");
@@ -204,8 +206,10 @@ public class ElementHandlersPastThrows
         var observer = ElementObservation.Observer(observesElementsDirectly);
         var keep = new List<IDisposable>();
         var calls = new List<string>();
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
         try
         {
+            using var reported = onPurpose.Expect();
             var built = new Built[3];
             for (var i = 0; i < built.Length; ++i)
             {
@@ -213,17 +217,17 @@ public class ElementHandlersPastThrows
                 var source = new ObservableRangeCollection<WatchedMember>(kind == "orderBy" ? [element, other] : [element]);
                 built[i] = Build(observer, kind, source, kind == "select" ? x => x.Rank + offset : x => x.Rank, observesElementsDirectly, element, keep);
                 var label = $"q{i}";
-                built[i].Changes.CollectionChanged += (_, e) =>
+                built[i].Changes.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, e) =>
                 {
                     calls.Add($"{label}:{e.Action}");
                     if (offset == 1)
-                        throw new FirstHandlerException();
-                };
+                        throw onPurpose.Keep(new FirstHandlerException());
+                });
             }
             var thrown = Caught(() => element.Rank = 5);
             var record = $"thrown {thrown?.GetType().Name ?? "nothing"}; calls [{string.Join(" ", calls)}]; {string.Join("; ", built.Select((b, i) => $"q{i} held [{b.Held()}] expected [{b.Expected()}]"))}";
             Console.WriteLine(record);
-            Assert.IsInstanceOfType<FirstHandlerException>(thrown, $"the change did not throw what the handler threw: {record}");
+            onPurpose.AssertReported(reported, thrown, "the change", 1);
             Assert.AreEqual(1, calls.Count(call => call.StartsWith("q0:", StringComparison.Ordinal)), $"the query built before the one which threw was not told of the change exactly once: {record}");
             Assert.AreEqual(1, calls.Count(call => call.StartsWith("q2:", StringComparison.Ordinal)), $"the query built after the one which threw was not told of the change exactly once: {record}");
             for (var i = 0; i < built.Length; ++i)
@@ -237,7 +241,7 @@ public class ElementHandlersPastThrows
     }
 
     /// <summary>
-    /// An observation of a member of an element, made by the same observer after a query of the element whose handler throws as it is told of a change of the member: where the query observes its elements itself, the observation holds the member's new value; where the query builds an observation of each element, the observation, which the observer registers with the element apart from the query's observations of it, holds the value it had, as it did in 8.0, which is a stated limit
+    /// An observation of a member of an element, made by the same observer after a query of the element whose handler throws as it is told of a change of the member: what the handler threw is reported, not thrown into the change, and the observation holds the member's new value on both ways of observing elements, the limit by which it held the value it had where an observation of each element is built being lifted
     /// </summary>
     [TestMethod]
     [DataRow("where", false)]
@@ -252,17 +256,19 @@ public class ElementHandlersPastThrows
         var other = new WatchedMember("h", 3);
         var observer = ElementObservation.Observer(observesElementsDirectly);
         var keep = new List<IDisposable>();
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
         try
         {
+            using var reported = onPurpose.Expect();
             var built = Build(observer, kind, new ObservableRangeCollection<WatchedMember>(kind == "orderBy" ? [element, other] : [element]), x => x.Rank, observesElementsDirectly, element, keep);
-            built.Changes.CollectionChanged += (_, _) => throw new FirstHandlerException();
+            built.Changes.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, _) => throw onPurpose.Keep(new FirstHandlerException()));
             var observation = observer.ExpressionObserver.Observe(() => element.Rank);
             keep.Add(observation);
             var thrown = Caught(() => element.Rank = 5);
             var record = $"thrown {thrown?.GetType().Name ?? "nothing"}; observation holds {observation.Evaluation.Result} (fault {observation.Evaluation.Fault?.GetType().Name ?? "none"}); query held [{built.Held()}] expected [{built.Expected()}]";
             Console.WriteLine(record);
-            Assert.IsInstanceOfType<FirstHandlerException>(thrown, $"the change did not throw what the handler threw: {record}");
-            Assert.AreEqual(observesElementsDirectly ? 5 : 1, observation.Evaluation.Result, observesElementsDirectly ? $"the observation made after the query did not hold the change: {record}" : $"the observation made after the query did not hold the value it had, which it is stated to: {record}");
+            onPurpose.AssertReported(reported, thrown, "the change");
+            Assert.AreEqual(5, observation.Evaluation.Result, $"the observation made after the query did not hold the change: {record}");
             Assert.AreEqual(built.Expected(), built.Held(), $"the query did not hold what its source does: {record}");
         }
         finally
@@ -273,7 +279,7 @@ public class ElementHandlersPastThrows
     }
 
     /// <summary>
-    /// A handler of a projection, called as the projection takes a change of what its lambda shares, changes an element the projection also holds, and a handler of another projection of that element throws as it is told: the projection taking the shared change, the one which threw and a third of the element each hold what their sources do once the shared change is done, the shared change throws what the handler threw, and later changes are taken by all three
+    /// A handler of a projection, called as the projection takes a change of what its lambda shares, changes an element the projection also holds, and a handler of another projection of that element throws as it is told: the projection taking the shared change, the one which threw and a third of the element each hold what their sources do once the shared change is done, what the handler threw is reported, not thrown into the shared change, and later changes are taken by all three
     /// </summary>
     [TestMethod]
     [DataRow(false)]
@@ -286,8 +292,10 @@ public class ElementHandlersPastThrows
         var observer = ElementObservation.Observer(observesElementsDirectly);
         var keep = new List<IDisposable>();
         var calls = new List<string>();
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
         try
         {
+            using var reported = onPurpose.Expect();
             var taking = Build(observer, "select", new ObservableRangeCollection<WatchedMember>([element, changed]), x => x.Rank + gate.Rank, observesElementsDirectly, element, keep);
             var throwing = Build(observer, "select", new ObservableRangeCollection<WatchedMember>([changed]), x => x.Rank * 10, observesElementsDirectly, element, keep);
             var third = Build(observer, "select", new ObservableRangeCollection<WatchedMember>([changed]), x => x.Rank * 100, observesElementsDirectly, element, keep);
@@ -302,15 +310,15 @@ public class ElementHandlersPastThrows
                 }
             };
             var throwOnce = true;
-            throwing.Changes.CollectionChanged += (_, e) =>
+            throwing.Changes.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, e) =>
             {
                 calls.Add($"throwing:{e.Action}");
                 if (throwOnce)
                 {
                     throwOnce = false;
-                    throw new FirstHandlerException();
+                    throw onPurpose.Keep(new FirstHandlerException());
                 }
-            };
+            });
             third.Changes.CollectionChanged += (_, e) => calls.Add($"third:{e.Action}");
             armed = true;
             var thrown = Caught(() => gate.Rank = 2);
@@ -326,7 +334,7 @@ public class ElementHandlersPastThrows
             });
             var record = $"{afterShared}; later thrown {thrownLater?.GetType().Name ?? "nothing"}, {held()}";
             Console.WriteLine(record);
-            Assert.IsInstanceOfType<FirstHandlerException>(thrown, $"the shared change did not throw what the handler threw: {record}");
+            onPurpose.AssertReported(reported, thrown, "the shared change", 1);
             Assert.AreEqual(expectedAfterShared, heldAfterShared, $"a query did not hold what its source does once the shared change was done: {record}");
             Assert.IsNull(thrownLater, $"a later change threw: {record}");
             Assert.AreEqual(taking.Expected(), taking.Held(), $"the projection which took the shared change did not take later changes: {record}");
@@ -474,8 +482,10 @@ public class ElementHandlersPastThrows
         var firstSource = new ObservableRangeCollection<Triggering>();
         var secondSource = new ObservableRangeCollection<Triggering>();
         var keep = new List<IDisposable>();
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
         try
         {
+            using var reported = onPurpose.Expect();
             var firstSourceQuery = observer.ObserveReadOnlyList(firstSource);
             keep.Add(firstSourceQuery);
             var firstQuery = firstSourceQuery.ObserveSelect(x => x.Rank);
@@ -485,9 +495,9 @@ public class ElementHandlersPastThrows
             var secondQuery = secondSourceQuery.ObserveSelect(x => x.Rank);
             keep.Add(secondQuery);
             var throwingFirst = Build(observer, "select", new ObservableRangeCollection<WatchedMember>([first]), x => x.Rank, observesElementsDirectly, first, keep);
-            throwingFirst.Changes.CollectionChanged += (_, _) => throw new FirstHandlerException();
+            throwingFirst.Changes.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, _) => throw onPurpose.Keep(new FirstHandlerException()));
             var throwingSecond = Build(observer, "select", new ObservableRangeCollection<WatchedMember>([second]), x => x.Rank, observesElementsDirectly, second, keep);
-            throwingSecond.Changes.CollectionChanged += (_, _) => throw new SecondHandlerException();
+            throwingSecond.Changes.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, _) => throw onPurpose.Keep(new SecondHandlerException()));
             var thrown = new Exception?[2];
             var triggering = new[] { new Triggering("t", meeting, first), new Triggering("u", meeting, second) };
             var threads = new[]
@@ -541,25 +551,27 @@ public class ElementHandlersPastThrows
     }
 
     /// <summary>
-    /// An element arriving at a projection has a getter which changes an element of two other projections of the same observer, the first of which has a handler which throws: the change throws what the handler threw at once; where the projections observe their elements themselves, the second is given the change only once the arrival lets go of the projection's locks, and it then holds what its source does, as it does at once where an observation of each is built
+    /// An element arriving at a projection has a getter which changes an element of two other projections of the same observer, the first of which has a handler which throws: what the handler threw is reported, not thrown into the change, and the second is given the change at once, by its own turn, while the arrival still holds the projection's locks, whether the projections observe their elements themselves or an observation of each is built
     /// </summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public void AChangeHeardPastAThrowWhileAQuerysLockIsHeldIsGivenToTheOthersOnceItIsLetGo(bool observesElementsDirectly)
+    public void AChangeHeardPastAThrowWhileAQuerysLockIsHeldIsGivenToTheOthersAtOnce(bool observesElementsDirectly)
     {
         var observer = ElementObservation.Observer(observesElementsDirectly);
         var element = new WatchedMember("e", 1);
         var source = new ObservableRangeCollection<SideEffecting>();
         var keep = new List<IDisposable>();
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
         try
         {
+            using var reported = onPurpose.Expect();
             var sourceQuery = observer.ObserveReadOnlyList(source);
             keep.Add(sourceQuery);
             var arriving = sourceQuery.ObserveSelect(x => x.Rank);
             keep.Add(arriving);
             var throwing = Build(observer, "select", new ObservableRangeCollection<WatchedMember>([element]), x => x.Rank, observesElementsDirectly, element, keep);
-            throwing.Changes.CollectionChanged += (_, _) => throw new FirstHandlerException();
+            throwing.Changes.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, _) => throw onPurpose.Keep(new FirstHandlerException()));
             var other = Build(observer, "select", new ObservableRangeCollection<WatchedMember>([element]), x => x.Rank * 10, observesElementsDirectly, element, keep);
             Exception? thrownWithin = null;
             string? heldWithin = null;
@@ -570,8 +582,8 @@ public class ElementHandlersPastThrows
             })));
             var record = $"thrown within {thrownWithin?.GetType().Name ?? "nothing"}; other held within [{heldWithin}]; thrown adding {thrownAdding?.GetType().Name ?? "nothing"}; other held after [{other.Held()}] expected [{other.Expected()}]; throwing held [{throwing.Held()}] expected [{throwing.Expected()}]";
             Console.WriteLine(record);
-            Assert.IsInstanceOfType<FirstHandlerException>(thrownWithin, $"the change did not throw what the handler threw at once: {record}");
-            Assert.AreEqual(observesElementsDirectly ? "10" : "50", heldWithin, $"the other projection did not hold what it was to while the arrival held the projection's locks: {record}");
+            onPurpose.AssertReported(reported, thrownWithin, "the change", 1);
+            Assert.AreEqual("50", heldWithin, $"the other projection did not hold what it was to while the arrival held the projection's locks: {record}");
             Assert.IsNull(thrownAdding, $"the arrival threw: {record}");
             Assert.AreEqual(other.Expected(), other.Held(), $"the other projection did not hold what its source does once the arrival let go of the projection's locks: {record}");
             Assert.AreEqual(throwing.Expected(), throwing.Held(), $"the projection whose handler threw did not hold what its source does: {record}");
@@ -584,7 +596,7 @@ public class ElementHandlersPastThrows
     }
 
     /// <summary>
-    /// Two projections of one observer over sources holding one element which hands its handlers to an object it wraps, which raises its changes as the sender, the first built having a handler which throws: the change throws what the handler threw on both ways of observing elements; where an observation of each element is built the second projection holds the change, and where the projections observe their elements themselves it is not given the change and holds what it did, which is a stated limit
+    /// Two projections of one observer over sources holding one element which hands its handlers to an object it wraps, which raises its changes as the sender, the first built having a handler which throws: what the handler threw is reported, not thrown into the change, and the second projection holds the change on both ways of observing elements, the limit by which it was not given the change where the projections observe their elements themselves being lifted
     /// </summary>
     [TestMethod]
     [DataRow(false)]
@@ -594,14 +606,16 @@ public class ElementHandlersPastThrows
         var observer = ElementObservation.Observer(observesElementsDirectly);
         var proxy = new ForeignSenders.Proxy("p", 1);
         var keep = new List<IDisposable>();
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
         try
         {
+            using var reported = onPurpose.Expect();
             var firstSourceQuery = observer.ObserveReadOnlyList(new ObservableRangeCollection<ForeignSenders.Proxy>([proxy]));
             keep.Add(firstSourceQuery);
             var first = firstSourceQuery.ObserveSelect(x => x.Rank);
             keep.Add(first);
             ElementObservation.AssertObserves(first, observesElementsDirectly);
-            first.CollectionChanged += (_, _) => throw new FirstHandlerException();
+            first.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, _) => throw onPurpose.Keep(new FirstHandlerException()));
             var secondSourceQuery = observer.ObserveReadOnlyList(new ObservableRangeCollection<ForeignSenders.Proxy>([proxy]));
             keep.Add(secondSourceQuery);
             var second = secondSourceQuery.ObserveSelect(x => x.Rank * 10);
@@ -609,9 +623,9 @@ public class ElementHandlersPastThrows
             var thrown = Caught(() => proxy.Inner.Rank = 5);
             var record = $"thrown {thrown?.GetType().Name ?? "nothing"}; first held [{string.Join(",", first)}]; second held [{string.Join(",", second)}]";
             Console.WriteLine(record);
-            Assert.IsInstanceOfType<FirstHandlerException>(thrown, $"the change did not throw what the handler threw: {record}");
+            onPurpose.AssertReported(reported, thrown, "the change", 1);
             Assert.AreEqual("5", string.Join(",", first), $"the projection whose handler threw did not hold the change: {record}");
-            Assert.AreEqual(observesElementsDirectly ? "10" : "50", string.Join(",", second), $"the second projection did not hold what it is stated to: {record}");
+            Assert.AreEqual("50", string.Join(",", second), $"the second projection did not hold the change: {record}");
         }
         finally
         {
@@ -699,8 +713,10 @@ public class ElementHandlersPastThrows
         var firstElement = new Hooking("h", 1);
         var secondElement = new Hooking("i", 1);
         var keep = new List<IDisposable>();
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
         try
         {
+            using var reported = onPurpose.Expect();
             var firstSourceQuery = observer.ObserveReadOnlyList(new ObservableRangeCollection<Hooking>([firstElement]));
             keep.Add(firstSourceQuery);
             var firstQuery = firstSourceQuery.ObserveSelect(x => x.Rank);
@@ -709,9 +725,9 @@ public class ElementHandlersPastThrows
             var secondQuery = secondSourceQuery.ObserveSelect(x => x.Rank);
             ElementObservation.AssertObserves(firstQuery, observesElementsDirectly);
             var throwingFirst = Build(observer, "select", new ObservableRangeCollection<WatchedMember>([first]), x => x.Rank, observesElementsDirectly, first, keep);
-            throwingFirst.Changes.CollectionChanged += (_, _) => throw new FirstHandlerException();
+            throwingFirst.Changes.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, _) => throw onPurpose.Keep(new FirstHandlerException()));
             var throwingSecond = Build(observer, "select", new ObservableRangeCollection<WatchedMember>([second]), x => x.Rank, observesElementsDirectly, second, keep);
-            throwingSecond.Changes.CollectionChanged += (_, _) => throw new SecondHandlerException();
+            throwingSecond.Changes.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, _) => throw onPurpose.Keep(new SecondHandlerException()));
             var met = new bool[2];
             firstElement.ArmRemove(() =>
             {
@@ -753,8 +769,10 @@ public class ElementHandlersPastThrows
         var firstAsked = new Hooking("p", 2);
         var secondAsked = new Hooking("q", 2);
         var keep = new List<IDisposable>();
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
         try
         {
+            using var reported = onPurpose.Expect();
             var firstSourceQuery = observer.ObserveReadOnlyList(new ObservableRangeCollection<Hooking>([new Hooking("h", 1)]));
             keep.Add(firstSourceQuery);
             var firstOrdering = firstSourceQuery.ObserveOrderBy(x => x.Rank);
@@ -764,9 +782,9 @@ public class ElementHandlersPastThrows
             var secondOrdering = secondSourceQuery.ObserveOrderBy(x => x.Rank);
             keep.Add(secondOrdering);
             var throwingFirst = Build(observer, "select", new ObservableRangeCollection<WatchedMember>([first]), x => x.Rank, observesElementsDirectly, first, keep);
-            throwingFirst.Changes.CollectionChanged += (_, _) => throw new FirstHandlerException();
+            throwingFirst.Changes.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, _) => throw onPurpose.Keep(new FirstHandlerException()));
             var throwingSecond = Build(observer, "select", new ObservableRangeCollection<WatchedMember>([second]), x => x.Rank, observesElementsDirectly, second, keep);
-            throwingSecond.Changes.CollectionChanged += (_, _) => throw new SecondHandlerException();
+            throwingSecond.Changes.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, _) => throw onPurpose.Keep(new SecondHandlerException()));
             var met = new bool[2];
             firstAsked.ArmHash(() =>
             {
@@ -800,25 +818,27 @@ public class ElementHandlersPastThrows
     }
 
     /// <summary>
-    /// Asking an ordering of one observer for the rank of an object whose hash code changes an element of two projections of the observer, the first of which has a handler which throws: the change throws what the handler threw at once; where the queries observe their elements themselves, the second projection is given the change only once the ordering has been asked, and it then holds what its source does, as it does at once where an observation of each is built
+    /// Asking an ordering of one observer for the rank of an object whose hash code changes an element of two projections of the observer, the first of which has a handler which throws: what the handler threw is reported, not thrown into the change, and the second projection is given the change at once, by its own turn, while the ordering is still being asked, whether the queries observe their elements themselves or an observation of each is built
     /// </summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public void AChangeHeardPastAThrowWhileAnOrderingIsAskedForARankIsGivenToTheOthersOnceItHasBeen(bool observesElementsDirectly)
+    public void AChangeHeardPastAThrowWhileAnOrderingIsAskedForARankIsGivenToTheOthersAtOnce(bool observesElementsDirectly)
     {
         var observer = ElementObservation.Observer(observesElementsDirectly);
         var element = new WatchedMember("e", 1);
         var asked = new Hooking("p", 2);
         var keep = new List<IDisposable>();
+        var onPurpose = new ThrownOnPurpose(ObserverFaultKind.ConsumerHandler);
         try
         {
+            using var reported = onPurpose.Expect();
             var sourceQuery = observer.ObserveReadOnlyList(new ObservableRangeCollection<Hooking>([new Hooking("h", 1)]));
             keep.Add(sourceQuery);
             var ordering = sourceQuery.ObserveOrderBy(x => x.Rank);
             keep.Add(ordering);
             var throwing = Build(observer, "select", new ObservableRangeCollection<WatchedMember>([element]), x => x.Rank, observesElementsDirectly, element, keep);
-            throwing.Changes.CollectionChanged += (_, _) => throw new FirstHandlerException();
+            throwing.Changes.CollectionChanged += onPurpose.Handler<NotifyCollectionChangedEventHandler>((_, _) => throw onPurpose.Keep(new FirstHandlerException()));
             var other = Build(observer, "select", new ObservableRangeCollection<WatchedMember>([element]), x => x.Rank * 10, observesElementsDirectly, element, keep);
             Exception? thrownWithin = null;
             string? heldWithin = null;
@@ -831,8 +851,8 @@ public class ElementHandlersPastThrows
             keep.Add(rank);
             var record = $"thrown within {thrownWithin?.GetType().Name ?? "nothing"}; other held within [{heldWithin}]; other held after [{other.Held()}] expected [{other.Expected()}]";
             Console.WriteLine(record);
-            Assert.IsInstanceOfType<FirstHandlerException>(thrownWithin, $"the change did not throw what the handler threw at once: {record}");
-            Assert.AreEqual(observesElementsDirectly ? "10" : "50", heldWithin, $"the other projection did not hold what it was to while the ordering was being asked: {record}");
+            onPurpose.AssertReported(reported, thrownWithin, "the change", 1);
+            Assert.AreEqual("50", heldWithin, $"the other projection did not hold what it was to while the ordering was being asked: {record}");
             Assert.AreEqual(other.Expected(), other.Held(), $"the other projection did not hold what its source does once the ordering had been asked: {record}");
         }
         finally
