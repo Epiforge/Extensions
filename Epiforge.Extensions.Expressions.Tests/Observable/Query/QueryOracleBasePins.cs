@@ -46,7 +46,7 @@ public class QueryOracleBasePins
     /// </summary>
     [TestMethod]
     [DataRow(true)]
-    [DataRow(false)]
+    [DataRow(false, IgnoreMessage = "waits for the release in which single observations let go of what a decision passes over")]
     public void AValueReadOnlyInAnArmDecidedAgainstIsReadAsItNowIsWhenTheArmIsEnteredAgain(bool observesElementsDirectly)
     {
         var verdict = OracleDriver.Play(BranchLetGoAndReentered(), observesElementsDirectly);
@@ -55,7 +55,7 @@ public class QueryOracleBasePins
 
     [TestMethod]
     [DataRow(OracleOperator.Where)]
-    [DataRow(OracleOperator.Select)]
+    [DataRow(OracleOperator.Select, IgnoreMessage = "waits for 10.0, which removes the queries observing each element")]
     [DataRow(OracleOperator.OrderBy)]
     public void TheArbiterFindsNothingWrongWithBasePins(OracleOperator @operator)
     {

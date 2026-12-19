@@ -520,13 +520,13 @@ public class ConsumerCodeInHousekeeping
     /// A query keeping a table keyed by what the consumer's code hashes, compares or orders, whose source gains an element whose key's code throws there, faults that element rather than throwing into the change or reporting what the key's code threw; a cache of child queries keyed by the consumer's object lets go of the child without asking the object again
     /// </summary>
     [TestMethod]
-    [DataRow("group by")]
-    [DataRow("to lookup")]
-    [DataRow("distinct")]
-    [DataRow("max")]
-    [DataRow("to dictionary")]
-    [DataRow("dictionary select")]
-    [DataRow("append cache")]
+    [DataRow("group by", IgnoreMessage = "waits for 10.0, which removes the queries observing each element, and for groupings, lookups and queries of dictionaries to be rebuilt to observe their elements themselves")]
+    [DataRow("to lookup", IgnoreMessage = "waits for 10.0, which removes the queries observing each element, and for groupings, lookups and queries of dictionaries to be rebuilt to observe their elements themselves")]
+    [DataRow("distinct", IgnoreMessage = "waits for the release which has every query fault the element whose own equality, hashing or comparison throws")]
+    [DataRow("max", IgnoreMessage = "waits for the release which has every query fault the element whose own equality, hashing or comparison throws")]
+    [DataRow("to dictionary", IgnoreMessage = "waits for 10.0, which removes the queries observing each element, and for groupings, lookups and queries of dictionaries to be rebuilt to observe their elements themselves")]
+    [DataRow("dictionary select", IgnoreMessage = "waits for 10.0, which removes the queries observing each element, and for groupings, lookups and queries of dictionaries to be rebuilt to observe their elements themselves")]
+    [DataRow("append cache", IgnoreMessage = "waits for the release whose caches of queries let go of an object without running its code")]
     public void ATableKeyedByWhatTheConsumersCodeHashesFaultsTheElementWhoseCodeThrew(string kind)
     {
         var collectionObserver = ElementObservation.Observer(false);

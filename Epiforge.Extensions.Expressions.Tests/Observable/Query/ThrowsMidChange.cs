@@ -492,10 +492,10 @@ public class ThrowsMidChange
     }
 
     /// <summary>
-    /// A selection observing its elements itself, whose element's result changes while comparing the old result with the new throws, takes the new result, raises its replacement, throws what the comparison threw, and follows the element afterward
+    /// A selection observing its elements itself, whose element's result changes while comparing the old result with the new throws, faults the element with what the comparison threw rather than throwing it, does not take the new result, raises a replacement, and follows the element afterward
     /// </summary>
     [TestMethod]
-    public void ASelectionTakesTheNewResultOfAnElementThoughComparingResultsThrows()
+    public void ASelectionFaultsAnElementWhoseResultsCannotBeComparedAndDoesNotTakeTheNewOne()
     {
         var p = new Labeled("p", 2);
         var source = new ObservableRangeCollection<Labeled>(new[] { new Labeled("a", 1), p, new Labeled("b", 3) });
@@ -505,8 +505,11 @@ public class ThrowsMidChange
         query.CollectionChanged += (_, e) => raised.Add(e.Action);
         p.ThrowOnNextEquals();
         var thrown = Caught(() => p.Rank = 5);
-        Assert.AreEqual("p", LabelOf(thrown), "the change of the element did not throw what comparing its results threw");
-        Assert.AreEqual("1,5,3", string.Join(",", query.Select(key => key.Rank)), "the selection kept the result it had");
+        Assert.IsNull(thrown, $"the change of the element threw {thrown}");
+        var fault = FaultsIn(query.OperationFault).Single();
+        Assert.AreSame(p, fault.Element, "the fault does not name the element whose results could not be compared");
+        Assert.AreEqual("p", LabelOf(fault.InnerException), "the element was not faulted with what comparing its results threw");
+        Assert.IsFalse(query.Any(key => key?.Rank == 5), "the selection took the result whose comparison threw");
         Assert.IsTrue(raised.Contains(NotifyCollectionChangedAction.Replace), $"the selection did not raise the replacement; it raised [{string.Join(", ", raised)}]");
         p.Rank = 7;
         Assert.AreEqual("1,7,3", string.Join(",", query.Select(key => key.Rank)), "the selection does not follow the element after the change");

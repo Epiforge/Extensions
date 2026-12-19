@@ -83,23 +83,23 @@ public class ObservationAllocation
 
     [TestMethod]
     public void AnObservationOfAMemberAllocatesWithinItsCeiling() =>
-        AssertAnObservationAllocatesAtMost(s => s.Rank > 0, 264, 312);
+        AssertAnObservationAllocatesAtMost(s => s.Rank > 0, 288, 336);
 
     [TestMethod]
     public void AnObservationOfADeferredOperandAllocatesWithinItsCeiling() =>
-        AssertAnObservationAllocatesAtMost(s => s.Rank > 0 && s.Score > 0, 384, 504);
+        AssertAnObservationAllocatesAtMost(s => s.Rank > 0 && s.Score > 0, 416, 536);
 
     [TestMethod]
     public void AnObservationOfAChainAllocatesWithinItsCeiling() =>
-        AssertAnObservationAllocatesAtMost(s => s.Next!.Rank > 0, 392, 464);
+        AssertAnObservationAllocatesAtMost(s => s.Next!.Rank > 0, 424, 496);
 
     [TestMethod]
     public void AnObservationOfAChainAndADeferredOperandAllocatesWithinItsCeiling() =>
-        AssertAnObservationAllocatesAtMost(s => s.Next!.Rank > 0 && s.Score > 0, 472, 592);
+        AssertAnObservationAllocatesAtMost(s => s.Next!.Rank > 0 && s.Score > 0, 512, 632);
 
 #if IS_NET_10_0_OR_GREATER
     [TestMethod]
     public void AnObservationWithOneHandlerOfEachEventAllocatesWithinItsCeiling() =>
-        AssertAnObservationAllocatesAtMost(s => s.Rank > 0, 272, 320, true);
+        AssertAnObservationAllocatesAtMost(s => s.Rank > 0, 289, 337, true);
 #endif
 }

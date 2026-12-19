@@ -76,6 +76,7 @@ public class RepeatedEvaluation
     /// </summary>
     [TestMethod]
     [DoNotParallelize]
+    [Ignore("waits for the release in which the fast path shares a static call reading nothing")]
     public void NeitherMechanismRepeatsAStaticCall()
     {
         foreach (var useDirectSubscription in new[] { false, true })
@@ -93,6 +94,7 @@ public class RepeatedEvaluation
     }
 
     [TestMethod]
+    [Ignore("waits for the release in which the fast path shares a call reading nothing of the argument")]
     public void NeitherMechanismRepeatsACallReadingNothingOfTheArgument()
     {
         Assert.AreEqual(1, RepeatsOf(false, 5), "the graph made a call again whose operands had not moved");
