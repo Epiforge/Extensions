@@ -7,7 +7,6 @@ sealed class ObservableDictionaryAnyQuery<TKey, TValue>(CollectionObserver colle
 {
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     IObservableDictionaryQuery<TKey, TValue>? where;
-    int observableDictionaryQueryCount;
     ObservableQuerySubscription? observableDictionaryQuerySubscription;
     ObservableQuerySubscription? whereSubscription;
 
@@ -37,12 +36,11 @@ sealed class ObservableDictionaryAnyQuery<TKey, TValue>(CollectionObserver colle
     }
 
     void Evaluate() =>
-        Evaluation = where is null ? observableDictionaryQuery.OperationFault is { } observableDictionaryQueryFault ? (observableDictionaryQueryFault, default) : (null, observableDictionaryQueryCount > 0) : where.OperationFault is { } whereFault ? (whereFault, default) : (null, ((ObservableDictionaryQuery<TKey, TValue>)Unscoped(where)).HeldCount > 0);
+        Evaluation = where is null ? observableDictionaryQuery.OperationFault is { } observableDictionaryQueryFault ? (observableDictionaryQueryFault, default) : (null, observableDictionaryQuery.HeldCount > 0) : where.OperationFault is { } whereFault ? (whereFault, default) : (null, ((ObservableDictionaryQuery<TKey, TValue>)Unscoped(where)).HeldCount > 0);
 
     void ObservableDictionaryQueryDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         using var changeHold = HoldOwnChanges();
-        observableDictionaryQueryCount = e.Action is NotifyDictionaryChangedAction.Reset ? observableDictionaryQuery.HeldCount : observableDictionaryQueryCount + (e.NewItems?.Count ?? 0) - (e.OldItems?.Count ?? 0);
         Evaluate();
     }
 
@@ -78,7 +76,6 @@ sealed class ObservableDictionaryAnyQuery<TKey, TValue>(CollectionObserver colle
         using var changeHold = HoldChangesOf(where is null ? observableDictionaryQuery : Unscoped(where));
         if (Predicate is null)
         {
-            observableDictionaryQueryCount = observableDictionaryQuery.HeldCount;
             observableDictionaryQuerySubscription = observableDictionaryQuery.SubscribeDictionaryDependent(this);
         }
         else

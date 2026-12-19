@@ -62,7 +62,7 @@ sealed class ObservableDictionaryAllQuery<TKey, TValue>(CollectionObserver colle
 
     void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {
-        if (ReferenceEquals(subscription, observableDictionaryQuerySubscription))
+        if (ReferenceEquals(subscription, observableDictionaryQuerySubscription) || ReferenceEquals(subscription, whereSubscription))
             ObservableDictionaryQueryPropertyChanged(e);
     }
 

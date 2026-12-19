@@ -12,6 +12,10 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
 
     Func<TResult, TResult, TResult>? add;
     Func<TResult, TResult, TResult>? divide;
+    /// <summary>
+    /// The number of the last change of contents of the projection this query has taken, which is that of the contents it read whole where it last read them whole, so that a change it has read already is not taken again as it is announced
+    /// </summary>
+    long heardNumber;
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     IObservableCollectionQuery<TResult>? select;
     ObservableQuerySubscription? selectSubscription;
@@ -86,6 +90,7 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
 
     void Recompute()
     {
+        heardNumber = Unscoped(select!).ContentsNumber;
         sum = select!.Aggregate(default!, add!);
         Publish();
     }
@@ -93,6 +98,8 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
+        if (!PlaceSourceChange(Unscoped(select!), DeliveringNumber, ref heardNumber, ref e))
+            return;
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             switch (e.Action)

@@ -173,6 +173,10 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
 #else
     readonly object access = new();
 #endif
+    /// <summary>
+    /// The number of the last change of contents of the source this query has taken, which is that of the contents it read whole where it last read them whole, so that a change it has read already is not taken again as it is announced
+    /// </summary>
+    long heardNumber;
     ObservableQuerySubscription? observableCollectionQuerySubscription;
     SortedSet<Occurrences>? occurrences;
     readonly Occurrences probe = new(default!);
@@ -214,6 +218,7 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
     void Evaluate()
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
+        heardNumber = observableCollectionQuery.ContentsNumber;
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (observableCollectionQuery.OperationFault is { } queryFault)
@@ -236,9 +241,9 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
-        if (e.Action is NotifyCollectionChangedAction.Move)
-            return;
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
+        if (!PlaceSourceChange(observableCollectionQuery, DeliveringNumber, ref heardNumber, ref e) || e.Action is NotifyCollectionChangedAction.Move)
+            return;
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (observableCollectionQuery.OperationFault is not null)

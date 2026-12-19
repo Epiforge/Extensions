@@ -11,6 +11,10 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
 #endif
 
     Func<TResult, TResult, TResult>? add;
+    /// <summary>
+    /// The number of the last change of contents of the projection this query has taken, which is that of the contents it read whole where it last read them whole, so that a change it has read already is not taken again as it is announced
+    /// </summary>
+    long heardNumber;
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     IObservableCollectionQuery<TResult>? select;
     ObservableQuerySubscription? selectSubscription;
@@ -40,6 +44,7 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
     void Evaluate()
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
+        heardNumber = Unscoped(select!).ContentsNumber;
         using (ObservedLock.Enter(access, this, LockKind.Access))
             Evaluation = select!.OperationFault is { } selectFault ? (selectFault, default)! : (null, select.Aggregate(default(TResult)!, add!));
     }
@@ -57,6 +62,8 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
+        if (!PlaceSourceChange(Unscoped(select!), DeliveringNumber, ref heardNumber, ref e))
+            return;
         switch (e.Action)
         {
             case NotifyCollectionChangedAction.Add:

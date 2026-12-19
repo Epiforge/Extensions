@@ -6,7 +6,6 @@ sealed class ObservableCollectionAnyQuery<TElement>(CollectionObserver collectio
 {
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     IObservableCollectionQuery<TElement>? where;
-    int observableCollectionQueryCount;
     ObservableQuerySubscription? observableCollectionQuerySubscription;
     ObservableQuerySubscription? whereSubscription;
 
@@ -34,12 +33,11 @@ sealed class ObservableCollectionAnyQuery<TElement>(CollectionObserver collectio
     }
 
     void Evaluate() =>
-        Evaluation = where is null ? observableCollectionQuery.OperationFault is { } observableCollectionQueryFault ? (observableCollectionQueryFault, default) : (null, observableCollectionQueryCount > 0) : where.OperationFault is { } whereFault ? (whereFault, default) : (null, ((ObservableCollectionQuery<TElement>)Unscoped(where)).HeldCount > 0);
+        Evaluation = where is null ? observableCollectionQuery.OperationFault is { } observableCollectionQueryFault ? (observableCollectionQueryFault, default) : (null, observableCollectionQuery.HeldCount > 0) : where.OperationFault is { } whereFault ? (whereFault, default) : (null, ((ObservableCollectionQuery<TElement>)Unscoped(where)).HeldCount > 0);
 
     void ObservableCollectionQueryCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
         using var changeHold = HoldOwnChanges();
-        observableCollectionQueryCount = e.Action is NotifyCollectionChangedAction.Reset ? observableCollectionQuery.HeldCount : observableCollectionQueryCount + (e.NewItems?.Count ?? 0) - (e.OldItems?.Count ?? 0);
         Evaluate();
     }
 
@@ -75,7 +73,6 @@ sealed class ObservableCollectionAnyQuery<TElement>(CollectionObserver collectio
         using var changeHold = HoldChangesOf(where is null ? observableCollectionQuery : Unscoped(where));
         if (Predicate is null)
         {
-            observableCollectionQueryCount = observableCollectionQuery.HeldCount;
             observableCollectionQuerySubscription = observableCollectionQuery.SubscribeDependent(this);
         }
         else
