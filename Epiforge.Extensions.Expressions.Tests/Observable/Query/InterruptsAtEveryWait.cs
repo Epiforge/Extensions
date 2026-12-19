@@ -52,6 +52,9 @@ public class InterruptsAtEveryWait
         return waiting.Contains(type) && !harmless.Contains(called.Name) && !(called.Name == "TryEnter" && called.Parameters.All(parameter => parameter.ParameterType.FullName is "System.Object" or "System.Boolean&")) && !(called.Name.StartsWith("get_", StringComparison.Ordinal) && type != "System.Lazy`1") && !called.Name.StartsWith("Is", StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Rewrites the library, giving each assembly an identifier of its own, since what collects code coverage takes one bearing the identifier of another it has instrumented for that other, whose instrumented methods are no valid program in it
+    /// </summary>
     static Dictionary<string, byte[]> Rewrite()
     {
         var folder = Path.GetDirectoryName(typeof(InterruptsAtEveryWait).Assembly.Location)!;
@@ -129,6 +132,7 @@ public class InterruptsAtEveryWait
                 })
                     contended.InsertBefore(first, instruction);
             }
+            module.Mvid = Guid.NewGuid();
             using var image = new MemoryStream();
             assembly.Write(image);
             images.Add(name, image.ToArray());
