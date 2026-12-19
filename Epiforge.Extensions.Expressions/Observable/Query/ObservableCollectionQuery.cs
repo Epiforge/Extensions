@@ -1720,9 +1720,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         ObservableCollectionQuery<TResult> built;
         var observesElementsDirectly = collectionObserver.Engine.ObservesElementsDirectly;
         string? ineligibility = null;
-        if (observesElementsDirectly && typeof(TElement).IsValueType)
-            ineligibility = "its elements are of a value type";
-        if (observesElementsDirectly && ineligibility is null && collectionObserver.ElementSourcedEvaluator(key, out ineligibility) is { } elementEvaluator)
+        if (observesElementsDirectly && collectionObserver.ElementSourcedEvaluator(key, out ineligibility) is { } elementEvaluator)
         {
             built = new ObservableCollectionElementSelectQuery<TElement, TResult>(collectionObserver, this, key, elementEvaluator);
         }

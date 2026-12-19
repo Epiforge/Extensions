@@ -168,19 +168,13 @@ public class CollectionObserver :
             ineligibility = $"{lambdaExpression} reads a value nothing announces a change to through its element, or makes a value it must hold, which each occurrence of an element would read or make again";
             return null;
         }
-        var observesApart = !typeof(TArgument).IsValueType;
-        if (!observesApart && typeof(INotifyPropertyChanged).IsAssignableFrom(typeof(TArgument)))
+        if (typeof(TArgument).IsValueType && typeof(INotifyPropertyChanged).IsAssignableFrom(typeof(TArgument)))
         {
             ineligibility = "its elements are of a value type which announces its changes, which a query observing its elements itself does not listen to";
             return null;
         }
-        if (!observesApart && (evaluator.LinkCount != 0 || evaluator.FixedSubexpressions.Length != 0 || evaluator.Shared.Length != 0))
-        {
-            ineligibility = $"its elements are of a value type and {lambdaExpression} follows a reference, reads a value nothing announces a change to, or shares a subexpression";
-            return null;
-        }
         for (var i = 0; i < sites.Length; ++i)
-            if (!sites[i].IsOfArgumentAlone && !(observesApart && (sites[i].Link >= 0 || sites[i].DeferredGroup != 0)) && !(sites[i].IsContentsOfPin && sites[i].DeferredGroup == 0) && !sites[i].IsContentsOfConstant)
+            if (!sites[i].IsOfArgumentAlone && sites[i].Link < 0 && sites[i].DeferredGroup == 0 && !sites[i].IsContentsOfPin && !sites[i].IsContentsOfConstant)
             {
                 ineligibility = $"{lambdaExpression} reads something other than members of its element and subexpressions which read nothing of its element";
                 return null;

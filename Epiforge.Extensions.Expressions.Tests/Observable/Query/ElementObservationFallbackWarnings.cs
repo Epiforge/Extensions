@@ -53,7 +53,6 @@ public class ElementObservationFallbackWarnings
     [DataRow("select", "direct subscription is off", "Rank")]
     [DataRow("order by", "direct subscription is off", "Rank")]
     [DataRow("order by", "33 keys", "Rank")]
-    [DataRow("select", "value type", "+ 1")]
     [DataRow("order by", "value type", "number")]
     public void AQueryWhichCannotObserveItsElementsItselfWarnsOnce(string kind, string reason, string named)
     {
@@ -223,7 +222,6 @@ public class ElementObservationFallbackWarnings
     [DataRow("where", "disposable made", "cannot be observed by subscribing directly")]
     [DataRow("select", "element itself as a collection", "reads something other than members of its element")]
     [DataRow("where", "field", "reads a value nothing announces a change to through its element")]
-    [DataRow("where", "value type", "its elements are of a value type")]
     public void AQueryWhichCannotObserveItsElementsItselfNamesWhy(string kind, string reason, string named)
     {
         var (observer, logger) = Observer(true);
@@ -248,11 +246,6 @@ public class ElementObservationFallbackWarnings
                     var fieldSource = observer.ObserveReadOnlyList(new ObservableRangeCollection<Fielded>(new[] { new Fielded(5) }));
                     sourceQuery = fieldSource;
                     built = fieldSource.ObserveWhere(fielded => fielded.Rank > fielded.Field + gate.Rank);
-                    break;
-                default:
-                    var numberSource = observer.ObserveReadOnlyList(new ObservableRangeCollection<int>(new[] { 3, 1, 2 }));
-                    sourceQuery = numberSource;
-                    built = numberSource.ObserveWhere(number => number > gate.Rank);
                     break;
             }
         }
