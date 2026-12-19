@@ -1107,6 +1107,78 @@ public class RemadeValues
     }
 
     /// <summary>
+    /// A group which comes to stand on another instance of its key, the one it stood on made again or leaving with its element, announces its key once, changing while it stands on the one let go of and changed once it stands on the other, neither of them disposed of as it does
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, false, false)]
+    [DataRow(false, false, true)]
+    [DataRow(false, true, false)]
+    [DataRow(false, true, true)]
+    [DataRow(true, false, false)]
+    [DataRow(true, false, true)]
+    [DataRow(true, true, false)]
+    [DataRow(true, true, true)]
+    public void AGroupAnnouncesItsKeyAsItComesToStandOnAnotherInstanceOfIt(bool lookup, bool leaves, bool observesElementsDirectly)
+    {
+        var a = new Bag("a", 3);
+        var b = new Bag("b", 5);
+        var bags = new ObservableRangeCollection<Bag>([a, b]);
+        using var source = Source(bags, observesElementsDirectly);
+        using IObservableCollectionQuery<IObservableGrouping<Tally, Bag>> query = lookup ? source.ObserveToLookup(x => new Tally(x), new ByParity()) : source.ObserveGroupBy(x => new Tally(x), new ByParity());
+        var group = query.Single();
+        var stoodOn = group.Key;
+        Assert.AreSame(a, stoodOn.Bag);
+        var announced = new List<(string Event, Tally Key, bool IsDisposed)>();
+        group.PropertyChanging += (_, e) =>
+        {
+            if (e.PropertyName == nameof(group.Key))
+                announced.Add(("changing", group.Key, group.Key.IsDisposed));
+        };
+        group.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(group.Key))
+                announced.Add(("changed", group.Key, group.Key.IsDisposed));
+        };
+        if (leaves)
+            bags.Remove(a);
+        else
+            a.Add(2);
+        Assert.AreSame(group, query.Single());
+        Assert.AreNotSame(stoodOn, group.Key);
+        Assert.IsTrue(stoodOn.IsDisposed, "the key the group stood on was not disposed of");
+        CollectionAssert.AreEqual(new[] { ("changing", stoodOn, false), ("changed", group.Key, false) }, announced);
+    }
+
+    /// <summary>
+    /// A query which reads the key of a group reads the instance the group comes to stand on as the one it stood on is made again or leaves with its element
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, false, false)]
+    [DataRow(false, false, true)]
+    [DataRow(false, true, false)]
+    [DataRow(false, true, true)]
+    [DataRow(true, false, false)]
+    [DataRow(true, false, true)]
+    [DataRow(true, true, false)]
+    [DataRow(true, true, true)]
+    public void AQueryWhichReadsAGroupsKeyFollowsTheGroupToAnotherInstanceOfIt(bool lookup, bool leaves, bool observesElementsDirectly)
+    {
+        var a = new Bag("a", 3);
+        var b = new Bag("b", 5);
+        var bags = new ObservableRangeCollection<Bag>([a, b]);
+        using var source = Source(bags, observesElementsDirectly);
+        using IObservableCollectionQuery<IObservableGrouping<Tally, Bag>> query = lookup ? source.ObserveToLookup(x => new Tally(x), new ByParity()) : source.ObserveGroupBy(x => new Tally(x), new ByParity());
+        using var keys = query.ObserveSelect(group => group.Key);
+        Assert.AreSame(a, keys.Single().Bag);
+        if (leaves)
+            bags.Remove(a);
+        else
+            a.Add(2);
+        Assert.AreSame(query.Single().Key, keys.Single());
+        Assert.IsFalse(keys.Single().IsDisposed, "the key read is disposed of");
+    }
+
+    /// <summary>
     /// A dictionary whose key is the made value of its element, made again equal by the consumer's comparer, holds the key made again, so that the dictionary never holds a disposed key
     /// </summary>
     [TestMethod]
