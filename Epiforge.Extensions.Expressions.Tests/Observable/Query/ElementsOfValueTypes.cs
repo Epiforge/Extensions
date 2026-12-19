@@ -368,6 +368,27 @@ public class ElementsOfValueTypes
     }
 
     /// <summary>
+    /// A projection of values which are replaced by others with equal results holds the same on either path, and announces only the results which differ where it observes its elements itself, where the ordinary path announces the whole replacement, as both do for elements of a class
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, "Replace 1: 5, 6 > 5, 7; Replace 0: 4 > 4")]
+    [DataRow(true, "Replace 2: 6 > 7")]
+    public void OnlyTheOrdinaryPathAnnouncesEqualResults(bool observesElementsDirectly, string expected)
+    {
+        var source = new ObservableRangeCollection<long>(new long[] { 3, 4, 5 });
+        using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
+        using var query = sourceQuery.ObserveSelect(number => number + 1);
+        ElementObservation.AssertObserves(query, observesElementsDirectly);
+        var announced = new List<string>();
+        query.CollectionChanged += (_, e) => announced.Add($"{e.Action} {e.NewStartingIndex}: {string.Join(", ", e.OldItems!.Cast<long>())} > {string.Join(", ", e.NewItems!.Cast<long>())}");
+        source.ReplaceRange(1, 2, new long[] { 4, 6 });
+        Assert.AreEqual("4, 5, 7", string.Join(", ", query));
+        source[0] = 3;
+        Assert.AreEqual("4, 5, 7", string.Join(", ", query));
+        Assert.AreEqual(expected, string.Join("; ", announced));
+    }
+
+    /// <summary>
     /// Values which are equal while holding what a lambda tells apart are each evaluated from their own copy, as LINQ does, and none of their own equality or hashing runs through arrivals, departures, replacements, moves, resets, changes of what they refer to and disposal
     /// </summary>
     [TestMethod]

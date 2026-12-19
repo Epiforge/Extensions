@@ -154,7 +154,7 @@ class DirectEvaluator
     internal readonly int WaitingSlot;
 
     /// <summary>
-    /// Whether the record of a unit holds something which a second occurrence of the unit's element, read afresh, could find otherwise without any announcement: a value made and held, or a value read once and kept which is not a field set only as its object was constructed
+    /// Whether the record of a unit holds something which a second occurrence of the unit's element, read afresh, could find otherwise without any announcement: a value read once and kept which is not a field set only as its object was constructed
     /// </summary>
     internal readonly bool RecordCanDrift;
 

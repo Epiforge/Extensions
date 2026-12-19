@@ -197,7 +197,7 @@ sealed class DirectEngine
             LinkEqualReads(fixedSubexpressions, ownValueCount, shared, valueOffset, rewriter.OwnEqualReads);
         for (var i = 0; i < shared.Length; ++i)
             shared[i].Slot = valueOffset + fixedSubexpressions.Count + 2 * i;
-        var compiled = new DirectEvaluator<TArgument, TResult>(lambdaExpression, CompileEvaluation<TArgument, TResult>(body, parameter, state), [.. fixedSubexpressions], sites, plan.DeferredGroups.Count, plan.Links.Count, settlerFactory, plan.Held, plan.Recaptured.Count, unitPins.Count, plan.Held.Any(held => held.Disposed) || !AreSettled(unitPins), shared, sharing?.ResultType, armCount, releases, pinReleases, partReleases, remakeSlots) { IgnoredSlots = IgnoredSlotsOf(plan), KeepsFieldsOfItsTargets = !AreSettled([.. plan.Recaptured.Where(read => read.Member is FieldInfo)]) };
+        var compiled = new DirectEvaluator<TArgument, TResult>(lambdaExpression, CompileEvaluation<TArgument, TResult>(body, parameter, state), [.. fixedSubexpressions], sites, plan.DeferredGroups.Count, plan.Links.Count, settlerFactory, plan.Held, plan.Recaptured.Count, unitPins.Count, !AreSettled(unitPins), shared, sharing?.ResultType, armCount, releases, pinReleases, partReleases, remakeSlots) { IgnoredSlots = IgnoredSlotsOf(plan), KeepsFieldsOfItsTargets = !AreSettled([.. plan.Recaptured.Where(read => read.Member is FieldInfo)]) };
         return compiled;
     }
 
