@@ -172,10 +172,12 @@ sealed class DirectRemake(object? held)
     }
 
     /// <summary>
-    /// Judges a value made again against the one its marked slot holds, by the comparer of the held subexpression's type, and yields the one the slot keeps: the held one where they are the very instance or equal, the one made again being left to be disposed of; the one made again where they are not equal, the slot held a fault, or the held one is retiring already because another slot holding the very instance let go of it, the held one being left to be disposed of, by each slot which held it; where the comparison throws, the one made again is left to be disposed of, the held one stays marked, and the comparison's exception is thrown
+    /// Puts a value made in its slot where what the slot held as the make began was no mark, and otherwise judges it against the one the marked slot holds, by the comparer of the held subexpression's type, and yields the one the slot keeps: the held one where they are the very instance or equal, the one made again being left to be disposed of; the one made again where they are not equal, the slot held a fault, or the held one is retiring already because another slot holding the very instance let go of it, the held one being left to be disposed of, by each slot which held it; where the comparison throws, the one made again is left to be disposed of, the held one stays marked, and the comparison's exception is thrown
     /// </summary>
-    internal static object? Judge(object?[] record, int slot, object? made, FastEqualityComparer comparer, int waitingSlot)
+    internal static object? Judge(object?[] record, int slot, object? was, object? made, FastEqualityComparer comparer, int waitingSlot)
     {
+        if (was is not DirectRemake)
+            return record[slot] = made;
         var held = ((DirectRemake)record[slot]!).Held;
         if (ReferenceEquals(made, held))
         {
@@ -215,20 +217,25 @@ sealed class DirectRemake(object? held)
     }
 
     /// <summary>
-    /// Judges a value made again which the library is to dispose of as <see cref="Judge"/> does, counting it as held unless it is the very one the slot holds
+    /// Judges a value made which the library is to dispose of as <see cref="Judge"/> does, counting it as held unless it is the very one the slot holds
     /// </summary>
-    internal static object? JudgeDisposed(object?[] record, int slot, object? made, FastEqualityComparer comparer, int waitingSlot)
+    internal static object? JudgeDisposed(object?[] record, int slot, object? was, object? made, FastEqualityComparer comparer, int waitingSlot)
     {
-        if (!ReferenceEquals(made, ((DirectRemake)record[slot]!).Held))
+        if (was is not DirectRemake || !ReferenceEquals(made, ((DirectRemake)record[slot]!).Held))
             HeldValues.Hold(made);
-        return Judge(record, slot, made, comparer, waitingSlot);
+        return Judge(record, slot, was, made, comparer, waitingSlot);
     }
 
     /// <summary>
-    /// Keeps the fault a make of a marked slot threw in the slot, leaving the value it held to be disposed of; a make which was interrupted leaves the slot marked, holding what it held
+    /// Keeps the fault a make of a slot threw in the slot, leaving the value a marked slot held to be disposed of; a make which was interrupted leaves the slot marked, holding what it held, or unresolved
     /// </summary>
-    internal static void Faulted(object?[] record, int slot, Exception fault, int waitingSlot)
+    internal static void Faulted(object?[] record, int slot, object? was, Exception fault, int waitingSlot)
     {
+        if (was is not DirectRemake)
+        {
+            record[slot] = DirectSlotFault.Of(fault);
+            return;
+        }
         if (fault is ThreadInterruptedException)
             return;
         Wait(record, waitingSlot, ((DirectRemake)record[slot]!).Held, true);
