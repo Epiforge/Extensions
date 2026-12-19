@@ -260,6 +260,21 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
         return [.. source.ReadHeld()];
     }
 
+    /// <summary>
+    /// Copies what the source holds as <see cref="CopySource"/> does, under a hold of its change lock, into an array rented for a read which needs the copy no longer than it lasts, which is to return the array, where there is one
+    /// </summary>
+    IReadOnlyList<TElement> CopySourceForRead(out TElement[]? rented)
+    {
+        rented = null;
+        if (source.HasIndexerPenalty)
+            return source.ReadHeld();
+        var heldCount = source.HeldCount;
+        rented = RentedArrays.Rent<TElement>(heldCount);
+        for (var i = 0; i < heldCount; ++i)
+            rented[i] = source[i];
+        return new ArraySegment<TElement>(rented, 0, heldCount);
+    }
+
     protected override bool Dispose(bool disposing)
     {
         if (disposing)
@@ -728,13 +743,14 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     /// </summary>
     void TakeFirstRead()
     {
-        TElement[] copy;
+        IReadOnlyList<TElement> copy;
+        TElement[]? rented;
         Exception? sourceFault;
         using (HoldChangesOf(source))
         {
-            copy = CopySource();
+            copy = CopySourceForRead(out rented);
             heardNumber = source.ContentsNumber;
-            heardCount = copy.Length;
+            heardCount = copy.Count;
             sourceFault = source.OperationFault;
             sourceSubscription = source.SubscribeDependent(this);
         }
@@ -742,13 +758,13 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
         {
             ExceptionDispatchInfo? refused = null;
             FaultList? faultList = null;
-            if (!isValueType && copy.Length > 0)
-                listenedTo ??= new(copy.Length, ReferenceEqualityComparer.Instance);
+            if (!isValueType && copy.Count > 0)
+                listenedTo ??= new(copy.Count, ReferenceEqualityComparer.Instance);
             var first = PlaceArrivals(0, copy, null, ref faultList, ref refused);
             refused?.Throw();
             using (ObservedLock.Enter(access, this, LockKind.Access))
             {
-                count = CommitArrivals(first, copy.Length, null);
+                count = CommitArrivals(first, copy.Count, null);
                 OperationFault = faultList?.Fault;
                 InheritOperationFault(sourceFault);
             }
@@ -770,6 +786,14 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
             if (alsoThrown is not null)
                 Report(alsoThrown.SourceException, ObserverFaultKind.LibraryDefect);
             throw;
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                Array.Clear(rented, 0, copy.Count);
+                RentedArrays.Return(rented);
+            }
         }
     }
 

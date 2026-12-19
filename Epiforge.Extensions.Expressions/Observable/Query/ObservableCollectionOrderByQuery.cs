@@ -842,7 +842,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     {
         var arrived = new List<ObservableCollectionOrderingComparer<TElement>.Entry>();
         Dictionary<ObservableCollectionOrderingComparer<TElement>.Entry, int>? grown = null;
-        var observed = new NullableKeyDictionary<TElement, ObservableCollectionOrderingComparer<TElement>.Entry>(elementIdentity);
+        var observed = new NullableKeyDictionary<TElement, ObservableCollectionOrderingComparer<TElement>.Entry>(elements.Count, elementIdentity);
         for (var i = 0; i < elements.Count && !released; ++i)
         {
             var element = elements[i];
@@ -1224,6 +1224,16 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     }
 
     /// <summary>
+    /// Records every entry an arrival observed where the query keeps none, as <see cref="RecordWithAccess"/> does one, making room for them all first, with the lock held
+    /// </summary>
+    void RecordAllWithAccess(List<ObservableCollectionOrderingComparer<TElement>.Entry> arrived)
+    {
+        entries.EnsureCapacity(arrived.Count);
+        foreach (var entry in arrived)
+            RecordWithAccess(entry);
+    }
+
+    /// <summary>
     /// Records the faults of an element's keys afresh, one for each faulted key for each occurrence the element has, which is how one of them changing, or the element gaining or losing occurrences, is recorded
     /// </summary>
     void RecordFaultsWithAccess(ObservableCollectionOrderingComparer<TElement>.Entry entry)
@@ -1542,8 +1552,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             var placeable = Placeable(arrived);
             using (ObservedLock.Enter(access, this, LockKind.Access))
             {
-                foreach (var entry in arrived)
-                    RecordWithAccess(entry);
+                RecordAllWithAccess(arrived);
                 results.Reset(PlaceAllWithAccess(placeable));
                 results.CollectionChanged += ResultsCollectionChanged;
                 ((INotifyPropertyChanged)results).PropertyChanged += ResultsPropertyChanged;
@@ -1933,8 +1942,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                 entries.Clear();
                 faults.Clear();
                 faultsChanged = true;
-                foreach (var entry in arrived)
-                    RecordWithAccess(entry);
+                RecordAllWithAccess(arrived);
                 results.Reset(PlaceAllWithAccess(placeable));
                 enumerationSnapshot = null;
                 enumerationSnapshotShared = false;
@@ -2155,8 +2163,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             {
                 if (released)
                     return;
-                foreach (var entry in arrived)
-                    RecordWithAccess(entry);
+                RecordAllWithAccess(arrived);
                 var ordered = PlaceAllWithAccess(placeable);
                 if (ordered.Count > 0)
                     results.InsertRange(0, ordered);

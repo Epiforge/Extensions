@@ -63,6 +63,16 @@ sealed class ElementEntries<TElement, TEntry>(IEqualityComparer<TElement> elemen
         byReference is { } referenced ? referenced.TryGetValue(element, out var kept) && ReferenceEquals(kept, entry) : filed!.ContainsKey(entry);
 
     /// <summary>
+    /// Makes room for the specified number of entries at once, so that adding as many to none grows nothing as they are added
+    /// </summary>
+    internal void EnsureCapacity(int capacity)
+    {
+        byReference?.EnsureCapacity(capacity);
+        byHash?.EnsureCapacity(capacity);
+        filed?.EnsureCapacity(capacity);
+    }
+
+    /// <summary>
     /// Lets go of the specified entry, which runs no code of the element's
     /// </summary>
     internal void Remove(TElement element, TEntry entry)
