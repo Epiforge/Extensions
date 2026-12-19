@@ -44,7 +44,7 @@ public enum ObserverFaultKind
     ConsumerSynchronization,
 
     /// <summary>
-    /// An interrupt of a thread of the pool, which the library met where it could neither throw it out of the consumer's call, as a call which throws nothing, nor set it again on the thread, whose next wait could be the pool's own and end the process; the exception reported names the call, and holds the interrupt as its inner exception
+    /// An interrupt of a thread of the pool, which the library met where it could neither throw it out of the call it met it in, as one which throws nothing, or a change of a source which has others yet to tell of it, nor set it again on the thread, whose next wait could be the pool's own and end the process; the exception reported names the call, and holds the interrupt as its inner exception
     /// </summary>
     Interrupt
 }

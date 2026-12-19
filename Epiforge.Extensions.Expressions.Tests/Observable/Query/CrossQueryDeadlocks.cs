@@ -953,16 +953,30 @@ public class CrossQueryDeadlocks
     }
 
     /// <summary>
-    /// A consumer's handler of a filter which is interrupted in its own wait is not reported; the filter's next handler is still called, and the thread which made the change sees the interrupt at its next interruptible wait
+    /// A consumer's handler of a filter is interrupted in its own wait; the filter's next handler is still called, and a thread of its own which made the change sees the interrupt at its next interruptible wait, nothing being reported, where on a thread of the pool the interrupt is reported once and the thread sees none
     /// </summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void AHandlerInterruptedInItsOwnWaitIsNotReportedAndItsThreadSeesTheInterrupt(bool observesElementsDirectly)
+    [DataRow(false, KindsOfThread.ItsOwn)]
+    [DataRow(true, KindsOfThread.ItsOwn)]
+    [DataRow(false, KindsOfThread.ThePools)]
+    [DataRow(true, KindsOfThread.ThePools)]
+    public void AHandlerInterruptedInItsOwnWaitIsReportedOnThePoolAloneAndElsewhereItsThreadSeesTheInterrupt(bool observesElementsDirectly, string thread) =>
+        KindsOfThread.Run(thread, () => InterruptAHandlerInItsOwnWait(observesElementsDirectly, thread == KindsOfThread.ThePools));
+
+    static void InterruptAHandlerInItsOwnWait(bool observesElementsDirectly, bool isPools)
     {
+        var reports = new ConcurrentQueue<Exception>();
         var item = new Item("i");
         var source = new NamedSource("source") { item };
-        using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
+        var observer = ElementObservation.Observer(observesElementsDirectly);
+        observer.UnhandledException += (_, e) =>
+        {
+            if (e.Kind != ObserverFaultKind.Interrupt)
+                return;
+            e.Handled = true;
+            reports.Enqueue(e.Exception);
+        };
+        using var sourceQuery = observer.ObserveReadOnlyList(source);
         using var query = sourceQuery.ObserveWhere(e => e.Rank > 0);
         var interruptedInHandler = false;
         var nextCalled = false;
@@ -992,7 +1006,17 @@ public class CrossQueryDeadlocks
         }
         Assert.IsTrue(interruptedInHandler, "the handler was not interrupted, so this row does not try what it is for");
         Assert.IsTrue(nextCalled, "the filter's next handler was not called");
-        Assert.IsNotNull(sawInterrupt, "the thread which made the change did not see the interrupt at its next wait");
+        if (isPools)
+        {
+            Assert.IsNull(sawInterrupt, "the pool's thread which made the change saw the interrupt");
+            Assert.AreEqual(1, reports.Count, string.Join(Environment.NewLine, reports));
+            Assert.IsInstanceOfType<ThreadInterruptedException>(reports.Single().InnerException);
+        }
+        else
+        {
+            Assert.IsNotNull(sawInterrupt, "the thread which made the change did not see the interrupt at its next wait");
+            Assert.IsTrue(reports.IsEmpty, string.Join(Environment.NewLine, reports));
+        }
     }
 
     /// <summary>

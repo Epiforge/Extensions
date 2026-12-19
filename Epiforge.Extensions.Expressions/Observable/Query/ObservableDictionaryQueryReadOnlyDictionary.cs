@@ -75,7 +75,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
 
     void CollectionChangedNotifierCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
+        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
         CollectionChangedNotifierCollectionChangedWithinCall(sender, e);
         call.Done();
     }
@@ -176,7 +176,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
 
     void DictionaryChangedNotifierDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
-        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
+        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
         DictionaryChangedNotifierDictionaryChangedWithinCall(sender, e);
         call.Done();
     }
@@ -222,7 +222,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
 
     void DictionaryChangedNotifierDictionaryChangedBoxed(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e)
     {
-        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
+        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
         DictionaryChangedNotifierDictionaryChangedBoxedWithinCall(sender, e);
         call.Done();
     }
@@ -462,8 +462,14 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
 
     void PropertyChangedNotifierPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
-        PropertyChangedNotifierPropertyChangedWithinCall(sender, e);
+        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
+        try
+        {
+            PropertyChangedNotifierPropertyChangedWithinCall(sender, e);
+        }
+        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
+        {
+        }
         call.Done();
     }
 
@@ -478,8 +484,14 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
 
     void PropertyChangingNotifierPropertyChanging(object? sender, PropertyChangingEventArgs e)
     {
-        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
-        PropertyChangingNotifierPropertyChangingWithinCall(sender, e);
+        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
+        try
+        {
+            PropertyChangingNotifierPropertyChangingWithinCall(sender, e);
+        }
+        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
+        {
+        }
         call.Done();
     }
 

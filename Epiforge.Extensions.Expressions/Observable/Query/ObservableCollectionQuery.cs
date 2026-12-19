@@ -449,7 +449,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     }
 
     /// <summary>
-    /// Brings this query's copy of an observed sequence up to date with a change the sequence announced and then announces it, reading the whole sequence again where the announcement does not say precisely what changed, or where the copy isn't as the sequence was before the change
+    /// Brings this query's copy of an observed sequence up to date with a change the sequence announced and then announces it, reading the whole sequence again where the announcement does not say precisely what changed, or where the copy isn't as the sequence was before the change; an interrupt of the thread met meanwhile is owed to it rather than thrown, since the sequence may have others yet to tell of the change
     /// </summary>
     private protected void FollowChange(SequenceCopy<TElement> copy, NotifyCollectionChangedEventArgs e)
     {
@@ -462,6 +462,9 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         {
             if (!OweStale(copy, ex))
                 throw;
+        }
+        catch (ThreadInterruptedException ex) when (isMade && OwedInterrupts.Owe(ex))
+        {
         }
         catch when (!isMade && copy.Outdate())
         {

@@ -78,7 +78,7 @@ sealed class DirectSubscriptionAttachment
     /// </summary>
     void NotifyInPropagation()
     {
-        using var call = OwedInterrupts.MayThrow(Observation, "a change of a source");
+        using var call = OwedInterrupts.ThrowFree(Observation, "a change of a source");
         var propagation = new PropagationScope(Observation?.Engine.Values);
         ExceptionDispatchInfo? thrown = null;
         try
@@ -304,7 +304,7 @@ sealed class DirectSubscriptionSource
     /// </summary>
     static void NotifyAttachments(DirectSubscriptionAttachment? current, string? reportedName, bool byName, DirectSubscriptionAttachment? ahead = null)
     {
-        using var call = OwedInterrupts.MayThrow(current?.Observation, "a change of a source");
+        using var call = OwedInterrupts.ThrowFree(current?.Observation, "a change of a source");
         var propagation = new PropagationScope(null);
         ExceptionDispatchInfo? thrown = null;
         while (current is not null && !ReferenceEquals(current, ahead))

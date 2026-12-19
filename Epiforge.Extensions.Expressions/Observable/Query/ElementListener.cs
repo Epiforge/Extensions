@@ -866,7 +866,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     {
         if (Volatile.Read(ref released) != 0)
             return;
-        using var call = OwedInterrupts.MayThrow(collectionObserver, "a change of an element");
+        using var call = OwedInterrupts.ThrowFree(collectionObserver, "a change of an element");
         try
         {
             Dispatch(kind, target, wanted);

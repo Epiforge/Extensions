@@ -33,7 +33,7 @@ sealed class ObservableCollectionQueryEnumerable(CollectionObserver collectionOb
 
     void CollectionChangedNotifierCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
+        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
         CollectionChangedNotifierCollectionChangedWithinCall(sender, e);
         call.Done();
     }

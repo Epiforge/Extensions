@@ -72,16 +72,20 @@ public class ConsumersCodeResumedInline
     }
 
     /// <summary>
-    /// A method resumed by what the library calls in the way specified meets an interrupt a getter met as it changed an element, once, and finds its query right as it next reads it
+    /// A method resumed by what the library calls in the way specified changes an element, a getter of which meets an interrupt, which the method meets once where it goes on on a thread of its own, and which is reported once where it goes on on a thread of the pool; either way it finds its query right as it next reads it
     /// </summary>
     [TestMethod]
-    [DataRow("a value's disposal")]
-    [DataRow("a report's handler")]
-    [DataRow("a report's handler on the pool")]
-    [DataRow("a deadlock's handler")]
-    [DataRow("a logger")]
-    [DataRow("an eventual query's callback")]
-    public void AMethodResumedInsideWhatTheLibraryCallsIsGivenBackItsInterrupts(string resumedBy)
+    [DataRow("a value's disposal", KindsOfThread.ThePools)]
+    [DataRow("a report's handler", KindsOfThread.ItsOwn)]
+    [DataRow("a report's handler", KindsOfThread.ThePools)]
+    [DataRow("a report's handler on the pool", KindsOfThread.ThePools)]
+    [DataRow("a deadlock's handler", KindsOfThread.ThePools)]
+    [DataRow("a logger", KindsOfThread.ThePools)]
+    [DataRow("an eventual query's callback", KindsOfThread.ThePools)]
+    public void AMethodResumedInsideWhatTheLibraryCallsHasItsInterruptGivenBackOrReported(string resumedBy, string thread) =>
+        KindsOfThread.Run(thread, () => ResumeAMethodInsideWhatTheLibraryCalls(resumedBy, thread == KindsOfThread.ThePools));
+
+    static void ResumeAMethodInsideWhatTheLibraryCalls(string resumedBy, bool isPools)
     {
         var reports = new ConcurrentQueue<string>();
         var changed = new Ranked(3);
@@ -176,7 +180,9 @@ public class ConsumersCodeResumedInline
         Assert.IsTrue(resumed.Wait(patience), "the method was never resumed");
         Assert.IsNotNull(resumedOn, "the method was not resumed inside what the library called, so this row proves nothing");
         Assert.AreSame(completedOn, resumedOn);
-        Assert.AreEqual("1 met, 1,2,9", $"{met} met, {contents}");
-        Assert.AreEqual(0, reports.Count, string.Join(" ##### ", reports));
+        Assert.AreEqual(isPools, resumedOn.IsThreadPoolThread);
+        Assert.AreEqual($"{(isPools ? 0 : 1)} met, 1,2,9", $"{met} met, {contents}");
+        Assert.AreEqual(isPools ? 1 : 0, reports.Count, string.Join(" ##### ", reports));
+        Assert.IsTrue(reports.All(report => report.StartsWith($"{ObserverFaultKind.Interrupt} ", StringComparison.Ordinal) && report.Contains(nameof(ThreadInterruptedException), StringComparison.Ordinal)), string.Join(" ##### ", reports));
     }
 }

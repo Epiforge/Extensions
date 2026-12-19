@@ -343,13 +343,18 @@ public class ChangesWhileEverythingIsTold
     }
 
     /// <summary>
-    /// Where each time a query is to be told everything ends in another interrupt, the library gives that up after a while and reports it, once, and the query is right again with its source's next change
+    /// Where each time a query is to be told everything ends in another interrupt, the library gives that up after a while and reports it, once, and the query is right again with its source's next change; on a thread of the pool the interrupt which cut the source's change short is reported as well, once, before it
     /// </summary>
     [TestMethod]
     [DoNotParallelize]
-    [DataRow("direct")]
-    [DataRow("accelerated")]
-    public void EverythingWhichIsNeverToldForInterruptsIsReportedAsGivenUp(string mode)
+    [DataRow("direct", KindsOfThread.ItsOwn)]
+    [DataRow("accelerated", KindsOfThread.ItsOwn)]
+    [DataRow("direct", KindsOfThread.ThePools)]
+    [DataRow("accelerated", KindsOfThread.ThePools)]
+    public void EverythingWhichIsNeverToldForInterruptsIsReportedAsGivenUp(string mode, string thread) =>
+        KindsOfThread.Run(thread, () => TellNothingForInterrupts(mode, thread == KindsOfThread.ThePools));
+
+    static void TellNothingForInterrupts(string mode, bool isPools)
     {
         var reports = new List<Exception>();
         var source = new ObservableRangeCollection<Item>(Enumerable.Range(1, 3).Select(rank => new Item(rank)));
@@ -386,10 +391,16 @@ public class ChangesWhileEverythingIsTold
             Seam("Delivering").SetValue(null, null);
             Seam("DeliveringWhole").SetValue(null, null);
         }
-        Assert.AreEqual(1, reports.Count, string.Join(Environment.NewLine, reports));
-        Assert.IsInstanceOfType<InvalidOperationException>(reports[0]);
+        var expected = isPools ? 2 : 1;
+        Assert.AreEqual(expected, reports.Count, string.Join(Environment.NewLine, reports));
+        if (isPools)
+        {
+            StringAssert.Contains(reports[0].Message, "was met in a change of its source");
+            Assert.IsInstanceOfType<ThreadInterruptedException>(reports[0].InnerException);
+        }
+        Assert.IsInstanceOfType<InvalidOperationException>(reports[^1]);
         source.Add(new Item(5));
         Assert.AreEqual("1,2,3,4,5", string.Join(",", ranks));
-        Assert.AreEqual(1, reports.Count);
+        Assert.AreEqual(expected, reports.Count);
     }
 }

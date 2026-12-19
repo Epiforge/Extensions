@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 
 /// <summary>
-/// A consumer's own work on the thread pool, a task, calling into the library where a handler of the consumer's meets an interrupt, which is given back as the consumer would have met it without the library: thrown out of a call which may throw, met and reported where the call is to throw nothing, and never left set on the pool's thread for the pool's own waits or an unrelated work item to meet
+/// A consumer's own work on the thread pool, a task, calling into the library where a handler of the consumer's meets an interrupt, which is given back as the consumer would have met it without the library: thrown out of a call which may throw, met and reported where the call is to throw nothing or is a change of a source, which has others yet to tell of the change, and never left set on the pool's thread for the pool's own waits or an unrelated work item to meet
 /// </summary>
 [TestClass]
 public class ConsumersPoolThreadsPastInterrupts
@@ -42,16 +42,24 @@ public class ConsumersPoolThreadsPastInterrupts
     }
 
     /// <summary>
-    /// A task changes a source of a query or an observation, a handler of whose changes meets an interrupt, by waiting once its thread is interrupted or by throwing one no thread was sent; the change throws the interrupt out of the task's call, as the source's own event would without the library, nothing is reported, and the pool's thread is left with no interrupt set
+    /// A task changes a source of a query or an observation, a handler of whose changes meets an interrupt, by waiting once its thread is interrupted or by throwing one no thread was sent; the change throws nothing, so that the source goes on to tell whatever else hears it, the interrupt is reported once, and the pool's thread is left with no interrupt set
     /// </summary>
     [TestMethod]
     [DynamicData(nameof(ShapesAndInterrupts))]
-    public void AnInterruptAHandlerMeetsAsAConsumersTaskChangesASourceIsThrownOutOfTheChange(string shape, string how)
+    public void AnInterruptAHandlerMeetsAsAConsumersTaskChangesASourceIsReportedAndTheChangeThrowsNothing(string shape, string how)
     {
         var reports = new ConcurrentQueue<Exception>();
-        var observer = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { ObservesElementsDirectly = true }));
+        var expressionObserver = new ExpressionObserver(new ExpressionObserverOptions { ObservesElementsDirectly = true });
+        var observer = new CollectionObserver(expressionObserver);
         observer.UnhandledException += (_, e) =>
         {
+            e.Handled = true;
+            reports.Enqueue(e.Exception);
+        };
+        expressionObserver.UnhandledException += (_, e) =>
+        {
+            if (e.Kind != ObserverFaultKind.Interrupt)
+                return;
             e.Handled = true;
             reports.Enqueue(e.Exception);
         };
@@ -96,10 +104,10 @@ public class ConsumersPoolThreadsPastInterrupts
         Assert.IsTrue(((IAsyncResult)task).AsyncWaitHandle.WaitOne(5000), "the task never ended");
         var left = InterruptsLeftOn(pool!);
         made.Dispose();
-        Assert.AreEqual(TaskStatus.Faulted, task.Status, "the change did not throw the interrupt out of the task's call");
-        Assert.IsInstanceOfType<ThreadInterruptedException>(task.Exception!.InnerException);
+        Assert.AreEqual(TaskStatus.RanToCompletion, task.Status, $"the change threw {task.Exception?.InnerException}");
         Assert.AreEqual(0, left, "the pool's thread was left interrupted");
-        Assert.IsTrue(reports.IsEmpty, $"reported: {string.Join("; ", reports.Select(report => report.GetType().Name))}");
+        Assert.AreEqual(1, reports.Count, $"reported: {string.Join("; ", reports.Select(report => report.GetType().Name))}");
+        Assert.IsInstanceOfType<ThreadInterruptedException>(reports.Single().InnerException);
     }
 
     /// <summary>
@@ -172,9 +180,9 @@ public class ConsumersPoolThreadsPastInterrupts
         }
     }
 
-    static CollectionObserver ReportingObserver(ConcurrentQueue<(ObserverFaultKind Kind, Exception Exception)> reports, out ExpressionObserver expressionObserver, Action<CollectionObserverUnhandledExceptionEventArgs>? handling = null)
+    static CollectionObserver ReportingObserver(ConcurrentQueue<(ObserverFaultKind Kind, Exception Exception)> reports, out ExpressionObserver expressionObserver, Action<CollectionObserverUnhandledExceptionEventArgs>? handling = null, bool observesElementsDirectly = true, bool isAccelerated = true)
     {
-        expressionObserver = new ExpressionObserver(new ExpressionObserverOptions { ObservesElementsDirectly = true });
+        expressionObserver = new ExpressionObserver(new ExpressionObserverOptions { ObservesElementsDirectly = observesElementsDirectly, UseObservationAcceleration = isAccelerated });
         var observer = new CollectionObserver(expressionObserver);
         observer.UnhandledException += (_, e) =>
         {
@@ -191,10 +199,10 @@ public class ConsumersPoolThreadsPastInterrupts
     }
 
     /// <summary>
-    /// A task changes a source, a handler of whose query changes another source, inside the library's raise of the first change, a handler of the second's query throwing an interrupt no thread was sent; the inner change, a call inside another, throws nothing, so the outer handler goes on, the outer change throws the interrupt once, out of the task's call, both queries are copies of their sources, nothing is reported, and the pool's thread is left with no interrupt set
+    /// A task changes a source, a handler of whose query changes another source, inside the library's raise of the first change, a handler of the second's query throwing an interrupt no thread was sent; the inner change, a call inside another, throws and reports nothing, so the outer handler goes on, the outer change throws nothing and reports the interrupt once, both queries are copies of their sources, and the pool's thread is left with no interrupt set
     /// </summary>
     [TestMethod]
-    public void AnInterruptMetInACallInsideAnotherIsThrownOnceOutOfTheOuterCall()
+    public void AnInterruptMetInACallInsideAnotherIsReportedOnceByTheOuterCall()
     {
         var reports = new ConcurrentQueue<(ObserverFaultKind Kind, Exception Exception)>();
         var observer = ReportingObserver(reports, out _);
@@ -220,13 +228,11 @@ public class ConsumersPoolThreadsPastInterrupts
         Assert.IsTrue(((IAsyncResult)task).AsyncWaitHandle.WaitOne(5000), "the task never ended");
         var left = InterruptsLeftOn(pool!);
         Assert.IsTrue(innerReturned, "the inner change threw out of the library's raise of the outer one");
-        Assert.AreEqual(TaskStatus.Faulted, task.Status, "the outer change did not throw the interrupt out of the task's call");
-        Assert.IsInstanceOfType<ThreadInterruptedException>(task.Exception!.InnerException);
-        Assert.AreEqual(1, task.Exception.InnerExceptions.Count);
+        Assert.AreEqual(TaskStatus.RanToCompletion, task.Status, $"the outer change threw {task.Exception?.InnerException}");
         CollectionAssert.AreEqual(outer.Select(x => x * 2).ToList(), outerQuery.ToList());
         CollectionAssert.AreEqual(inner.Select(x => x * 3).ToList(), innerQuery.ToList());
         Assert.AreEqual(0, left, "the pool's thread was left interrupted");
-        Assert.IsTrue(reports.IsEmpty, $"reported: {string.Join("; ", reports.Select(report => report.Kind))}");
+        AssertReportedOnce(reports);
     }
 
     /// <summary>
@@ -432,14 +438,24 @@ public class ConsumersPoolThreadsPastInterrupts
     }
 
     /// <summary>
-    /// A task changes an element a filter observes, its query's handler meeting an interrupt of the task's thread; the task's thread sees the interrupt, thrown out of the change or at its next wait, rather than having it kept from it, and the pool's thread is left with no interrupt set
+    /// A task changes an element a filter observes, its query's handler meeting an interrupt of the task's thread; a thread of the task's own sees the interrupt at its next wait, and nothing is reported; on a thread of the pool the change throws nothing, the interrupt is reported once, and the thread is left with no interrupt set
     /// </summary>
     [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public void AnInterruptAHandlerMeetsAsAConsumersTaskChangesAnElementReachesTheTask(bool observesElementsDirectly)
+    [DataRow(true, KindsOfThread.ThePools)]
+    [DataRow(false, KindsOfThread.ThePools)]
+    [DataRow(true, KindsOfThread.ItsOwn)]
+    [DataRow(false, KindsOfThread.ItsOwn)]
+    public void AnInterruptAHandlerMeetsAsAConsumersTaskChangesAnElementReachesAThreadOfTheTasksOwnAndIsReportedOnThePools(bool observesElementsDirectly, string thread)
     {
+        var reports = new ConcurrentQueue<(ObserverFaultKind Kind, Exception Exception)>();
         var observer = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { ObservesElementsDirectly = observesElementsDirectly }));
+        observer.UnhandledException += (_, e) =>
+        {
+            if (e.Kind != ObserverFaultKind.Interrupt)
+                return;
+            e.Handled = true;
+            reports.Enqueue((e.Kind, e.Exception));
+        };
         var element = new Ranked();
         var elements = new ObservableRangeCollection<Ranked>([element]);
         using var root = observer.ObserveReadOnlyList(elements);
@@ -449,11 +465,14 @@ public class ConsumersPoolThreadsPastInterrupts
             Thread.CurrentThread.Interrupt();
             Thread.Sleep(10);
         };
-        Thread? pool = null;
+        Thread? ranOn = null;
+        var ranOnThePool = false;
         ThreadInterruptedException? seen = null;
-        var task = Task.Run(() =>
+        var isPools = thread == KindsOfThread.ThePools;
+        var task = Task.Factory.StartNew(() =>
         {
-            pool = Thread.CurrentThread;
+            ranOn = Thread.CurrentThread;
+            ranOnThePool = ranOn.IsThreadPoolThread;
             try
             {
                 element.Rank = 1;
@@ -463,12 +482,161 @@ public class ConsumersPoolThreadsPastInterrupts
             {
                 seen = interrupt;
             }
-        });
+        }, CancellationToken.None, isPools ? TaskCreationOptions.None : TaskCreationOptions.LongRunning, TaskScheduler.Default);
         Assert.IsTrue(((IAsyncResult)task).AsyncWaitHandle.WaitOne(5000), "the task never ended");
-        var left = InterruptsLeftOn(pool!);
+        Assert.AreEqual(isPools, ranOnThePool);
+        var left = isPools ? InterruptsLeftOn(ranOn!) : 0;
         Assert.AreEqual(TaskStatus.RanToCompletion, task.Status, $"the task threw {task.Exception?.InnerException}");
-        Assert.IsNotNull(seen, "the task's thread never saw the interrupt");
         Assert.AreEqual(0, left, "the pool's thread was left interrupted");
         Assert.AreEqual(1, query.Count);
+        if (isPools)
+        {
+            Assert.IsNull(seen, "the task's thread saw the interrupt");
+            AssertReportedOnce(reports);
+        }
+        else
+        {
+            Assert.IsNotNull(seen, "the task's thread never saw the interrupt");
+            Assert.IsTrue(reports.IsEmpty, $"reported: {string.Join("; ", reports.Select(report => report.Kind))}");
+        }
+    }
+
+    /// <summary>
+    /// Does something as a task, yielding what it threw and how many later work items on its thread met an interrupt it left set there
+    /// </summary>
+    static (Exception? Threw, int Left) AsATask(Action act)
+    {
+        Thread? pool = null;
+        var task = Task.Run(() =>
+        {
+            pool = Thread.CurrentThread;
+            act();
+        });
+        Assert.IsTrue(((IAsyncResult)task).AsyncWaitHandle.WaitOne(5000), "the task never ended");
+        return (task.Exception?.InnerException, InterruptsLeftOn(pool!));
+    }
+
+    /// <summary>
+    /// Yields a handler which, the first time it is called, does something and then waits, its thread interrupted
+    /// </summary>
+    static Action InterruptedOnce(Action? before = null)
+    {
+        var isDone = false;
+        return () =>
+        {
+            if (isDone)
+                return;
+            isDone = true;
+            before?.Invoke();
+            Thread.CurrentThread.Interrupt();
+            Thread.Sleep(10);
+        };
+    }
+
+    static void AssertReportedOnce(ConcurrentQueue<(ObserverFaultKind Kind, Exception Exception)> reports)
+    {
+        Assert.AreEqual($"{ObserverFaultKind.Interrupt}", string.Join("; ", reports.Select(report => report.Kind)));
+        Assert.IsInstanceOfType<ThreadInterruptedException>(reports.Single().Exception.InnerException);
+    }
+
+    /// <summary>
+    /// A task changes an element two filters of one observer observe, and an observation beside them, a handler of the first filter's meeting an interrupt of the task's thread; the change throws nothing, so that the element goes on to tell whatever else hears it, the second filter and the observation are right, the interrupt is reported once, and the pool's thread is left with no interrupt set
+    /// </summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void AnInterruptMetAsAConsumersTaskChangesAnElementKeepsTheChangeFromNothingElseWhichHearsTheElement(bool observesElementsDirectly)
+    {
+        var reports = new ConcurrentQueue<(ObserverFaultKind Kind, Exception Exception)>();
+        var observer = ReportingObserver(reports, out var expressionObserver, observesElementsDirectly: observesElementsDirectly);
+        var element = new Ranked();
+        using var root = observer.ObserveReadOnlyList(new ObservableRangeCollection<Ranked>([element]));
+        using var first = root.ObserveWhere(e => e.Rank > 0);
+        using var second = root.ObserveWhere(e => e.Rank > 0 && e.Rank < 10);
+        using var observation = expressionObserver.Observe(e => e.Rank * 2, element);
+        var meet = InterruptedOnce();
+        first.CollectionChanged += (_, _) => meet();
+        var (threw, left) = AsATask(() => element.Rank = 1);
+        Assert.AreEqual("1, 1, 2", $"{first.Count}, {second.Count}, {observation.Evaluation.Result}");
+        Assert.IsNull(threw, $"the change threw {threw}");
+        Assert.AreEqual(0, left, "the pool's thread was left interrupted");
+        AssertReportedOnce(reports);
+    }
+
+    /// <summary>
+    /// A task changes a list two observers observe, a handler of the first's query meeting an interrupt of the task's thread, and the list is then changed again; the first change throws nothing, so that the list goes on to tell the second observer, both queries hold what the list does after either change, the interrupt is reported once, and the pool's thread is left with no interrupt set
+    /// </summary>
+    [TestMethod]
+    [DataRow("an arrival")]
+    [DataRow("a removal")]
+    public void AnInterruptMetAsAConsumersTaskChangesAListKeepsTheChangeFromNoOtherObserverOfTheList(string change)
+    {
+        var reports = new ConcurrentQueue<(ObserverFaultKind Kind, Exception Exception)>();
+        var list = new ObservableRangeCollection<int>([1, 2, 3]);
+        using var firstRoot = ReportingObserver(reports, out _).ObserveReadOnlyList(list);
+        using var first = firstRoot.ObserveSelect(x => x * 10);
+        using var secondRoot = ReportingObserver(reports, out _).ObserveReadOnlyList(list);
+        using var second = secondRoot.ObserveSelect(x => x * 10);
+        var meet = InterruptedOnce();
+        first.CollectionChanged += (_, _) => meet();
+        string held() =>
+            $"{string.Join(",", first)}; {string.Join(",", second)}";
+        var (threw, left) = AsATask(() =>
+        {
+            if (change == "an arrival")
+                list.Add(4);
+            else
+                list.RemoveAt(0);
+        });
+        var once = held();
+        list.Add(5);
+        Assert.AreEqual(change == "an arrival" ? "10,20,30,40; 10,20,30,40 then 10,20,30,40,50; 10,20,30,40,50" : "20,30; 20,30 then 20,30,50; 20,30,50", $"{once} then {held()}");
+        Assert.IsNull(threw, $"the change threw {threw}");
+        Assert.AreEqual(0, left, "the pool's thread was left interrupted");
+        AssertReportedOnce(reports);
+    }
+
+    static int Same(int value) =>
+        value;
+
+    /// <summary>
+    /// A task changes what is observed, a handler disposing of everything which observes it and then meeting an interrupt of the task's thread; the change throws nothing, the interrupt is reported once, to the observer's own handler, though nothing is left of what heard the change, and the pool's thread is left with no interrupt set
+    /// </summary>
+    [TestMethod]
+    [DataRow("an observation", true)]
+    [DataRow("an observation", false)]
+    [DataRow("two observations which share a part", true)]
+    [DataRow("two observations which share a part", false)]
+    [DataRow("a query", true)]
+    [DataRow("a query", false)]
+    public void AnInterruptMetOnceAHandlerHasDisposedOfWhatHeardTheChangeIsReported(string shape, bool isAccelerated)
+    {
+        var reports = new ConcurrentQueue<(ObserverFaultKind Kind, Exception Exception)>();
+        var observer = ReportingObserver(reports, out var expressionObserver, isAccelerated: isAccelerated);
+        var changed = new Ranked();
+        var made = new List<IDisposable>();
+        var meet = InterruptedOnce(() =>
+        {
+            foreach (var one in made)
+                one.Dispose();
+        });
+        if (shape == "a query")
+        {
+            var root = observer.ObserveReadOnlyList(new ObservableRangeCollection<Ranked>([changed]));
+            var query = root.ObserveWhere(e => e.Rank > 0);
+            query.CollectionChanged += (_, _) => meet();
+            made.AddRange([query, root]);
+        }
+        else
+            for (var i = shape == "an observation" ? 1 : 0; i < 2; ++i)
+            {
+                var observation = expressionObserver.Observe((Ranked e) => e.Rank + Same(changed.Rank), new Ranked());
+                observation.PropertyChanged += (_, _) => meet();
+                made.Add(observation);
+            }
+        var (threw, left) = AsATask(() => changed.Rank = 1);
+        Assert.IsNull(threw, $"the change threw {threw}");
+        Assert.AreEqual(0, left, "the pool's thread was left interrupted");
+        AssertReportedOnce(reports);
     }
 }

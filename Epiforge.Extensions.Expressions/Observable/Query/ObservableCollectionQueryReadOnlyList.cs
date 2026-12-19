@@ -49,7 +49,7 @@ sealed class ObservableCollectionQueryReadOnlyList<TElement>(CollectionObserver 
 
     void CollectionChangedNotifierCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
+        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
         CollectionChangedNotifierCollectionChangedWithinCall(sender, e);
         call.Done();
     }
@@ -145,8 +145,14 @@ sealed class ObservableCollectionQueryReadOnlyList<TElement>(CollectionObserver 
 
     void PropertyChangedNotifierPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
-        PropertyChangedNotifierPropertyChangedWithinCall(sender, e);
+        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
+        try
+        {
+            PropertyChangedNotifierPropertyChangedWithinCall(sender, e);
+        }
+        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
+        {
+        }
         call.Done();
     }
 
@@ -166,8 +172,14 @@ sealed class ObservableCollectionQueryReadOnlyList<TElement>(CollectionObserver 
 
     void PropertyChangingNotifierPropertyChanging(object? sender, PropertyChangingEventArgs e)
     {
-        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
-        PropertyChangingNotifierPropertyChangingWithinCall(sender, e);
+        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
+        try
+        {
+            PropertyChangingNotifierPropertyChangingWithinCall(sender, e);
+        }
+        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
+        {
+        }
         call.Done();
     }
 

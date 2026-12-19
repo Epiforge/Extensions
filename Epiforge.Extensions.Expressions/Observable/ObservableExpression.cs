@@ -767,6 +767,9 @@ abstract class ObservableExpression :
     internal IHousekeepingReporter LastingReporter =>
         HousekeepingReporter ?? this;
 
+    IHousekeepingReporter IHousekeepingReporter.Lasting =>
+        LastingReporter;
+
     void IHousekeepingReporter.ReportHousekeeping(Exception exception, ObserverFaultKind kind, object? subject)
     {
         if (!ReportsHousekeeping(exception, kind, subject))

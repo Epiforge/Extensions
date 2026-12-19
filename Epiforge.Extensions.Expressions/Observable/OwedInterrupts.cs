@@ -249,7 +249,7 @@ static class OwedInterrupts
     /// Sets again on the calling thread the interrupt it is owed, which <see cref="ObserverReports"/> does as the thread leaves its outermost call into the library holding none of its locks, so that no interrupt is set while the library is still at work on the thread
     /// </summary>
     /// <remarks>
-    /// On a thread of the pool, inside a call of the consumer's (see <see cref="Call"/>), nothing is set again, since the pool's own waits would meet it: the outermost call gives back what the thread is owed, thrown out of one which may throw and reported from one which throws nothing; outside every such call, where the interrupt came by a way into the library no such call marks, it is set again, as on any other thread, rather than kept from the thread for good
+    /// On a thread of the pool, inside a call of the consumer's (see <see cref="Call"/>), nothing is set again, since the pool's own waits would meet it: the outermost call gives back what the thread is owed, thrown out of one which may throw it and reported from one which may not; outside every such call, where the interrupt came by a way into the library no such call marks, it is set again, as on any other thread, rather than kept from the thread for good
     /// </remarks>
     internal static void Settle()
     {
@@ -350,18 +350,19 @@ static class OwedInterrupts
         Call(reporter, name, true);
 
     /// <summary>
-    /// Begins a call of a consumer's into the library which throws nothing, for the lifetime of the returned scope; see <see cref="Call"/>
+    /// Begins a call into the library which throws no interrupt, for the lifetime of the returned scope: one of a consumer's which throws nothing, or a source's, telling the library of a change, since a throw would keep the source from telling whatever else hears it; see <see cref="Call"/>
     /// </summary>
     internal static ConsumerCall ThrowFree(IHousekeepingReporter? reporter, string name) =>
         Call(reporter, name, false);
 
     /// <summary>
-    /// Begins a call of a consumer's into the library, which on a thread of the pool, where it is the outermost, first meets and reports what an earlier call on the thread left owed, and as it ends gives back what this call owes the thread, which is never set again on a thread of the pool: where the call reached its end (see <see cref="ConsumerCall.Done"/>) it is thrown out of a call which may throw, as the wait which met it would have thrown without the library, and met and reported from one which throws nothing; where the call ends by throwing, that exception goes on and the interrupt is met and reported; elsewhere, inside another call, in work the library was handed, or on a thread which is not the pool's, the scope does nothing, the outer call or the thread's owner having it; where nothing reports for the call, as for the make of an observation which does not exist yet, what it does not throw stays owed, for the next call on the thread to report
+    /// Begins a call of a consumer's into the library, which on a thread of the pool, where it is the outermost, first meets and reports what an earlier call on the thread left owed, and as it ends gives back what this call owes the thread, which is never set again on a thread of the pool: where the call reached its end (see <see cref="ConsumerCall.Done"/>) it is thrown out of a call which may throw, as the wait which met it would have thrown without the library, and met and reported from one which throws none; where the call ends by throwing, that exception goes on and the interrupt is met and reported, through what reported for the call as it began, since the call may have let go of it; elsewhere, inside another call, in work the library was handed, or on a thread which is not the pool's, the scope does nothing, the outer call or the thread's owner having it; where nothing reports for the call, as for the make of an observation which does not exist yet, what it does not throw stays owed, for the next call on the thread to report
     /// </summary>
     static ConsumerCall Call(IHousekeepingReporter? reporter, string name, bool mayThrow)
     {
         if (calling is not null || isHandedOff || ObserverReports.IsInside || !Thread.CurrentThread.IsThreadPoolThread)
             return default;
+        reporter = reporter?.Lasting;
         MeetLeftOver(reporter);
         calling = name;
         callingReporter = reporter;
@@ -405,7 +406,7 @@ static class OwedInterrupts
                 return;
             if (throws)
                 ExceptionDispatchInfo.Throw(interrupt);
-            ReportMet(reporter, mayThrow ? $"An interrupt of a thread of the pool was met in {name}, which ended by throwing another exception, which went on in its place, so the interrupt was met there rather than set again on the thread, whose next wait could be the pool's own" : $"An interrupt of a thread of the pool was met in {name}, which throws nothing, so it was met there rather than set again on the thread, whose next wait could be the pool's own", interrupt);
+            ReportMet(reporter, mayThrow ? $"An interrupt of a thread of the pool was met in {name}, which ended by throwing another exception, which went on in its place, so the interrupt was met there rather than set again on the thread, whose next wait could be the pool's own" : $"An interrupt of a thread of the pool was met in {name}, which does not throw one, so it was met there rather than set again on the thread, whose next wait could be the pool's own", interrupt);
         }
     }
 

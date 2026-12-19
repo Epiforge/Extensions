@@ -211,7 +211,7 @@ sealed class SourceNotificationOwner :
     /// </remarks>
     void NotifyAttachments(object? sender, EventArgs e, SourceNotificationAttachment? ahead = null)
     {
-        using var call = OwedInterrupts.MayThrow(Node, "a change of a source");
+        using var call = OwedInterrupts.ThrowFree(Node, "a change of a source");
         using var propagation = new PropagationScope(Node.Engine.Values);
         SourceNotificationAttachment? current = this;
         ExceptionDispatchInfo? thrown = null;

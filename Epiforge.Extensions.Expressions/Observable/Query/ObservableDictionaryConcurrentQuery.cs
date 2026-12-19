@@ -64,7 +64,7 @@ sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserve
 
     void ObservableConcurrentDictionaryCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
+        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
         ObservableConcurrentDictionaryCollectionChangedWithinCall(sender, e);
         call.Done();
     }
@@ -74,7 +74,7 @@ sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserve
 
     void ObservableConcurrentDictionaryDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
-        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
+        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
         ObservableConcurrentDictionaryDictionaryChangedWithinCall(sender, e);
         call.Done();
     }
@@ -84,7 +84,7 @@ sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserve
 
     void ObservableDictionaryConcurrentQueryDictionaryChangedBoxed(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e)
     {
-        using var call = OwedInterrupts.MayThrow(this, "a change of its source");
+        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
         ObservableDictionaryConcurrentQueryDictionaryChangedBoxedWithinCall(sender, e);
         call.Done();
     }
