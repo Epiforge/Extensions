@@ -82,6 +82,12 @@ readonly struct DirectSubscriptionSite
     internal bool IsContentsOfConstant =>
         Link < 0 && valueIndex == Constant && subscription.Kind is DirectSubscriptionKind.CollectionChanged or DirectSubscriptionKind.DictionaryChanged or DirectSubscriptionKind.DictionaryOrCollectionChanged;
 
+    /// <summary>
+    /// Gets whether an evaluation entering the operand the site lies in has its unit observed by an observation of its own
+    /// </summary>
+    internal bool SendsAUnitApart =>
+        DeferredGroup > 0 && Link < 0 && !IsOfArgumentAlone && !IsContentsOfPin && !IsContentsOfConstant;
+
     internal string? PropertyName =>
         subscription.PropertyName;
 

@@ -163,7 +163,7 @@ public class CollectionObserver :
             ineligibility = $"{lambdaExpression} cannot be observed by subscribing directly to its change sources";
             return null;
         }
-        if (evaluator.RecordCanDrift && (evaluator.FixedSubexpressions.Length != 0 || evaluator.LinkCount != 0 || !Array.TrueForAll(sites, site => site.IsOfArgumentAlone)))
+        if ((evaluator.KeepsFieldsOfItsTargets || evaluator.IgnoredSlots.Length != 0) && Array.Exists(sites, site => site.SendsAUnitApart) || evaluator.RecordCanDrift && (evaluator.FixedSubexpressions.Length != 0 || evaluator.LinkCount != 0 || !Array.TrueForAll(sites, site => site.IsOfArgumentAlone)))
         {
             ineligibility = $"{lambdaExpression} reads a value nothing announces a change to through its element, or makes a value it must hold, which each occurrence of an element would read or make again";
             return null;

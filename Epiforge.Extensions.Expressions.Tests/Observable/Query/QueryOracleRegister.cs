@@ -37,7 +37,7 @@ public class QueryOracleRegister
     }
 
     /// <summary>
-    /// O1: a pinned read behind a guard pins when the guard first lets it run (three readings (a)); the ordinary subject pins at the element's arrival, before the guard opens; removed by S6 for the ordinary subject, and by S1 where the holder announces, which the direct subject pins early too
+    /// O1: a pinned read behind a guard pins when the guard first lets it run (three readings (a)); both subjects do so whether or not what holds the value announces
     /// </summary>
     static OraclePlan GuardedPinnedRead(bool announcingHolder) =>
         Plan(OracleOperator.Where, OracleShape.Guarded, scene => announcingHolder ? Over(x => x.Use && x.Rank > scene.Holder.Threshold) : Guarded(scene.PlainHolder),
@@ -72,12 +72,12 @@ public class QueryOracleRegister
         AssertGreen(GuardedPinnedRead(false), true);
 
     [TestMethod]
-    public void O1AGuardedPinnedReadOfAnAnnouncingHolderIsPinnedEarlyByTheOrdinarySubject() =>
-        AssertRed(GuardedPinnedRead(true), false, "rest: state");
+    public void O1AGuardedPinnedReadOfAnAnnouncingHolderIsPinnedAtItsFirstReachByTheOrdinarySubject() =>
+        AssertGreen(GuardedPinnedRead(true), false);
 
     [TestMethod]
-    public void O1AGuardedPinnedReadOfAnAnnouncingHolderIsPinnedEarlyByTheDirectSubject() =>
-        AssertRed(GuardedPinnedRead(true), true, "rest: state");
+    public void O1AGuardedPinnedReadOfAnAnnouncingHolderIsPinnedWhenFirstReadByTheDirectSubject() =>
+        AssertGreen(GuardedPinnedRead(true), true);
 
     /// <summary>
     /// O2: occurrences of one element share one evaluation and one set of pins (the unit ruling); a second occurrence arriving after the captured value moved is evaluated apart; removed by S2
@@ -252,7 +252,7 @@ public class QueryOracleRegister
         AssertGreen(ReplacedByItselfAfterAMove(), true);
 
     /// <summary>
-    /// An ignored member is read at each evaluation (9 December), so an evaluation the contract requires reads the value it has come to hold; removed by S1
+    /// An ignored member is read at each evaluation (9 December), so an evaluation the contract requires reads the value it has come to hold; the ordinary subject keeps what it read first; removed by S6
     /// </summary>
     static OraclePlan IgnoredMemberAtARequiredEvaluation() =>
         Plan(OracleOperator.Select, OracleShape.Ignored, scene => Over(x => x.Quiet + x.Rank),
@@ -267,8 +267,8 @@ public class QueryOracleRegister
         AssertRed(IgnoredMemberAtARequiredEvaluation(), false, "rest: state");
 
     [TestMethod]
-    public void AnIgnoredMemberIsKeptAcrossARequiredEvaluationByTheDirectSubject() =>
-        AssertRed(IgnoredMemberAtARequiredEvaluation(), true, "rest: state");
+    public void AnIgnoredMemberIsReadAgainAtARequiredEvaluationByTheDirectSubject() =>
+        AssertGreen(IgnoredMemberAtARequiredEvaluation(), true);
 
     /// <summary>
     /// A static property nothing announces is pinned by each unit when it first reads it, a fault included (2(b), and 6f), so an element arriving once the property throws is faulted; the direct subject does not fault it and the ordinary one throws out of the source's change (ruling (c)), both removed by S2

@@ -157,6 +157,16 @@ class DirectEvaluator
     /// Whether the record of a unit holds something which a second occurrence of the unit's element, read afresh, could find otherwise without any announcement: a value made and held, or a value read once and kept which is not a field set only as its object was constructed
     /// </summary>
     internal readonly bool RecordCanDrift;
+
+    /// <summary>
+    /// The slots of the record which hold reads of members whose changes are ignored, which a unit of an element listener reads again at each evaluation and so keeps nothing in between them, and which a single observation keeps
+    /// </summary>
+    internal int[] IgnoredSlots { get; init; } = [];
+
+    /// <summary>
+    /// Whether a record keeps a field which can be assigned, read through something which can change, which an observation of its own a unit came to have would read again
+    /// </summary>
+    internal bool KeepsFieldsOfItsTargets { get; init; }
     internal readonly int[] DisposedHeldSlots;
     /// <summary>
     /// Whether the lambda is a shared subexpression, whose one observation notifies every observation reading it rather than announcing to a consumer

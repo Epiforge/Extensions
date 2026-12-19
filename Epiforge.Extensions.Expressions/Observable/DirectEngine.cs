@@ -197,7 +197,7 @@ sealed class DirectEngine
             LinkEqualReads(fixedSubexpressions, ownValueCount, shared, valueOffset, rewriter.OwnEqualReads);
         for (var i = 0; i < shared.Length; ++i)
             shared[i].Slot = valueOffset + fixedSubexpressions.Count + 2 * i;
-        var compiled = new DirectEvaluator<TArgument, TResult>(lambdaExpression, CompileEvaluation<TArgument, TResult>(body, parameter, state), [.. fixedSubexpressions], sites, plan.DeferredGroups.Count, plan.Links.Count, settlerFactory, plan.Held, plan.Recaptured.Count, unitPins.Count, plan.Held.Count != 0 || !AreSettled(plan.Recaptured) || !AreSettled(unitPins), shared, sharing?.ResultType, armCount, releases, pinReleases, partReleases, remakeSlots);
+        var compiled = new DirectEvaluator<TArgument, TResult>(lambdaExpression, CompileEvaluation<TArgument, TResult>(body, parameter, state), [.. fixedSubexpressions], sites, plan.DeferredGroups.Count, plan.Links.Count, settlerFactory, plan.Held, plan.Recaptured.Count, unitPins.Count, plan.Held.Any(held => held.Disposed) || !AreSettled(unitPins), shared, sharing?.ResultType, armCount, releases, pinReleases, partReleases, remakeSlots) { IgnoredSlots = IgnoredSlotsOf(plan), KeepsFieldsOfItsTargets = !AreSettled([.. plan.Recaptured.Where(read => read.Member is FieldInfo)]) };
         return compiled;
     }
 
@@ -305,8 +305,23 @@ sealed class DirectEngine
     /// <summary>
     /// Determines whether a value read once and kept is a field set only as its object was constructed, each field it is read through being one too, so that reading it again through the same object yields it again
     /// </summary>
-    static bool IsSettled(MemberExpression memberExpression) =>
+    internal static bool IsSettled(MemberExpression memberExpression) =>
         memberExpression.Member is FieldInfo { IsInitOnly: true } && (memberExpression.Expression is not MemberExpression { Member: FieldInfo } through || IsSettled(through));
+
+    /// <summary>
+    /// Yields the slots of a record which hold reads of members whose changes are ignored, the held reads first and then the two of each read through something which can change
+    /// </summary>
+    static int[] IgnoredSlotsOf(DirectSubscriptionPlan plan)
+    {
+        var slots = new List<int>();
+        for (int i = 0, ii = plan.Held.Count; i < ii; ++i)
+            if (!plan.Held[i].Disposed)
+                slots.Add(i + 1);
+        for (int i = 0, ii = plan.Recaptured.Count; i < ii; ++i)
+            if (plan.Recaptured[i].Member is PropertyInfo)
+                slots.AddRange([plan.Held.Count + 2 * i + 1, plan.Held.Count + 2 * i + 2]);
+        return [.. slots];
+    }
 
     static string Subexpressions(SharedSubexpression.Component[] components) =>
         string.Join(", ", components.Select(component => component.Expression.ToString()));

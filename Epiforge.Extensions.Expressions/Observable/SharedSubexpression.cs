@@ -36,6 +36,12 @@ sealed class SharedSubexpression
     {
         internal readonly List<Component> Found = [];
 
+        /// <summary>
+        /// Determines whether a subexpression reads a field through something which can change, which each observation is to pin as it first reads it and so cannot take from one which read it before
+        /// </summary>
+        bool KeepsAFieldReadThroughWhatCanChange(Expression node) =>
+            analyzer.Plan(node) is { IsEligible: true } plan && plan.Recaptured.Any(read => read.Member is FieldInfo && !DirectEngine.IsSettled(read));
+
         Component? Share(Expression node)
         {
             for (int i = 0, ii = Found.Count; i < ii; ++i)
@@ -54,7 +60,7 @@ sealed class SharedSubexpression
                 return node;
             if (ReferenceEquals(node, root) || !IsCandidate(node) || UnboundReader.Reads(node))
                 return base.Visit(node);
-            return Share(node) is { } component ? component.Placeholder : node;
+            return KeepsAFieldReadThroughWhatCanChange(node) ? base.Visit(node) : Share(node) is { } component ? component.Placeholder : node;
         }
     }
 

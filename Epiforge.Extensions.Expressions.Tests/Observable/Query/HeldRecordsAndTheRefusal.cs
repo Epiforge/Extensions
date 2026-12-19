@@ -78,12 +78,12 @@ public class HeldRecordsAndTheRefusal
     }
 
     /// <summary>
-    /// A held read of a member whose changes are ignored, beside a link read only once a flag is set, holds what it read as the element arrived after the member changed unannounced and the flag was set, as an observation of the element holds it
+    /// A read of a member whose changes are ignored, beside a link read only once a flag is set, is made again as the flag is set where the query observes its elements itself, which finds the member changed unannounced, and otherwise holds what it read as the element arrived, as an observation of the element holds it
     /// </summary>
     [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public void AHeldReadBesideALinkKeepsWhatItReadAsTheElementArrived(bool observesElementsDirectly)
+    [DataRow(true, 12)]
+    [DataRow(false, 11)]
+    public void AHeldReadBesideALinkIsReadAgainWhereTheQueryObservesItsElementsItself(bool observesElementsDirectly, int expected)
     {
         var item = new Item(1, new Partner(10));
         var items = new ObservableRangeCollection<Item>([item]);
@@ -92,7 +92,7 @@ public class HeldRecordsAndTheRefusal
         Assert.AreEqual(1, query[0], "the query does not hold what the element gives as it is built");
         item.Ignored = 2;
         item.Flag = true;
-        Assert.AreEqual(11, query[0], "the query does not hold what an observation of the element holds once the flag is set: the held read was read again");
+        Assert.AreEqual(expected, query[0], "the query does not hold what it is to once the flag is set");
     }
 
     /// <summary>

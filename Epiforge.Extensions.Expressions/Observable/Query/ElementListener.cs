@@ -1922,6 +1922,8 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         {
             if (record is not null)
             {
+                foreach (var slot in evaluator.IgnoredSlots)
+                    record[slot] = DirectObservableExpression.Unresolved;
                 if (releasing is not null && evaluator.Releases.Length != 0)
                     NoteDecidedAgainst(record, state, releasing);
                 if (DirectRemake.TakeWaiting(record, evaluator.WaitingSlot) is { } waiting)
