@@ -461,6 +461,12 @@ public sealed class OracleRefusing(string name, params int[] refused) :
     readonly List<InvalidOperationException> refusals = [];
 
     /// <summary>
+    /// Gets how many times the element was asked to take a handler
+    /// </summary>
+    public int Asked =>
+        Volatile.Read(ref adds);
+
+    /// <summary>
     /// Gets what the element threw each time it refused a handler, in order
     /// </summary>
     public IReadOnlyList<InvalidOperationException> Refusals
@@ -471,6 +477,12 @@ public sealed class OracleRefusing(string name, params int[] refused) :
                 return [.. refusals];
         }
     }
+
+    /// <summary>
+    /// Whether the element refused the handler it was asked to take on a call
+    /// </summary>
+    public bool RefusedOn(int call) =>
+        call <= Asked && Array.IndexOf(refused, call) >= 0;
 
     private protected override void Adding()
     {

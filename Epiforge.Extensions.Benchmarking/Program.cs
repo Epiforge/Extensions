@@ -51,12 +51,12 @@ static class Program
         }
         if (args.Length > 1 && args[0] == "--oracle-chain-replay")
         {
-            Console.WriteLine(Epiforge.Extensions.Expressions.Tests.Observable.Query.OracleChains.Replay(int.Parse(args[1], CultureInfo.InvariantCulture), args.Length > 2 && args[2] == "direct"));
+            Console.WriteLine(Epiforge.Extensions.Expressions.Tests.Observable.Query.OracleChains.Replay(int.Parse(args[1], CultureInfo.InvariantCulture), args.Length > 2 && args[2] == "direct", args.Length > 3 && args[3] == "handlers"));
             return;
         }
         if (args.Length > 1 && args[0] == "--oracle-replay")
         {
-            Console.WriteLine(Epiforge.Extensions.Expressions.Tests.Observable.Query.OracleSoak.Replay(int.Parse(args[1], CultureInfo.InvariantCulture), args.Length > 2 && args[2] == "direct"));
+            Console.WriteLine(Epiforge.Extensions.Expressions.Tests.Observable.Query.OracleSoak.Replay(int.Parse(args[1], CultureInfo.InvariantCulture), args.Length > 2 && args[2] == "direct", args.Length > 3 && args[3] == "ends"));
             return;
         }
 #endif

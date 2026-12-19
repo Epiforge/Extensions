@@ -121,6 +121,18 @@ static class OracleObservers
 }
 
 /// <summary>
+/// A query a play left wrong at rest, by its operator, the check which found it, and the failure as the verdict gives it
+/// </summary>
+public readonly record struct OracleWrongAtRest(string Query, string Check, string Failure)
+{
+    /// <summary>
+    /// The failures among those given which were found at rest, as ones of a query of the operator given
+    /// </summary>
+    public static IEnumerable<OracleWrongAtRest> Among(IEnumerable<string> failures, OracleOperator @operator) =>
+        failures.Where(failure => failure.StartsWith("rest: ", StringComparison.Ordinal)).Select(failure => new OracleWrongAtRest(@operator.ToString(), failure[..failure.IndexOf(':', "rest: ".Length)], failure));
+}
+
+/// <summary>
 /// What one play on one subject came to: the oracle's failures, what was thrown, what was announced, and the shapes played with their triggers
 /// </summary>
 public sealed record OracleVerdict(string Subject, IReadOnlyList<string> Failures, IReadOnlyList<string> Thrown, string Log, IReadOnlyList<(OracleShape Shape, OracleTrigger Trigger)> Played)
@@ -150,6 +162,11 @@ public sealed record OracleVerdict(string Subject, IReadOnlyList<string> Failure
     /// </summary>
     public int KeptTies { get; init; }
 
+    /// <summary>
+    /// Every query a play left wrong once a step was done, whatever else it failed first, each by its operator and the check which found it
+    /// </summary>
+    public IReadOnlyList<OracleWrongAtRest> WrongAtRest { get; init; } = [];
+
     public bool Failed(string check) =>
         Failures.Any(failure => failure.StartsWith(check + ":", StringComparison.Ordinal));
 
@@ -163,6 +180,11 @@ public sealed record OracleVerdict(string Subject, IReadOnlyList<string> Failure
 static class OracleDriver
 {
     static readonly MethodInfo play = typeof(OracleDriver).GetMethod(nameof(PlayAs), BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    /// <summary>
+    /// The checks of what a query holds at rest, which no order of its announcements bears on
+    /// </summary>
+    static readonly string[] heldAtRest = ["rest: state:", "rest: count:", "rest: faults:", "rest: fault kind:"];
 
     /// <summary>
     /// The listener's seam told when it begins and ends a decision, where the library has one
@@ -215,7 +237,7 @@ static class OracleDriver
         var ids = Enumerable.Range(0, source.Count).ToList();
         var nextId = ids.Count;
         var basePins = plan.Shape == OracleShape.BasePins;
-        var model = new OracleModel<TElement>(lambda, plan.Operator, OracleObservers.Ignored, plan.Result == OracleResult.Identified, plan.Descending, (basePins || plan.Shape == OracleShape.Guarded) && observesElementsDirectly || plan.RuledOnEitherSubject) { OwesUnannouncedAsNow = !observesElementsDirectly };
+        var model = new OracleModel<TElement>(lambda, plan.Operator, OracleObservers.Ignored, plan.Result == OracleResult.Identified, plan.Descending, (basePins || plan.Shape == OracleShape.Guarded) && observesElementsDirectly || plan.RuledOnEitherSubject) { HearsElementsItself = observesElementsDirectly, OwesUnannouncedAsNow = !observesElementsDirectly };
         var extra = new List<string>();
         var handlers = new List<string>();
         var firstRelease = -1;
@@ -229,6 +251,7 @@ static class OracleDriver
         IObservableCollectionQuery<TElement>? sourceQuery = null;
         IObservableCollectionQuery<TElement>? sibling = null;
         IObservableCollectionQuery<TItem>? query = null;
+        OracleEnds<TItem>? ends = null;
         try
         {
             sourceQuery = observer.ObserveReadOnlyList((IReadOnlyList<TElement>)source);
@@ -272,6 +295,10 @@ static class OracleDriver
                     model.SourceChanged(plan.IndexlessReplacements && e!.Action == NotifyCollectionChangedAction.Replace || plan.IndexlessMoves && e!.Action == NotifyCollectionChangedAction.Move ? new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset) : e!, source.ToList());
                     if (armedActing && takingSourceChange)
                         oracle.NoteReentrantSourceChange();
+                    if (armedActing && e!.Action == NotifyCollectionChangedAction.Reset)
+                        oracle.NoteNestedReset();
+                    if (armedActing && e!.Action == NotifyCollectionChangedAction.Replace)
+                        oracle.NoteNestedReplacement(e.OldItems![0]!, e.NewItems![0]!);
                     if (plan.Indexless && e!.Action is NotifyCollectionChangedAction.Add or NotifyCollectionChangedAction.Remove or NotifyCollectionChangedAction.Replace || plan.IndexlessReplacements && e!.Action is NotifyCollectionChangedAction.Replace || plan.IndexlessMoves && e!.Action is NotifyCollectionChangedAction.Move)
                         oracle.NoteIndexlessSourceChange();
                 }
@@ -279,13 +306,15 @@ static class OracleDriver
                     model.MemberChanged(target, member);
                 model.NoteIgnored();
                 oracle.Record(Now());
+                if (model.HearAgain())
+                    oracle.Record(Now());
             };
             if (plan.Operator == OracleOperator.OrderBy)
                 oracle.CheckBuilt(Now());
             oracle.BeginStep(new(), Now());
             oracle.EndStep();
             Action? armedHandler = null;
-            ((INotifyCollectionChanged?)sibling ?? query).CollectionChanged += (_, _) =>
+            void ActArmed()
             {
                 if (Interlocked.Exchange(ref armedHandler, null) is { } act)
                 {
@@ -299,12 +328,22 @@ static class OracleDriver
                         armedActing = false;
                     }
                 }
-            };
+            }
+            if (!plan.HandlerOnAnEnd)
+                ((INotifyCollectionChanged?)sibling ?? query).CollectionChanged += (_, _) => ActArmed();
+            if (plan.Ends)
+            {
+                ends = new(query);
+                if (plan.HandlerOnAnEnd)
+                    ends.FirstAnnounced += ActArmed;
+                ends.Rest(1);
+            }
             for (var i = 0; i < actions.Count; ++i)
             {
                 var action = actions[i];
                 if (action.Kind == OracleActionKind.DisposeMidRun)
                 {
+                    ends?.Dispose();
                     if (DisposeMidRun(action, pool, source, query, world, thrown, extra, scene))
                     {
                         played.Add((plan.Shape, action.Trigger));
@@ -352,6 +391,7 @@ static class OracleDriver
                         (element as OracleItem)?.OnNextRankRead(null);
                 }
                 oracle.EndStep();
+                ends?.Rest(i + 2);
                 oracle.Log.Append("| ");
                 if (basePins)
                 {
@@ -366,7 +406,8 @@ static class OracleDriver
             }
             if (OraclePinKey.CalledWhileDeciding != 0)
                 extra.Add($"equality: a pinned key's equality ran {OraclePinKey.CalledWhileDeciding} times while the listener decided");
-            return new OracleVerdict(subjectName, [.. oracle.Failures, .. extra], thrown, oracle.Log.ToString(), played) { Handlers = handlers, FirstRelease = firstRelease, FirstOwedAsNow = firstOwedAsNow, JoinedTies = oracle.JoinedTies, KeptTies = oracle.KeptTies };
+            IReadOnlyList<string> failures = plan.HandlerOnAnEnd ? [.. oracle.Failures.Where(failure => heldAtRest.Any(check => failure.StartsWith(check, StringComparison.Ordinal)))] : oracle.Failures;
+            return new OracleVerdict(subjectName, [.. failures, .. ends?.Failures.Select(failure => failure.Failure) ?? [], .. extra], thrown, oracle.Log.ToString(), played) { WrongAtRest = [.. OracleWrongAtRest.Among(failures, plan.Operator), .. ends?.Failures ?? []], Handlers = handlers, FirstRelease = firstRelease, FirstOwedAsNow = firstOwedAsNow, JoinedTies = oracle.JoinedTies, KeptTies = oracle.KeptTies };
         }
         finally
         {
@@ -378,6 +419,7 @@ static class OracleDriver
             world.Changing = null;
             try
             {
+                ends?.Dispose();
                 query?.Dispose();
                 sibling?.Dispose();
                 sourceQuery?.Dispose();
@@ -677,6 +719,17 @@ static class OracleDriver
                     {
                         if (source.Count > 0)
                             source.RemoveAt(action.B % source.Count);
+                    },
+                    OracleActionKind.Clear when !plan.IsPlainProjection => source.Clear,
+                    OracleActionKind.Reset when !plan.IsPlainProjection => () =>
+                    {
+                        var random = new Random(action.B);
+                        source.Reset(Enumerable.Range(0, random.Next(6)).Select(_ => pool[random.Next(pool.Length)]).ToList());
+                    },
+                    OracleActionKind.Replace when !plan.IsPlainProjection => () =>
+                    {
+                        if (source.Count > 0)
+                            source[action.B % source.Count] = pool[action.C % pool.Length];
                     },
                     _ => () =>
                     {

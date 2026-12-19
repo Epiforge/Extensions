@@ -68,6 +68,10 @@ sealed class OracleUnit(object element)
     /// How many values nothing announces had been moved when the unit arrived
     /// </summary>
     public int ArrivedAt;
+    /// <summary>
+    /// How many times a refusing element had been asked to take a handler as the unit last arrived while unheard, and how many occurrences arrived with that, each of which the query owes to ask it again for
+    /// </summary>
+    public (int Before, int Arrivals) Asked;
     public Exception? Fault;
     public (object? Target, MemberInfo Member)? IgnoredRead;
     public readonly List<object?> IgnoredSeen = [];
@@ -452,7 +456,7 @@ sealed class OracleModelRewriter(ParameterExpression reads, IReadOnlySet<Propert
 }
 
 /// <summary>
-/// What a query over a source is owed under the rulings: each element a unit with its own pins, taken at the first execution of each pinned read and kept until its last occurrence leaves or the source resets, evaluated at its arrival, at a reset and when something announced which its last evaluation read changes, and owed for an ignored member any value it has held since then
+/// What a query over a source is owed under the rulings: each element a unit with its own pins, taken at the first execution of each pinned read and kept until its last occurrence leaves or the source resets, evaluated at its arrival, at a reset, as another occurrence of an element which refused its handler arrives, and when something announced which its last evaluation read changes, and owed for an ignored member any value it has held since then
 /// </summary>
 sealed class OracleModel<TElement>
     where TElement : class
@@ -489,6 +493,10 @@ sealed class OracleModel<TElement>
     readonly Dictionary<(MemberInfo Member, object? Target), int> movedAt = new(OracleReads.PinKeys.Instance);
     int moves;
     readonly OracleReads reads = new();
+    /// <summary>
+    /// The units of which another occurrence arrived while nothing heard their elements, which are owed an evaluation once the arrival is done
+    /// </summary>
+    readonly List<OracleUnit> toHearAgain = [];
     readonly object? resultDefault;
     readonly Dictionary<TElement, OracleUnit> units = new(ReferenceEqualityComparer.Instance);
 
@@ -672,9 +680,44 @@ sealed class OracleModel<TElement>
         {
             unit = new OracleUnit(element);
             units.Add(element, unit);
+            unit.Asked = (element is OracleRefusing { Asked: var asked } ? asked : 0, 1);
             Evaluate(unit, true);
         }
+        else if (IsUnheard(unit))
+        {
+            unit.Asked = (((OracleRefusing)unit.Element).Asked, 1);
+            toHearAgain.Add(unit);
+        }
+        else if (element is OracleRefusing refusing && refusing.Asked == unit.Asked.Before)
+            unit.Asked.Arrivals++;
         ++unit.Occurrences;
+    }
+
+    /// <summary>
+    /// Whether the query hears its elements by a handler of its own on each, rather than by one the observer shares among whatever reads the element
+    /// </summary>
+    public bool HearsElementsItself { get; init; }
+
+    /// <summary>
+    /// Whether nothing the unit's element announces is followed, because the element refused the handler the query asked it to take for each occurrence which arrived and no occurrence of it has arrived since (S2-Q3, and S2's 13.3(c) and (d)); where the element was asked for fewer occurrences than arrived, the query owes what it announces all the same
+    /// </summary>
+    bool IsUnheard(OracleUnit unit) =>
+        unit.Element is OracleRefusing refusing
+        && refusing.Asked > unit.Asked.Before
+        && (HearsElementsItself ? refusing.Asked - unit.Asked.Before >= unit.Asked.Arrivals && Enumerable.Range(unit.Asked.Before + 1, unit.Asked.Arrivals).All(refusing.RefusedOn) : refusing.Handlers == 0 && refusing.RefusedOn(refusing.Asked));
+
+    /// <summary>
+    /// Evaluates each unit whose element is asked again to take a handler because another occurrence of it arrived, as a change of every member would, which comes after the arrival (S2's 13.3(d)), yielding whether there was any
+    /// </summary>
+    public bool HearAgain()
+    {
+        if (toHearAgain.Count == 0)
+            return false;
+        foreach (var unit in toHearAgain)
+            if (units.TryGetValue((TElement)unit.Element, out var present) && present == unit)
+                Evaluate(unit);
+        toHearAgain.Clear();
+        return true;
     }
 
     void Leave(TElement element)
@@ -725,13 +768,13 @@ sealed class OracleModel<TElement>
     }
 
     /// <summary>
-    /// Takes a change of a member of an object, or of a collection's contents, which the object announces: every unit whose last evaluation read it is evaluated again
+    /// Takes a change of a member of an object, or of a collection's contents, which the object announces: every unit whose last evaluation read it is evaluated again, unless the object is the unit's element and refused the handler which would have heard it
     /// </summary>
     public void MemberChanged(object target, string member)
     {
         var key = (OracleReads.Identity(target), member);
         foreach (var unit in units.Values)
-            if (unit.Reads.Contains(key))
+            if (unit.Reads.Contains(key) && !(ReferenceEquals(unit.Element, target) && IsUnheard(unit)))
                 Evaluate(unit);
     }
 

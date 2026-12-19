@@ -47,7 +47,8 @@ public enum OracleChainActionKind
     Team,
     TargetRank,
     Shared,
-    Arm
+    Arm,
+    Clear
 }
 
 /// <summary>
@@ -56,7 +57,7 @@ public enum OracleChainActionKind
 public sealed record OracleChainAction(OracleChainActionKind Kind, int Source, int A, int B, int C = 0)
 {
     public bool IsStructural =>
-        Kind <= OracleChainActionKind.AddRange;
+        Kind <= OracleChainActionKind.AddRange || Kind == OracleChainActionKind.Clear;
 
     public override string ToString() =>
         IsStructural || Kind == OracleChainActionKind.Arm ? $"{Kind}(source {Source}, {A}, {B}, {C})" : $"{Kind}({A}, {B})";
@@ -674,6 +675,16 @@ static class OracleChains
         return new OracleChainPlan(seed, poolSize, targetCount, sources, unguarded, links, plans);
     }
 
+    /// <summary>
+    /// The one-writer plan of a seed with each of its handlers drawn again from every kind, those which clear, reset and replace included, apart from the seed's plan so that its other steps stay the ones it always had
+    /// </summary>
+    public static OracleChainPlan MakeHandledPlan(int seed)
+    {
+        var plan = MakePlan(seed);
+        var random = new Random(seed ^ 0x3a1d);
+        return plan with { Writers = [[.. plan.Writers[0].Select(action => action.Kind == OracleChainActionKind.Arm ? action with { B = random.Next(6) } : action)]] };
+    }
+
     static OracleChainAction MakeAction(Random random, int sourceCount, int poolSize, int targetCount, bool arming)
     {
         var roll = random.Next(21);
@@ -725,6 +736,9 @@ static class OracleChains
                     break;
                 case OracleChainActionKind.Move when count > 1:
                     source.Move(action.A % count, action.B % count);
+                    break;
+                case OracleChainActionKind.Clear:
+                    source.Clear();
                     break;
                 case OracleChainActionKind.Reset:
                     var random = new Random(action.A);
@@ -780,13 +794,16 @@ static class OracleChains
     }
 
     /// <summary>
-    /// What an armed handler does: inserts an element into its source, removes one from it, or sets an element's rank
+    /// What an armed handler does: inserts an element into its source, removes one from it, sets an element's rank, or clears its source, resets it or replaces an element of it
     /// </summary>
     static OracleChainAction Armed(OracleChainAction arm) =>
         arm.B switch
         {
             0 => new(OracleChainActionKind.Insert, arm.Source, arm.C, arm.C + 3),
             1 => new(OracleChainActionKind.Remove, arm.Source, arm.C, 0),
+            3 => new(OracleChainActionKind.Clear, arm.Source, 0, 0),
+            4 => new(OracleChainActionKind.Reset, arm.Source, arm.A * 10 + arm.C, 0),
+            5 => new(OracleChainActionKind.Replace, arm.Source, arm.C, arm.A),
             _ => new(OracleChainActionKind.Rank, 0, arm.C, arm.A)
         };
 
@@ -1007,7 +1024,7 @@ static class OracleChains
                 foreach (var judge in judges)
                     judge.Rest(1);
             var failures = judges.SelectMany(judge => judge.Failures).Concat(readFailures).ToList();
-            return new OracleVerdict(subject, failures, thrown, plan.Threaded ? $"at most {together} writers changing at once; {passes} reader passes while they wrote" : string.Join(" || ", judges.Select((judge, i) => $"link {i}: {judge.Log}")), []);
+            return new OracleVerdict(subject, failures, thrown, plan.Threaded ? $"at most {together} writers changing at once; {passes} reader passes while they wrote" : string.Join(" || ", judges.Select((judge, i) => $"link {i}: {judge.Log}")), []) { WrongAtRest = [.. judges.SelectMany((judge, i) => OracleWrongAtRest.Among(judge.Failures, plan.Links[i].Operator))] };
         }
         finally
         {
@@ -1136,9 +1153,10 @@ static class OracleChains
     /// <summary>
     /// What a seed's one-writer play on a subject comes to: the plan, the judges' verdict, and what each link announced
     /// </summary>
-    public static string Replay(int seed, bool observesElementsDirectly)
+    public static string Replay(int seed, bool observesElementsDirectly, bool everyHandler = false)
     {
-        var plan = MakePlan(seed);
+        using var reports = new OracleUnhandledReports();
+        var plan = everyHandler ? MakeHandledPlan(seed) : MakePlan(seed);
         var verdict = Play(plan, observesElementsDirectly);
         return string.Join(Environment.NewLine, plan.Describe(), verdict.ToString(), verdict.Log);
     }
@@ -1186,7 +1204,7 @@ static class OracleChains
     }
 
     /// <summary>
-    /// Plays seeds from one on, on each subject, until the rounds are done or the time to stop has come, with the number of writers given, and writes a report of what the judges failed: by subject and check, and for one writer by what a failure needs as well, with up to five examples of each, a one-writer example shrunk
+    /// Plays seeds from one on, on each subject, until the rounds are done or the time to stop has come, with the number of writers given, and writes a report of what the judges failed: by subject and check, and for one writer by what a failure needs as well, with up to five examples of each, a one-writer example shrunk, of what was left wrong at rest, and of the reports no handler marked as handled; a one-writer seed which arms a handler is played again with its handlers drawn from every kind
     /// </summary>
     public static string Run(int rounds, int writers, DateTime? stop, Action<string>? progress = null)
     {
@@ -1199,15 +1217,25 @@ static class OracleChains
         var overlapping = 0;
         long readerPasses = 0;
         var stopped = "";
+        var handled = 0;
+        var atRest = new OracleRestReport();
+        using var reports = new OracleUnhandledReports();
         for (var seed = 1; seed <= rounds && (stop is null || DateTime.Now < stop) && stopped.Length == 0; ++seed)
         {
-            var plan = MakePlan(seed, writers);
-            foreach (var observesElementsDirectly in new[] { false, true })
+            var own = MakePlan(seed, writers);
+            List<(OracleChainPlan Plan, bool ObservesElementsDirectly, string Name)> plays = [(own, false, $"{seed}"), (own, true, $"{seed}")];
+            if (!own.Threaded && own.Writers[0].Any(action => action.Kind == OracleChainActionKind.Arm))
+            {
+                ++handled;
+                var every = MakeHandledPlan(seed);
+                plays.AddRange([(every, false, $"{seed} with every handler"), (every, true, $"{seed} with every handler")]);
+            }
+            foreach (var (plan, observesElementsDirectly, name) in plays)
             {
                 OracleVerdict verdict;
                 try
                 {
-                    verdict = Play(plan, observesElementsDirectly);
+                    verdict = reports.Play(name, observesElementsDirectly, () => Play(plan, observesElementsDirectly), verdict => FirstFailure(verdict) is not null);
                 }
                 catch (Exception ex)
                 {
@@ -1217,21 +1245,23 @@ static class OracleChains
                 if (WritersAtOnce(verdict) > 1)
                     ++overlapping;
                 readerPasses += ReaderPasses(verdict);
+                atRest.Take(name, verdict, plan.Threaded ? null : () => Play(plan, observesElementsDirectly, null, OracleChainSkips.Arms), plan.Threaded ? null : () => Play(plan, true), plan.Threaded ? null : check => plan.Describe(Shrink(plan, observesElementsDirectly, check)));
                 if (FirstFailure(verdict) is not { } first)
                     continue;
                 ++failedPlays;
+                var subjectKey = $"{verdict.Subject}{(ReferenceEquals(plan, own) ? "" : " with every handler")}";
                 string key;
                 string example;
                 if (plan.Threaded || first.Check.StartsWith("hang", StringComparison.Ordinal) || first.Check.StartsWith("harness", StringComparison.Ordinal))
                 {
-                    key = $"{verdict.Subject}: {first.Check}";
-                    example = $"seed {seed} on {verdict.Subject}: {string.Join(" | ", verdict.Failures.Take(4))}{(verdict.Thrown.Count > 0 ? $"; thrown: {verdict.Thrown[0]}" : "")}; {plan.Describe()}";
+                    key = $"{subjectKey}: {first.Check}";
+                    example = $"seed {name} on {verdict.Subject}: {string.Join(" | ", verdict.Failures.Take(4))}{(verdict.Thrown.Count > 0 ? $"; thrown: {verdict.Thrown[0]}" : "")}; {plan.Describe()}";
                 }
                 else
                 {
                     var (@class, skips, check, detail) = Classify(plan, observesElementsDirectly, first.Check, first.Detail);
-                    key = $"{verdict.Subject}: {@class}: {check}";
-                    example = counts.GetValueOrDefault(key) < examplesEach ? $"seed {seed} on {verdict.Subject}: {detail}; shrunk{(skips == OracleChainSkips.None ? "" : $", leaving undone {skips}")}: {plan.Describe(Shrink(plan, observesElementsDirectly, check, skips))}" : "";
+                    key = $"{subjectKey}: {@class}: {check}";
+                    example = counts.GetValueOrDefault(key) < examplesEach ? $"seed {name} on {verdict.Subject}: {detail}; shrunk{(skips == OracleChainSkips.None ? "" : $", leaving undone {skips}")}: {plan.Describe(Shrink(plan, observesElementsDirectly, check, skips))}" : "";
                 }
                 counts[key] = counts.GetValueOrDefault(key) + 1;
                 if (!examples.TryGetValue(key, out var kept))
@@ -1252,13 +1282,18 @@ static class OracleChains
         {
             $"# Oracle {(writers > 1 ? "thread" : "chain")} soak report",
             "",
-            $"{played:N0} seeds played on both subjects, seeds 1 to {played:N0}, {writers} writer{(writers == 1 ? "" : "s")} a play, {steps:N0} steps in all; {failedPlays:N0} plays failed."
+            $"{played:N0} seeds played on both subjects, seeds 1 to {played:N0}, {writers} writer{(writers == 1 ? "" : "s")} a play, {steps:N0} steps in all; {failedPlays:N0} plays failed.",
+            reports.Headline
         };
         if (writers > 1)
             report.Add($"In {overlapping:N0} plays two writers or more were making a change at once; the reader read every query {readerPasses:N0} times in all while the writers ran.");
+        if (handled > 0)
+            report.Add($"{handled:N0} of the seeds arm a handler, and were played again with their handlers drawn from every kind.");
         if (stopped.Length > 0)
             report.Add(stopped);
         report.Add("");
+        report.AddRange(atRest.Lines());
+        report.AddRange(reports.Lines());
         report.Add(writers > 1 ? "## By subject and check" : "## By subject, what a failure needs, and check");
         report.Add("");
         report.AddRange(counts.Select(pair => $"- {pair.Key}: {pair.Value:N0}"));

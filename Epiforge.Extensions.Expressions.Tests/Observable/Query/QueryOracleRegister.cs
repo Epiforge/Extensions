@@ -381,6 +381,32 @@ public class QueryOracleRegister
     }
 
     /// <summary>
+    /// An ordering observing its elements itself, built over two occurrences of an element which refuses its first handler, does not ask the element again for the second, so that it follows neither, where an occurrence arriving has the handler tried again (S2-Q3, and S2's 13.3(d)), as a filter and a projection do; removed by S3, which reworks the ordering
+    /// </summary>
+    static OraclePlan RefusedAsAnOrderingIsBuilt() =>
+        Plan(OracleOperator.OrderBy, OracleShape.A5, scene => Over<IComparable>(x => x.Rank),
+            new(OracleActionKind.Rank, 1, 9),
+            new(OracleActionKind.Rank, 1, 0)) with
+        {
+            Setup = Ranked,
+            Source = [1, 2, 1]
+        };
+
+    [TestMethod]
+    public void AnOrderingBuiltOverTwoOccurrencesOfARefusingElementAsksItOnceOnTheDirectSubject()
+    {
+        using var reported = QueryOracleRows.ExpectRefusals();
+        AssertRed(RefusedAsAnOrderingIsBuilt(), true, "rest: state");
+    }
+
+    [TestMethod]
+    public void AnOrderingBuiltOverTwoOccurrencesOfARefusingElementFollowsBothOnTheOrdinarySubject()
+    {
+        using var reported = QueryOracleRows.ExpectRefusals();
+        AssertGreen(RefusedAsAnOrderingIsBuilt(), false);
+    }
+
+    /// <summary>
     /// A projection replacing one element by another value-equal one announces a result equal to the one it held, where a computed result is compared by trusted equality and an equal result is not announced (6e(i), 3.4); S2's row r3-94, seen red on both subjects at 5b1da1a; removed by S2
     /// </summary>
     static OraclePlan ValueEqualElementReplaced() =>

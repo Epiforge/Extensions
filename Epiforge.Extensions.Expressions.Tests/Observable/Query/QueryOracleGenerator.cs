@@ -120,7 +120,8 @@ public enum OracleActionKind
     ArmHandler,
     ScoreUnnamed,
     PinFrom,
-    DisposeMidRun
+    DisposeMidRun,
+    Clear
 }
 
 /// <summary>
@@ -198,6 +199,16 @@ public sealed record OraclePlan(int Seed, OracleOperator Operator, OracleShape S
     /// Whether the plan is checked against the model which lets a unit's pin go once an evaluation decided against every place it is read on either subject, where otherwise only a plan of base pins on a query observing its elements itself is; a plan of the guarded shape on a query observing its elements itself is checked against it as well, while one on a query observing each element keeps the model which pins for the unit's life
     /// </summary>
     public bool RuledOnEitherSubject { get; init; }
+
+    /// <summary>
+    /// Whether single-value queries are built at the end of the play, over the query checked, and judged at rest
+    /// </summary>
+    public bool Ends { get; init; }
+
+    /// <summary>
+    /// Whether the armed handler is on the first of the single-value queries at the end of the play rather than on the query checked, where its change is announced by the query checked before the change it answers is, so that the query is judged only by what it holds at rest and not by its announcements
+    /// </summary>
+    public bool HandlerOnAnEnd { get; init; }
 
     public bool IsBag =>
         Shape == OracleShape.A3;
@@ -287,6 +298,29 @@ static class OracleGenerator
                 if (actions[i].Trigger == OracleTrigger.IndexlessReplaced)
                     actions[i] = actions[i] with { Trigger = OracleTrigger.None };
         return new OraclePlan(seed, chosenOperator, chosenShape, chosenResult, descending, poolSize, targets, source, actions) { IndexlessReplacements = indexlessReplacements };
+    }
+
+    /// <summary>
+    /// The plan of a seed with single-value queries at its end and with more handlers armed, of which some clear, reset or replace, drawn apart from the seed's plan so that its own steps stay the ones it always had
+    /// </summary>
+    public static OraclePlan MakeEndedPlan(int seed, OracleShape? shape = null, OracleOperator? @operator = null, OracleResult? result = null, int steps = 30)
+    {
+        var plan = MakePlan(seed, shape, @operator, result, steps);
+        var random = new Random(seed ^ 0x3a1d);
+        var actions = new List<OracleAction>();
+        foreach (var action in plan.Actions)
+        {
+            if (action.Kind != OracleActionKind.DisposeMidRun && random.Next(4) == 0)
+                actions.Add(plan.IsPlainProjection ? ArmHandler(random, plan.PoolSize, true) : random.Next(6) switch
+                {
+                    0 => new(OracleActionKind.ArmHandler, (int)OracleActionKind.Clear),
+                    1 => new(OracleActionKind.ArmHandler, (int)OracleActionKind.Reset, random.Next(1000)),
+                    2 => new(OracleActionKind.ArmHandler, (int)OracleActionKind.Replace, random.Next(100), random.Next(plan.PoolSize)),
+                    _ => ArmHandler(random, plan.PoolSize, false)
+                });
+            actions.Add(action);
+        }
+        return plan with { Actions = actions, Ends = true, HandlerOnAnEnd = random.Next(2) == 0 };
     }
 
     static OracleAction CommonStep(Random random, OracleShape shape, int poolSize, int targets, bool plain)

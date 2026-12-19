@@ -158,6 +158,18 @@ sealed class QueryOracle<T>
         step = step with { ReentrantSourceChange = true };
 
     /// <summary>
+    /// Notes that a consumer's code reset the source in the step, which a query answers with a Reset as it does one the step itself made
+    /// </summary>
+    public void NoteNestedReset() =>
+        step = step with { SourceResets = step.SourceResets + 1 };
+
+    /// <summary>
+    /// Notes that a consumer's code replaced an element of the source in the step, which a filter or an ordering may pass on though neither element's contribution changes, as it may a replacement the step itself made
+    /// </summary>
+    public void NoteNestedReplacement(object replaced, object replacement) =>
+        step = step with { PassedOn = [.. step.PassedOn ?? [], replaced, replacement] };
+
+    /// <summary>
     /// Notes that the source announced an addition, a removal or a replacement with no index, which a query answers with a Reset, one for each such change (Daniel, 12 Dec; a replacement by S2-QR)
     /// </summary>
     public void NoteIndexlessSourceChange() =>
