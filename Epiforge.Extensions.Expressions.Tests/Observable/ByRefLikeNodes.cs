@@ -96,6 +96,52 @@ public class ByRefLikeNodes
     }
 
     /// <summary>
+    /// Every way of asking the graph to observe such an expression refuses it, optimized or not, whatever the count of its arguments
+    /// </summary>
+    [TestMethod]
+    [DataRow("one argument")]
+    [DataRow("one argument, without optimization")]
+    [DataRow("a lambda of arguments")]
+    [DataRow("a lambda of arguments, without optimization")]
+    [DataRow("no argument")]
+    [DataRow("no argument, without optimization")]
+    [DataRow("two arguments")]
+    [DataRow("two arguments, without optimization")]
+    public void EveryWayOfObservingOnTheGraphRefusesAByRefLikeNode(string entry)
+    {
+        var observer = ExpressionObserverHelpers.Create(false);
+        var subject = new Holder();
+        var lambda = Shape("a span member access");
+        var unread = Expression.Parameter(typeof(int), "unread");
+        var ofTwo = Expression.Lambda<Func<Holder, int, int>>(lambda.Body, holder, unread);
+        var ofNone = Expression.Lambda<Func<int>>(new ParameterSubstitution(holder, Expression.Constant(subject)).Visit(lambda.Body));
+        var refusal = Assert.ThrowsExactly<NotSupportedException>(() =>
+        {
+            IDisposable observation = entry switch
+            {
+                "one argument" => observer.Observe(lambda, subject),
+                "one argument, without optimization" => observer.ObserveWithoutOptimization(lambda, subject),
+                "a lambda of arguments" => observer.Observe<int>((LambdaExpression)lambda, subject),
+                "a lambda of arguments, without optimization" => observer.ObserveWithoutOptimization<int>((LambdaExpression)lambda, subject),
+                "no argument" => observer.Observe(ofNone),
+                "no argument, without optimization" => observer.ObserveWithoutOptimization(ofNone),
+                "two arguments" => observer.Observe(ofTwo, subject, 0),
+                "two arguments, without optimization" => observer.ObserveWithoutOptimization(ofTwo, subject, 0),
+                _ => throw new ArgumentOutOfRangeException(nameof(entry))
+            };
+            observation.Dispose();
+        });
+        StringAssert.Contains(refusal.Message, "by-ref-like", $"the refusal does not say why: {refusal.Message}");
+    }
+
+    sealed class ParameterSubstitution(ParameterExpression parameter, Expression substitute) :
+        ExpressionVisitor
+    {
+        protected override Expression VisitParameter(ParameterExpression node) =>
+            node == parameter ? substitute : base.VisitParameter(node);
+    }
+
+    /// <summary>
     /// A filter whose elements the graph observes refuses such a predicate as it is built over an element, as observing it for that element does
     /// </summary>
     [TestMethod]

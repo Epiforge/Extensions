@@ -40,45 +40,47 @@ public class ExpressionObserver :
 
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Rebuilds a node the caller's expression already contains, with the same types and members, so whatever this needs the caller's own expression needed first")]
     [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Rebuilds a node the caller's expression already contains, with the same types and members, so whatever this needs the caller's own expression needed first")]
-    static Expression ReplaceParameters(Dictionary<ParameterExpression, ConstantExpression> parameterTranslation, Expression expression)
+    static Expression ReplaceParameters(Dictionary<ParameterExpression, ConstantExpression> parameterTranslation, bool refusesByRefLike, Expression expression)
     {
+        if (refusesByRefLike && expression is not null && expression.Type.IsByRefLike)
+            throw new NotSupportedException($"{expression} is of the by-ref-like type {expression.Type}, whose value no observation on the graph can hold; the shortcut, which observes a lambda of one argument, can observe an expression holding one where it can subscribe directly to the expression's change sources");
         switch (expression)
         {
             case BinaryExpression binaryExpression:
-                var left = ReplaceParameters(parameterTranslation, binaryExpression.Left);
-                var right = ReplaceParameters(parameterTranslation, binaryExpression.Right);
+                var left = ReplaceParameters(parameterTranslation, refusesByRefLike, binaryExpression.Left);
+                var right = ReplaceParameters(parameterTranslation, refusesByRefLike, binaryExpression.Right);
                 return ReferenceEquals(left, binaryExpression.Left) && ReferenceEquals(right, binaryExpression.Right) ? binaryExpression : Expression.MakeBinary(binaryExpression.NodeType, left, right, binaryExpression.IsLiftedToNull, binaryExpression.Method, binaryExpression.Conversion);
             case ConditionalExpression conditionalExpression:
-                var test = ReplaceParameters(parameterTranslation, conditionalExpression.Test);
-                var ifTrue = ReplaceParameters(parameterTranslation, conditionalExpression.IfTrue);
-                var ifFalse = ReplaceParameters(parameterTranslation, conditionalExpression.IfFalse);
+                var test = ReplaceParameters(parameterTranslation, refusesByRefLike, conditionalExpression.Test);
+                var ifTrue = ReplaceParameters(parameterTranslation, refusesByRefLike, conditionalExpression.IfTrue);
+                var ifFalse = ReplaceParameters(parameterTranslation, refusesByRefLike, conditionalExpression.IfFalse);
                 return ReferenceEquals(test, conditionalExpression.Test) && ReferenceEquals(ifTrue, conditionalExpression.IfTrue) && ReferenceEquals(ifFalse, conditionalExpression.IfFalse) ? conditionalExpression : Expression.Condition(test, ifTrue, ifFalse, conditionalExpression.Type);
             case ConstantExpression constantExpression:
                 return constantExpression;
             case DefaultExpression defaultExpression when defaultExpression.Type != typeof(void):
                 return InvocationReducer.Constant(defaultExpression);
             case InvocationExpression invocationExpression:
-                var invoked = ReplaceParameters(parameterTranslation, invocationExpression.Expression);
-                var invocationArguments = ReplaceParameters(parameterTranslation, invocationExpression.Arguments);
+                var invoked = ReplaceParameters(parameterTranslation, refusesByRefLike, invocationExpression.Expression);
+                var invocationArguments = ReplaceParameters(parameterTranslation, refusesByRefLike, invocationExpression.Arguments);
                 return ReferenceEquals(invoked, invocationExpression.Expression) && invocationArguments is null ? invocationExpression : Expression.Invoke(invoked, invocationArguments ?? (IEnumerable<Expression>)invocationExpression.Arguments);
             case IndexExpression indexExpression:
-                var indexed = ReplaceParameters(parameterTranslation, indexExpression.Object!);
-                var indexArguments = ReplaceParameters(parameterTranslation, indexExpression.Arguments);
+                var indexed = ReplaceParameters(parameterTranslation, refusesByRefLike, indexExpression.Object!);
+                var indexArguments = ReplaceParameters(parameterTranslation, refusesByRefLike, indexExpression.Arguments);
                 return ReferenceEquals(indexed, indexExpression.Object) && indexArguments is null ? indexExpression : Expression.MakeIndex(indexed, indexExpression.Indexer, indexArguments ?? (IEnumerable<Expression>)indexExpression.Arguments);
             case LambdaExpression lambdaExpression:
-                return ReplaceParametersInLambda(parameterTranslation, lambdaExpression);
+                return ReplaceParametersInLambda(parameterTranslation, refusesByRefLike, lambdaExpression);
             case MemberExpression memberExpression:
-                var instance = memberExpression.Expression is { } instanceExpression ? ReplaceParameters(parameterTranslation, instanceExpression) : null;
+                var instance = memberExpression.Expression is { } instanceExpression ? ReplaceParameters(parameterTranslation, refusesByRefLike, instanceExpression) : null;
                 return ReferenceEquals(instance, memberExpression.Expression) ? memberExpression : Expression.MakeMemberAccess(instance, memberExpression.Member);
             case MemberInitExpression memberInitExpression:
                 ObservableMemberInitExpression.ThrowIfUnobservable(memberInitExpression);
-                var initialized = (NewExpression)ReplaceParameters(parameterTranslation, memberInitExpression.NewExpression)!;
+                var initialized = (NewExpression)ReplaceParameters(parameterTranslation, refusesByRefLike, memberInitExpression.NewExpression)!;
                 var bindings = memberInitExpression.Bindings;
                 MemberBinding[]? replacedBindings = null;
                 for (int i = 0, ii = bindings.Count; i < ii; ++i)
                 {
                     var memberAssignment = (MemberAssignment)bindings[i];
-                    var assigned = ReplaceParameters(parameterTranslation, memberAssignment.Expression);
+                    var assigned = ReplaceParameters(parameterTranslation, refusesByRefLike, memberAssignment.Expression);
                     if (replacedBindings is null && !ReferenceEquals(assigned, memberAssignment.Expression))
                     {
                         replacedBindings = new MemberBinding[ii];
@@ -90,18 +92,18 @@ public class ExpressionObserver :
                 }
                 return ReferenceEquals(initialized, memberInitExpression.NewExpression) && replacedBindings is null ? memberInitExpression : Expression.MemberInit(initialized, replacedBindings ?? (IEnumerable<MemberBinding>)bindings);
             case MethodCallExpression methodCallExpression:
-                var callObject = methodCallExpression.Object is { } objectExpression ? ReplaceParameters(parameterTranslation, objectExpression) : null;
-                var callArguments = ReplaceParameters(parameterTranslation, methodCallExpression.Arguments);
+                var callObject = methodCallExpression.Object is { } objectExpression ? ReplaceParameters(parameterTranslation, refusesByRefLike, objectExpression) : null;
+                var callArguments = ReplaceParameters(parameterTranslation, refusesByRefLike, methodCallExpression.Arguments);
                 if (ReferenceEquals(callObject, methodCallExpression.Object) && callArguments is null)
                     return methodCallExpression;
                 return callObject is null ? Expression.Call(methodCallExpression.Method, callArguments ?? (IEnumerable<Expression>)methodCallExpression.Arguments) : Expression.Call(callObject, methodCallExpression.Method, callArguments ?? (IEnumerable<Expression>)methodCallExpression.Arguments);
             case NewArrayExpression newArrayInitExpression when newArrayInitExpression.NodeType == ExpressionType.NewArrayInit:
-                var elements = ReplaceParameters(parameterTranslation, newArrayInitExpression.Expressions);
+                var elements = ReplaceParameters(parameterTranslation, refusesByRefLike, newArrayInitExpression.Expressions);
                 return elements is null ? newArrayInitExpression : Expression.NewArrayInit(newArrayInitExpression.Type.GetElementType()!, elements);
             case NewExpression newExpression:
                 if (newExpression.Constructor is null)
                     return newExpression;
-                var newArguments = ReplaceParameters(parameterTranslation, newExpression.Arguments);
+                var newArguments = ReplaceParameters(parameterTranslation, refusesByRefLike, newExpression.Arguments);
                 if (newArguments is null)
                     return newExpression;
                 return newExpression.Members is null ? Expression.New(newExpression.Constructor, newArguments) : Expression.New(newExpression.Constructor, newArguments, newExpression.Members);
@@ -112,17 +114,17 @@ public class ExpressionObserver :
                 var catchBlocks = tryExpression.Handlers;
                 var replacedCatchBlocks = new CatchBlock[catchBlocks.Count];
                 for (int i = 0, ii = catchBlocks.Count; i < ii; ++i)
-                    replacedCatchBlocks[i] = catchBlocks[i] is var catchBlock && IsRethrow(catchBlock.Body) ? catchBlock : catchBlock.Update(null, null, ReplaceParameters(parameterTranslation, catchBlock.Body));
-                return tryExpression.Update(ReplaceParameters(parameterTranslation, tryExpression.Body), replacedCatchBlocks, null, null);
+                    replacedCatchBlocks[i] = catchBlocks[i] is var catchBlock && IsRethrow(catchBlock.Body) ? catchBlock : catchBlock.Update(null, null, ReplaceParameters(parameterTranslation, refusesByRefLike, catchBlock.Body));
+                return tryExpression.Update(ReplaceParameters(parameterTranslation, refusesByRefLike, tryExpression.Body), replacedCatchBlocks, null, null);
             case TypeBinaryExpression typeBinaryExpression:
-                var typed = ReplaceParameters(parameterTranslation, typeBinaryExpression.Expression);
+                var typed = ReplaceParameters(parameterTranslation, refusesByRefLike, typeBinaryExpression.Expression);
                 return ReferenceEquals(typed, typeBinaryExpression.Expression) ? typeBinaryExpression : Expression.TypeIs(typed, typeBinaryExpression.TypeOperand);
             case UnaryExpression { NodeType: ExpressionType.Throw, Operand: null }:
                 throw new NotSupportedException("A rethrow can be observed only as the whole body of a catch block");
             case UnaryExpression { NodeType: ExpressionType.Quote } quoteExpression:
                 return quoteExpression;
             case UnaryExpression unaryExpression:
-                var operand = ReplaceParameters(parameterTranslation, unaryExpression.Operand);
+                var operand = ReplaceParameters(parameterTranslation, refusesByRefLike, unaryExpression.Operand);
                 return ReferenceEquals(operand, unaryExpression.Operand) ? unaryExpression : Expression.MakeUnary(unaryExpression.NodeType, operand, unaryExpression.Type, unaryExpression.Method);
             default:
                 throw new NotSupportedException($"Cannot replace parameters in {expression?.GetType().Name ?? "null expression"}");
@@ -132,13 +134,13 @@ public class ExpressionObserver :
     /// <summary>
     /// Replaces parameters in each of a list of expressions, yielding <c>null</c> where none of them changed, so that a node none of whose operands read a replaced parameter is kept rather than rebuilt
     /// </summary>
-    static Expression[]? ReplaceParameters(Dictionary<ParameterExpression, ConstantExpression> parameterTranslation, IReadOnlyList<Expression> expressions)
+    static Expression[]? ReplaceParameters(Dictionary<ParameterExpression, ConstantExpression> parameterTranslation, bool refusesByRefLike, IReadOnlyList<Expression> expressions)
     {
         Expression[]? replaced = null;
         for (int i = 0, ii = expressions.Count; i < ii; ++i)
         {
             var expression = expressions[i];
-            var replacement = ReplaceParameters(parameterTranslation, expression);
+            var replacement = ReplaceParameters(parameterTranslation, refusesByRefLike, expression);
             if (replaced is null && !ReferenceEquals(replacement, expression))
             {
                 replaced = new Expression[ii];
@@ -155,7 +157,7 @@ public class ExpressionObserver :
     /// Replaces the parameters of an enclosing lambda which a nested lambda reads, leaving the nested lambda's own parameters to it, so that a lambda the graph invokes is built over the same arguments its enclosing lambda was
     /// </summary>
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Rebuilds a node the caller's expression already contains, with the same types and members, so whatever this needs the caller's own expression needed first")]
-    static LambdaExpression ReplaceParametersInLambda(Dictionary<ParameterExpression, ConstantExpression> parameterTranslation, LambdaExpression lambdaExpression)
+    static LambdaExpression ReplaceParametersInLambda(Dictionary<ParameterExpression, ConstantExpression> parameterTranslation, bool refusesByRefLike, LambdaExpression lambdaExpression)
     {
         var parameters = lambdaExpression.Parameters;
         var translation = parameterTranslation;
@@ -166,7 +168,7 @@ public class ExpressionObserver :
                     translation = new(parameterTranslation);
                 translation.Remove(parameters[i]);
             }
-        var body = ReplaceParameters(translation, lambdaExpression.Body);
+        var body = ReplaceParameters(translation, refusesByRefLike, lambdaExpression.Body);
         return ReferenceEquals(body, lambdaExpression.Body) ? lambdaExpression : Expression.Lambda(lambdaExpression.Type, body, lambdaExpression.Name, lambdaExpression.TailCall, parameters);
     }
 
@@ -189,7 +191,16 @@ public class ExpressionObserver :
             throw new NotSupportedException("A try expression can be observed only when it has neither a finally nor a fault block and none of its catch blocks has a variable or a filter");
     }
 
-    internal static Expression? ReplaceParametersWithoutOptimization(LambdaExpression lambdaExpression, params object?[] arguments)
+    internal static Expression? ReplaceParametersWithoutOptimization(LambdaExpression lambdaExpression, params object?[] arguments) =>
+        ReplaceParametersRefusing(lambdaExpression, false, arguments);
+
+    /// <summary>
+    /// Replaces the parameters of a lambda the graph is to observe, without optimizing it, throwing <see cref="NotSupportedException"/> where a node of it is of a by-ref-like type, such as <see cref="ReadOnlySpan{T}"/>, whose value no node of the graph can hold, before any node is built, as the graph refuses every other part it cannot observe; a lambda the graph holds as a constant is not looked into
+    /// </summary>
+    static Expression? ReplaceParametersOnTheGraph(LambdaExpression lambdaExpression, params object?[] arguments) =>
+        ReplaceParametersRefusing(lambdaExpression, true, arguments);
+
+    static Expression? ReplaceParametersRefusing(LambdaExpression lambdaExpression, bool refusesByRefLike, object?[] arguments)
     {
         var parameterTranslation = new Dictionary<ParameterExpression, ConstantExpression>();
         for (var i = 0; i < lambdaExpression.Parameters.Count; ++i)
@@ -199,7 +210,7 @@ public class ExpressionObserver :
             ExpressionDiagramGenerator.NoteConstantSubstitutedForArgument(constant);
             parameterTranslation.Add(parameter, constant);
         }
-        return ReplaceParameters(parameterTranslation, lambdaExpression.Body);
+        return ReplaceParameters(parameterTranslation, refusesByRefLike, lambdaExpression.Body);
     }
 
     /// <summary>
@@ -210,7 +221,7 @@ public class ExpressionObserver :
         var placeholders = new Dictionary<ParameterExpression, ConstantExpression>();
         foreach (var parameter in lambdaExpression.Parameters)
             placeholders.Add(parameter, InvocationReducer.Constant(Expression.Default(parameter.Type)));
-        ThrowIfUnobservableNode(ReplaceParameters(placeholders, lambdaExpression.Body));
+        ThrowIfUnobservableNode(ReplaceParameters(placeholders, false, lambdaExpression.Body));
     }
 
     static void ThrowIfUnobservableNode(Expression expression)
@@ -1356,7 +1367,7 @@ public class ExpressionObserver :
         using var call = OwedInterrupts.ThrowFree(null, "a make");
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
-        var parameterReplacedExpression = ByRefLikeRefusal.Refused(ReplaceParameters(lambdaExpression, arguments));
+        var parameterReplacedExpression = ReplaceParameters(lambdaExpression, arguments);
         return Observe<TResult>(arguments, parameterReplacedExpression, building);
     }
 
@@ -1369,7 +1380,7 @@ public class ExpressionObserver :
         using var call = OwedInterrupts.ThrowFree(null, "a make");
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
-        var parameterReplacedExpression = ByRefLikeRefusal.Refused(ExpressionObserver.ReplaceParametersWithoutOptimization(lambdaExpression, arguments));
+        var parameterReplacedExpression = ReplaceParametersOnTheGraph(lambdaExpression, arguments);
         return Observe<TResult>(arguments, parameterReplacedExpression, building);
     }
 
@@ -1393,7 +1404,7 @@ public class ExpressionObserver :
         using var building = new BuildingObservation();
         if (Engine.DirectObservation<TArgument, TResult>(expression, argument, true) is { } direct)
             return building.Reported(this, direct);
-        var parameterReplacedExpression = ByRefLikeRefusal.Refused(ReplaceParameters(expression, argument));
+        var parameterReplacedExpression = ReplaceParameters(expression, argument);
         return building.Reported(this, new ScopedObservableExpression<TArgument, TResult>(this, parameterReplacedExpression!, GetObservableExpression(parameterReplacedExpression!, false), argument));
     }
 
@@ -1407,7 +1418,7 @@ public class ExpressionObserver :
         using var building = new BuildingObservation();
         if (Engine.DirectObservation<TArgument, TResult>(expression, argument, false) is { } direct)
             return building.Reported(this, direct);
-        var parameterReplacedExpression = ByRefLikeRefusal.Refused(ExpressionObserver.ReplaceParametersWithoutOptimization(expression, argument));
+        var parameterReplacedExpression = ReplaceParametersOnTheGraph(expression, argument);
         return building.Reported(this, new ScopedObservableExpression<TArgument, TResult>(this, parameterReplacedExpression!, GetObservableExpression(parameterReplacedExpression!, false), argument));
     }
 
@@ -1422,7 +1433,7 @@ public class ExpressionObserver :
         using var call = OwedInterrupts.ThrowFree(null, "a make");
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
-        var parameterReplacedExpression = ByRefLikeRefusal.Refused(ReplaceParameters(expression, argument1, argument2));
+        var parameterReplacedExpression = ReplaceParameters(expression, argument1, argument2);
         return Observe<TArgument1, TArgument2, TResult>(argument1, argument2, parameterReplacedExpression, building);
     }
 
@@ -1434,7 +1445,7 @@ public class ExpressionObserver :
         using var call = OwedInterrupts.ThrowFree(null, "a make");
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
-        var parameterReplacedExpression = ByRefLikeRefusal.Refused(ExpressionObserver.ReplaceParametersWithoutOptimization(expression, argument1, argument2));
+        var parameterReplacedExpression = ReplaceParametersOnTheGraph(expression, argument1, argument2);
         return Observe<TArgument1, TArgument2, TResult>(argument1, argument2, parameterReplacedExpression, building);
     }
 
@@ -1449,7 +1460,7 @@ public class ExpressionObserver :
         using var call = OwedInterrupts.ThrowFree(null, "a make");
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
-        var parameterReplacedExpression = ByRefLikeRefusal.Refused(ReplaceParameters(expression, argument1, argument2, argument3));
+        var parameterReplacedExpression = ReplaceParameters(expression, argument1, argument2, argument3);
         return Observe<TArgument1, TArgument2, TArgument3, TResult>(argument1, argument2, argument3, parameterReplacedExpression, building);
     }
 
@@ -1461,13 +1472,13 @@ public class ExpressionObserver :
         using var call = OwedInterrupts.ThrowFree(null, "a make");
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
-        var parameterReplacedExpression = ByRefLikeRefusal.Refused(ExpressionObserver.ReplaceParametersWithoutOptimization(expression, argument1, argument2, argument3));
+        var parameterReplacedExpression = ReplaceParametersOnTheGraph(expression, argument1, argument2, argument3);
         return Observe<TArgument1, TArgument2, TArgument3, TResult>(argument1, argument2, argument3, parameterReplacedExpression, building);
     }
 
     internal Expression? ReplaceParameters(LambdaExpression lambdaExpression, params object?[] arguments)
     {
         lambdaExpression = (LambdaExpression)(Optimizer?.Invoke(lambdaExpression) ?? lambdaExpression);
-        return ExpressionObserver.ReplaceParametersWithoutOptimization(lambdaExpression, arguments);
+        return ReplaceParametersOnTheGraph(lambdaExpression, arguments);
     }
 }
