@@ -596,7 +596,7 @@ public class ElementHandlersPastThrows
     }
 
     /// <summary>
-    /// Two projections of one observer over sources holding one element which hands its handlers to an object it wraps, which raises its changes as the sender, the first built having a handler which throws: what the handler threw is reported, not thrown into the change, and the second projection holds the change on both ways of observing elements, the limit by which it was not given the change where the projections observe their elements themselves being lifted
+    /// Two projections of one observer over sources holding one element which hands its handlers to an object it wraps, which raises its changes as the sender, the first built having a handler which throws: where an observation of each element is built, what the handler threw is reported, not thrown into the change, and the second projection holds the change; where the projections observe their elements themselves, neither is given the change, so that nothing is thrown
     /// </summary>
     [TestMethod]
     [DataRow(false)]
@@ -623,6 +623,13 @@ public class ElementHandlersPastThrows
             var thrown = Caught(() => proxy.Inner.Rank = 5);
             var record = $"thrown {thrown?.GetType().Name ?? "nothing"}; first held [{string.Join(",", first)}]; second held [{string.Join(",", second)}]";
             Console.WriteLine(record);
+            if (observesElementsDirectly)
+            {
+                onPurpose.AssertReported(reported, thrown, "the change", 0);
+                Assert.AreEqual("1", string.Join(",", first), $"the projection whose handler throws did not ignore the change: {record}");
+                Assert.AreEqual("10", string.Join(",", second), $"the second projection did not ignore the change: {record}");
+                return;
+            }
             onPurpose.AssertReported(reported, thrown, "the change", 1);
             Assert.AreEqual("5", string.Join(",", first), $"the projection whose handler threw did not hold the change: {record}");
             Assert.AreEqual("50", string.Join(",", second), $"the second projection did not hold the change: {record}");

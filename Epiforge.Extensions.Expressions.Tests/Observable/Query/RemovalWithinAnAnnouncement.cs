@@ -58,7 +58,7 @@ public class RemovalWithinAnAnnouncement
     }
 
     /// <summary>
-    /// Characterizes an element a handler of its own announcement removes before the query hears it: observing elements directly, the query takes the announcement for one by another sender, warning once and reading every element it still holds again, where one building an observation of each does neither; either way it holds what LINQ makes of the source
+    /// An element a handler of its own announcement removes before the query hears it costs the query nothing: it neither warns nor reads the elements it still holds again, and holds what LINQ makes of the source
     /// </summary>
     [TestMethod]
     [DataRow("where", false)]
@@ -67,7 +67,7 @@ public class RemovalWithinAnAnnouncement
     [DataRow("select", true)]
     [DataRow("order by", false)]
     [DataRow("order by", true)]
-    public void AnElementRemovedByAHandlerBeforeTheQueryHearsItsAnnouncementIsTakenForAnotherSenderOnlyObservingElementsDirectly(string kind, bool observesElementsDirectly)
+    public void AnElementRemovedByAHandlerBeforeTheQueryHearsItsAnnouncementIsNotTakenForAnotherSender(string kind, bool observesElementsDirectly)
     {
         var logger = new RecordingLogger();
         var observer = new CollectionObserver(ExpressionObserverHelpers.Create(new ExpressionObserverOptions { Logger = logger, ObservesElementsDirectly = observesElementsDirectly }));
@@ -109,8 +109,8 @@ public class RemovalWithinAnAnnouncement
             var holds = held();
             Console.WriteLine($"{kind}, {(observesElementsDirectly ? "observing elements directly" : "by an observation of each")}: warnings [{warnings}], ranks read after the change {reads}, holds {holds}");
             Assert.AreEqual(expected(), holds, "the query does not hold what LINQ makes of the source once an element left within its own announcement");
-            Assert.AreEqual(observesElementsDirectly ? "Epiforge_Extensions_Expressions_ElementChangeAnnouncedByAnotherSender" : string.Empty, warnings, "the query did not warn as characterized of an element which left within its own announcement");
-            Assert.AreEqual(observesElementsDirectly ? others.Count : 0, reads, "the query did not read the elements it still holds again as characterized for an element which left within its own announcement");
+            Assert.AreEqual(string.Empty, warnings, "the query warned of an element which left within its own announcement");
+            Assert.AreEqual(0, reads, "the query read the elements it still holds again for an element which left within its own announcement");
         }
     }
 }

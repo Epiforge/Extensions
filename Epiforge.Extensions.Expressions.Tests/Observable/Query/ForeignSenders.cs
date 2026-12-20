@@ -1,7 +1,7 @@
 ﻿namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 
 /// <summary>
-/// An element which announces its changes with another object as the sender, as a proxy does which hands its handlers to the object it wraps, is held by a query observing its elements itself as by one building an observation of each, and such a query warns its observer's logger once
+/// An element which announces its changes with another object as the sender, as a proxy does which hands its handlers to the object it wraps, is not heard by a query observing its elements itself, as it is by one building an observation of each; an element which left a query but refused to let go of it changes nothing the query holds
 /// </summary>
 [TestClass]
 public class ForeignSenders
@@ -161,6 +161,9 @@ public class ForeignSenders
     static List<Proxy> Source() =>
         [new("a", 5), new("b", 1), new("c", 7), new("d", 2), new("e", 4)];
 
+    /// <summary>
+    /// A change announced with another object as the sender is held by a query building an observation of each element, and is ignored by one observing its elements itself, which holds what it held before
+    /// </summary>
     [TestMethod]
     [DataRow("where", false)]
     [DataRow("where", true)]
@@ -168,7 +171,7 @@ public class ForeignSenders
     [DataRow("select", true)]
     [DataRow("order by", false)]
     [DataRow("order by", true)]
-    public void AnElementAnnouncingWithAnotherSenderIsHeld(string kind, bool observesElementsDirectly)
+    public void AnElementAnnouncingWithAnotherSenderIsHeldOnlyWhereAnObservationOfEachIsBuilt(string kind, bool observesElementsDirectly)
     {
         var (observer, _) = Observer(observesElementsDirectly);
         var proxies = Source();
@@ -176,53 +179,21 @@ public class ForeignSenders
         using var sourceQuery = observer.ObserveReadOnlyList(source);
         using var query = Query(kind, sourceQuery);
         var held = (System.Collections.IEnumerable)query;
+        void change(Proxy proxy, int rank, string when)
+        {
+            var before = held.Cast<object>().ToList();
+            proxy.Inner.Rank = rank;
+            if (observesElementsDirectly)
+                CollectionAssert.AreEqual(before, held.Cast<object>().ToList(), $"{when}: held [{string.Join(", ", before)}], and now holds [{string.Join(", ", held.Cast<object>())}]");
+            else
+                AssertHeld(kind, source, held, when);
+        }
         AssertHeld(kind, source, held, "as built");
-        proxies[1].Inner.Rank = 9;
-        AssertHeld(kind, source, held, "after b changed");
-        proxies[0].Inner.Rank = 0;
-        AssertHeld(kind, source, held, "after a changed");
-        proxies[3].Inner.Rank = 6;
-        AssertHeld(kind, source, held, "after d changed");
+        change(proxies[1], 9, "after b changed");
+        change(proxies[0], 0, "after a changed");
+        change(proxies[3], 6, "after d changed");
         source.Add(new Proxy("f", 3));
-        source[5].Inner.Rank = 8;
-        AssertHeld(kind, source, held, "after f arrived and changed");
-    }
-
-    [TestMethod]
-    [DataRow("where")]
-    [DataRow("select")]
-    [DataRow("order by")]
-    public void AQueryObservingItsElementsItselfWarnsOnceOfAnotherSender(string kind)
-    {
-        var (observer, logger) = Observer(true);
-        var proxies = Source();
-        var source = new ObservableRangeCollection<Proxy>(proxies);
-        using var sourceQuery = observer.ObserveReadOnlyList(source);
-        using var query = Query(kind, sourceQuery);
-        Assert.AreEqual(0, logger.Warnings.Count, $"the query warned as it was built: [{string.Join(" / ", logger.Warnings.Select(warning => warning.Message))}]");
-        proxies[1].Inner.Rank = 9;
-        proxies[2].Inner.Rank = 0;
-        proxies[1].Inner.Rank = 3;
-        var warnings = logger.Warnings;
-        Assert.AreEqual(1, warnings.Count, $"the warnings were [{string.Join(" / ", warnings.Select(warning => warning.Message))}]");
-        Assert.AreEqual("Epiforge_Extensions_Expressions_ElementChangeAnnouncedByAnotherSender", warnings[0].EventId.Name);
-        StringAssert.Contains(warnings[0].Message, "Rank", "the warning did not name the query");
-    }
-
-    [TestMethod]
-    [DataRow("where")]
-    [DataRow("select")]
-    [DataRow("order by")]
-    public void AQueryBuildingAnObservationOfEachElementDoesNotWarnOfAnotherSender(string kind)
-    {
-        var (observer, logger) = Observer(false);
-        var proxies = Source();
-        var source = new ObservableRangeCollection<Proxy>(proxies);
-        using var sourceQuery = observer.ObserveReadOnlyList(source);
-        using var query = Query(kind, sourceQuery);
-        proxies[1].Inner.Rank = 9;
-        proxies[2].Inner.Rank = 0;
-        Assert.AreEqual(0, logger.Warnings.Count, $"the warnings were [{string.Join(" / ", logger.Warnings.Select(warning => warning.Message))}]");
+        change(source[5], 8, "after f arrived and changed");
     }
 
     [TestMethod]

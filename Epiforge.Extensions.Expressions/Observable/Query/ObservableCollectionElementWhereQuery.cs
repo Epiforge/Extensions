@@ -132,7 +132,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     /// </summary>
     const int owedTurn = 10;
     const int release = 3;
-    const int senderChanged = 4;
     const int sharedChanged = 5;
     const int sourceChanged = 6;
     const int sourceFaulted = 7;
@@ -196,10 +195,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     readonly ObservableCollectionQuery<TElement> source;
     ObservableQuerySubscription? sourceSubscription;
     /// <summary>
-    /// The elements which have left the query but which threw as it stopped listening to them, so that a change they announce still reaches it and is not taken for one announced by another sender, held weakly so that the query keeps none of them alive
-    /// </summary>
-    ConditionalWeakTable<object, object>? stillHeard;
-    /// <summary>
     /// The units a defect of the library left with no answer, made by the first defect
     /// </summary>
     OwedUnits? owedUnits;
@@ -208,10 +203,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     /// The elements whose occurrences are recorded but to which listening threw, listened to again as an occurrence of one next arrives, and not stopped listening to, as nothing was added
     /// </summary>
     HashSet<object>? unheard;
-    /// <summary>
-    /// Whether the query has warned that an object which is not one of its elements announced a change to it, which it does once
-    /// </summary>
-    int warnedOfAnotherSender;
 
     public override TElement this[int index]
     {
@@ -241,9 +232,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
 
     internal override bool HasIndexerPenalty =>
         true;
-
-    void IElementListenerOwner.ChangedByAnotherSender(object sender) =>
-        turn.Enter(new(senderChanged, sender, heededAlways));
 
     /// <summary>
     /// Copies what the source holds on the thread hearing it, inside its raise or under a hold of its change lock, where it is as the change being heard left it
@@ -290,11 +278,8 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
         return true;
     }
 
-    bool IElementListenerOwner.ElementChanged(object element, long wanted)
-    {
-        EnterElementChange(elementChanged, element, wanted);
-        return true;
-    }
+    void IElementListenerOwner.ElementChanged(object element, long wanted) =>
+        EnterElementChange(element, wanted);
 
     void IElementListenerOwner.ElementReheard(object element) =>
         turn.Enter(new(elementReheard, element, heededAlways));
@@ -305,7 +290,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     /// <summary>
     /// Enters a change of an element, unless the thread which has the turn is evaluating the predicate for that element for a change, in which case the evaluation is noted as having asked for another of itself, as an observation's evaluation would be
     /// </summary>
-    void EnterElementChange(int kind, object element, long wanted)
+    void EnterElementChange(object element, long wanted)
     {
         if (Volatile.Read(ref released))
             return;
@@ -314,7 +299,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
             changeTaking!.AskedByItself = true;
             return;
         }
-        turn.Enter(new(kind, element, wanted));
+        turn.Enter(new(elementChanged, element, wanted));
     }
 
     /// <summary>
@@ -477,7 +462,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
         }
         catch (Exception ex)
         {
-            OwedInterrupts.Leaf((heard: stillHeard ??= new(), element: (object)element!), static hearing => hearing.heard.AddOrUpdate(hearing.element, hearing.element));
             KeepOrReport(ref thrown, ex);
         }
     }
@@ -514,9 +498,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
 
     protected override void OnInitialization() =>
         turn.Enter(new(firstRead));
-
-    void IElementListenerOwner.SenderChanged(object sender, long wanted) =>
-        EnterElementChange(senderChanged, sender, wanted);
 
     void IElementListenerOwner.SharedChanged(long wanted) =>
         turn.Enter(new(sharedChanged, null, wanted));
@@ -556,7 +537,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
                     }
                     catch (Exception ex)
                     {
-                        OwedInterrupts.Leaf((heard: stillHeard ??= new(), element: (object)element), static hearing => hearing.heard.AddOrUpdate(hearing.element, hearing.element));
                         KeepOrReport(ref thrown, ex);
                     }
             }
@@ -672,9 +652,8 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
         switch (change.Kind)
         {
             case elementChanged:
-            case senderChanged:
             case elementReheard:
-                TakeElementChange(change.Kind, change.Target!, change.Wanted);
+                TakeElementChange(change.Target!, change.Wanted);
                 break;
             case sharedChanged:
                 TakeSharedChange(change.Wanted);
@@ -715,19 +694,13 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     }
 
     /// <summary>
-    /// Takes a change an element announced, or the element's being heard again, for its unit, unless the unit is observed apart, whose observation takes it, or its predicate does not read the member changed; an object which is not one of the elements, and is not one the query could not stop listening to, is taken as another sender, for which every unit is evaluated again, warning the observer's logger the first time
+    /// Takes a change an element announced, or the element's being heard again, for its unit, unless the unit is observed apart, whose observation takes it, or its predicate does not read the member changed; for an object which is not one of the elements there is nothing to take
     /// </summary>
-    void TakeElementChange(int kind, object element, long wanted)
+    void TakeElementChange(object element, long wanted)
     {
         if (listenedTo is not { } elements || !elements.TryGetValue(element, out var nodes) || nodes.Count == 0)
         {
             Listener.MarkRemakes(element, null);
-            if (kind == senderChanged && (stillHeard is not { } heard || !heard.TryGetValue(element, out _)))
-            {
-                if (Interlocked.Exchange(ref warnedOfAnotherSender, 1) == 0)
-                    collectionObserver.WarnElementChangeAnnouncedByAnotherSender(ToString(), element.GetType());
-                TakeSharedChange(heededAlways);
-            }
             return;
         }
         var evaluating = Listener;
@@ -1201,7 +1174,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
             }
             catch (Exception ex)
             {
-                OwedInterrupts.Leaf((heard: stillHeard ??= new(), element: (object)element), static hearing => hearing.heard.AddOrUpdate(hearing.element, hearing.element));
                 KeepOrReport(ref thrown, ex);
             }
         }

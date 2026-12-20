@@ -541,12 +541,6 @@ public class CollectionObserver :
     internal void WarnQueryOutOfStep(string query) =>
         TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_QueryOutOfStep, "{Query} found what it holds out of step with its source, which only a defect of the library can cause; it follows its source again from a copy of it at the source's next change", query);
 
-    /// <summary>
-    /// Warns that a query observing its elements itself heard a change announced by an object which is not one of its elements, naming the query and the type of that object; the query evaluates every element again for each such change
-    /// </summary>
-    internal void WarnElementChangeAnnouncedByAnotherSender(string query, Type senderType) =>
-        TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_ElementChangeAnnouncedByAnotherSender, "{Query} heard a change announced by an object of type {SenderType}, which is not one of its elements; its results stay right, since it evaluates every element again for each such change. The usual cause is an element raising PropertyChanged with another object as the sender, where it is to raise it with itself as the sender or with none; an element leaving the query while a change it announced is still on its way can also cause it", query, senderType);
-
     static bool ReadsParameter(Expression? expression) =>
         expression switch
         {

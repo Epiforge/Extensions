@@ -69,20 +69,11 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     sealed class KeyOwner(ObservableCollectionOrderByQuery<TElement> query, int keyIndex) :
         IElementListenerOwner
     {
-        bool IElementListenerOwner.ElementChanged(object element, long wanted)
-        {
-            query.EnterKeyChange(elementChanged, element, keyIndex, wanted);
-            return true;
-        }
+        void IElementListenerOwner.ElementChanged(object element, long wanted) =>
+            query.EnterKeyChange(element, keyIndex, wanted);
 
         void IElementListenerOwner.ElementReheard(object element) =>
             query.turn.Enter(new(elementReheard, element, keyIndex, heededAlways));
-
-        void IElementListenerOwner.ChangedByAnotherSender(object sender) =>
-            query.turn.Enter(new(senderChanged, sender, keyIndex, heededAlways));
-
-        void IElementListenerOwner.SenderChanged(object sender, long wanted) =>
-            query.EnterKeyChange(senderChanged, sender, keyIndex, wanted);
 
         void IElementListenerOwner.SharedChanged(long wanted) =>
             query.turn.Enter(new(sharedChanged, null, keyIndex, wanted));
@@ -171,7 +162,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     /// </summary>
     const int owedTurn = 12;
     const int release = 4;
-    const int senderChanged = 5;
     const int sharedChanged = 6;
     const int sourceChanged = 7;
     const int sourceFaulted = 8;
@@ -247,10 +237,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     readonly ObservableCollectionQuery<TElement> source;
     ObservableQuerySubscription? sourceSubscription;
     /// <summary>
-    /// The elements which have left the query but which threw as it stopped listening to them, so that a change they announce still reaches it and is not taken for one announced by another sender, held weakly so that the query keeps none of them alive
-    /// </summary>
-    ConditionalWeakTable<object, object>? stillHeard;
-    /// <summary>
     /// The first thing the take under way kept to throw once it has ended: what listening, observing, evaluating or letting go threw
     /// </summary>
     readonly QueryTurn<TurnChange> turn;
@@ -259,10 +245,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     /// </summary>
     HashSet<object>? unheard;
     UnheardLambda<TElement, IComparable>?[]? unheardLambdas;
-    /// <summary>
-    /// Whether the query has warned that an object which is not one of its elements announced a change to it, which it does once
-    /// </summary>
-    int warnedOfAnotherSender;
     int withheldOccurrences;
 
     internal readonly IReadOnlyList<(Expression<Func<TElement, IComparable>> keySelectorExpression, bool isDescending)> SelectorsAndDirections;
@@ -459,7 +441,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     /// <summary>
     /// Enters a change of an element heard by one key's listener, unless the thread which has the turn is evaluating that key of that element for a change, in which case the evaluation is noted as having asked for another of itself, as an observation's evaluation would be
     /// </summary>
-    void EnterKeyChange(int kind, object element, int keyIndex, long wanted)
+    void EnterKeyChange(object element, int keyIndex, long wanted)
     {
         if (Volatile.Read(ref released))
             return;
@@ -468,7 +450,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             changeTakings![keyIndex]!.AskedByItself = true;
             return;
         }
-        turn.Enter(new(kind, element, keyIndex, wanted));
+        turn.Enter(new(elementChanged, element, keyIndex, wanted));
     }
 
     ObservableCollectionOrderingComparer<TElement>.Entry EntryAtExcluding(int index, int excludedIndex, ref PrefixWeightedSequenceNode<ObservableCollectionOrderingComparer<TElement>.Entry> finger, ref int fingerIndex)
@@ -592,7 +574,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                 }
                 catch (Exception)
                 {
-                    OwedInterrupts.Leaf((heard: stillHeard ??= new(), element: (object)element!), static hearing => hearing.heard.AddOrUpdate(hearing.element, hearing.element));
                 }
             (unheard ??= new(ReferenceEqualityComparer.Instance)).Add(element!);
         }
@@ -1267,11 +1248,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                     if (unheard is not { } refused || !refused.Contains(entry.Element!))
                         listeners[keyIndex].StopListening(entry.Element);
                 }
-                catch
-                {
-                    OwedInterrupts.Leaf((heard: stillHeard ??= new(), element: (object)entry.Element!), static hearing => hearing.heard.AddOrUpdate(hearing.element, hearing.element));
-                    throw;
-                }
                 finally
                 {
                     listeners[keyIndex].Forget(entry);
@@ -1454,7 +1430,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             switch (change.Kind)
             {
                 case elementChanged:
-                case senderChanged:
                 case elementReheard:
                     TakeKeyChange(change.Kind, change.Target!, change.KeyIndex, change.Wanted);
                     break;
@@ -1626,19 +1601,13 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     }
 
     /// <summary>
-    /// Takes a change of one key of an element heard by its listener, or the element's being heard again: an object which is not one of the elements, and is not one the query could not stop listening to, is taken as another sender, for which that key of every element is evaluated again, warning the observer's logger the first time the query hears such a change by any of its keys
+    /// Takes a change of one key of an element heard by its listener, or the element's being heard again; for an object which is not one of the elements there is nothing to take
     /// </summary>
     void TakeKeyChange(int kind, object element, int keyIndex, long wanted)
     {
         if (element is not TElement typed || !entries.TryGetValue(typed, out var entry) || !ReferenceEquals(entry.Element, element))
         {
             keyListeners![keyIndex].MarkRemakes(element, null);
-            if (kind == senderChanged && (stillHeard is not { } heard || !heard.TryGetValue(element, out _)))
-            {
-                if (Interlocked.Exchange(ref warnedOfAnotherSender, 1) == 0)
-                    collectionObserver.WarnElementChangeAnnouncedByAnotherSender(ToString(), element.GetType());
-                TakeSharedChange(keyIndex, heededAlways);
-            }
             return;
         }
         var listener = keyListeners![keyIndex];

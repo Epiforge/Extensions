@@ -7,23 +7,9 @@ interface IElementListenerOwner :
     IHousekeepingReporter
 {
     /// <summary>
-    /// An element announced a change of a member the lambda reads; <paramref name="wanted"/> is what <see cref="ElementListener{TElement, TResult}.Heeds(object, long)"/> asks of each of the element's units. Yields <c>false</c> only where the query, not yet released, finds no element which is that object, among those it holds and those which have left it but which it could not stop listening to
+    /// An element announced a change of a member the lambda reads; <paramref name="wanted"/> is what <see cref="ElementListener{TElement, TResult}.Heeds(object, long)"/> asks of each of the element's units. An object the query does not hold when it takes the change is one which has left it or never was in it, for which it does nothing
     /// </summary>
-    bool ElementChanged(object element, long wanted);
-
-    /// <summary>
-    /// An object which is not one of the query's elements announced a change of a member the lambda reads, as an element does which hands its handlers to another object that raises <see cref="INotifyPropertyChanged.PropertyChanged"/> with itself as the sender: the query cannot tell which element changed, so it evaluates every one again, and it warns its observer's logger the first time
-    /// </summary>
-    void ChangedByAnotherSender(object sender);
-
-    /// <summary>
-    /// An element's handler heard a change of a member the lambda reads, whose sender is to be found among the query's elements and, where it is not one of them, was another sender
-    /// </summary>
-    void SenderChanged(object sender, long wanted)
-    {
-        if (!ElementChanged(sender, wanted))
-            ChangedByAnotherSender(sender);
-    }
+    void ElementChanged(object element, long wanted);
 
     /// <summary>
     /// Listening to an element succeeded after having thrown, so that every unit of it is to be evaluated again as a change of every member it has would have it evaluated, a change made while nothing listened having been announced to no one
@@ -343,10 +329,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     /// How many operands not always evaluated a unit's own word has room for the marks of, between the two bits by which it is claimed and the two highest, which are the owning query's
     /// </summary>
     const int wordCapacity = 60;
-    /// <summary>
-    /// A change an element's handler heard, whose sender is to be found among the owning query's elements, and is not one of them where an element hands its handlers to another object
-    /// </summary>
-    const int senderChanged = 4;
     const int sharedChanged = 2;
     /// <summary>
     /// A change of something units read through their links
@@ -759,9 +741,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             case elementChanged:
                 owner.ElementChanged(target!, wanted);
                 break;
-            case senderChanged:
-                owner.SenderChanged(target!, wanted);
-                break;
             case unitChanged:
                 owner.UnitChanged(target!);
                 break;
@@ -792,7 +771,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         if (sender is null)
             Enter(sharedChanged, null, always);
         else
-            Enter(senderChanged, sender, contentsWanted);
+            Enter(elementChanged, sender, contentsWanted);
     }
 
     void ElementPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -804,7 +783,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         if (sender is null)
             Enter(sharedChanged, null, always);
         else
-            Enter(senderChanged, sender, wanted);
+            Enter(elementChanged, sender, wanted);
     }
 
     /// <summary>
@@ -2217,7 +2196,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         if (listensToMembers)
             try
             {
-                Add(element!, DirectSubscriptionRegistration.PropertyChanged, elementPropertyChangedHandler ??= ElementPropertyChanged, senderChanged, element);
+                Add(element!, DirectSubscriptionRegistration.PropertyChanged, elementPropertyChangedHandler ??= ElementPropertyChanged, elementChanged, element);
             }
             catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, element))
             {
@@ -2227,9 +2206,9 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             try
             {
                 if (contents is DirectSubscriptionKind.DictionaryChanged)
-                    Add(element!, DirectSubscriptionRegistration.DictionaryChanged, elementDictionaryChangedHandler ??= ElementDictionaryChanged, senderChanged, element);
+                    Add(element!, DirectSubscriptionRegistration.DictionaryChanged, elementDictionaryChangedHandler ??= ElementDictionaryChanged, elementChanged, element);
                 else
-                    Add(element!, DirectSubscriptionRegistration.CollectionChanged, elementCollectionChangedHandler ??= ElementCollectionChanged, senderChanged, element);
+                    Add(element!, DirectSubscriptionRegistration.CollectionChanged, elementCollectionChangedHandler ??= ElementCollectionChanged, elementChanged, element);
             }
             catch (Exception ex) when (ex is not ThreadAbortException)
             {
