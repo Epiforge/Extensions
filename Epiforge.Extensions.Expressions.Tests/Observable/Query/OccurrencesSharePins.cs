@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 
 /// <summary>
-/// Every occurrence of an element in a filter or a projection shares one observation of it, and so the values it pinned, from the arrival of its first occurrence until its last leaves, including an occurrence which arrives while the element's evaluation throws ahead of what it pinned
+/// Every occurrence of an element in a filter or a projection observing its elements itself shares the values the element pinned, from the arrival of its first occurrence until its last leaves, including an occurrence which arrives while the element's evaluation throws ahead of what it pinned; one observing each element gives each occurrence an observation of its own, and so what that occurrence pinned
 /// </summary>
 [TestClass]
 public class OccurrencesSharePins
@@ -63,9 +63,7 @@ public class OccurrencesSharePins
     /// A projection gives an occurrence which arrived while the element faulted what the element's first occurrence pinned
     /// </summary>
     [TestMethod]
-    [DataRow(false, false)]
     [DataRow(false, true)]
-    [DataRow(true, false)]
     [DataRow(true, true)]
     public void AProjectionGivesEveryOccurrenceOfAnElementTheValuesItPinned(bool throughTheElement, bool observesElementsDirectly)
     {
@@ -94,9 +92,7 @@ public class OccurrencesSharePins
     /// A filter decides an occurrence which arrived while the element faulted by what the element's first occurrence pinned
     /// </summary>
     [TestMethod]
-    [DataRow(false, false)]
     [DataRow(false, true)]
-    [DataRow(true, false)]
     [DataRow(true, true)]
     public void AFilterDecidesEveryOccurrenceOfAnElementByTheValuesItPinned(bool throughTheElement, bool observesElementsDirectly)
     {
@@ -119,6 +115,39 @@ public class OccurrencesSharePins
         finally
         {
             query?.Dispose();
+            sourceQuery?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// A projection and a filter observing each element give an occurrence which arrived while the element faulted what is there to be pinned once it stops, and the element's first occurrence what it pinned before
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AQueryObservingEachElementGivesEachOccurrenceWhatItPinned(bool throughTheElement)
+    {
+        var holder = new Holder { Threshold = 9 };
+        Expression<Func<Item, int>> selector = throughTheElement ? x => 12 / (x.Rank - 3) + x.Weight : x => 12 / (x.Rank - 3) + holder.Threshold;
+        Expression<Func<Item, bool>> predicate = throughTheElement ? x => 12 / (x.Rank - 3) + x.Weight > 10 : x => 12 / (x.Rank - 3) + holder.Threshold > 10;
+        IObservableCollectionQuery<Item>? sourceQuery = null;
+        IObservableCollectionQuery<int>? projection = null;
+        IObservableCollectionQuery<Item>? filter = null;
+        try
+        {
+            var (element, other, _) = Play(holder, source =>
+            {
+                sourceQuery = Create(false).ObserveReadOnlyList(source);
+                projection = sourceQuery.ObserveSelect(selector);
+                filter = sourceQuery.ObserveWhere(predicate);
+            });
+            CollectionAssert.AreEqual(new[] { 5, throughTheElement ? 13 : 21, 11 }, projection!.ToArray(), "an occurrence of the element did not use what it pinned");
+            CollectionAssert.AreEqual(new[] { other, element }, filter!.ToArray(), "an occurrence of the element was not decided by what it pinned");
+        }
+        finally
+        {
+            filter?.Dispose();
+            projection?.Dispose();
             sourceQuery?.Dispose();
         }
     }

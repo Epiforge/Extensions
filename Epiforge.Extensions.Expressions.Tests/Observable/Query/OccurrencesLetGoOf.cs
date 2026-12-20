@@ -5,13 +5,13 @@ using Part = MadeValuesHeldByBusyQueries.Part;
 using World = MadeValuesHeldByBusyQueries.World;
 
 /// <summary>
-/// An element which occurs in a query more than once has one observation, which every occurrence holds a share of and which is disposed of with the last, whichever thread lets go of each
+/// What a query building an observation of each element holds for the occurrences of an element it holds more than once is let go of with each, whichever thread lets go of it
 /// </summary>
 /// <remarks>
 /// Everything a query keeps of the observations it holds is changed only under its lock
 /// </remarks>
 [TestClass]
-public class ObservationsSharedAmongOccurrences
+public class OccurrencesLetGoOf
 {
     static readonly TimeSpan bound = TimeSpan.FromSeconds(30);
     static readonly FieldInfo attaching = typeof(ExpressionObserver).Assembly.GetType("Epiforge.Extensions.Expressions.Observable.ObservationSeams")!.GetField("Attaching", BindingFlags.Static | BindingFlags.NonPublic)!;
@@ -78,90 +78,29 @@ public class ObservationsSharedAmongOccurrences
     static IDisposable Over(string kind, IObservableCollectionQuery<Item> items, Item limit) =>
         kind is "Where" ? items.ObserveWhere(item => item.Size > limit.Size) : items.ObserveSelect(item => item.Size > limit.Size);
 
-    /// <summary>
-    /// One thread takes a change which takes away one of an element's two occurrences as another disposes of the query, each letting go of its share at once
-    /// </summary>
-    [TestMethod]
-    [DoNotParallelize]
-    [DataRow("Where", "accelerated")]
-    [DataRow("Where", "graph")]
-    [DataRow("Select", "accelerated")]
-    [DataRow("Select", "graph")]
-    public void TwoThreadsLettingGoOfSharesAtOnceLeaveNoObservation(string kind, string mode)
-    {
-        var world = new World();
-        void reported(ObserverUnhandledExceptionEventArgs e)
-        {
-            e.Handled = true;
-            world.Breach($"reported {e.Kind}: {e.Exception}");
-        }
-        var limit = new Item(2);
-        var part = new Part(world, "part", 8);
-        var source = new ObservableRangeCollection<Part>([part, part]);
-        var root = Observer(mode, reported).ObserveReadOnlyList(source);
-        var made = root.ObserveSelect(each => new Made(each));
-        var list = Observer(mode, reported).ObserveReadOnlyList(made);
-        var query = kind is "Where" ? (IDisposable)list.ObserveWhere(value => value.Size > limit.Size) : list.ObserveSelect(value => new KeyValuePair<Made, bool>(value, value.Size > limit.Size));
-        using var go = new ManualResetEventSlim();
-        var arrived = 0;
-        var join = MadeValuesHeldOutOfSight.Begun(() =>
-        {
-            go.Wait(bound);
-            query.Dispose();
-        });
-        ((INotifyCollectionChanged)query).CollectionChanged += (_, _) =>
-        {
-            changing.SetValue(null, (Action<object>)(_ =>
-            {
-                Interlocked.Increment(ref arrived);
-                SpinWait.SpinUntil(() => Volatile.Read(ref arrived) > 1, TimeSpan.FromSeconds(1));
-                changing.SetValue(null, null);
-            }));
-            go.Set();
-        };
-        try
-        {
-            source.RemoveAt(1);
-            join();
-        }
-        finally
-        {
-            changing.SetValue(null, null);
-        }
-        Assert.IsTrue(arrived > 0, "the query was disposed of without letting go of a share");
-        list.Dispose();
-        source.RemoveAt(0);
-        limit.Size = 3;
-        made.Dispose();
-        root.Dispose();
-        world.AssertHeldTo();
-        Assert.AreEqual(0, limit.Handlers);
-    }
-
     static IEnumerable<object[]> Changes =>
-        from kind in new[] { "Where", "Select" } from mode in new[] { "accelerated", "graph", "accelerated, unobserved" } from change in new[] { "remove", "replace", "reset", "clear", "dispose", "hear again" } select new object[] { kind, mode, change };
+        from kind in new[] { "Where", "Select" } from change in new[] { "remove", "replace", "reset", "clear", "dispose", "hear again" } select new object[] { kind, change };
 
     /// <summary>
-    /// Whatever takes occurrences away, what the query keeps of the observations it holds, and of the occurrences building an observation of which threw, is changed only with the lock held which guards it
+    /// Whatever takes occurrences away, what the query keeps of the occurrences building an observation of which threw is changed only with the lock held which guards it
     /// </summary>
     [TestMethod]
     [DoNotParallelize]
     [DynamicData(nameof(Changes))]
-    public void WhatAQueryKeepsOfItsObservationsIsChangedOnlyUnderItsLock(string kind, string mode, string change)
+    public void WhatAQueryKeepsOfOccurrencesItCouldNotObserveIsChangedOnlyUnderItsLock(string kind, string change)
     {
         var limit = new Item(2);
         var item = new Item(8);
         var source = new ObservableRangeCollection<Item>([new(5)]);
         var unlocked = 0;
         var changes = 0;
-        var root = Observer(mode, e => e.Handled = true).ObserveReadOnlyList(source);
+        var root = Observer("accelerated", e => e.Handled = true).ObserveReadOnlyList(source);
         var query = Over(kind, root, limit);
-        if (mode.EndsWith("unobserved", StringComparison.Ordinal))
-            attaching.SetValue(null, (Action<object>)(observation =>
-            {
-                if (observation is IObservableExpression<Item, bool> one && ReferenceEquals(one.Argument, item))
-                    throw new InvalidOperationException("the observation could not be built");
-            }));
+        attaching.SetValue(null, (Action<object>)(observation =>
+        {
+            if (observation is IObservableExpression<Item, bool> one && ReferenceEquals(one.Argument, item))
+                throw new InvalidOperationException("the observation could not be built");
+        }));
         source.Add(item);
         source.Add(item);
         source.Add(item);

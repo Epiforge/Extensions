@@ -634,9 +634,6 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         }
     }
 
-    private protected override bool SharesElementObservations =>
-        true;
-
     private protected override List<Exception>? LetGoOfHeldForOccurrences(List<IDisposable?> leaving)
     {
         using (ObservedLock.EnterPastInterrupts(access, this, LockKind.Access))
@@ -1040,7 +1037,6 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                         }
                         resetStates.Clear();
                     }
-                    ShareAnewWithAccess();
                     memberships.Clear();
                     enumerationSnapshot = null;
                     enumerationSnapshotShared = false;

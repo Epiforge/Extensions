@@ -28,7 +28,7 @@ public class MembersWhichReadMadeValues
     /// <summary>
     /// The types only the query which made them holds, whose every read is the query's own
     /// </summary>
-    static readonly string[] heldByTheirQuery = ["ComparingDeferringDirectObservableExpression`2", "ComparingDirectObservableExpression`2", "ComparingLinkingDirectObservableExpression`2", "ElementObservationView`2", "UnheardObservation`2"];
+    static readonly string[] heldByTheirQuery = ["ComparingDeferringDirectObservableExpression`2", "ComparingDirectObservableExpression`2", "ComparingLinkingDirectObservableExpression`2", "UnheardObservation`2"];
 
     public sealed class Holder(Part held) :
         INotifyPropertyChanged

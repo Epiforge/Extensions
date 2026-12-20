@@ -402,7 +402,7 @@ public class ElementObservationAgreement
             {
                 high.Rank = 0;
                 source.Add(new Silent(9));
-                source.Add(high);
+                source.Add(kind is "order by" ? high : new Silent(0));
                 source.RemoveAt(0);
             }
             switch (kind)

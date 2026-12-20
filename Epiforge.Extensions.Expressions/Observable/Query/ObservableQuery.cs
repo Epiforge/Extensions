@@ -317,14 +317,6 @@ abstract class ObservableQuery :
     object? childrenAccess;
 #endif
     protected readonly CollectionObserver collectionObserver;
-    /// <summary>
-    /// The observation an occurrence of each element still to arrive would share, by the expression and the element, where the query shares them; read and written with the query's access held
-    /// </summary>
-    Dictionary<(Expression Expression, object Argument), SharedElementObservation>? elementObservations;
-    /// <summary>
-    /// The share of each observation the query shares, by the observation, which the occurrence it was built for holds as itself; those of occurrences which left as the source was read again are here until they are let go of, and no longer in <see cref="elementObservations"/>
-    /// </summary>
-    Dictionary<IObservableExpression, SharedElementObservation>? elementObservationShares;
     NotificationDeferralState? deferralState;
     /// <summary>
     /// Whether <see cref="SetBackedPropertyPastAThrow{T}"/> is storing a property, for <see cref="OnPropertyChanging(PropertyChangingEventArgs)"/> to keep what a handler throws until it has
@@ -675,8 +667,7 @@ abstract class ObservableQuery :
         var state = Volatile.Read(ref deferralState) is { Depth: > 0 } deferring ? deferring : null;
         if (state is not null)
         {
-            if ((disposable is IHeldForOccurrence ? disposable : LetGoWithAccess(disposable, out _)) is { } deferred)
-                (state.Leaving ??= []).Add(deferred);
+            (state.Leaving ??= []).Add(disposable);
             return;
         }
         ExceptionDispatchInfo? thrown = null;
@@ -796,22 +787,6 @@ abstract class ObservableQuery :
             var engine = collectionObserver.Engine;
             var refusedBefore = engine.SourceNotifications.RefusalMark;
             var directRefusedBefore = engine.DirectSubscriptions.RefusalMark;
-            var shares = SharesElementObservations && !typeof(TArgument).IsValueType && argument is not null;
-            if (shares && elementObservations is { } held && held.TryGetValue((expression, argument!), out var share))
-            {
-                ++share.Uses;
-                var shared = (IObservableExpression<TArgument, TResult>)share.Observation;
-                try
-                {
-                    TryAgainRefusedThrough(shared, refusedBefore, directRefusedBefore);
-                }
-                catch
-                {
-                    LetsGoOf(share);
-                    throw;
-                }
-                return new ElementObservationView<TArgument, TResult>(this, share, shared);
-            }
             var observation = collectionObserver.ExpressionObserver.ObserveWithoutOptimization(expression, argument);
             try
             {
@@ -822,21 +797,9 @@ abstract class ObservableQuery :
                 observation.Dispose();
                 throw;
             }
-            if (shares)
-            {
-                var built = new SharedElementObservation(observation, (expression, argument!));
-                (elementObservations ??= new(ElementObservationKeyComparer.Instance)).Add(built.Key, built);
-                (elementObservationShares ??= new(ReferenceEqualityComparer.Instance)).Add(observation, built);
-            }
             return observation;
         }
     }
-
-    /// <summary>
-    /// Gets whether the query shares one observation of an element among the element's occurrences, as a query keeping something for each occurrence does, so that they share one evaluation and the values it pinned from the arrival of the first until the last leaves, the first holding the observation itself and each other a view of it which announces to it in turn; a query keeping one entry for an element observes it once anyway
-    /// </summary>
-    private protected virtual bool SharesElementObservations =>
-        false;
 
     /// <summary>
     /// Lets go of whatever of the specified the query held for an occurrence, entering the query's lock for all of it at once, past interrupts, and leaves in the place of each what is left of it to be disposed of, yielding whatever was thrown, so that it keeps none of the others from being let go of and is reported once the lock has been let go; done by a query which holds anything so
@@ -858,61 +821,14 @@ abstract class ObservableQuery :
     }
 
     /// <summary>
-    /// Changes what the query keeps of something it lets go of, with the query's lock held, yielding what is left to be disposed of, if anything, which nothing the query keeps knows of any longer, so that it can be disposed of once the lock has been released: of an occurrence sharing an observation, the observation where it held the last share, and of anything the query does not share, that itself; whatever is thrown meanwhile is handed to the caller rather than thrown
+    /// Changes what the query keeps of something it lets go of, with the query's lock held, yielding what is left to be disposed of, if anything, which nothing the query keeps knows of any longer, so that it can be disposed of once the lock has been released; whatever is thrown meanwhile is handed to the caller rather than thrown
     /// </summary>
     IDisposable? LetGoWithAccess(IDisposable disposable, out Exception? thrown)
     {
         if (disposable is IHeldForOccurrence held)
             return held.LetGo(out thrown);
         thrown = null;
-        return elementObservationShares is not { } shares || disposable is not IObservableExpression observation || !shares.TryGetValue(observation, out var share) || LetsGoOf(share) ? disposable : null;
-    }
-
-    /// <summary>
-    /// Has no occurrence still to arrive join an observation the query shares as it is, with the query's lock held, as the source is read again and every element arrives anew; what each occurrence which is leaving holds of one is let go of as ever, which can be after they have arrived
-    /// </summary>
-    private protected void ShareAnewWithAccess() =>
-        elementObservations?.Clear();
-
-    /// <summary>
-    /// Lets go of one share of an observation the query shares, with the query's lock held, yielding whether it was the last, in which case the query forgets the observation, which is then to be disposed of
-    /// </summary>
-    internal bool LetsGoOf(SharedElementObservation share)
-    {
-        var uses = share.Uses - 1;
-        ElementObservationSeams.Changing?.Invoke(this);
-        share.Uses = uses;
-        if (uses > 0)
-            return false;
-        if (elementObservations!.TryGetValue(share.Key, out var joinable) && ReferenceEquals(joinable, share))
-            elementObservations.Remove(share.Key);
-        elementObservationShares!.Remove(share.Observation);
-        return true;
-    }
-
-    /// <summary>
-    /// An observation the query shares among an element's occurrences, what it is held under, and how many occurrences hold it
-    /// </summary>
-    internal sealed class SharedElementObservation(IObservableExpression observation, (Expression Expression, object Argument) key)
-    {
-        public readonly (Expression Expression, object Argument) Key = key;
-        public readonly IObservableExpression Observation = observation;
-        public int Uses = 1;
-    }
-
-    /// <summary>
-    /// Compares what an element's observation is held under: the expression and the element each by reference, an element being one instance
-    /// </summary>
-    sealed class ElementObservationKeyComparer :
-        IEqualityComparer<(Expression Expression, object Argument)>
-    {
-        public static readonly ElementObservationKeyComparer Instance = new();
-
-        public bool Equals((Expression Expression, object Argument) x, (Expression Expression, object Argument) y) =>
-            ReferenceEquals(x.Expression, y.Expression) && ReferenceEquals(x.Argument, y.Argument);
-
-        public int GetHashCode((Expression Expression, object Argument) obj) =>
-            HashCode.Combine(RuntimeHelpers.GetHashCode(obj.Expression), RuntimeHelpers.GetHashCode(obj.Argument));
+        return disposable;
     }
 
     /// <summary>

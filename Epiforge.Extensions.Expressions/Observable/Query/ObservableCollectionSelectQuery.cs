@@ -591,18 +591,15 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
         return nodes;
     }
 
-    /// <summary>
-    /// Observes the source, taking what the elements announced as it was observed before subscribing to it, so that a throw in either leaves the query holding nothing and subscribed to nothing
-    /// </summary>
-    private protected override bool SharesElementObservations =>
-        true;
-
     private protected override List<Exception>? LetGoOfHeldForOccurrences(List<IDisposable?> leaving)
     {
         using (ObservedLock.EnterPastInterrupts(access, this, LockKind.Access))
             return LetGoOfHeldForOccurrencesWithAccess(leaving);
     }
 
+    /// <summary>
+    /// Observes the source, taking what the elements announced as it was observed before subscribing to it, so that a throw in either leaves the query holding nothing and subscribed to nothing
+    /// </summary>
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
@@ -690,7 +687,6 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
             }
             states.Clear();
         }
-        ShareAnewWithAccess();
         positions.Clear();
         InvalidateEnumerationSnapshotWithAccess();
         FaultList? faultList = null;

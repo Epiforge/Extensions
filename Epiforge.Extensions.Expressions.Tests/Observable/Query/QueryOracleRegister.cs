@@ -95,11 +95,11 @@ public class QueryOracleRegister
         };
 
     /// <summary>
-    /// The ordinary subject holds what it is owed: its divergence was removed when every occurrence of an element came to share one observation of it, and so its pins
+    /// The ordinary subject observes each occurrence, so that one arriving after the captured value moved pins it as it is then
     /// </summary>
     [TestMethod]
     public void O2ASecondOccurrenceAfterAMoveIsEvaluatedApartByTheOrdinarySubject() =>
-        AssertGreen(SecondOccurrenceAfterAMove(), false);
+        AssertRed(SecondOccurrenceAfterAMove(), false, "rest: state");
 
     /// <summary>
     /// The direct subject holds what it is owed: its divergence was removed when the lambda was admitted to direct element observation
@@ -318,11 +318,11 @@ public class QueryOracleRegister
             new(OracleActionKind.Insert, 1, 0));
 
     /// <summary>
-    /// The ordinary subject holds what it is owed: its divergence was removed when every occurrence of an element came to share one observation of it, and so one evaluation
+    /// The ordinary subject observes each occurrence, so that one arriving after the member moved unheard reads it as it is then
     /// </summary>
     [TestMethod]
     public void O2ASecondOccurrenceAfterADriftIsEvaluatedApartByTheOrdinarySubject() =>
-        AssertGreen(SecondOccurrenceAfterADrift(), false);
+        AssertRed(SecondOccurrenceAfterADrift(), false, "rest: state");
 
     /// <summary>
     /// The direct subject, which observes an element apart for a lambda reading a member nothing is heard to change, holds what it is owed: its divergence was removed when every occurrence of an element came to share one observation of it, and so one evaluation
@@ -734,7 +734,7 @@ public class QueryOracleRegister
     [DataRow(OracleOperator.Where, 568, 17, "holder 0; t0 0, t1 1, t2 0, t3 0", "holder 0; t0 0, t1 1, t2 0, t3 1")]
     [DataRow(OracleOperator.Where, 603, 8, "holder 0; t0 0, t1 1, t2 0, t3 0", "holder 0; t0 0, t1 1, t2 0, t3 1")]
     [DataRow(OracleOperator.Where, 629, 33, "holder 0; t0 0, t1 1, t2 0, t3 0", "holder 0; t0 0, t1 1, t2 0, t3 1")]
-    [DataRow(OracleOperator.Select, 567, 21, "holder 0; t0 1, t1 0, t2 0, t3 1", "holder 0; t0 1, t1 0, t2 0, t3 1")]
+    [DataRow(OracleOperator.Select, 567, 21, "holder 0; t0 1, t1 0, t2 0, t3 1", "holder 0; t0 1, t1 1, t2 0, t3 1")]
     [DataRow(OracleOperator.Select, 906, 17, "holder 0; t0 0, t1 0, t2 0, t3 0", "holder 0; t0 1, t1 0, t2 1, t3 0")]
     public void ABasePinsSeedPastTheArbitersKeepsAHandlerNoReadNeedsOnTheOrdinarySubject(OracleOperator @operator, int seed, int step, string direct, string ordinary)
     {
