@@ -25,7 +25,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     }
 
     /// <summary>
-    /// A change entered in the query's turn, whole from the moment it is heard: what it is, the element, unit or sender it concerns with what it asks of each unit, the source's change, a copy of the source the hearing thread made, or the source's fault the hearing thread read
+    /// A change entered in the query's turn, whole from the moment it is heard: what it is, the element, unit or object read through links it concerns with what it asks of each unit, the source's change, a copy of the source the hearing thread made, or the source's fault the hearing thread read
     /// </summary>
     internal readonly struct TurnChange(int kind, object? target = null, long wanted = 0, NotifyCollectionChangedEventArgs? sourceChange = null, TElement[]? copy = null, Exception? fault = null)
     {
