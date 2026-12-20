@@ -18,10 +18,9 @@ enum DirectSubscriptionRegistration
 /// </remarks>
 sealed class DirectSubscriptionAttachment
 {
-    internal DirectSubscriptionAttachment(DirectObservableExpression observation, DirectSubscriptionKind kind, string? propertyName, bool forcesNotification, byte group, bool fences, long remakeBits)
+    internal DirectSubscriptionAttachment(DirectObservableExpression observation, DirectSubscriptionKind kind, string? propertyName, bool forcesNotification, byte group, long remakeBits)
     {
         RemakeBits = remakeBits;
-        Fences = fences;
         ForcesNotification = forcesNotification;
         Group = group;
         Kind = kind;
@@ -29,10 +28,6 @@ sealed class DirectSubscriptionAttachment
         PropertyName = propertyName;
     }
 
-    /// <summary>
-    /// Whether each handler fences before it reads what an attaching thread writes, so that of a thread changing the source and a thread attaching to it at once, one sees the other's write; an observer used on one thread need not pay for it
-    /// </summary>
-    internal readonly bool Fences;
     internal readonly bool ForcesNotification;
     /// <summary>
     /// The bits of the held slots of the observation a notification makes again, which are those of the site the attachment was made for
@@ -103,8 +98,6 @@ sealed class DirectSubscriptionAttachment
 
     void SourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (Fences)
-            Interlocked.MemoryBarrier();
         if (Source is DirectSubscriptionSource shared)
         {
             shared.SourceCollectionChanged(sender, e);
@@ -117,8 +110,6 @@ sealed class DirectSubscriptionAttachment
 
     void SourceDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e)
     {
-        if (Fences)
-            Interlocked.MemoryBarrier();
         if (Source is DirectSubscriptionSource shared)
         {
             shared.SourceDictionaryChanged(sender, e);
@@ -134,8 +125,6 @@ sealed class DirectSubscriptionAttachment
     /// </remarks>
     void SourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (Fences)
-            Interlocked.MemoryBarrier();
         if (Source is DirectSubscriptionSource shared)
         {
             shared.SourcePropertyChanged(sender, e);
@@ -528,7 +517,7 @@ sealed class DirectSubscriptionRegistry
     internal OwedWork Owed { get; init; } = new(new(null));
 
     /// <summary>
-    /// Whether an attachment fences once it is listed, before the observation reads its source, as its handlers fence before they read the list
+    /// Whether an attachment fences once it is listed, before the observation reads its source, so that a change the source made visible before raising it is either heard by the attachment or read by the observation; an observer used on one thread need not pay for it
     /// </summary>
     readonly bool fences;
     /// <summary>
@@ -652,7 +641,7 @@ sealed class DirectSubscriptionRegistry
     internal DirectSubscriptionAttachment AttachRemaking(object source, DirectSubscriptionKind kind, string? propertyName, DirectObservableExpression observation, bool forcesNotification, byte group, long remakeBits)
     {
         Owed.TryAgain();
-        var attachment = new DirectSubscriptionAttachment(observation, kind, propertyName, forcesNotification, group, fences, remakeBits);
+        var attachment = new DirectSubscriptionAttachment(observation, kind, propertyName, forcesNotification, group, remakeBits);
         DirectSubscriptionSource? heardAtLast = null;
         using (ObservedLock.Enter(registrationsAccess, null, LockKind.Registry))
         {

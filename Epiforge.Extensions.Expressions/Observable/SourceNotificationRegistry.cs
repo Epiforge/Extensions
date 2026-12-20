@@ -66,10 +66,9 @@ class SourceNotificationAttachment
 sealed class SourceNotificationOwner :
     SourceNotificationAttachment
 {
-    internal SourceNotificationOwner(object source, SourceNotificationKind kind, Action<object?, EventArgs> handler, ObservableExpression node, bool fences) :
+    internal SourceNotificationOwner(object source, SourceNotificationKind kind, Action<object?, EventArgs> handler, ObservableExpression node) :
         base(handler, node)
     {
-        this.fences = fences;
         this.kind = kind;
         this.source = source;
         Owner = this;
@@ -156,10 +155,6 @@ sealed class SourceNotificationOwner :
         NotifyAttachments(source, e, ahead);
     }
 
-    /// <summary>
-    /// Whether each handler fences before it reads the list an attaching thread writes, so that of a thread changing the source and a thread attaching to it at once, one sees the other's write; an observer used on one thread need not pay for it
-    /// </summary>
-    readonly bool fences;
     readonly SourceNotificationKind kind;
     SourceNotificationAttachment last;
     readonly object source;
@@ -299,26 +294,14 @@ sealed class SourceNotificationOwner :
         }
     }
 
-    void SourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (fences)
-            Interlocked.MemoryBarrier();
+    void SourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
         NotifyAttachments(sender, e);
-    }
 
-    void SourceDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e)
-    {
-        if (fences)
-            Interlocked.MemoryBarrier();
+    void SourceDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e) =>
         NotifyAttachments(sender, e);
-    }
 
-    internal void SourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (fences)
-            Interlocked.MemoryBarrier();
+    internal void SourcePropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         NotifyAttachments(sender, e);
-    }
 }
 
 sealed class SourceNotificationRegistry
@@ -396,7 +379,7 @@ sealed class SourceNotificationRegistry
     }
 
     /// <summary>
-    /// Whether an attachment fences once it is listed, before the node reads its source, as the source's handlers fence before they read the list
+    /// Whether an attachment fences once it is listed, before the node reads its source, so that a change the source made visible before raising it is either heard by the attachment or read by the node; an observer used on one thread need not pay for it
     /// </summary>
     readonly bool fences;
 #if IS_NET_9_0_OR_GREATER
@@ -511,7 +494,7 @@ sealed class SourceNotificationRegistry
                 owners.TryGetValue(key, out owner);
             if (owner is null)
             {
-                owner = new SourceNotificationOwner(source, kind, handler, node, fences);
+                owner = new SourceNotificationOwner(source, kind, handler, node);
                 try
                 {
                     owner.Register();

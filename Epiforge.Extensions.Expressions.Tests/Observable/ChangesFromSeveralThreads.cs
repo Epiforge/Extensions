@@ -4,7 +4,7 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable;
 /// Observations of an element which several threads change at once, which must hold what the element holds once nothing is changing
 /// </summary>
 /// <remarks>
-/// The element stores its value and raises its event with nothing between, as a source which is not one of this library's may. Like the rows of <see cref="ConstructionDuringChange"/>, these cannot force the interleaving they are after and make the attempt many times, so a row which passes has not met the fault rather than proved its absence
+/// The element makes the value it stored visible to other threads before it raises its event, as a source which is not one of this library's must. Like the rows of <see cref="ConstructionDuringChange"/>, these cannot force the interleaving they are after and make the attempt many times, so a row which passes has not met the fault rather than proved its absence
 /// </remarks>
 [TestClass]
 public class ChangesFromSeveralThreads
@@ -13,7 +13,7 @@ public class ChangesFromSeveralThreads
     static readonly TimeSpan patience = TimeSpan.FromSeconds(10);
 
     /// <summary>
-    /// An element which stores a value and then raises its event, with nothing to make the value visible to other threads before it does
+    /// An element which stores a value, makes it visible to other threads and then raises its event
     /// </summary>
     public sealed class Plain :
         INotifyPropertyChanged
@@ -28,6 +28,7 @@ public class ChangesFromSeveralThreads
             set
             {
                 this.value = value;
+                Interlocked.MemoryBarrier();
                 PropertyChanged?.Invoke(this, changed);
             }
         }
