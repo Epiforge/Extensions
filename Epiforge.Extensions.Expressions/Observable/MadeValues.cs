@@ -149,7 +149,16 @@ sealed class MadeValues(ExpressionObserver? observer)
     /// </summary>
     internal void Touch()
     {
-        if (ObserverReports.IsInside && ObserverReports.IsFirstTouchOf(this))
+        if (ObserverReports.IsInside)
+            TouchInside();
+    }
+
+    /// <summary>
+    /// Counts the calling thread as <see cref="Touch"/> does, where it is known to be inside a call into the library
+    /// </summary>
+    internal void TouchInside()
+    {
+        if (ObserverReports.IsFirstTouchOf(this))
             Interlocked.Add(ref state, arrival);
     }
 

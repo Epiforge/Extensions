@@ -24,32 +24,40 @@ static class ObserverReportSeams
 /// </remarks>
 readonly ref struct ObserverReports
 {
+    /// <summary>
+    /// What a thread keeps until its outermost call into the library ends, in one object, so that a scope which keeps nothing finds that out in one read of the thread
+    /// </summary>
+    sealed class UntilTheEnd
+    {
+        /// <summary>
+        /// The reports made on the thread and not raised yet
+        /// </summary>
+        internal List<ObserverUnhandledExceptionEventArgs>? Kept;
+        /// <summary>
+        /// What is to be done once the thread is inside no call into the library and holds none of its locks
+        /// </summary>
+        internal Queue<CarriedWork>? Outside;
+        /// <summary>
+        /// The engines whose made values the thread is counted as holding, until it leaves its outermost call into the library holding none of its locks
+        /// </summary>
+        internal readonly List<MadeValues> Touched = [];
+    }
+
     [ThreadStatic]
     static int depth;
-    [ThreadStatic]
-    static List<ObserverUnhandledExceptionEventArgs>? kept;
     /// <summary>
     /// How many of the library's locks the thread holds, a report being kept until it holds none, so that no handler of a report runs under one
     /// </summary>
     [ThreadStatic]
     static int locksHeld;
-    /// <summary>
-    /// What is to be done once the thread is inside no call into the library and holds none of its locks
-    /// </summary>
     [ThreadStatic]
-    static Queue<CarriedWork>? outside;
+    static UntilTheEnd? untilTheEnd;
 
     /// <summary>
     /// Gets whether the thread holds a lock of the library, under which nothing made again runs consumer code
     /// </summary>
     internal static bool HoldsLock =>
         locksHeld != 0;
-
-    /// <summary>
-    /// The engines whose made values the thread is counted as holding, until it leaves its outermost call into the library holding none of its locks
-    /// </summary>
-    [ThreadStatic]
-    static List<MadeValues>? touched;
 
     /// <summary>
     /// Gets whether the thread is inside a call into the library or holds one of its locks
@@ -61,16 +69,15 @@ readonly ref struct ObserverReports
     /// Determines whether the call into the library the thread is inside has touched an engine, which therefore counts the thread
     /// </summary>
     internal static bool Counts(MadeValues values) =>
-        touched is not null && touched.Contains(values);
+        untilTheEnd is { } ending && ending.Touched.Contains(values);
 
     /// <summary>
     /// Notes that the call into the library the thread is inside touches an engine, yielding whether it is the first time
     /// </summary>
     internal static bool IsFirstTouchOf(MadeValues values)
     {
-        if (touched is null)
-            touched = [];
-        else if (touched.Count > 0 && (ReferenceEquals(touched[0], values) || touched.Contains(values)))
+        var touched = (untilTheEnd ??= new()).Touched;
+        if (touched.Count > 0 && (ReferenceEquals(touched[0], values) || touched.Contains(values)))
             return false;
         touched.Add(values);
         return true;
@@ -81,8 +88,9 @@ readonly ref struct ObserverReports
     /// </summary>
     internal static void Reads(MadeValues values)
     {
-        MadeValuesSeams.Read?.Invoke(touched is { Count: > 0 });
-        if (touched is { } counting)
+        var counting = untilTheEnd?.Touched;
+        MadeValuesSeams.Read?.Invoke(counting is { Count: > 0 });
+        if (counting is not null)
             for (var i = 0; i < counting.Count; ++i)
                 values.AddReader(counting[i]);
     }
@@ -91,36 +99,40 @@ readonly ref struct ObserverReports
     /// Has something done once the thread, which holds a lock of the library, is inside no call into the library and holds none of its locks
     /// </summary>
     internal static void DoOutside(CarriedWork work) =>
-        (outside ??= new()).Enqueue(work);
+        ((untilTheEnd ??= new()).Outside ??= new()).Enqueue(work);
 
     /// <summary>
     /// Does what was left to be done outside every call and lock, none of which throws here, and disposes of the made values nothing holds once the thread does not, then raises every report kept on the thread and sets again the interrupt it is owed
     /// </summary>
     static void Leave()
     {
-        if (outside is { Count: > 0 } || touched is { Count: > 0 })
+        if (untilTheEnd is { } ending)
         {
-            ++depth;
-            try
+            var touched = ending.Touched;
+            if (touched.Count > 0 || ending.Outside is { Count: > 0 })
             {
-                while (true)
-                    if (outside is { Count: > 0 } left)
-                        left.Dequeue().Do();
-                    else if (touched is { Count: > 0 } leaving)
-                    {
-                        var values = leaving[^1];
-                        leaving.RemoveAt(leaving.Count - 1);
-                        values.Leave();
-                    }
-                    else
-                        break;
+                ++depth;
+                try
+                {
+                    while (true)
+                        if (ending.Outside is { Count: > 0 } left)
+                            left.Dequeue().Do();
+                        else if (touched.Count > 0)
+                        {
+                            var values = touched[^1];
+                            touched.RemoveAt(touched.Count - 1);
+                            values.Leave();
+                        }
+                        else
+                            break;
+                }
+                finally
+                {
+                    --depth;
+                }
             }
-            finally
-            {
-                --depth;
-            }
+            RaiseKept(ending);
         }
-        RaiseKept();
         OwedInterrupts.Settle();
     }
 
@@ -144,7 +156,7 @@ readonly ref struct ObserverReports
     internal static void Begin(MadeValues? values)
     {
         ++depth;
-        values?.Touch();
+        values?.TouchInside();
     }
 
     /// <summary>
@@ -242,16 +254,22 @@ readonly ref struct ObserverReports
     /// <summary>
     /// Raises every report kept on the thread, and every one made while doing so, in the order they were made
     /// </summary>
-    [SuppressMessage("Code Analysis", "CA1508: Avoid dead conditional code", Justification = "raising a report can make another, which assigns the field, and the analyzer cannot see that")]
     internal static void RaiseKept()
     {
-        while (kept is { Count: > 0 } raising)
+        if (untilTheEnd is { } ending)
+            RaiseKept(ending);
+    }
+
+    [SuppressMessage("Code Analysis", "CA1508: Avoid dead conditional code", Justification = "raising a report can make another, which assigns the field, and the analyzer cannot see that")]
+    static void RaiseKept(UntilTheEnd ending)
+    {
+        while (ending.Kept is { Count: > 0 } raising)
         {
-            kept = null;
+            ending.Kept = null;
             for (var i = 0; i < raising.Count; ++i)
                 Raise(raising[i]);
             raising.Clear();
-            kept ??= raising;
+            ending.Kept ??= raising;
         }
     }
 
@@ -278,6 +296,6 @@ readonly ref struct ObserverReports
             Raise(e);
             return;
         }
-        (kept ??= []).Add(e);
+        ((untilTheEnd ??= new()).Kept ??= []).Add(e);
     }
 }

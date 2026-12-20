@@ -561,15 +561,15 @@ class DirectObservableExpression<TArgument, TResult> :
         Volatile.Write(ref notificationPending, false);
 
     /// <summary>
-    /// What few observations need: the handlers of <see cref="INotifyDisposing.Disposing"/> and <see cref="INotifyDisposed.Disposed"/>, and what a query, or the listener of one, built the observation for; made the first time one is needed, so that an observation needing none of them costs one reference
+    /// What few observations need: the handlers of <see cref="INotifyDisposing.Disposing"/> and <see cref="INotifyDisposed.Disposed"/>, and what a source threw as a site was attached to it; made the first time one is needed, with what the observation was built for, so that an observation needing none of them costs one reference
     /// </summary>
     sealed class Rarely
     {
         internal EventHandler[]? Disposed;
         internal EventHandler[]? Disposing;
-        internal IHousekeepingReporter? Reporter;
+        internal IHousekeepingReporter? Reporter { get; init; }
         /// <summary>
-        /// What a source of a value type threw as a site was attached to it, its hash code or its equality, which the observation holds as its fault for as long as it lives rather than evaluating; kept here, since only an observation a query builds or one whose source threw needs it
+        /// What a source of a value type threw as a site was attached to it, its hash code or its equality, which the observation holds as its fault for as long as it lives rather than evaluating; kept here, since only an observation whose source threw needs it
         /// </summary>
         internal Exception? IdentityFault;
     }
@@ -578,7 +578,7 @@ class DirectObservableExpression<TArgument, TResult> :
     /// Gets whether a source of a value type threw as a site was attached to it, so that the observation holds that as its fault rather than evaluating
     /// </summary>
     private protected bool IdentityFaulted =>
-        Volatile.Read(ref rarely)?.IdentityFault is not null;
+        NeededRarely?.IdentityFault is not null;
 
     private protected override void HoldIdentityFault(Exception thrown)
     {
@@ -586,14 +586,27 @@ class DirectObservableExpression<TArgument, TResult> :
         Evaluation = (thrown, defaultResult);
     }
 
-    Rarely? rarely = BuildingFor.Owner is { } building ? new() { Reporter = building } : null;
+    /// <summary>
+    /// What a query, or the listener of one, built the observation for, or <c>null</c> where the consumer's own code did; or, once anything in <see cref="Rarely"/> is needed, that, which then holds the former, so that an observation a query builds costs no object for it
+    /// </summary>
+    object? reporterOrRarely = BuildingFor.Owner;
+
+    Rarely? NeededRarely =>
+        Volatile.Read(ref reporterOrRarely) as Rarely;
+
+    /// <summary>
+    /// Gets what a query, or the listener of one, built the observation for, or <c>null</c> where the consumer's own code did
+    /// </summary>
+    IHousekeepingReporter? BuiltFor =>
+        Volatile.Read(ref reporterOrRarely) switch { Rarely made => made.Reporter, var held => (IHousekeepingReporter?)held };
 
     Rarely MakeRarely()
     {
-        if (Volatile.Read(ref rarely) is { } made)
+        var held = Volatile.Read(ref reporterOrRarely);
+        if (held is Rarely made)
             return made;
-        Interlocked.CompareExchange(ref rarely, new(), null);
-        return rarely!;
+        var making = new Rarely { Reporter = (IHousekeepingReporter?)held };
+        return ReferenceEquals(Interlocked.CompareExchange(ref reporterOrRarely, making, held), held) ? making : NeededRarely!;
     }
 
     event EventHandler? INotifyDisposed.Disposed
@@ -601,7 +614,7 @@ class DirectObservableExpression<TArgument, TResult> :
         add => EventHandlers.Add(ref MakeRarely().Disposed, value);
         remove
         {
-            if (Volatile.Read(ref rarely) is { } made)
+            if (NeededRarely is { } made)
                 EventHandlers.Remove(ref made.Disposed, value);
         }
     }
@@ -611,7 +624,7 @@ class DirectObservableExpression<TArgument, TResult> :
         add => EventHandlers.Add(ref MakeRarely().Disposing, value);
         remove
         {
-            if (Volatile.Read(ref rarely) is { } made)
+            if (NeededRarely is { } made)
                 EventHandlers.Remove(ref made.Disposing, value);
         }
     }
@@ -626,7 +639,7 @@ class DirectObservableExpression<TArgument, TResult> :
         using var call = OwedInterrupts.ThrowFree(this, "a disposal");
         using var reports = new ObserverReports(observer.Engine.Values);
         var e = EventArgs.Empty;
-        if (Volatile.Read(ref rarely) is { } before)
+        if (NeededRarely is { } before)
             EventHandlers.Raise(Volatile.Read(ref before.Disposing), this, e, this);
         if (evaluator.IsShared)
             Dispose();
@@ -641,7 +654,7 @@ class DirectObservableExpression<TArgument, TResult> :
                 var (kind, subject) = HousekeepingFaults.RoleOf(ex, ObserverFaultKind.LibraryDefect);
                 ReportsHousekeeping(ex, kind, subject);
             }
-        if (IsDisposed && Volatile.Read(ref rarely) is { } after)
+        if (IsDisposed && NeededRarely is { } after)
             EventHandlers.Raise(Volatile.Read(ref after.Disposed), this, e, this);
         call.Done();
     }
@@ -765,13 +778,13 @@ class DirectObservableExpression<TArgument, TResult> :
         ReportsHousekeeping(exception, kind, subject);
 
     public override IHousekeepingReporter? HousekeepingReporter =>
-        evaluator.IsShared ? base.HousekeepingReporter : Volatile.Read(ref rarely)?.Reporter ?? this;
+        evaluator.IsShared ? base.HousekeepingReporter : BuiltFor ?? this;
 
     public override bool ReportsHousekeeping(Exception exception, ObserverFaultKind kind, object? subject)
     {
         if (evaluator.IsShared)
             return base.ReportsHousekeeping(exception, kind, subject);
-        if (Volatile.Read(ref rarely)?.Reporter is { } building)
+        if (BuiltFor is { } building)
             building.ReportHousekeeping(exception, kind, subject);
         else
             observer.Report(exception, kind, subject, this);
