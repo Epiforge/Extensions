@@ -361,8 +361,7 @@ sealed class DirectSubscriptionSource
     }
 }
 
-sealed class DirectSubscriptionRegistry :
-    IFirstListening
+sealed class DirectSubscriptionRegistry
 {
     sealed class KeyComparer :
         IEqualityComparer<(object Source, DirectSubscriptionRegistration Registration)>
@@ -378,9 +377,6 @@ sealed class DirectSubscriptionRegistry :
 
     internal DirectSubscriptionRegistry(bool fences) =>
         this.fences = fences;
-
-    void IFirstListening.Paid() =>
-        Interlocked.Decrement(ref unsettled);
 
     internal static void Register(object source, DirectSubscriptionRegistration registration, Delegate handler)
     {
@@ -511,7 +507,7 @@ sealed class DirectSubscriptionRegistry :
             return;
         }
         if (fences)
-            FirstListening.Added(null);
+            Interlocked.MemoryBarrier();
         if (refusal is not null)
             Report(refusal, reading);
         record.HeardAtLast(null);
@@ -535,10 +531,6 @@ sealed class DirectSubscriptionRegistry :
     /// Whether an attachment fences once it is listed, before the observation reads its source, as its handlers fence before they read the list
     /// </summary>
     readonly bool fences;
-    /// <summary>
-    /// How many registrations of a first handler with a source's event have yet to have the barrier they owe put, so that while any has, an attachment joining a registration puts one of its own before its observation reads the source
-    /// </summary>
-    int unsettled;
     /// <summary>
     /// What each object and event is registered through: the handler of the one attachment registered for itself, or the shared registration once there is more than one
     /// </summary>
@@ -661,7 +653,6 @@ sealed class DirectSubscriptionRegistry :
     {
         Owed.TryAgain();
         var attachment = new DirectSubscriptionAttachment(observation, kind, propertyName, forcesNotification, group, fences, remakeBits);
-        var registered = false;
         DirectSubscriptionSource? heardAtLast = null;
         using (ObservedLock.Enter(registrationsAccess, null, LockKind.Registry))
         {
@@ -689,8 +680,6 @@ sealed class DirectSubscriptionRegistry :
             if (existing is null)
             {
                 var handler = attachment.CreateHandler(registration);
-                if (fences)
-                    Interlocked.Increment(ref unsettled);
                 try
                 {
                     Register(source, registration, handler);
@@ -705,12 +694,9 @@ sealed class DirectSubscriptionRegistry :
                         record.Attach(attachment);
                         Hold(valueSources, hash, valued).Add(record);
                     }
-                    registered = true;
                 }
                 catch (Exception ex) when (ex is not ThreadAbortException && (OwedInterrupts.Owe(ex) || observation.ReportsHousekeeping(ex)))
                 {
-                    if (fences)
-                        Interlocked.Decrement(ref unsettled);
                     var record = new DirectSubscriptionSource(source, registration, handler) { Refused = true, Hash = hash };
                     Refuse(record, ex, observation.LastingReporter);
                     record.Attach(attachment);
@@ -720,42 +706,27 @@ sealed class DirectSubscriptionRegistry :
                         Hold(valueSources, hash, valued).Add(record);
                     ++refusedSources;
                 }
-                catch
-                {
-                    if (fences)
-                        Interlocked.Decrement(ref unsettled);
-                    throw;
-                }
             }
             else if (existing is DirectSubscriptionSource shared)
             {
                 shared.Attach(attachment);
                 if (shared.IsToBeTriedAgain)
-                {
-                    if (fences)
-                        Interlocked.Increment(ref unsettled);
                     try
                     {
                         shared.Register();
-                        registered = true;
                         heardAtLast = shared;
                         --refusedSources;
                     }
                     catch (Exception ex) when (ex is not ThreadAbortException && (OwedInterrupts.Owe(ex) || observation.ReportsHousekeeping(ex)))
                     {
-                        if (fences)
-                            Interlocked.Decrement(ref unsettled);
                         Refuse(shared, ex, observation.LastingReporter);
                         heardAtLast = shared;
                     }
                     catch
                     {
-                        if (fences)
-                            Interlocked.Decrement(ref unsettled);
                         shared.Detach(attachment);
                         throw;
                     }
-                }
             }
             else
             {
@@ -768,16 +739,7 @@ sealed class DirectSubscriptionRegistry :
             }
         }
         if (fences)
-        {
             Interlocked.MemoryBarrier();
-            if (registered)
-            {
-                if (FirstListening.Added(this))
-                    Interlocked.Decrement(ref unsettled);
-            }
-            else if (Volatile.Read(ref unsettled) > 0)
-                FirstListening.Added(null);
-        }
         heardAtLast?.HeardAtLast(attachment);
         return attachment;
     }

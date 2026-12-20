@@ -666,7 +666,6 @@ class DirectObservableExpression<TArgument, TResult> :
         try
         {
             MarkRemakes();
-            FirstListening.Settle();
             var value = evaluator.Evaluate(argument, state);
             if (!IsCurrentResult(value))
                 Evaluation = (null, Box(value));
@@ -1036,7 +1035,6 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
                 MarkLinksUnreached();
                 Array.Clear(state, evaluator.ReachedOffset, evaluator.DeferredGroupCount);
                 MarkRemakes();
-                FirstListening.Settle();
                 interrupted = EvaluatingFor.Begin(state, this);
                 var value = evaluator.Evaluate(argument, state);
                 EvaluatingFor.End(state, interrupted);
@@ -1088,7 +1086,6 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
                 MarkLinksUnreached();
                 Array.Clear(state, evaluator.ReachedOffset, evaluator.DeferredGroupCount);
                 MarkRemakes();
-                FirstListening.Settle();
                 interrupted = EvaluatingFor.Begin(state, this);
                 var value = evaluator.Evaluate(argument, state);
                 EvaluatingFor.End(state, interrupted);

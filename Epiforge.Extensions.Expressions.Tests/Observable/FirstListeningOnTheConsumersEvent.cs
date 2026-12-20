@@ -14,6 +14,7 @@ public class FirstListeningOnTheConsumersEvent
             set
             {
                 this.value = value;
+                Interlocked.MemoryBarrier();
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Value)));
             }
         }

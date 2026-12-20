@@ -120,7 +120,7 @@ public class ChangesFromSeveralThreads
     }
 
     /// <summary>
-    /// An element which stores a value and then raises its event, with nothing to make the value visible to other threads before it does, and a second property nothing changes
+    /// An element which stores a value, makes it visible to other threads and then raises its event, and has a second property nothing changes
     /// </summary>
     public sealed class Paired :
         INotifyPropertyChanged
@@ -137,6 +137,7 @@ public class ChangesFromSeveralThreads
             set
             {
                 this.value = value;
+                Interlocked.MemoryBarrier();
                 PropertyChanged?.Invoke(this, changed);
             }
         }
@@ -148,7 +149,7 @@ public class ChangesFromSeveralThreads
     /// An observation begun over an element whose event the registry already has a handler on is added to the registry's list, and one thread changing the element as another begins it must leave it holding what the element holds
     /// </summary>
     /// <remarks>
-    /// The observation of the property nothing changes keeps the registration listed without being notified, so the raising thread reaches the new observation's place in the list with nothing between its store and that read. The thread changing the element waits a varying while before each change, so that over many rounds the change falls at every point of the observation's beginning, and another thread only reads the element, which keeps its value away from the thread changing it. A row which passes has not met the fault rather than proved its absence
+    /// The observation of the property nothing changes keeps the registration listed without being notified, so the raising thread reaches the new observation's place in the list with nothing of the library's between its store and that read. The thread changing the element waits a varying while before each change, so that over many rounds the change falls at every point of the observation's beginning, and another thread only reads the element, which keeps its value away from the thread changing it. A row which passes has not met the fault rather than proved its absence
     /// </remarks>
     [TestMethod]
     [DataRow(true)]

@@ -165,10 +165,6 @@ sealed class SourceNotificationOwner :
     readonly object source;
 
     internal int Live;
-    /// <summary>
-    /// Whether this registered the first handler with its source's event and the barrier that registration owes has yet to be put, so that an attachment joining it from another thread puts one of its own; the graph reads each source as it attaches to it, so the barrier is put as the attachment is made, before that read
-    /// </summary>
-    internal volatile bool Unsettled;
 
     internal (object Source, SourceNotificationKind Kind) Key =>
         (source, kind);
@@ -393,7 +389,7 @@ sealed class SourceNotificationRegistry
             return;
         }
         if (fences)
-            Interlocked.MemoryBarrierProcessWide();
+            Interlocked.MemoryBarrier();
         if (refusal is not null)
             DirectSubscriptionRegistry.Report(refusal, reading);
         owner.HeardAtLast(null);
@@ -491,8 +487,6 @@ sealed class SourceNotificationRegistry
     {
         Owed.TryAgain();
         SourceNotificationAttachment attachment;
-        SourceNotificationOwner? registered = null;
-        SourceNotificationOwner? joinedUnsettled = null;
         SourceNotificationOwner? heardAtLast = null;
         using (ObservedLock.Enter(ownersAccess, null, LockKind.Registry))
         {
@@ -517,15 +511,13 @@ sealed class SourceNotificationRegistry
                 owners.TryGetValue(key, out owner);
             if (owner is null)
             {
-                owner = new SourceNotificationOwner(source, kind, handler, node, fences) { Unsettled = fences };
+                owner = new SourceNotificationOwner(source, kind, handler, node, fences);
                 try
                 {
                     owner.Register();
-                    registered = owner;
                 }
                 catch (Exception ex) when (ex is not ThreadAbortException && (OwedInterrupts.Owe(ex) || node.ReportsHousekeeping(ex)))
                 {
-                    owner.Unsettled = false;
                     Refuse(owner, ex, node.LastingReporter);
                     ++refusedOwners;
                 }
@@ -545,38 +537,24 @@ sealed class SourceNotificationRegistry
                 if (owner.IsToBeTriedAgain)
                     try
                     {
-                        owner.Unsettled = fences;
                         owner.Register();
-                        registered = owner;
                         heardAtLast = owner;
                         --refusedOwners;
                     }
                     catch (Exception ex) when (ex is not ThreadAbortException && (OwedInterrupts.Owe(ex) || node.ReportsHousekeeping(ex)))
                     {
-                        owner.Unsettled = false;
                         Refuse(owner, ex, node.LastingReporter);
                         heardAtLast = owner;
                     }
                     catch
                     {
-                        owner.Unsettled = false;
                         owner.Detach(attachment);
                         throw;
                     }
-                else if (owner.Unsettled)
-                    joinedUnsettled = owner;
             }
         }
         if (fences)
-        {
             Interlocked.MemoryBarrier();
-            if (registered is not null || joinedUnsettled is not null)
-            {
-                Interlocked.MemoryBarrierProcessWide();
-                if (registered is not null)
-                    registered.Unsettled = false;
-            }
-        }
         heardAtLast?.HeardAtLast(attachment);
         return attachment;
     }

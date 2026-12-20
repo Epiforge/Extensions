@@ -370,7 +370,6 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
 
     void Take(TChange change, EvaluationLink? line, bool isCallers, ref ExceptionDispatchInfo? thrown)
     {
-        using var listening = FirstListening.Begin();
         var kept = EvaluationLine.BeginTake(line);
         try
         {

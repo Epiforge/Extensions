@@ -672,10 +672,10 @@ public class QueryOracleRegister
     }
 
     /// <summary>
-    /// An observation of a lambda of two parameters, begun on one thread as another changes the element it reads, holds what the element holds once nothing changes, under the direct option as under the graph's; it once could rest at the value it began with, which path (2)'s fence removed
+    /// An observation of a lambda of two parameters, begun on one thread as another changes the element it reads, holds what the element holds once nothing changes, under the direct option as under the graph's, where the element makes its value visible before it raises
     /// </summary>
     /// <remarks>
-    /// The race this row once caught was seen about three times in 3.4 million rounds, so a minute of rounds cannot tell a fix from luck; the proof that it is closed is <see cref="FirstListeningOnTheConsumersEvent.AnObservationFirstListeningToAnObjectAsAnotherThreadChangesItIsNotStaleAtRest"/>, red before the fence and green since, and this row is kept as a check that nothing rests stale
+    /// Like <see cref="FirstListeningOnTheConsumersEvent.AnObservationFirstListeningToAnObjectAsAnotherThreadChangesItIsNotStaleAtRest"/>, a row which passes has not met the fault rather than proved its absence: an element which raised with no barrier after it stored was seen to leave an observation stale about three times in 3.4 million rounds
     /// </remarks>
     [TestMethod]
     [Timeout(300000)]

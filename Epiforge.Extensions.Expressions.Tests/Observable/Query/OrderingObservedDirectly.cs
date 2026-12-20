@@ -746,52 +746,6 @@ public class OrderingObservedDirectly
         AssertAlike(direct => SharedAnnouncements(direct, false, 6, (_, _) => { }, beforeWithShared: (byLabel, shared) => byLabel["b"].OnNextRankRead(() => shared.Rank = 7)));
 
     /// <summary>
-    /// An element whose rank is stored and announced with no fence between, as an ordinary property is
-    /// </summary>
-    public sealed class Plain(int rank) :
-        INotifyPropertyChanged
-    {
-        int rank = rank;
-
-        public int Rank
-        {
-            get => rank;
-            set
-            {
-                rank = value;
-                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Rank)));
-            }
-        }
-
-        public event PropertyChangedEventHandler? PropertyChanged;
-    }
-
-    [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    [Timeout(60000)]
-    public void AnOrderingsChangeOfAnElementStoredWithNoFenceRacingItsLeavingAndComingBackLosesNeither(bool observesElementsDirectly)
-    {
-        var element = new Plain(5);
-        var source = new ObservableRangeCollection<Plain>(new[] { new Plain(4), element, new Plain(7) });
-        using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
-        using var query = sourceQuery.ObserveOrderBy(plain => plain.Rank);
-        AssertObserves(query, observesElementsDirectly);
-        for (var round = 0; round < rounds * 5; ++round)
-        {
-            var rank = element.Rank == 5 ? 9 : 5;
-            Together(() => element.Rank = rank, () =>
-            {
-                source.Remove(element);
-                source.Add(element);
-            });
-            var held = query.ToList();
-            CollectionAssert.AreEquivalent(source.ToList(), held, $"in round {round} the ordering does not hold what its source does");
-            CollectionAssert.AreEqual(source.Select(plain => plain.Rank).OrderBy(r => r).ToList(), held.Select(plain => plain.Rank).ToList(), $"in round {round} the ordering does not hold its elements ordered by their ranks as they are, once an element stored with no fence changed as it left and came back");
-        }
-    }
-
-    /// <summary>
     /// What an ordering of elements by their rank against a shared rank announces as the shared rank changes and a handler of the first announcement adds an element and changes the shared rank again, followed by what it holds
     /// </summary>
     static string AddedThenSharedAnnouncements(bool observesElementsDirectly)

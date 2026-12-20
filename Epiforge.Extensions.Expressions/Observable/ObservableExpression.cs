@@ -716,7 +716,6 @@ abstract class ObservableExpression :
     internal void Initialize()
     {
         using var reports = new ObserverReports(observer.Engine.Values);
-        var listening = FirstListening.Begin();
         var owner = Environment.CurrentManagedThreadId << ownerShift;
         Volatile.Write(ref evaluating, owner | initializing);
         try
@@ -728,20 +727,12 @@ abstract class ObservableExpression :
             ExceptionDispatchInfo? discarded = null;
             TakeKept(ref discarded);
             Abandon();
-            listening.Dispose();
             throw;
         }
         ExceptionDispatchInfo? thrown = null;
         TakeKept(ref thrown);
         observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionInitialized, "Initialized observation of {Expression}", Expression);
-        try
-        {
-            Relinquish(owner, thrown);
-        }
-        finally
-        {
-            listening.Dispose();
-        }
+        Relinquish(owner, thrown);
     }
 
     /// <summary>

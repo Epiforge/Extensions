@@ -52,7 +52,7 @@ sealed class ObservableConstantExpression(ExpressionObserver observer, ConstantE
             throw;
         }
         if (observer.IsThreadSafe)
-            Interlocked.MemoryBarrierProcessWide();
+            Interlocked.MemoryBarrier();
     }
 
     void Hear()

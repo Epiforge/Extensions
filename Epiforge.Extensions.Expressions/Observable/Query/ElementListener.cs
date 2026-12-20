@@ -1650,7 +1650,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
                 }
             }
             if (added && engine.IsThreadSafe)
-                FirstListening.Added(null);
+                Interlocked.MemoryBarrier();
         }
         on.TargetHolderAt[pin] = held.Holders.Count;
         held.Holders.Add((on, pin));
@@ -1869,7 +1869,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     TResult EvaluateWithin(object?[] state, TElement element, object unit, out Exception? fault, out bool reachedBeyond, out bool subscribed, Taking? releasing)
     {
         ElementListenerSeams.Evaluating?.Invoke(element);
-        FirstListening.Settle();
         BeginEvaluation(state, releasing);
         var kept = true;
         var record = evaluator.RecordCount == 0 ? null : RecordOf(unit, out kept);
@@ -2226,7 +2225,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
                 throw;
             }
         if (engine.IsThreadSafe)
-            FirstListening.Added(null);
+            Interlocked.MemoryBarrier();
     }
 
     /// <summary>
@@ -2456,7 +2455,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             return false;
         }
         if (engine.IsThreadSafe)
-            FirstListening.Added(null);
+            Interlocked.MemoryBarrier();
         return true;
     }
 
@@ -2665,7 +2664,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         }
         (baseTargets ??= []).Add((target, kind, added));
         if (engine.IsThreadSafe)
-            FirstListening.Added(null);
+            Interlocked.MemoryBarrier();
         return true;
     }
 
@@ -2933,7 +2932,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
                 if (!adds)
                     return;
                 if (listener.Engine.IsThreadSafe)
-                    FirstListening.Added(null);
+                    Interlocked.MemoryBarrier();
                 listener.Enter(changeKind, changeTarget, always);
                 return;
             }
