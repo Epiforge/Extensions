@@ -79,7 +79,6 @@ public class ConsumersCodeResumedInline
     [DataRow("a report's handler", KindsOfThread.ItsOwn)]
     [DataRow("a report's handler", KindsOfThread.ThePools)]
     [DataRow("a report's handler on the pool", KindsOfThread.ThePools)]
-    [DataRow("a deadlock's handler", KindsOfThread.ThePools)]
     [DataRow("a logger", KindsOfThread.ThePools)]
     [DataRow("an eventual query's callback", KindsOfThread.ThePools)]
     public void AMethodResumedInsideWhatTheLibraryCallsHasItsInterruptGivenBackOrReported(string resumedBy, string thread) =>
@@ -164,10 +163,6 @@ public class ConsumersCodeResumedInline
             case "a report's handler on the pool":
                 eventual.CollectionChanged += (_, _) => throw new FormatException();
                 source.Add(2);
-                break;
-            case "a deadlock's handler":
-                calling.QueriesDeadlocked += (_, _) => complete();
-                HandOff(() => typeof(CollectionObserver).GetMethod("OnQueriesDeadlocked", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(calling, [null]));
                 break;
             case "a logger":
                 var logger = (Microsoft.Extensions.Logging.ILogger)Activator.CreateInstance(library.GetType("Epiforge.Extensions.Expressions.Observable.GuardedLogger")!, new Completing(complete))!;

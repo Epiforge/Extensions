@@ -9,7 +9,7 @@ namespace Epiforge.Extensions.Expressions.Observable;
 public enum ObserverFaultKind
 {
     /// <summary>
-    /// A handler of an event of an observation, a query or an observer, which was called and threw; the handlers after it were still called. Consumer code is code the library called and does not own, whether the consumer's own or a dependency's; the kind names where the library's boundary was crossed, not who wrote the code
+    /// A handler of an event of an observation or a query, which was called and threw; the handlers after it were still called. Consumer code is code the library called and does not own, whether the consumer's own or a dependency's; the kind names where the library's boundary was crossed, not who wrote the code
     /// </summary>
     ConsumerHandler,
 

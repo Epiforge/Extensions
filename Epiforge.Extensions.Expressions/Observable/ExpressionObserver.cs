@@ -474,9 +474,6 @@ public class ExpressionObserver :
     ILogger? ILockOwner.DeadlockLogger =>
         TraceLogger;
 
-    Query.CollectionObserver? ILockOwner.DeadlockObserver =>
-        null;
-
     bool ILockOwner.WaitsPastInterrupts =>
         true;
 

@@ -3,7 +3,6 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 /// <inheritdoc/>
 public class CollectionObserver :
     ICollectionObserver,
-    IHandlerFaultReporter,
     IHousekeepingReporter,
     ILockOwner
 {
@@ -40,47 +39,11 @@ public class CollectionObserver :
     ILogger? ILockOwner.DeadlockLogger =>
         TraceLogger;
 
-    CollectionObserver? ILockOwner.DeadlockObserver =>
-        this;
-
     bool ILockOwner.WaitsPastInterrupts =>
         false;
 
     /// <summary>
-    /// Occurs when threads are found waiting in a cycle for locks of the library, at least one of them a lock of a query this observer made, each thread holding the lock the one before it waits for; it is raised on the thread pool, once for each such cycle, while the threads in it go on waiting, since the library cannot free them without leaving what they were doing half done
-    /// </summary>
-    /// <remarks>
-    /// Every handler is called whatever one of them throws, and what a handler throws is reported on <see cref="UnhandledException"/> as <see cref="ObserverFaultKind.ConsumerHandler"/>, naming no query
-    /// </remarks>
-    public event EventHandler<QueriesDeadlockedEventArgs>? QueriesDeadlocked
-    {
-        add => EventHandlers.Add(ref queriesDeadlocked, value);
-        remove => EventHandlers.Remove(ref queriesDeadlocked, value);
-    }
-
-    EventHandler<QueriesDeadlockedEventArgs>[]? queriesDeadlocked;
-
-    internal void OnQueriesDeadlocked(QueriesDeadlockedEventArgs e)
-    {
-        if (Volatile.Read(ref queriesDeadlocked) is not { } handlers)
-            return;
-        foreach (var handler in handlers)
-            try
-            {
-                using (OwedInterrupts.BeginConsumersCode())
-                    handler(this, e);
-            }
-            catch (Exception ex) when (ex is not ThreadAbortException)
-            {
-                Report(ex, ObserverFaultKind.ConsumerHandler, handler.Target, null);
-            }
-    }
-
-    void IHandlerFaultReporter.ReportHandlerFault(Exception exception, Delegate handler) =>
-        Report(exception, ObserverFaultKind.ConsumerHandler, handler.Target, null);
-
-    /// <summary>
-    /// Occurs when a query this observer made, or this observer, catches an exception rather than let it leave a change, or makes one to report a condition: a handler of the query's events which threw, or of <see cref="QueriesDeadlocked"/>, whose report names no query; the disposal of a value it let go of; an event accessor of an object it listens to; the synchronization context or callback a synchronizing query was given, which threw as the query delivered to it; a defect of the library; the query out of step with its source; or a chain of handlers' changes past the library's bound, each reported as its <see cref="ObserverFaultKind"/>; it is raised once for each exception, once the call into the library on which it arose has returned, and an exception no handler marks as handled is thrown on the thread pool
+    /// Occurs when a query this observer made, or this observer, catches an exception rather than let it leave a change, or makes one to report a condition: a handler of the query's events which threw; the disposal of a value it let go of; an event accessor of an object it listens to; the synchronization context or callback a synchronizing query was given, which threw as the query delivered to it; a defect of the library; the query out of step with its source; or a chain of handlers' changes past the library's bound, each reported as its <see cref="ObserverFaultKind"/>; it is raised once for each exception, once the call into the library on which it arose has returned, and an exception no handler marks as handled is thrown on the thread pool
     /// </summary>
     public event EventHandler<CollectionObserverUnhandledExceptionEventArgs>? UnhandledException;
 

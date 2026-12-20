@@ -156,9 +156,6 @@ abstract class ObservableExpression :
     ILogger? ILockOwner.DeadlockLogger =>
         observer.TraceLogger;
 
-    Query.CollectionObserver? ILockOwner.DeadlockObserver =>
-        null;
-
     bool ILockOwner.WaitsPastInterrupts =>
         true;
     readonly FastEqualityComparer resultEqualityComparer;

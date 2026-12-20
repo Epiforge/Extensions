@@ -490,9 +490,6 @@ abstract class ObservableQuery :
     internal void ReportHandlerFault(Exception exception, object? subject, IObservableQuery handle) =>
         collectionObserver.Report(exception, ObserverFaultKind.ConsumerHandler, subject, handle);
 
-    CollectionObserver? ILockOwner.DeadlockObserver =>
-        collectionObserver;
-
     bool ILockOwner.WaitsPastInterrupts =>
         HasTurn;
 

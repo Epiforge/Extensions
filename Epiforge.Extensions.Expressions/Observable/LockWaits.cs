@@ -6,7 +6,7 @@ namespace Epiforge.Extensions.Expressions.Observable;
 static class LockWaits
 {
     /// <summary>
-    /// A cycle found, as the references and numbers read while the table was held, described and delivered on the thread pool so that no code the library does not own runs on a thread of the cycle or under the table's lock
+    /// A cycle found, as the references and numbers read while the table was held, described and written to the log on the thread pool so that no code the library does not own runs on a thread of the cycle or under the table's lock
     /// </summary>
     sealed class Cycle(int[] threadIds, string?[] threadNames, ILockOwner?[] owners, LockKind[] kinds)
     {
@@ -39,26 +39,19 @@ static class LockWaits
 
         internal void Publish()
         {
-            var threads = new Query.DeadlockedThread[threadIds.Length];
+            var threads = new string[threadIds.Length];
             for (var i = 0; i < threads.Length; ++i)
             {
                 var held = i == 0 ? threads.Length - 1 : i - 1;
-                threads[i] = new Query.DeadlockedThread(threadIds[i], threadNames[i], Describe(kinds[held], owners[held]), Describe(kinds[i], owners[i]));
+                threads[i] = $"thread {threadIds[i]}{(threadNames[i] is { } name ? $" ({name})" : string.Empty)} holds {Describe(kinds[held], owners[held])} and waits for {Describe(kinds[i], owners[i])}";
             }
-            var e = new Query.QueriesDeadlockedEventArgs(threads);
+            var cycle = string.Join("; ", threads);
             var loggers = new List<ILogger>();
-            var observers = new List<Query.CollectionObserver>();
             foreach (var owner in owners)
-            {
                 if (owner?.DeadlockLogger is { } logger && !loggers.Exists(known => ReferenceEquals(known, logger)))
                     loggers.Add(logger);
-                if (owner?.DeadlockObserver is { } observer && !observers.Exists(known => ReferenceEquals(known, observer)))
-                    observers.Add(observer);
-            }
             foreach (var logger in loggers)
-                logger.LogCritical(EventIds.Epiforge_Extensions_Expressions_QueriesDeadlocked, "Threads are deadlocked on locks of the library, each waiting for a lock the next holds: {Cycle}", e.ToString());
-            foreach (var observer in observers)
-                observer.OnQueriesDeadlocked(e);
+                logger.LogCritical(EventIds.Epiforge_Extensions_Expressions_QueriesDeadlocked, "Threads are deadlocked on locks of the library, each waiting for a lock the next holds: {Cycle}", cycle);
         }
 
         /// <summary>
