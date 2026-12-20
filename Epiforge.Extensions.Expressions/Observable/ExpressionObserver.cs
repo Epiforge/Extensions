@@ -1356,7 +1356,7 @@ public class ExpressionObserver :
         using var call = OwedInterrupts.ThrowFree(null, "a make");
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
-        var parameterReplacedExpression = ReplaceParameters(lambdaExpression, arguments);
+        var parameterReplacedExpression = ByRefLikeRefusal.Refused(ReplaceParameters(lambdaExpression, arguments));
         return Observe<TResult>(arguments, parameterReplacedExpression, building);
     }
 
@@ -1369,7 +1369,7 @@ public class ExpressionObserver :
         using var call = OwedInterrupts.ThrowFree(null, "a make");
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
-        var parameterReplacedExpression = ExpressionObserver.ReplaceParametersWithoutOptimization(lambdaExpression, arguments);
+        var parameterReplacedExpression = ByRefLikeRefusal.Refused(ExpressionObserver.ReplaceParametersWithoutOptimization(lambdaExpression, arguments));
         return Observe<TResult>(arguments, parameterReplacedExpression, building);
     }
 
@@ -1393,7 +1393,7 @@ public class ExpressionObserver :
         using var building = new BuildingObservation();
         if (Engine.DirectObservation<TArgument, TResult>(expression, argument, true) is { } direct)
             return building.Reported(this, direct);
-        var parameterReplacedExpression = ReplaceParameters(expression, argument);
+        var parameterReplacedExpression = ByRefLikeRefusal.Refused(ReplaceParameters(expression, argument));
         return building.Reported(this, new ScopedObservableExpression<TArgument, TResult>(this, parameterReplacedExpression!, GetObservableExpression(parameterReplacedExpression!, false), argument));
     }
 
@@ -1407,7 +1407,7 @@ public class ExpressionObserver :
         using var building = new BuildingObservation();
         if (Engine.DirectObservation<TArgument, TResult>(expression, argument, false) is { } direct)
             return building.Reported(this, direct);
-        var parameterReplacedExpression = ExpressionObserver.ReplaceParametersWithoutOptimization(expression, argument);
+        var parameterReplacedExpression = ByRefLikeRefusal.Refused(ExpressionObserver.ReplaceParametersWithoutOptimization(expression, argument));
         return building.Reported(this, new ScopedObservableExpression<TArgument, TResult>(this, parameterReplacedExpression!, GetObservableExpression(parameterReplacedExpression!, false), argument));
     }
 
@@ -1422,7 +1422,7 @@ public class ExpressionObserver :
         using var call = OwedInterrupts.ThrowFree(null, "a make");
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
-        var parameterReplacedExpression = ReplaceParameters(expression, argument1, argument2);
+        var parameterReplacedExpression = ByRefLikeRefusal.Refused(ReplaceParameters(expression, argument1, argument2));
         return Observe<TArgument1, TArgument2, TResult>(argument1, argument2, parameterReplacedExpression, building);
     }
 
@@ -1434,7 +1434,7 @@ public class ExpressionObserver :
         using var call = OwedInterrupts.ThrowFree(null, "a make");
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
-        var parameterReplacedExpression = ExpressionObserver.ReplaceParametersWithoutOptimization(expression, argument1, argument2);
+        var parameterReplacedExpression = ByRefLikeRefusal.Refused(ExpressionObserver.ReplaceParametersWithoutOptimization(expression, argument1, argument2));
         return Observe<TArgument1, TArgument2, TResult>(argument1, argument2, parameterReplacedExpression, building);
     }
 
@@ -1449,7 +1449,7 @@ public class ExpressionObserver :
         using var call = OwedInterrupts.ThrowFree(null, "a make");
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
-        var parameterReplacedExpression = ReplaceParameters(expression, argument1, argument2, argument3);
+        var parameterReplacedExpression = ByRefLikeRefusal.Refused(ReplaceParameters(expression, argument1, argument2, argument3));
         return Observe<TArgument1, TArgument2, TArgument3, TResult>(argument1, argument2, argument3, parameterReplacedExpression, building);
     }
 
@@ -1461,7 +1461,7 @@ public class ExpressionObserver :
         using var call = OwedInterrupts.ThrowFree(null, "a make");
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
-        var parameterReplacedExpression = ExpressionObserver.ReplaceParametersWithoutOptimization(expression, argument1, argument2, argument3);
+        var parameterReplacedExpression = ByRefLikeRefusal.Refused(ExpressionObserver.ReplaceParametersWithoutOptimization(expression, argument1, argument2, argument3));
         return Observe<TArgument1, TArgument2, TArgument3, TResult>(argument1, argument2, argument3, parameterReplacedExpression, building);
     }
 
