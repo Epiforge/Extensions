@@ -99,6 +99,18 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         }
     }
 
+    sealed class CachedUsingSynchronizationCallbackQueryEqualityComparer :
+        IEqualityComparer<(object context, CollectionSynchronizationCallback synchronizationCallback)>
+    {
+        public static CachedUsingSynchronizationCallbackQueryEqualityComparer Default { get; } = new();
+
+        public bool Equals((object context, CollectionSynchronizationCallback synchronizationCallback) x, (object context, CollectionSynchronizationCallback synchronizationCallback) y) =>
+            ReferenceEquals(x.context, y.context) && x.synchronizationCallback == y.synchronizationCallback;
+
+        public int GetHashCode([DisallowNull] (object context, CollectionSynchronizationCallback synchronizationCallback) obj) =>
+            System.HashCode.Combine(RuntimeHelpers.GetHashCode(obj.context), obj.synchronizationCallback);
+    }
+
     #endregion Cache Comparers
 
     /// <summary>
@@ -171,6 +183,10 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     /// The name a collection gives its indexer when it announces that the elements it holds have changed
     /// </summary>
     const string indexerPropertyName = "Item[]";
+    /// <summary>
+    /// Tells apart the elements this query is asked to append or prepend, so that a query built for one is handed out for another only where the two are one: each object by itself where elements are references, and by value where they are not
+    /// </summary>
+    static readonly IEqualityComparer<TElement> elementIdentity = typeof(TElement).IsValueType ? EqualityComparer<TElement>.Default : (IEqualityComparer<TElement>)(object)ReferenceEqualityComparer.Instance;
     static readonly PropertyChangedEventArgs operationFaultPropertyChangedEventArgs = new(nameof(OperationFault));
     static readonly PropertyChangingEventArgs operationFaultPropertyChangingEventArgs = new(nameof(OperationFault));
 
@@ -1038,7 +1054,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
-            if ((caches.AppendQueries ??= []).TryGetValue(element, out appendQuery!))
+            if ((caches.AppendQueries ??= new(elementIdentity)).TryGetValue(element, out appendQuery!))
             {
                 ++appendQuery.Observations;
                 return appendQuery.AsScoped();
@@ -1050,7 +1066,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
-            if (!(caches.AppendQueries ??= []).TryGetValue(element, out appendQuery!))
+            if (!(caches.AppendQueries ??= new(elementIdentity)).TryGetValue(element, out appendQuery!))
             {
                 caches.AppendQueries.Add(element, built);
                 built.IsCached = true;
@@ -1210,7 +1226,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         ObservableCollectionConcatQuery<TElement> concatQuery;
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            if ((cachedConcatQueries ??= []).TryGetValue(second, out concatQuery!))
+            if ((cachedConcatQueries ??= new(ReferenceEqualityComparer.Instance)).TryGetValue(second, out concatQuery!))
             {
                 ++concatQuery.Observations;
                 return concatQuery.AsScoped();
@@ -1221,7 +1237,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         built.Initialize();
         using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
-            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedConcatQueries ??= [], second, out var exists);
+            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedConcatQueries ??= new(ReferenceEqualityComparer.Instance), second, out var exists);
             if (!exists)
             {
                 cached = built;
@@ -1693,7 +1709,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
-            if ((caches.PrependQueries ??= []).TryGetValue(element, out prependQuery!))
+            if ((caches.PrependQueries ??= new(elementIdentity)).TryGetValue(element, out prependQuery!))
             {
                 ++prependQuery.Observations;
                 return prependQuery.AsScoped();
@@ -1705,7 +1721,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
-            if (!(caches.PrependQueries ??= []).TryGetValue(element, out prependQuery!))
+            if (!(caches.PrependQueries ??= new(elementIdentity)).TryGetValue(element, out prependQuery!))
             {
                 caches.PrependQueries.Add(element, built);
                 built.IsCached = true;
@@ -2056,7 +2072,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
-            if ((caches.UsingSynchronizationCallbackQueries ??= []).TryGetValue(key, out usingSynchronizationCallbackQuery!))
+            if ((caches.UsingSynchronizationCallbackQueries ??= new(CachedUsingSynchronizationCallbackQueryEqualityComparer.Default)).TryGetValue(key, out usingSynchronizationCallbackQuery!))
             {
                 ++usingSynchronizationCallbackQuery.Observations;
                 return usingSynchronizationCallbackQuery.AsScoped();
@@ -2068,7 +2084,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
-            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSynchronizationCallbackQueries ??= [], key, out var exists);
+            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSynchronizationCallbackQueries ??= new(CachedUsingSynchronizationCallbackQueryEqualityComparer.Default), key, out var exists);
             if (!exists)
             {
                 cached = built;
@@ -2091,7 +2107,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
-            if ((caches.UsingSynchronizationCallbackEventuallyQueries ??= []).TryGetValue(key, out usingSynchronizationCallbackEventuallyQuery!))
+            if ((caches.UsingSynchronizationCallbackEventuallyQueries ??= new(CachedUsingSynchronizationCallbackQueryEqualityComparer.Default)).TryGetValue(key, out usingSynchronizationCallbackEventuallyQuery!))
             {
                 ++usingSynchronizationCallbackEventuallyQuery.Observations;
                 return usingSynchronizationCallbackEventuallyQuery.AsScoped();
@@ -2103,7 +2119,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
-            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSynchronizationCallbackEventuallyQueries ??= [], key, out var exists);
+            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSynchronizationCallbackEventuallyQueries ??= new(CachedUsingSynchronizationCallbackQueryEqualityComparer.Default), key, out var exists);
             if (!exists)
             {
                 cached = built;
@@ -2124,7 +2140,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
-            if ((caches.UsingSynchronizationContextQueries ??= []).TryGetValue(synchronizationContext, out usingSynchronizationContextQuery!))
+            if ((caches.UsingSynchronizationContextQueries ??= new(ReferenceEqualityComparer.Instance)).TryGetValue(synchronizationContext, out usingSynchronizationContextQuery!))
             {
                 ++usingSynchronizationContextQuery.Observations;
                 return usingSynchronizationContextQuery.AsScoped();
@@ -2136,7 +2152,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
-            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSynchronizationContextQueries ??= [], synchronizationContext, out var exists);
+            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSynchronizationContextQueries ??= new(ReferenceEqualityComparer.Instance), synchronizationContext, out var exists);
             if (!exists)
             {
                 cached = built;
@@ -2157,7 +2173,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
-            if ((caches.UsingSynchronizationContextEventuallyQueries ??= []).TryGetValue(synchronizationContext, out usingSynchronizationContextEventuallyQuery!))
+            if ((caches.UsingSynchronizationContextEventuallyQueries ??= new(ReferenceEqualityComparer.Instance)).TryGetValue(synchronizationContext, out usingSynchronizationContextEventuallyQuery!))
             {
                 ++usingSynchronizationContextEventuallyQuery.Observations;
                 return usingSynchronizationContextEventuallyQuery.AsScoped();
@@ -2169,7 +2185,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
-            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSynchronizationContextEventuallyQueries ??= [], synchronizationContext, out var exists);
+            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSynchronizationContextEventuallyQueries ??= new(ReferenceEqualityComparer.Instance), synchronizationContext, out var exists);
             if (!exists)
             {
                 cached = built;
@@ -2190,7 +2206,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
-            if ((caches.UsingSyncRootQueries ??= []).TryGetValue(lockObject, out usingSyncRootQuery!))
+            if ((caches.UsingSyncRootQueries ??= new(ReferenceEqualityComparer.Instance)).TryGetValue(lockObject, out usingSyncRootQuery!))
             {
                 ++usingSyncRootQuery.Observations;
                 return usingSyncRootQuery.AsScoped();
@@ -2202,7 +2218,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
-            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSyncRootQueries ??= [], lockObject, out var exists);
+            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSyncRootQueries ??= new(ReferenceEqualityComparer.Instance), lockObject, out var exists);
             if (!exists)
             {
                 cached = built;
@@ -2223,7 +2239,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
-            if ((caches.UsingSyncRootEventuallyQueries ??= []).TryGetValue(lockObject, out usingSyncRootEventuallyQuery!))
+            if ((caches.UsingSyncRootEventuallyQueries ??= new(ReferenceEqualityComparer.Instance)).TryGetValue(lockObject, out usingSyncRootEventuallyQuery!))
             {
                 ++usingSyncRootEventuallyQuery.Observations;
                 return usingSyncRootEventuallyQuery.AsScoped();
@@ -2235,7 +2251,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
             var caches = childQueryCaches ??= new();
-            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSyncRootEventuallyQueries ??= [], lockObject, out var exists);
+            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(caches.UsingSyncRootEventuallyQueries ??= new(ReferenceEqualityComparer.Instance), lockObject, out var exists);
             if (!exists)
             {
                 cached = built;

@@ -886,7 +886,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             cachedRankQueries ??= [];
-            if (cachedRankQueries.TryGetValue(element, out rankQuery!))
+            if (cachedRankQueries.TryGetValue(element, out rankQuery!) && elementIdentity.Equals(rankQuery.Element, element))
             {
                 ++rankQuery.Observations;
                 return rankQuery.AsScoped();
@@ -904,6 +904,8 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                 built.IsCached = true;
                 return built.AsScoped();
             }
+            if (!elementIdentity.Equals(rankQuery.Element, element))
+                return built.AsScoped();
             ++rankQuery.Observations;
         }
         return ObservableQuery.ReleaseLosingBuild(built, rankQuery.AsScoped());

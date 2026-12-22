@@ -127,6 +127,11 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
         }
         first.EndTakingUpWhole(firstSubscription);
         SecondQuery.EndTakingUpWhole(secondSubscription);
+        if (observedSecond is null)
+            SetOperationFault();
+        else
+            using (HoldOwnChanges())
+                SetOperationFault();
     }
 
     void SecondPropertyChanged(object? sender, PropertyChangedEventArgs e)

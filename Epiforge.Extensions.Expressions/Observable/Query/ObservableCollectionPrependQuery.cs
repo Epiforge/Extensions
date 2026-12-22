@@ -63,6 +63,7 @@ sealed class ObservableCollectionPrependQuery<TElement>(CollectionObserver colle
         using var changeHold = HoldChangesOf(sequence);
         Begin(sequence, ref sequencePosition);
         sequenceSubscription = sequence.SubscribeDependent(this);
+        SetOperationFault();
     }
 
     void SetOperationFault()

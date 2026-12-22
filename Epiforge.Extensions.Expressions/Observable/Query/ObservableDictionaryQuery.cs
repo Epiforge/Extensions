@@ -36,6 +36,21 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         }
     }
 
+    /// <summary>
+    /// Tells apart the keys of a dictionary which holds each key by reference, so that the query for the value of one is not handed out for another which equals it
+    /// </summary>
+    sealed class CachedValueForQueryReferenceComparer :
+        IEqualityComparer<(TKey key, bool notFoundIsDefault)>
+    {
+        public static CachedValueForQueryReferenceComparer Default { get; } = new();
+
+        public bool Equals((TKey key, bool notFoundIsDefault) x, (TKey key, bool notFoundIsDefault) y) =>
+            x.notFoundIsDefault == y.notFoundIsDefault && ReferenceEquals(x.key, y.key);
+
+        public int GetHashCode([DisallowNull] (TKey key, bool notFoundIsDefault) obj) =>
+            System.HashCode.Combine(RuntimeHelpers.GetHashCode(obj.key), obj.notFoundIsDefault);
+    }
+
     #endregion Cache Comparers
 
     /// <summary>
@@ -1445,7 +1460,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue> usingSynchronizationContextQuery;
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            if ((cachedUsingSynchronizationContextQueries ??= []).TryGetValue(synchronizationContext, out usingSynchronizationContextQuery!))
+            if ((cachedUsingSynchronizationContextQueries ??= new(ReferenceEqualityComparer.Instance)).TryGetValue(synchronizationContext, out usingSynchronizationContextQuery!))
             {
                 ++usingSynchronizationContextQuery.Observations;
                 return usingSynchronizationContextQuery.AsScoped();
@@ -1456,7 +1471,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         built.Initialize();
         using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
-            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedUsingSynchronizationContextQueries ??= [], synchronizationContext, out var exists);
+            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedUsingSynchronizationContextQueries ??= new(ReferenceEqualityComparer.Instance), synchronizationContext, out var exists);
             if (!exists)
             {
                 cached = built;
@@ -1476,7 +1491,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey, TValue> usingSynchronizationContextEventuallyQuery;
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            if ((cachedUsingSynchronizationContextEventuallyQueries ??= []).TryGetValue(synchronizationContext, out usingSynchronizationContextEventuallyQuery!))
+            if ((cachedUsingSynchronizationContextEventuallyQueries ??= new(ReferenceEqualityComparer.Instance)).TryGetValue(synchronizationContext, out usingSynchronizationContextEventuallyQuery!))
             {
                 ++usingSynchronizationContextEventuallyQuery.Observations;
                 return usingSynchronizationContextEventuallyQuery.AsScoped();
@@ -1487,7 +1502,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         built.Initialize();
         using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
-            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedUsingSynchronizationContextEventuallyQueries ??= [], synchronizationContext, out var exists);
+            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedUsingSynchronizationContextEventuallyQueries ??= new(ReferenceEqualityComparer.Instance), synchronizationContext, out var exists);
             if (!exists)
             {
                 cached = built;
@@ -1516,7 +1531,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         var cacheKey = (key, notFoundIsDefault);
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            if ((cachedValueForQueries ??= []).TryGetValue(cacheKey, out valueForQuery!))
+            if ((cachedValueForQueries ??= new(KeyComparer is ReferenceEqualityComparer ? CachedValueForQueryReferenceComparer.Default : null)).TryGetValue(cacheKey, out valueForQuery!))
             {
                 ++valueForQuery.Observations;
                 return valueForQuery.AsScoped();
@@ -1527,7 +1542,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         built.Initialize();
         using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
         {
-            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedValueForQueries ??= [], cacheKey, out var exists);
+            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedValueForQueries ??= new(KeyComparer is ReferenceEqualityComparer ? CachedValueForQueryReferenceComparer.Default : null), cacheKey, out var exists);
             if (!exists)
             {
                 cached = built;
