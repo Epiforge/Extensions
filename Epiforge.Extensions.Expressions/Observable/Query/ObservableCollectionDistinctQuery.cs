@@ -98,25 +98,33 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
     /// <returns><c>true</c> if the element was added to the results; otherwise, <c>false</c></returns>
     bool AddOccurrenceWithAccess(TElement element)
     {
-        ++occurrences;
-        if (occurrencesByElement.TryGetValue(element, out var count))
+        var noted = HousekeepingFaults.Noted;
+        try
         {
-            occurrencesByElement[element] = count + 1;
-            if (keptByElement is not null)
+            ++occurrences;
+            if (occurrencesByElement.TryGetValue(element, out var count))
             {
-                var (kept, others) = keptByElement[element];
-                if (!DirectRemake.IsSameInstance(kept, element))
+                occurrencesByElement[element] = count + 1;
+                if (keptByElement is not null)
                 {
-                    (others ??= []).Add(element);
-                    keptByElement[element] = (kept, others);
+                    var (kept, others) = keptByElement[element];
+                    if (!DirectRemake.IsSameInstance(kept, element))
+                    {
+                        (others ??= []).Add(element);
+                        keptByElement[element] = (kept, others);
+                    }
                 }
+                return false;
             }
-            return false;
+            occurrencesByElement.Add(element, 1);
+            keptByElement?.Add(element, (element, null));
+            results.Add(element);
+            return true;
         }
-        occurrencesByElement.Add(element, 1);
-        keptByElement?.Add(element, (element, null));
-        results.Add(element);
-        return true;
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+            throw;
+        }
     }
 
     protected override bool Dispose(bool disposing)
@@ -211,48 +219,55 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
     /// </summary>
     void RemoveOccurrenceWithAccess(TElement element)
     {
-        if (!occurrencesByElement.TryGetValue(element, out var count))
-            return;
-        --occurrences;
-        if (count > 1)
+        var noted = HousekeepingFaults.Noted;
+        try
         {
-            occurrencesByElement[element] = count - 1;
-            if (keptByElement is not null && keptByElement[element] is (var kept, { } others))
+            if (!occurrencesByElement.TryGetValue(element, out var count))
+                return;
+            --occurrences;
+            if (count > 1)
             {
-                if (!DirectRemake.IsSameInstance(kept, element))
+                occurrencesByElement[element] = count - 1;
+                if (keptByElement is not null && keptByElement[element] is (var kept, { } others))
                 {
-                    for (var i = others.Count - 1; i >= 0; --i)
-                        if (DirectRemake.IsSameInstance(others[i], element))
-                        {
-                            others.RemoveAt(i);
-                            break;
-                        }
+                    if (!DirectRemake.IsSameInstance(kept, element))
+                    {
+                        for (var i = others.Count - 1; i >= 0; --i)
+                            if (DirectRemake.IsSameInstance(others[i], element))
+                            {
+                                others.RemoveAt(i);
+                                break;
+                            }
+                    }
+                    else if (count - 1 == others.Count)
+                    {
+                        var replacement = others[^1];
+                        for (var i = others.Count - 1; i >= 0; --i)
+                            if (DirectRemake.IsSameInstance(others[i], replacement))
+                                others.RemoveAt(i);
+                        var keptAt = IndexOfWithAccess(element);
+                        results[keptAt] = replacement;
+                        occurrencesByElement.Remove(element);
+                        occurrencesByElement.Add(replacement, count - 1);
+                        keptByElement.Remove(element);
+                        keptByElement.Add(replacement, (replacement, others.Count == 0 ? null : others));
+                        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Replace, (object?)replacement, (object?)element, keptAt));
+                        return;
+                    }
+                    keptByElement[element] = (kept, others.Count == 0 ? null : others);
                 }
-                else if (count - 1 == others.Count)
-                {
-                    var replacement = others[^1];
-                    for (var i = others.Count - 1; i >= 0; --i)
-                        if (DirectRemake.IsSameInstance(others[i], replacement))
-                            others.RemoveAt(i);
-                    var keptAt = IndexOfWithAccess(element);
-                    results[keptAt] = replacement;
-                    occurrencesByElement.Remove(element);
-                    occurrencesByElement.Add(replacement, count - 1);
-                    keptByElement.Remove(element);
-                    keptByElement.Add(replacement, (replacement, others.Count == 0 ? null : others));
-                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Replace, (object?)replacement, (object?)element, keptAt));
-                    return;
-                }
-                keptByElement[element] = (kept, others.Count == 0 ? null : others);
+                return;
             }
-            return;
+            occurrencesByElement.Remove(element);
+            keptByElement?.Remove(element);
+            var index = IndexOfWithAccess(element);
+            var removed = results[index];
+            results.RemoveAt(index);
+            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, (object?)removed, index));
         }
-        occurrencesByElement.Remove(element);
-        keptByElement?.Remove(element);
-        var index = IndexOfWithAccess(element);
-        var removed = results[index];
-        results.RemoveAt(index);
-        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, (object?)removed, index));
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+        }
     }
 
     void SourceCollectionChanged(NotifyCollectionChangedEventArgs e)
@@ -275,47 +290,54 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
                 heardNumber = held.Number;
                 foreach (var element in held)
                     current.Add(element);
-                var counts = new NullableKeyDictionary<TElement, int>(Comparer);
-                foreach (var element in current)
-                    counts[element] = counts.TryGetValue(element, out var count) ? count + 1 : 1;
-                NullableKeyDictionary<TElement, TElement>? firstOccurring = null;
-                HashSet<TElement>? stillOccurring = null;
-                if (keptByElement is not null)
+                var noted = HousekeepingFaults.Noted;
+                try
                 {
-                    firstOccurring = new(Comparer);
-                    stillOccurring = new(DirectRemake.SameInstanceComparer<TElement>.Instance);
+                    var counts = new NullableKeyDictionary<TElement, int>(Comparer);
                     foreach (var element in current)
+                        counts[element] = counts.TryGetValue(element, out var count) ? count + 1 : 1;
+                    NullableKeyDictionary<TElement, TElement>? firstOccurring = null;
+                    HashSet<TElement>? stillOccurring = null;
+                    if (keptByElement is not null)
                     {
-                        stillOccurring.Add(element);
-                        firstOccurring.TryAdd(element, element);
-                    }
-                }
-                foreach (var element in previous)
-                    if (counts.ContainsKey(element))
-                    {
-                        var kept = stillOccurring is null || stillOccurring.Contains(element) ? element : firstOccurring![element];
-                        results.Add(kept);
-                        occurrencesByElement.Add(kept, 0);
-                        keptByElement?.Add(kept, (kept, null));
-                    }
-                foreach (var element in current)
-                {
-                    ++occurrences;
-                    if (occurrencesByElement.TryGetValue(element, out var count))
-                    {
-                        occurrencesByElement[element] = count + 1;
-                        if (keptByElement is not null && keptByElement[element] is var (kept, others) && !DirectRemake.IsSameInstance(kept, element))
+                        firstOccurring = new(Comparer);
+                        stillOccurring = new(DirectRemake.SameInstanceComparer<TElement>.Instance);
+                        foreach (var element in current)
                         {
-                            (others ??= []).Add(element);
-                            keptByElement[element] = (kept, others);
+                            stillOccurring.Add(element);
+                            firstOccurring.TryAdd(element, element);
                         }
                     }
-                    else
+                    foreach (var element in previous)
+                        if (counts.ContainsKey(element))
+                        {
+                            var kept = stillOccurring is null || stillOccurring.Contains(element) ? element : firstOccurring![element];
+                            results.Add(kept);
+                            occurrencesByElement.Add(kept, 0);
+                            keptByElement?.Add(kept, (kept, null));
+                        }
+                    foreach (var element in current)
                     {
-                        occurrencesByElement.Add(element, 1);
-                        keptByElement?.Add(element, (element, null));
-                        results.Add(element);
+                        ++occurrences;
+                        if (occurrencesByElement.TryGetValue(element, out var count))
+                        {
+                            occurrencesByElement[element] = count + 1;
+                            if (keptByElement is not null && keptByElement[element] is var (kept, others) && !DirectRemake.IsSameInstance(kept, element))
+                            {
+                                (others ??= []).Add(element);
+                                keptByElement[element] = (kept, others);
+                            }
+                        }
+                        else
+                        {
+                            occurrencesByElement.Add(element, 1);
+                            keptByElement?.Add(element, (element, null));
+                            results.Add(element);
+                        }
                     }
+                }
+                catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+                {
                 }
                 OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
                 return;

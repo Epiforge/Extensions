@@ -2442,7 +2442,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             if (remaining == 0)
             {
                 if (appendQuery.IsCached)
-                    childQueryCaches!.AppendQueries!.Remove(appendQuery.Appended);
+                    childQueryCaches!.AppendQueries!.RemoveKeptBy(appendQuery.Appended);
                 return true;
             }
         }
@@ -2480,7 +2480,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             if (remaining == 0)
             {
                 if (comparisonQuery.IsCached)
-                    childQueryCaches!.ComparisonQueries!.Remove((comparisonQuery.SoughtComparison, comparisonQuery.Comparer));
+                    childQueryCaches!.ComparisonQueries!.RemoveKeptBy((comparisonQuery.SoughtComparison, comparisonQuery.Comparer));
                 return true;
             }
         }
@@ -2518,7 +2518,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             if (remaining == 0)
             {
                 if (groupByQuery.IsCached)
-                    childQueryCaches!.GroupByQueries!.Remove((groupByQuery.KeySelector, groupByQuery.KeyEqualityComparer));
+                    childQueryCaches!.GroupByQueries!.RemoveKeptBy((groupByQuery.KeySelector, groupByQuery.KeyEqualityComparer));
                 return true;
             }
         }
@@ -2614,7 +2614,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             if (remaining == 0)
             {
                 if (lookupQuery.IsCached)
-                    childQueryCaches!.ToLookupQueries!.Remove((lookupQuery.KeySelector, lookupQuery.KeyEqualityComparer));
+                    childQueryCaches!.ToLookupQueries!.RemoveKeptBy((lookupQuery.KeySelector, lookupQuery.KeyEqualityComparer));
                 return true;
             }
         }
@@ -2671,7 +2671,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             if (remaining == 0)
             {
                 if (prependQuery.IsCached)
-                    childQueryCaches!.PrependQueries!.Remove(prependQuery.Prepended);
+                    childQueryCaches!.PrependQueries!.RemoveKeptBy(prependQuery.Prepended);
                 return true;
             }
         }
@@ -2690,7 +2690,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             if (remaining == 0)
             {
                 if (distinctQuery.IsCached)
-                    childQueryCaches!.DistinctQueries!.Remove(distinctQuery.Comparer);
+                    childQueryCaches!.DistinctQueries!.RemoveKeptBy(distinctQuery.Comparer);
                 return true;
             }
         }
@@ -2824,7 +2824,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
             if (remaining == 0)
             {
                 if (toDictionaryQuery.IsCached)
-                    childQueryCaches!.ToDictionaryQueries!.Remove((toDictionaryQuery.KeySelector, toDictionaryQuery.ValueSelector, toDictionaryQuery.EqualityComparer));
+                    childQueryCaches!.ToDictionaryQueries!.RemoveKeptBy((toDictionaryQuery.KeySelector, toDictionaryQuery.ValueSelector, toDictionaryQuery.EqualityComparer));
                 return true;
             }
         }

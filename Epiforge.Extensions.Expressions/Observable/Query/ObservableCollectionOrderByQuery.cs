@@ -1105,7 +1105,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             if (remaining == 0)
             {
                 if (rankQuery.IsCached)
-                    cachedRankQueries!.Remove(rankQuery.Element);
+                    cachedRankQueries!.RemoveKeptBy(rankQuery.Element);
                 return true;
             }
         }

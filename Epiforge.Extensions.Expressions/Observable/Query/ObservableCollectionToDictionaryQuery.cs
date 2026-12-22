@@ -178,7 +178,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
 
     void AddOccurrenceWithAccess(TElement element, int index, HashSet<TKey>? touched)
     {
-        if (!entries.TryGetValue(element, out var entry))
+        if (!TryGetEntryWithAccess(element, out var entry))
             entry = ObserveElementWithAccess(element);
         else
             TryAgainRefusedBy(entry.Observation);
@@ -209,16 +209,38 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
             return;
         }
         ++claimedOccurrences;
-        ref var claimants = ref CollectionsMarshal.GetValueRefOrAddDefault(claimantsByKey, key, out var exists);
-        if (!exists)
-            claimants.Stored = key;
-        else if (claimants.Nodes.Count == 0)
-            --emptyClaimants;
-        claimants.Nodes.Add(node);
-        touched?.Add(key);
+        var noted = HousekeepingFaults.Noted;
+        try
+        {
+            ref var claimants = ref CollectionsMarshal.GetValueRefOrAddDefault(claimantsByKey, key, out var exists);
+            if (!exists)
+                claimants.Stored = key;
+            else if (claimants.Nodes.Count == 0)
+                --emptyClaimants;
+            claimants.Nodes.Add(node);
+            touched?.Add(key);
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+        }
     }
 
+    /// <summary>
+    /// Takes a change of an element's claim as its observation announces it, reporting what that throws as this query's rather than letting it be taken for the throw of a handler of the consumer's
+    /// </summary>
     void ClaimEvaluationChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        try
+        {
+            HearClaimChange(sender, e);
+        }
+        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        {
+            Report(ex, ObserverFaultKind.LibraryDefect);
+        }
+    }
+
+    void HearClaimChange(object? sender, PropertyChangedEventArgs e)
     {
         try
         {
@@ -240,12 +262,12 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
             return;
         using (entered)
         {
-            if (released || !entries.TryGetValue(observation.Argument, out var entry) || !ReferenceEquals(entry.Observation, observation))
+            if (released || !TryGetEntryWithAccess(observation.Argument, out var entry) || !ReferenceEquals(entry.Observation, observation))
                 return;
             var (fault, claim) = observation.Evaluation;
             var oldFault = entry.Fault;
             var oldClaim = entry.Claim;
-            if (ReferenceEquals(oldFault, fault) && (fault is not null || !DirectRemake.IsRetiring(oldClaim, claim) && oldClaim.Equals(claim)))
+            if (ReferenceEquals(oldFault, fault) && (fault is not null || !DirectRemake.IsRetiring(oldClaim, claim) && IsSameClaim(oldClaim, claim)))
                 return;
             if (!ReferenceEquals(oldFault, fault))
             {
@@ -255,27 +277,11 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
                     evaluationFaults.Add(new EvaluationFaultException(entry.Element, fault, entry));
                 faultsChanged = true;
             }
-            if (oldFault is null && fault is null && (oldClaim.Key is null ? claim.Key is null : claim.Key is not null && EqualityComparer.Equals(oldClaim.Key, claim.Key)))
+            if (oldFault is null && fault is null && (oldClaim.Key is null ? claim.Key is null : claim.Key is not null && IsSameKey(oldClaim.Key, claim.Key)))
             {
                 entry.Claim = claim;
-                if (claim.Key is { } key)
-                {
-                    if (keepsKeysApart)
-                        StandOnWinnerWithAccess(key, ReferenceEquals(WinningClaimantWithAccess(claimantsByKey[key].Nodes).Item, entry));
-                    else
-                    {
-                        var replacesKey = DirectRemake.IsRetiring(oldClaim.Key!, key);
-                        if (replacesKey && claimantsByKey.Remove(key, out var claimants))
-                            claimantsByKey.Add(key, claimants);
-                        if (ReferenceEquals(WinningClaimantWithAccess(claimantsByKey[key].Nodes).Item, entry))
-                        {
-                            if (replacesKey)
-                                dictionary.ReplaceRange([oldClaim.Key!], [new KeyValuePair<TKey, TValue>(key, claim.Value)]);
-                            else
-                                dictionary[key] = claim.Value;
-                        }
-                    }
-                }
+                if (claim.Key is not null)
+                    TakeClaimOnSameKeyWithAccess(entry, oldClaim.Key!, claim);
             }
             else
             {
@@ -293,6 +299,36 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
         }
         if (touched is not null)
             Reconcile(touched);
+    }
+
+    /// <summary>
+    /// Sets what an element's key maps to as the element claims it with another value or with another instance of the key
+    /// </summary>
+    void TakeClaimOnSameKeyWithAccess(Entry entry, TKey oldKey, Claim claim)
+    {
+        var key = claim.Key;
+        var noted = HousekeepingFaults.Noted;
+        try
+        {
+            if (keepsKeysApart)
+            {
+                StandOnWinnerWithAccess(key, ReferenceEquals(WinningClaimantWithAccess(claimantsByKey[key].Nodes).Item, entry));
+                return;
+            }
+            var replacesKey = DirectRemake.IsRetiring(oldKey, key);
+            if (replacesKey && claimantsByKey.Remove(key, out var claimants))
+                claimantsByKey.Add(key, claimants);
+            if (ReferenceEquals(WinningClaimantWithAccess(claimantsByKey[key].Nodes).Item, entry))
+            {
+                if (replacesKey)
+                    dictionary.ReplaceRange([oldKey], [new KeyValuePair<TKey, TValue>(key, claim.Value)]);
+                else
+                    dictionary[key] = claim.Value;
+            }
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+        }
     }
 
     public override bool Contains(KeyValuePair<TKey, TValue> item)
@@ -368,6 +404,32 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
             return dictionary.GetRange(keys);
     }
 
+    static bool IsSameClaim(Claim oldClaim, Claim claim)
+    {
+        var noted = HousekeepingFaults.Noted;
+        try
+        {
+            return oldClaim.Equals(claim);
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+            throw;
+        }
+    }
+
+    bool IsSameKey(TKey oldKey, TKey key)
+    {
+        var noted = HousekeepingFaults.Noted;
+        try
+        {
+            return EqualityComparer.Equals(oldKey, key);
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+            throw;
+        }
+    }
+
     /// <summary>
     /// Observes the claim of an element, subscribing before reading it and reading it only once the element is recorded, so that a change made on another thread in between is taken up once the lock is released rather than lost
     /// </summary>
@@ -376,7 +438,14 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
         var observation = ObserveForThis(pairSelector!, element);
         observation.PropertyChanged += ClaimEvaluationChangedHandler;
         var entry = new Entry(element, observation);
-        entries.Add(element, entry);
+        var noted = HousekeepingFaults.Noted;
+        try
+        {
+            entries.Add(element, entry);
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+        }
         var (fault, claim) = observation.Evaluation;
         entry.Fault = fault;
         if (fault is null)
@@ -387,6 +456,30 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
             faultsChanged = true;
         }
         return entry;
+    }
+
+    /// <summary>
+    /// Maps every key claimed to its winning claimant's value
+    /// </summary>
+    void MapClaimedKeysWithAccess(ObservableDictionary<TKey, TValue> into)
+    {
+        var noted = HousekeepingFaults.Noted;
+        try
+        {
+            foreach (var key in claimantsByKey.Keys)
+            {
+                ref var claimants = ref CollectionsMarshal.GetValueRefOrNullRef(claimantsByKey, key);
+                if (keepsKeysApart)
+                {
+                    claimants.Published = key;
+                    claimants.IsPublished = true;
+                }
+                into.Add(key, WinningClaimantWithAccess(claimants.Nodes).Item.Claim.Value);
+            }
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+        }
     }
 
     /// <summary>
@@ -415,8 +508,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
                     occurrences.MoveRange(e.OldStartingIndex, e.NewStartingIndex, oldCount);
                     touched = TakeKeySetWithAccess();
                     for (var i = 0; i < oldCount; ++i)
-                        if (occurrences.NodeAt(e.NewStartingIndex + i).Item is var entry && entry.Fault is null && entry.Claim.Key is { } key && claimantsByKey.TryGetValue(key, out var claimants) && claimants.Nodes.Count > 1)
-                            touched.Add(key);
+                        TouchIfSharedWithAccess(occurrences.NodeAt(e.NewStartingIndex + i).Item, touched);
                 }
             }
             else
@@ -510,16 +602,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             BuildWithAccess(source.TakeUp(this, ref sourceSubscription, out var sourceFault));
-            foreach (var key in claimantsByKey.Keys)
-            {
-                ref var claimants = ref CollectionsMarshal.GetValueRefOrNullRef(claimantsByKey, key);
-                if (keepsKeysApart)
-                {
-                    claimants.Published = key;
-                    claimants.IsPublished = true;
-                }
-                dictionary.Add(key, WinningClaimantWithAccess(claimants.Nodes).Item.Claim.Value);
-            }
+            MapClaimedKeysWithAccess(dictionary);
             SetOperationFaultWithAccess();
             InheritOperationFault(sourceFault);
             dictionary.CollectionChanged += DictionaryCollectionChanged;
@@ -529,7 +612,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
             dictionary.PropertyChanged += DictionaryPropertyChanged;
             observationsHeard = sourceSubscription.Heard?.StopHearingObservations();
         }
-        TakeObservationsHeard(observationsHeard, observation => ClaimEvaluationChanged(observation, ObservableExpression.EvaluationPropertyChangedEventArgs));
+        TakeObservationsHeard(observationsHeard, observation => HearClaimChange(observation, ObservableExpression.EvaluationPropertyChangedEventArgs));
         source.HoldToEndTakingUp(sourceSubscription);
     }
 
@@ -539,16 +622,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
         pendingSourceChanges?.Clear();
         BuildWithAccess(source.BeginRead(sourceSubscription));
         var replacement = new ObservableDictionary<TKey, TValue>(EqualityComparer);
-        foreach (var key in claimantsByKey.Keys)
-        {
-            ref var claimants = ref CollectionsMarshal.GetValueRefOrNullRef(claimantsByKey, key);
-            if (keepsKeysApart)
-            {
-                claimants.Published = key;
-                claimants.IsPublished = true;
-            }
-            replacement.Add(key, WinningClaimantWithAccess(claimants.Nodes).Item.Claim.Value);
-        }
+        MapClaimedKeysWithAccess(replacement);
         dictionary.Reset(replacement);
     }
 
@@ -584,19 +658,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
             {
                 if (released)
                     break;
-                ref var claimants = ref CollectionsMarshal.GetValueRefOrNullRef(claimantsByKey, key);
-                if (Unsafe.IsNullRef(ref claimants))
-                    dictionary.Remove(key);
-                else if (claimants.Nodes.Count == 0)
-                {
-                    claimantsByKey.Remove(key);
-                    --emptyClaimants;
-                    dictionary.Remove(key);
-                }
-                else if (keepsKeysApart)
-                    StandOnWinnerWithAccess(key, true);
-                else
-                    dictionary[key] = WinningClaimantWithAccess(claimants.Nodes).Item.Claim.Value;
+                ReconcileWithAccess(key);
             }
             RaiseNotificationsDeferredSoFar();
         }
@@ -605,6 +667,30 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
             GiveBackKeySetWithAccess(touched);
             if (!released)
                 SetOperationFaultWithAccess();
+        }
+    }
+
+    void ReconcileWithAccess(TKey key)
+    {
+        var noted = HousekeepingFaults.Noted;
+        try
+        {
+            ref var claimants = ref CollectionsMarshal.GetValueRefOrNullRef(claimantsByKey, key);
+            if (Unsafe.IsNullRef(ref claimants))
+                dictionary.Remove(key);
+            else if (claimants.Nodes.Count == 0)
+            {
+                claimantsByKey.Remove(key);
+                --emptyClaimants;
+                dictionary.Remove(key);
+            }
+            else if (keepsKeysApart)
+                StandOnWinnerWithAccess(key, true);
+            else
+                dictionary[key] = WinningClaimantWithAccess(claimants.Nodes).Item.Claim.Value;
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
         }
     }
 
@@ -663,14 +749,21 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
             return;
         }
         --claimedOccurrences;
-        ref var claimants = ref CollectionsMarshal.GetValueRefOrNullRef(claimantsByKey, key);
-        if (!Unsafe.IsNullRef(ref claimants))
+        var noted = HousekeepingFaults.Noted;
+        try
         {
-            claimants.Nodes.Remove(node);
-            if (claimants.Nodes.Count == 0)
-                ++emptyClaimants;
+            ref var claimants = ref CollectionsMarshal.GetValueRefOrNullRef(claimantsByKey, key);
+            if (!Unsafe.IsNullRef(ref claimants))
+            {
+                claimants.Nodes.Remove(node);
+                if (claimants.Nodes.Count == 0)
+                    ++emptyClaimants;
+            }
+            touched.Add(key);
         }
-        touched.Add(key);
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+        }
     }
 
     void RemoveOccurrenceAtWithAccess(int index, HashSet<TKey> touched)
@@ -737,6 +830,24 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
             dictionary[winnerKey] = claim.Value;
     }
 
+    /// <summary>
+    /// Has a key more than one occurrence claims reconciled, since the occurrence claiming it which moved can win it or no longer win it
+    /// </summary>
+    void TouchIfSharedWithAccess(Entry entry, HashSet<TKey> touched)
+    {
+        if (entry.Fault is not null || entry.Claim.Key is not { } key)
+            return;
+        var noted = HousekeepingFaults.Noted;
+        try
+        {
+            if (claimantsByKey.TryGetValue(key, out var claimants) && claimants.Nodes.Count > 1)
+                touched.Add(key);
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+        }
+    }
+
     private protected override void TearDown()
     {
         if (!TryEnterToTearDown(access, out var entered))
@@ -763,6 +874,19 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
 
     public override string ToString() =>
         $"conversion of {source} to a dictionary mapping keys using {KeySelector} and values using {ValueSelector}";
+
+    bool TryGetEntryWithAccess(TElement element, [NotNullWhen(true)] out Entry? entry)
+    {
+        var noted = HousekeepingFaults.Noted;
+        try
+        {
+            return entries.TryGetValue(element, out entry);
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+            throw;
+        }
+    }
 
     public override bool TryGetValue(TKey key, out TValue value)
     {

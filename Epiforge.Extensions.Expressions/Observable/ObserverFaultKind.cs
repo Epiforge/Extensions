@@ -46,5 +46,10 @@ public enum ObserverFaultKind
     /// <summary>
     /// An interrupt of a thread of the pool, which the library met where it could neither throw it out of the call it met it in, as one which throws nothing, or a change of a source which has others yet to tell of it, nor set it again on the thread, whose next wait could be the pool's own and end the process; the exception reported names the call, and holds the interrupt as its inner exception
     /// </summary>
-    Interrupt
+    Interrupt,
+
+    /// <summary>
+    /// A comparer the library was given, or the <see cref="object.Equals(object)"/>, <see cref="object.GetHashCode"/> or <see cref="IComparable.CompareTo(object)"/> of a value it compared or kept by, which threw where no fault of a query shows it; the exception reported names no subject, since the library can't tell whether the comparer or one of the values threw it. Consumer code is code the library called and does not own, whether the consumer's own or a dependency's; the kind names where the library's boundary was crossed, not who wrote the code
+    /// </summary>
+    ConsumerComparison
 }

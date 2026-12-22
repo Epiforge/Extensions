@@ -187,17 +187,24 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
 
     void AddWithAccess(SortedSet<Occurrences> set, TResult value)
     {
-        probe.Value = value;
-        if (set.TryGetValue(probe, out var found))
+        var noted = HousekeepingFaults.Noted;
+        try
         {
-            if (EqualityComparer<TResult>.Default.Equals(found.Value, value))
-                found.CountEqual(value);
+            probe.Value = value;
+            if (set.TryGetValue(probe, out var found))
+            {
+                if (EqualityComparer<TResult>.Default.Equals(found.Value, value))
+                    found.CountEqual(value);
+                else
+                    found.CountIndistinguishable(value);
+            }
             else
-                found.CountIndistinguishable(value);
+                set.Add(keepsInstancesApart ? new ApartOccurrences(value) : new Occurrences(value));
+            probe.Value = default!;
         }
-        else
-            set.Add(keepsInstancesApart ? new ApartOccurrences(value) : new Occurrences(value));
-        probe.Value = default!;
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+        }
     }
 
     protected override bool Dispose(bool disposing)
@@ -280,19 +287,35 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
 
     void RemoveWithAccess(SortedSet<Occurrences> set, TResult value)
     {
-        probe.Value = value;
-        if (set.TryGetValue(probe, out var found))
+        var noted = HousekeepingFaults.Noted;
+        try
         {
-            if (!EqualityComparer<TResult>.Default.Equals(found.Value, value))
-                found.UncountIndistinguishable(value);
-            else if (found.UncountEqual(value) && !found.TryPromote())
-                set.Remove(found);
+            probe.Value = value;
+            if (set.TryGetValue(probe, out var found))
+            {
+                if (!EqualityComparer<TResult>.Default.Equals(found.Value, value))
+                    found.UncountIndistinguishable(value);
+                else if (found.UncountEqual(value) && !found.TryPromote())
+                    set.Remove(found);
+            }
+            probe.Value = default!;
         }
-        probe.Value = default!;
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+        }
     }
 
-    void ReportExtremeWithAccess(SortedSet<Occurrences> set) =>
-        Evaluation = set.Count == 0 ? (OwnFault(ExceptionHelper.SequenceContainsNoElements), default!) : (null, (SoughtComparison > 0 ? set.Max : set.Min)!.Value);
+    void ReportExtremeWithAccess(SortedSet<Occurrences> set)
+    {
+        var noted = HousekeepingFaults.Noted;
+        try
+        {
+            Evaluation = set.Count == 0 ? (OwnFault(ExceptionHelper.SequenceContainsNoElements), default!) : (null, (SoughtComparison > 0 ? set.Max : set.Min)!.Value);
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+        }
+    }
 
     public override string ToString() =>
         $"{(SoughtComparison > 0 ? "max" : "min")} of {observableCollectionQuery}";
