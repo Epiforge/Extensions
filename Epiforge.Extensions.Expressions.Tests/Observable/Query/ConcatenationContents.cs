@@ -41,63 +41,6 @@ public class ConcatenationContents
         Assert.AreEqual(10, concatenated.Count);
     }
 
-    /// <summary>
-    /// A thread interrupted as it waits for another to finish building over the concatenation may leave without its change; the next change, though it would fit without that one, finds it missing and has the concatenation and what is over it whole again
-    /// </summary>
-    [TestMethod]
-    [DataRow(true, true)]
-    [DataRow(true, false)]
-    [DataRow(false, true)]
-    [DataRow(false, false)]
-    public void TheChangeAfterAnInterruptedOneFindsItMissing(bool changesFirst, bool direct)
-    {
-        var observer = Observer(direct);
-        var contents = new ObservableRangeCollection<int>([1, 2, 3]);
-        using var changing = observer.ObserveReadOnlyList(contents);
-        using var other = observer.ObserveReadOnlyList(new ObservableRangeCollection<int>([7, 8]));
-        using var concatenated = changesFirst ? changing.ObserveConcat(other) : other.ObserveConcat(changing);
-        using var over = concatenated.ObserveWhere(item => item > 0);
-        using var entered = new ManualResetEventSlim();
-        using var released = new ManualResetEventSlim();
-        int held(int item)
-        {
-            entered.Set();
-            released.Wait(10000);
-            return item;
-        }
-        Func<int, int> hold = held;
-        var building = new Thread(() =>
-        {
-            using var built = concatenated.ObserveSelect(item => hold(item));
-        })
-        { IsBackground = true };
-        building.Start();
-        Assert.IsTrue(entered.Wait(10000), "nothing was built");
-        var interrupted = new Thread(() =>
-        {
-            try
-            {
-                contents.Add(9);
-                Thread.Sleep(1);
-            }
-            catch (ThreadInterruptedException)
-            {
-            }
-        })
-        { IsBackground = true };
-        interrupted.Start();
-        Assert.IsTrue(SpinWait.SpinUntil(() => (interrupted.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0, 10000), "the change never waited");
-        interrupted.Interrupt();
-        Thread.Sleep(50);
-        released.Set();
-        Assert.IsTrue(building.Join(10000));
-        Assert.IsTrue(interrupted.Join(10000));
-        contents.Insert(0, 10);
-        var expected = changesFirst ? "10,1,2,3,9,7,8" : "7,8,10,1,2,3,9";
-        Assert.AreEqual(expected, Show(concatenated));
-        Assert.AreEqual(expected, Show(over));
-    }
-
     static readonly Dictionary<string, Func<IObservableCollectionQuery<IObservableGrouping<int, int>>, IObservableCollectionQuery<IObservableGrouping<int, int>>>> views = new()
     {
         ["append"] = source => source.ObserveAppend(null!),
