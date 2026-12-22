@@ -202,6 +202,7 @@ public class ObservableSortedDictionary<TKey, TValue> :
     /// Adds elements with the provided keys and values to the <see cref="IRangeDictionary{TKey, TValue}"/>
     /// </summary>
     /// <param name="keyValuePairs">The key-value pairs to add</param>
+    /// <exception cref="ArgumentException">One of the keys is <c>null</c>, repeated, or already found in the dictionary, which is left unchanged</exception>
     public virtual void AddRange(IEnumerable<KeyValuePair<TKey, TValue>> keyValuePairs) =>
         AddRange([..keyValuePairs]);
 
@@ -209,11 +210,11 @@ public class ObservableSortedDictionary<TKey, TValue> :
     /// Adds elements with the provided keys and values to the <see cref="IRangeDictionary{TKey, TValue}"/>
     /// </summary>
     /// <param name="keyValuePairs">The key-value pairs to add</param>
+    /// <exception cref="ArgumentException">One of the keys is <c>null</c>, repeated, or already found in the dictionary, which is left unchanged</exception>
     public virtual void AddRange(IReadOnlyList<KeyValuePair<TKey, TValue>> keyValuePairs)
     {
         ArgumentNullException.ThrowIfNull(keyValuePairs);
-        if (keyValuePairs.Any(kvp => kvp.Key is null || gsd.ContainsKey(kvp.Key)))
-            throw new ArgumentException("One of the keys was null or already found in the dictionary", nameof(keyValuePairs));
+        ThrowIfAnyKeyCannotBeAdded(keyValuePairs, null, "One of the keys was null or already found in the dictionary", nameof(keyValuePairs));
         if (keyValuePairs.Count > 0)
         {
             NotifyCountChanging();
@@ -596,12 +597,12 @@ public class ObservableSortedDictionary<TKey, TValue> :
     /// <param name="removeKeys">The keys of the elements to remove</param>
     /// <param name="newKeyValuePairs">The key-value pairs to add</param>
     /// <returns>The keys of the elements that were found and removed</returns>
+    /// <exception cref="ArgumentException">One of the new keys is <c>null</c>, repeated, or already found in the dictionary and not among those to remove, and the dictionary is left unchanged</exception>
     public virtual IReadOnlyList<TKey> ReplaceRange(IEnumerable<TKey> removeKeys, IEnumerable<KeyValuePair<TKey, TValue>> newKeyValuePairs)
     {
         ArgumentNullException.ThrowIfNull(newKeyValuePairs);
         var removingKeys = new SortedSet<TKey>(removeKeys, gsd.Comparer);
-        if (newKeyValuePairs.Where(kvp => !removingKeys.Contains(kvp.Key)).Any(kvp => kvp.Key is null || gsd.ContainsKey(kvp.Key)))
-            throw new ArgumentException("One of the new keys was null or already found in the dictionary", nameof(newKeyValuePairs));
+        ThrowIfAnyKeyCannotBeAdded(newKeyValuePairs, removingKeys, "One of the new keys was null or already found in the dictionary", nameof(newKeyValuePairs));
         var removingKeyValuePairs = new List<KeyValuePair<TKey, TValue>>();
         foreach (var key in removingKeys)
             if (gsd.TryGetValue(key, out var value))
@@ -667,6 +668,18 @@ public class ObservableSortedDictionary<TKey, TValue> :
         NotifyIndexerChanged();
         if (IsChangeObserved)
             OnChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Replace, (TKey)key, (TValue)value!, (TValue)oldValue!));
+    }
+
+    void ThrowIfAnyKeyCannotBeAdded(IEnumerable<KeyValuePair<TKey, TValue>> keyValuePairs, SortedSet<TKey>? removingKeys, string nullOrFoundMessage, string paramName)
+    {
+        var addingKeys = keyValuePairs.TryGetNonEnumeratedCount(out var count) && count < 2 ? null : new SortedSet<TKey>(gsd.Comparer);
+        foreach (var (key, _) in keyValuePairs)
+        {
+            if (removingKeys?.Contains(key) is not true && (key is null || gsd.ContainsKey(key)))
+                throw new ArgumentException(nullOrFoundMessage, paramName);
+            if (addingKeys?.Add(key) is false)
+                throw new ArgumentException("One of the keys was repeated", paramName);
+        }
     }
 
     /// <summary>
