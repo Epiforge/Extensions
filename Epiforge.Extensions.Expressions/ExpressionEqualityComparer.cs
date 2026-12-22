@@ -25,7 +25,7 @@ public sealed class ExpressionEqualityComparer :
     /// What is kept of an expression tree: its structural hash, composed from the hashes kept of its subtrees, and its diagram, generated only once the tree is compared with another tree whose hash is the same
     /// </summary>
     /// <remarks>
-    /// The hash takes in everything the diagram takes in except where a parameter stands, which the diagram records by its place among the parameters of the tree being diagrammed and so differs between a subtree diagrammed alone and the same subtree within its parent; a parameter contributes only what every node contributes. Trees with equal diagrams therefore have equal hashes, and a hash is the same whether a subtree is hashed alone or within its parent, which is what lets a parent's hash be composed from those already kept of its children
+    /// The hash takes in everything the diagram takes in except where a parameter or a label stands, which the diagram records by its place among those of the tree being diagrammed and so differs between a subtree diagrammed alone and the same subtree within its parent; a parameter contributes only what every node contributes, and a label its name and type. Trees with equal diagrams therefore have equal hashes, and a hash is the same whether a subtree is hashed alone or within its parent, which is what lets a parent's hash be composed from those already kept of its children
     /// </remarks>
     sealed class Shape(int hashCode)
     {
@@ -49,7 +49,9 @@ public sealed class ExpressionEqualityComparer :
 
     static void AddHash(ref System.HashCode hashCode, IReadOnlyList<Expression> expressions)
     {
-        for (int i = 0, ii = expressions.Count; i < ii; ++i)
+        var count = expressions.Count;
+        hashCode.Add(count);
+        for (var i = 0; i < count; ++i)
             AddHash(ref hashCode, expressions[i]);
     }
 
@@ -66,6 +68,7 @@ public sealed class ExpressionEqualityComparer :
                 AddHash(ref hashCode, memberListBinding.Initializers);
                 break;
             case MemberMemberBinding memberMemberBinding:
+                hashCode.Add(memberMemberBinding.Bindings.Count);
                 foreach (var nestedBinding in memberMemberBinding.Bindings)
                     AddHash(ref hashCode, nestedBinding);
                 break;
@@ -74,6 +77,7 @@ public sealed class ExpressionEqualityComparer :
 
     static void AddHash(ref System.HashCode hashCode, IReadOnlyList<ElementInit> initializers)
     {
+        hashCode.Add(initializers.Count);
         foreach (var initializer in initializers)
         {
             hashCode.Add(initializer.AddMethod);
@@ -100,6 +104,7 @@ public sealed class ExpressionEqualityComparer :
                 hashCode.Add(binary.Method);
                 AddHash(ref hashCode, binary.Left);
                 AddHash(ref hashCode, binary.Right);
+                AddHash(ref hashCode, binary.Conversion);
                 break;
             case BlockExpression block:
                 AddHash(ref hashCode, block.Expressions);
@@ -123,6 +128,8 @@ public sealed class ExpressionEqualityComparer :
                 hashCode.Add(debugInfo.IsClear);
                 hashCode.Add(debugInfo.StartColumn);
                 hashCode.Add(debugInfo.StartLine);
+                break;
+            case DefaultExpression or ParameterExpression:
                 break;
             case DynamicExpression dynamic:
                 hashCode.Add(dynamic.Binder);
@@ -173,6 +180,7 @@ public sealed class ExpressionEqualityComparer :
                 break;
             case MemberInitExpression memberInit:
                 AddHash(ref hashCode, memberInit.NewExpression);
+                hashCode.Add(memberInit.Bindings.Count);
                 foreach (var binding in memberInit.Bindings)
                     AddHash(ref hashCode, binding);
                 break;
@@ -187,6 +195,7 @@ public sealed class ExpressionEqualityComparer :
             case NewExpression @new:
                 hashCode.Add(@new.Constructor);
                 AddHash(ref hashCode, @new.Arguments);
+                hashCode.Add(@new.Members?.Count ?? 0);
                 if (@new.Members is { } members)
                     foreach (var newMember in members)
                         hashCode.Add(newMember);
@@ -196,6 +205,8 @@ public sealed class ExpressionEqualityComparer :
                 break;
             case SwitchExpression @switch:
                 hashCode.Add(@switch.Comparison);
+                AddHash(ref hashCode, @switch.SwitchValue);
+                hashCode.Add(@switch.Cases.Count);
                 foreach (var switchCase in @switch.Cases)
                 {
                     AddHash(ref hashCode, switchCase.TestValues);
@@ -205,6 +216,7 @@ public sealed class ExpressionEqualityComparer :
                 break;
             case TryExpression @try:
                 AddHash(ref hashCode, @try.Body);
+                hashCode.Add(@try.Handlers.Count);
                 foreach (var handler in @try.Handlers)
                 {
                     hashCode.Add(handler.Test);
@@ -224,6 +236,9 @@ public sealed class ExpressionEqualityComparer :
                 hashCode.Add(unary.IsLiftedToNull);
                 hashCode.Add(unary.Method);
                 AddHash(ref hashCode, unary.Operand);
+                break;
+            default:
+                hashCode.Add(node);
                 break;
         }
         return hashCode.ToHashCode();

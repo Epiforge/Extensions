@@ -16,21 +16,99 @@ static class ExpressionDiagramGenerator
             value is null ? 0 : RuntimeHelpers.GetHashCode(value);
     }
 
-    class IterationState
+    /// <summary>
+    /// What has been met of a tree while it is diagrammed: where each parameter in scope stands among those declared, and the labels in the order they were first met
+    /// </summary>
+    sealed class IterationState
     {
+        Dictionary<LabelTarget, int>? labels;
+        List<LabelTarget>? labelsInOrder;
         Dictionary<ParameterExpression, (int set, int index)>? parameters;
+        int parameterSet = -1;
+        HashSet<LabelTarget>? placedLabels;
+        List<(ParameterExpression parameter, (int set, int index)? position)>? replaced;
 
-        public bool HasParameters =>
-            parameters is not null;
+        /// <summary>
+        /// Gives the parameters a node declares their places, yielding what <see cref="Leave(int)"/> is to be given once everything within the node has been diagrammed
+        /// </summary>
+        internal int Declare(IReadOnlyList<ParameterExpression> declared)
+        {
+            ++parameterSet;
+            var alreadyReplaced = replaced?.Count ?? 0;
+            for (int i = 0, ii = declared.Count; i < ii; ++i)
+            {
+                var parameter = declared[i];
+                (replaced ??= []).Add((parameter, TryGetPosition(parameter, out var position) ? position : null));
+                (parameters ??= [])[parameter] = (parameterSet, i);
+            }
+            return alreadyReplaced;
+        }
 
-        public Dictionary<ParameterExpression, (int set, int index)> Parameters =>
-            parameters ??= [];
+        /// <summary>
+        /// Gives the parameters no node around has declared their places among those a node lists
+        /// </summary>
+        internal void DeclareUndeclared(IReadOnlyList<ParameterExpression> listed)
+        {
+            ++parameterSet;
+            for (int i = 0, ii = listed.Count; i < ii; ++i)
+                (parameters ??= []).TryAdd(listed[i], (parameterSet, i));
+        }
 
-        public int ParameterSet { get; set; } = -1;
+        internal void Leave(int alreadyReplaced)
+        {
+            if (replaced is null)
+                return;
+            for (var i = replaced.Count - 1; i >= alreadyReplaced; --i)
+            {
+                var (parameter, position) = replaced[i];
+                if (position is { } outer)
+                    parameters![parameter] = outer;
+                else
+                    parameters!.Remove(parameter);
+            }
+            replaced.RemoveRange(alreadyReplaced, replaced.Count - alreadyReplaced);
+        }
+
+        /// <summary>
+        /// Gets the place of a label among those of the tree, in the order they were first met, noting whether it is placed by the node met
+        /// </summary>
+        internal int Meet(LabelTarget label, bool isPlaced)
+        {
+            if (isPlaced)
+                (placedLabels ??= []).Add(label);
+            labels ??= [];
+            if (!labels.TryGetValue(label, out var index))
+            {
+                index = labels.Count;
+                labels.Add(label, index);
+                (labelsInOrder ??= []).Add(label);
+            }
+            return index;
+        }
+
+        /// <summary>
+        /// Records which labels the tree jumps to without placing them, each of which is told apart by which label it is, as a parameter the tree reads without declaring it is
+        /// </summary>
+        internal void RecordLabelsPlacedOutside(List<object?> diagram)
+        {
+            if (labelsInOrder is null)
+                return;
+            foreach (var label in labelsInOrder)
+                diagram.Add(placedLabels is not null && placedLabels.Contains(label) ? null : label);
+        }
+
+        internal bool TryGetPosition(ParameterExpression parameter, out (int set, int index) position)
+        {
+            if (parameters is not null)
+                return parameters.TryGetValue(parameter, out position);
+            position = default;
+            return false;
+        }
     }
 
     static readonly object boxedFalse = false;
     static readonly object boxedTrue = true;
+    static readonly object[] boxedNumbers = Observable.OwedInterrupts.Once(CreateBoxedNumbers);
     static readonly object[] boxedNodeTypes = Observable.OwedInterrupts.Once(CreateBoxedNodeTypes);
 
     static object[] CreateBoxedNodeTypes()
@@ -45,11 +123,22 @@ static class ExpressionDiagramGenerator
         return boxes;
     }
 
+    static object[] CreateBoxedNumbers()
+    {
+        var boxes = new object[64];
+        for (int i = 0, ii = boxes.Length; i < ii; ++i)
+            boxes[i] = i;
+        return boxes;
+    }
+
     static object Box(bool value) =>
         value ? boxedTrue : boxedFalse;
 
     static object Box(ExpressionType nodeType) =>
         boxedNodeTypes[(int)nodeType];
+
+    static object Box(int number) =>
+        (uint)number < (uint)boxedNumbers.Length ? boxedNumbers[number] : number;
 
     static readonly ConditionalWeakTable<ConstantExpression, object> constantsSubstitutedForArguments = [];
     static readonly object constantSubstitutedForArgument = new();
@@ -63,11 +152,16 @@ static class ExpressionDiagramGenerator
     [ThreadStatic]
     static List<object?>? scratch;
 
+    /// <summary>
+    /// Records everything which tells an expression tree apart from another, so that two trees are equal where their diagrams are: what each node is, then each of its members and how many items each of its lists has, so that where one part ends and the next begins follows from what was recorded before
+    /// </summary>
     public static IReadOnlyList<object?> GenerateDiagram(Expression? node)
     {
         var diagram = scratch ??= [];
         diagram.Clear();
-        GenerateDiagram(node, new IterationState(), diagram);
+        var iterationState = new IterationState();
+        GenerateDiagram(node, iterationState, diagram);
+        iterationState.RecordLabelsPlacedOutside(diagram);
         var elements = diagram.ToArray();
         diagram.Clear();
         return elements;
@@ -80,15 +174,43 @@ static class ExpressionDiagramGenerator
         if (binding is MemberAssignment memberAssignment)
             GenerateDiagram(memberAssignment.Expression, iterationState, diagram);
         else if (binding is MemberListBinding memberListBinding)
-            foreach (var initializer in memberListBinding.Initializers)
-            {
-                diagram.Add(initializer.AddMethod);
-                foreach (var argument in initializer.Arguments)
-                    GenerateDiagram(argument, iterationState, diagram);
-            }
+            GenerateDiagram(memberListBinding.Initializers, iterationState, diagram);
         else if (binding is MemberMemberBinding memberMemberBinding)
+        {
+            diagram.Add(Box(memberMemberBinding.Bindings.Count));
             foreach (var nestedBinding in memberMemberBinding.Bindings)
                 GenerateDiagram(nestedBinding, iterationState, diagram);
+        }
+    }
+
+    static void GenerateDiagram(IReadOnlyList<ElementInit> initializers, IterationState iterationState, List<object?> diagram)
+    {
+        diagram.Add(Box(initializers.Count));
+        foreach (var initializer in initializers)
+        {
+            diagram.Add(initializer.AddMethod);
+            GenerateDiagram(initializer.Arguments, iterationState, diagram);
+        }
+    }
+
+    static void GenerateDiagram(IReadOnlyList<Expression> expressions, IterationState iterationState, List<object?> diagram)
+    {
+        var count = expressions.Count;
+        diagram.Add(Box(count));
+        for (var i = 0; i < count; ++i)
+            GenerateDiagram(expressions[i], iterationState, diagram);
+    }
+
+    static void GenerateDiagram(LabelTarget? label, bool isPlaced, IterationState iterationState, List<object?> diagram)
+    {
+        if (label is null)
+        {
+            diagram.Add(null);
+            return;
+        }
+        diagram.Add(Box(iterationState.Meet(label, isPlaced)));
+        diagram.Add(label.Name);
+        diagram.Add(label.Type);
     }
 
     [SuppressMessage("Maintainability", "CA1502: Avoid excessive complexity")]
@@ -110,18 +232,16 @@ static class ExpressionDiagramGenerator
             diagram.Add(binary.Method);
             GenerateDiagram(binary.Left, iterationState, diagram);
             GenerateDiagram(binary.Right, iterationState, diagram);
+            GenerateDiagram(binary.Conversion, iterationState, diagram);
             return;
         }
         if (node is BlockExpression block)
         {
-            ++iterationState.ParameterSet;
-            var blockVariables = block.Variables;
-            for (int i = 0, ii = blockVariables.Count; i < ii; ++i)
-                iterationState.Parameters[blockVariables[i]] = (iterationState.ParameterSet, i);
-            foreach (var expression in block.Expressions)
-                GenerateDiagram(expression, iterationState, diagram);
-            foreach (var variable in block.Variables)
-                GenerateDiagram(variable, iterationState, diagram);
+            var alreadyReplaced = iterationState.Declare(block.Variables);
+            GenerateDiagram(block.Expressions, iterationState, diagram);
+            GenerateDiagram(block.Variables, iterationState, diagram);
+            iterationState.Leave(alreadyReplaced);
+            return;
         }
         if (node is ConditionalExpression conditional)
         {
@@ -155,15 +275,13 @@ static class ExpressionDiagramGenerator
         {
             diagram.Add(dynamic.Binder);
             diagram.Add(dynamic.DelegateType);
-            foreach (var argument in dynamic.Arguments)
-                GenerateDiagram(argument, iterationState, diagram);
+            GenerateDiagram(dynamic.Arguments, iterationState, diagram);
             return;
         }
         if (node is GotoExpression @goto)
         {
             diagram.Add(@goto.Kind);
-            diagram.Add(@goto.Target.Name);
-            diagram.Add(@goto.Target.Type);
+            GenerateDiagram(@goto.Target, false, iterationState, diagram);
             GenerateDiagram(@goto.Value, iterationState, diagram);
             return;
         }
@@ -171,55 +289,43 @@ static class ExpressionDiagramGenerator
         {
             GenerateDiagram(index.Object, iterationState, diagram);
             diagram.Add(index.Indexer);
-            foreach (var argument in index.Arguments)
-                GenerateDiagram(argument, iterationState, diagram);
+            GenerateDiagram(index.Arguments, iterationState, diagram);
             return;
         }
         if (node is InvocationExpression invocation)
         {
             GenerateDiagram(invocation.Expression, iterationState, diagram);
-            foreach (var argument in invocation.Arguments)
-                GenerateDiagram(argument, iterationState, diagram);
+            GenerateDiagram(invocation.Arguments, iterationState, diagram);
             return;
         }
         if (node is LabelExpression label)
         {
-            diagram.Add(label.Target.Name);
-            diagram.Add(label.Target.Type);
+            GenerateDiagram(label.Target, true, iterationState, diagram);
             GenerateDiagram(label.DefaultValue, iterationState, diagram);
             return;
         }
         if (node is LambdaExpression lambda)
         {
-            ++iterationState.ParameterSet;
             var lambdaParameters = lambda.Parameters;
-            for (int i = 0, ii = lambdaParameters.Count; i < ii; ++i)
-                iterationState.Parameters[lambdaParameters[i]] = (iterationState.ParameterSet, i);
+            var alreadyReplaced = iterationState.Declare(lambdaParameters);
             diagram.Add(lambda.Name);
             diagram.Add(lambda.ReturnType);
             diagram.Add(Box(lambda.TailCall));
             GenerateDiagram(lambda.Body, iterationState, diagram);
-            foreach (var lambdaParameter in lambdaParameters)
-                GenerateDiagram(lambdaParameter, iterationState, diagram);
+            GenerateDiagram(lambdaParameters, iterationState, diagram);
+            iterationState.Leave(alreadyReplaced);
             return;
         }
         if (node is ListInitExpression listInit)
         {
             GenerateDiagram(listInit.NewExpression, iterationState, diagram);
-            foreach (var initializer in listInit.Initializers)
-            {
-                diagram.Add(initializer.AddMethod);
-                foreach (var argument in initializer.Arguments)
-                    GenerateDiagram(argument, iterationState, diagram);
-            }
+            GenerateDiagram(listInit.Initializers, iterationState, diagram);
             return;
         }
         if (node is LoopExpression loop)
         {
-            diagram.Add(loop.BreakLabel?.Name);
-            diagram.Add(loop.BreakLabel?.Type);
-            diagram.Add(loop.ContinueLabel?.Name);
-            diagram.Add(loop.ContinueLabel?.Type);
+            GenerateDiagram(loop.BreakLabel, true, iterationState, diagram);
+            GenerateDiagram(loop.ContinueLabel, true, iterationState, diagram);
             GenerateDiagram(loop.Body, iterationState, diagram);
             return;
         }
@@ -232,6 +338,7 @@ static class ExpressionDiagramGenerator
         if (node is MemberInitExpression memberInit)
         {
             GenerateDiagram(memberInit.NewExpression, iterationState, diagram);
+            diagram.Add(Box(memberInit.Bindings.Count));
             foreach (var binding in memberInit.Bindings)
                 GenerateDiagram(binding, iterationState, diagram);
             return;
@@ -240,21 +347,19 @@ static class ExpressionDiagramGenerator
         {
             GenerateDiagram(methodCall.Object, iterationState, diagram);
             diagram.Add(methodCall.Method);
-            foreach (var argument in methodCall.Arguments)
-                GenerateDiagram(argument, iterationState, diagram);
+            GenerateDiagram(methodCall.Arguments, iterationState, diagram);
             return;
         }
         if (node is NewArrayExpression newArray)
         {
-            foreach (var expression in newArray.Expressions)
-                GenerateDiagram(expression, iterationState, diagram);
+            GenerateDiagram(newArray.Expressions, iterationState, diagram);
             return;
         }
         if (node is NewExpression @new)
         {
             diagram.Add(@new.Constructor);
-            foreach (var argument in @new.Arguments)
-                GenerateDiagram(argument, iterationState, diagram);
+            GenerateDiagram(@new.Arguments, iterationState, diagram);
+            diagram.Add(Box(@new.Members?.Count ?? 0));
             if (@new.Members is { } members)
                 foreach (var newMember in members) // this line is not covered by tests
                     diagram.Add(newMember); // this line is not covered by tests
@@ -262,10 +367,10 @@ static class ExpressionDiagramGenerator
         }
         if (node is ParameterExpression parameter)
         {
-            if (iterationState.HasParameters && iterationState.Parameters.TryGetValue(parameter, out var parameterPosition))
+            if (iterationState.TryGetPosition(parameter, out var parameterPosition))
             {
-                diagram.Add(parameterPosition.set);
-                diagram.Add(parameterPosition.index);
+                diagram.Add(Box(parameterPosition.set));
+                diagram.Add(Box(parameterPosition.index));
             }
             else
                 diagram.Add(parameter);
@@ -273,21 +378,18 @@ static class ExpressionDiagramGenerator
         }
         if (node is RuntimeVariablesExpression runtimeVariables)
         {
-            ++iterationState.ParameterSet;
-            var runtimeVariablesVariables = runtimeVariables.Variables;
-            for (int i = 0, ii = runtimeVariablesVariables.Count; i < ii; ++i)
-                iterationState.Parameters[runtimeVariablesVariables[i]] = (iterationState.ParameterSet, i);
-            foreach (var variable in runtimeVariables.Variables)
-                GenerateDiagram(variable, iterationState, diagram);
+            iterationState.DeclareUndeclared(runtimeVariables.Variables);
+            GenerateDiagram(runtimeVariables.Variables, iterationState, diagram);
             return;
         }
         if (node is SwitchExpression @switch)
         {
             diagram.Add(@switch.Comparison);
+            GenerateDiagram(@switch.SwitchValue, iterationState, diagram);
+            diagram.Add(Box(@switch.Cases.Count));
             foreach (var switchCase in @switch.Cases)
             {
-                foreach (var testValue in switchCase.TestValues)
-                    GenerateDiagram(testValue, iterationState, diagram);
+                GenerateDiagram(switchCase.TestValues, iterationState, diagram);
                 GenerateDiagram(switchCase.Body, iterationState, diagram);
             }
             GenerateDiagram(@switch.DefaultBody, iterationState, diagram);
@@ -296,6 +398,7 @@ static class ExpressionDiagramGenerator
         if (node is TryExpression @try)
         {
             GenerateDiagram(@try.Body, iterationState, diagram);
+            diagram.Add(Box(@try.Handlers.Count));
             foreach (var handler in @try.Handlers)
             {
                 diagram.Add(handler.Test);
@@ -321,5 +424,7 @@ static class ExpressionDiagramGenerator
             GenerateDiagram(unary.Operand, iterationState, diagram);
             return;
         }
+        if (node is not DefaultExpression)
+            diagram.Add(node);
     }
 }
