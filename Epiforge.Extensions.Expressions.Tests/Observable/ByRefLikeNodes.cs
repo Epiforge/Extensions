@@ -159,7 +159,7 @@ public class ByRefLikeNodes
     }
 
     /// <summary>
-    /// The shortcut observes such an expression, giving its value and following a change of what it reads
+    /// The shortcut observes such an expression, giving its value and following a change of what it reads, except where there is no dynamic code, since the interpreter which .NET evaluates expressions with there can call nothing which takes or makes such a value, and the observation has what it threw as its fault
     /// </summary>
     [TestMethod]
     [DataRow("a span argument")]
@@ -172,6 +172,11 @@ public class ByRefLikeNodes
         var subject = new Holder();
         var (made, changed) = Expected(shape);
         using var observation = observer.Observe(Shape(shape), subject);
+        if (!RuntimeFeature.IsDynamicCodeSupported)
+        {
+            Assert.IsTrue(observation.Evaluation.Fault is NotSupportedException or TargetException, $"{observation.Evaluation.Fault}");
+            return;
+        }
         Assert.IsNull(observation.Evaluation.Fault);
         Assert.AreEqual(made, observation.Evaluation.Result);
         Change(subject);
