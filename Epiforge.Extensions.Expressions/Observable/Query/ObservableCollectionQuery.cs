@@ -696,11 +696,11 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         CollectionChanged is not null || HasChangeObservers;
 
     /// <summary>
-    /// Announces the count a change leaves where no notification describing the change will be delivered, because nothing is listening for one, so that a subscriber listening only for the count is still told
+    /// Announces the count a change leaves where no notification describing the change will be delivered, because its caller found nothing listening for one, so that a subscriber listening only for the count is still told; whether anything is listening is not read again, since what began to listen since the caller read it is not told of the change
     /// </summary>
     private protected void AnnounceCountOfUnobservedChange()
     {
-        if (!IsChangeObserved && !DeferNotification(countAnnouncement))
+        if (!DeferNotification(countAnnouncement))
             AnnounceCount();
     }
 

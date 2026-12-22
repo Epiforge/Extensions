@@ -1087,7 +1087,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
                         count += newItems.Count - oldItems.Count;
                         OnCollectionChanged(eventArgs);
                     }
-                    else if (newCount > 0 || oldCount > 0)
+                    else if ((newCount > 0 || oldCount > 0) && !IsChangeObserved)
                         AnnounceCountOfUnobservedChange();
                 }
                 break;
