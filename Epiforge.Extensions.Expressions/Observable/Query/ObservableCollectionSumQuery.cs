@@ -55,8 +55,9 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
         subtract = GenericSubtraction<TResult, TResult, TResult>.Instance;
         select = observableCollectionQuery.ObserveSelect(Selector);
         using var changeHold = HoldChangesOf(Unscoped(select));
+        selectSubscription = Unscoped(select).SubscribeDependent(this, true);
         Evaluate();
-        selectSubscription = Unscoped(select).SubscribeDependent(this);
+        Unscoped(select).EndTakingUpWhole(selectSubscription);
     }
 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)

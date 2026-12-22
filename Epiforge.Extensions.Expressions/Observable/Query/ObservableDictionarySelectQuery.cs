@@ -261,11 +261,12 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
         using var changeHold = HoldChangesOf(source);
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
-            foreach (var sourceKeyValuePair in source)
+            sourceSubscription = source.SubscribeDictionaryDependent(this, true);
+            foreach (var sourceKeyValuePair in source.ReadHeldPairs(sourceSubscription))
                 ObserveSourceKeyValuePairWithAccess(sourceKeyValuePair, result);
             SetOperationFault();
-            sourceSubscription = source.SubscribeDictionaryDependent(this);
         }
+        source.EndTakingUp(sourceSubscription);
     }
 
     void DiscardSnapshots()
@@ -432,7 +433,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
 
                 pendingSourceChanges?.Clear();
                 var newResult = new ObservableDictionary<TKey, TValue>(EqualityComparer);
-                foreach (var sourceKeyValuePair in source)
+                foreach (var sourceKeyValuePair in source.ReadHeldPairs(sourceSubscription))
                     ObserveSourceKeyValuePairWithAccess(sourceKeyValuePair, newResult);
                 DiscardSnapshots();
                 result.Reset(newResult);

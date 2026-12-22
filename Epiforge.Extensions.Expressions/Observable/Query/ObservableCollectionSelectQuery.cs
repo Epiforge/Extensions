@@ -554,29 +554,17 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
 
     void ObserveSourceWithAccess(List<(Projection Item, int Weight)> observed, ref FaultList? faultList)
     {
-        if (!source.HasIndexerPenalty)
-            for (int i = 0, ii = source.HeldCount; i < ii; ++i)
+        var held = source.BeginRead(sourceSubscription);
+        foreach (var element in held)
+        {
+            if (ObserveElementForPlacementWithAccess(element, observed) is { } fault)
+                (faultList ??= new()).Add(new EvaluationFaultException(element, fault, observed[^1].Item.ObservableExpression));
+            if (observed.Count == placementChunk)
             {
-                var element = source[i];
-                if (ObserveElementForPlacementWithAccess(element, observed) is { } fault)
-                    (faultList ??= new()).Add(new EvaluationFaultException(element, fault, observed[^1].Item.ObservableExpression));
-                if (observed.Count == placementChunk)
-                {
-                    PlaceObservedWithAccess(positions.Count, observed);
-                    observed.Clear();
-                }
+                PlaceObservedWithAccess(positions.Count, observed);
+                observed.Clear();
             }
-        else
-            foreach (var element in source)
-            {
-                if (ObserveElementForPlacementWithAccess(element, observed) is { } fault)
-                    (faultList ??= new()).Add(new EvaluationFaultException(element, fault, observed[^1].Item.ObservableExpression));
-                if (observed.Count == placementChunk)
-                {
-                    PlaceObservedWithAccess(positions.Count, observed);
-                    observed.Clear();
-                }
-            }
+        }
         PlaceObservedWithAccess(positions.Count, observed);
     }
 
@@ -598,7 +586,7 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
     }
 
     /// <summary>
-    /// Observes the source, taking what the elements announced as it was observed before subscribing to it, so that a throw in either leaves the query holding nothing and subscribed to nothing
+    /// Subscribes to the source to take it up and observes it, taking what the elements announced as it was observed, and then, once it has ended taking the source up, everything the source holds where the source announced anything meanwhile; a throw in observing it or taking what the elements announced leaves the query holding nothing and subscribed to nothing
     /// </summary>
     protected override void OnInitialization()
     {
@@ -608,6 +596,7 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
             var sourceTaking = new SourceTaking(this, true);
             var observed = false;
             FaultList? faultList = null;
+            sourceSubscription = source.SubscribeDependent(this, true);
             try
             {
                 ObserveSourceWithAccess(ref faultList);
@@ -625,8 +614,8 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
                     sourceTaking.Dispose();
                 throw;
             }
-            sourceSubscription = source.SubscribeDependent(this);
         }
+        source.EndTakingUp(sourceSubscription);
     }
 
     /// <summary>

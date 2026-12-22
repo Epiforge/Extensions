@@ -347,12 +347,10 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
 
     void ObserveSourceWithAccess()
     {
-        if (!source.HasIndexerPenalty)
-            for (int i = 0, ii = source.HeldCount; i < ii; ++i)
-                keys.Add(source[i]);
-        else
-            foreach (var element in source)
-                keys.Add(element);
+        var held = source.BeginRead(sourceSubscription);
+        heardNumber = held.Number;
+        foreach (var element in held)
+            keys.Add(element);
     }
 
     protected override void OnInitialization()
@@ -361,6 +359,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         using var changeHold = HoldChangesOf(source);
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
+            sourceSubscription = source.SubscribeDependent(this, true);
             var elementsByKey = new Dictionary<TKey, List<TElement>>(KeyEqualityComparer);
             var keysInOrder = new List<TKey>();
             elementsByKeyBeingRebuilt = elementsByKey;
@@ -378,9 +377,8 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
                 AddElements(key, elementsByKey[key]);
             TakeKeyFaultWithAccess();
             InheritOperationFault(source.OperationFault);
-            heardNumber = source.ContentsNumber;
-            sourceSubscription = source.SubscribeDependent(this);
         }
+        source.EndTakingUp(sourceSubscription);
     }
 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)

@@ -536,6 +536,43 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         GetEnumerator();
 
     /// <summary>
+    /// Begins to read the elements this query holds now, for a query built over this one, whose read may run code of the consumer's which changes this one, held unchanged otherwise; where the reader is taking this query up, what this query has announced so far is in what is read, and what it announces from then on is not
+    /// </summary>
+    /// <remarks>
+    /// Copying what is read by index runs nothing of the consumer's which could change this query, but beginning to enumerate a query which reads through to a sequence of the consumer's may, in which case whether what was begun holds that change is not known and it is begun again
+    /// </remarks>
+    internal HeldElements<TElement> BeginRead(ObservableQuerySubscription? reader)
+    {
+        if (!HasIndexerPenalty)
+        {
+            var count = HeldCount;
+            var rented = RentedArrays.Rent<TElement>(count);
+            try
+            {
+                for (var i = 0; i < count; ++i)
+                    rented[i] = this[i];
+            }
+            catch
+            {
+                RentedArrays.Return(rented, true);
+                throw;
+            }
+            reader?.Heard?.ForgetChanges();
+            return new(ContentsNumber, rented, count);
+        }
+        reader?.Heard?.ForgetChanges();
+        var begun = GetEnumerator();
+        while (reader?.Heard is { HasChanges: true } heard)
+        {
+            begun.Dispose();
+            heard.StartOver();
+            ThrowIfPastBound(reader);
+            begun = GetEnumerator();
+        }
+        return new(ContentsNumber, begun);
+    }
+
+    /// <summary>
     /// Copies the elements this query holds now, which copying it as any other collection is copied does not do while its count is announced as changing
     /// </summary>
     internal List<TElement> ReadHeld()

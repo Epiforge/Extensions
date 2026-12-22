@@ -77,12 +77,14 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
-        elements.Reset(source.ReadHeld());
+        sourceSubscription = source.SubscribeDependent(this, true);
+        do
+            elements.Reset(source.ReadHeld());
+        while (source.IsToBeReadAgain(sourceSubscription));
         elements.CollectionChanged += ElementsCollectionChanged;
         ((INotifyPropertyChanged)elements).PropertyChanged += ElementsPropertyChanged;
         InheritOperationFault(source.OperationFault);
         heardNumber = source.ContentsNumber;
-        sourceSubscription = source.SubscribeDependent(this);
     }
 
     void ElementsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)

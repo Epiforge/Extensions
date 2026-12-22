@@ -591,26 +591,16 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
 
     void ObserveSourceWithAccess(Observed observed, ref FaultList? faultList, ref int runningCount)
     {
-        if (!source.HasIndexerPenalty)
-            for (int i = 0, ii = source.HeldCount; i < ii; ++i)
+        var held = source.BeginRead(sourceSubscription);
+        foreach (var element in held)
+        {
+            ObserveElementWithAccess(element, observed, ref faultList, ref runningCount);
+            if (observed.Count == placementChunk)
             {
-                ObserveElementWithAccess(source[i], observed, ref faultList, ref runningCount);
-                if (observed.Count == placementChunk)
-                {
-                    PlaceObservedWithAccess(memberships.Count, observed);
-                    observed.Clear();
-                }
+                PlaceObservedWithAccess(memberships.Count, observed);
+                observed.Clear();
             }
-        else
-            foreach (var element in source)
-            {
-                ObserveElementWithAccess(element, observed, ref faultList, ref runningCount);
-                if (observed.Count == placementChunk)
-                {
-                    PlaceObservedWithAccess(memberships.Count, observed);
-                    observed.Clear();
-                }
-            }
+        }
         PlaceObservedWithAccess(memberships.Count, observed);
     }
 
@@ -648,6 +638,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
             using var sourceTaking = new SourceTaking(this, true);
             FaultList? faultList = null;
             var runningCount = 0;
+            sourceSubscription = source.SubscribeDependent(this, true);
             try
             {
                 ObserveSourceWithAccess(ref faultList, ref runningCount);
@@ -662,8 +653,8 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
             count = runningCount;
             OperationFault = faultList?.Fault;
             InheritOperationFault(source.OperationFault);
-            sourceSubscription = source.SubscribeDependent(this);
         }
+        source.EndTakingUp(sourceSubscription);
     }
 
     /// <summary>

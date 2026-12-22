@@ -54,8 +54,9 @@ sealed class ObservableScalarTransformQuery<TResult, TTransform>(CollectionObser
     {
         transformDelegate = collectionObserver.Engine.CompiledTransform(Transform, CompileTransform);
         using var changeHold = HoldChangesOf(sourceQuery);
-        sourceQuerySubscription = sourceQuery.SubscribeDependent(this);
+        sourceQuerySubscription = sourceQuery.SubscribeDependent(this, true);
         Evaluate();
+        sourceQuery.EndTakingUpWhole(sourceQuerySubscription);
     }
 
     void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)

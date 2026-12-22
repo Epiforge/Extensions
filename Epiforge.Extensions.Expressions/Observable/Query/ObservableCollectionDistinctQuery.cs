@@ -179,21 +179,19 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
         using var changeHold = HoldChangesOf(source);
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
+            sourceSubscription = source.SubscribeDependent(this, true);
             ObserveSourceWithAccess();
             InheritOperationFault(source.OperationFault);
-            heardNumber = source.ContentsNumber;
-            sourceSubscription = source.SubscribeDependent(this);
         }
+        source.EndTakingUp(sourceSubscription);
     }
 
     void ObserveSourceWithAccess()
     {
-        if (!source.HasIndexerPenalty)
-            for (int i = 0, ii = source.HeldCount; i < ii; ++i)
-                AddOccurrenceWithAccess(source[i]);
-        else
-            foreach (var element in source)
-                AddOccurrenceWithAccess(element);
+        var held = source.BeginRead(sourceSubscription);
+        heardNumber = held.Number;
+        foreach (var element in held)
+            AddOccurrenceWithAccess(element);
     }
 
     /// <summary>
@@ -273,11 +271,10 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
                 keptByElement?.Clear();
                 occurrences = 0;
                 var current = new List<TElement>();
-                if (!source.HasIndexerPenalty)
-                    for (int i = 0, ii = source.HeldCount; i < ii; ++i)
-                        current.Add(source[i]);
-                else
-                    current.AddRange(source.ReadHeld());
+                var held = source.BeginRead(sourceSubscription);
+                heardNumber = held.Number;
+                foreach (var element in held)
+                    current.Add(element);
                 var counts = new NullableKeyDictionary<TElement, int>(Comparer);
                 foreach (var element in current)
                     counts[element] = counts.TryGetValue(element, out var count) ? count + 1 : 1;

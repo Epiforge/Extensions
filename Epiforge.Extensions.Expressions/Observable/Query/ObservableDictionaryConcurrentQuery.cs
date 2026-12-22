@@ -101,12 +101,26 @@ sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserve
         }
     }
 
+    /// <summary>
+    /// Makes the dictionary this query keeps, before anything listens to it, holding what the source holds
+    /// </summary>
+    [MemberNotNull(nameof(observableConcurrentDictionary))]
+    void Fill() =>
+        observableConcurrentDictionary = new ObservableConcurrentDictionary<TKey, TValue>(source.ReadHeldPairs(sourceSubscription), source.KeyComparer);
+
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
-        observableConcurrentDictionary = new ObservableConcurrentDictionary<TKey, TValue>(source.ReadHeld(), source.KeyComparer);
+        sourceSubscription = source.SubscribeDictionaryDependent(this, true);
+        Fill();
+        source.EndTakingUp(sourceSubscription, eventArguments =>
+        {
+            if (eventArguments is NotifyDictionaryChangedEventArgs<TKey, TValue> { Action: NotifyDictionaryChangedAction.Reset })
+                Fill();
+            else if (eventArguments is NotifyDictionaryChangedEventArgs<TKey, TValue> change)
+                SourceDictionaryChanged(change);
+        });
         OperationFault = source.OperationFault;
-        sourceSubscription = source.SubscribeDictionaryDependent(this);
         observableConcurrentDictionary.CollectionChanged += ObservableConcurrentDictionaryCollectionChanged;
         ((INotifyDictionaryChanged)observableConcurrentDictionary).DictionaryChanged += ObservableDictionaryConcurrentQueryDictionaryChangedBoxed;
         observableConcurrentDictionary.DictionaryChanged += ObservableConcurrentDictionaryDictionaryChanged;

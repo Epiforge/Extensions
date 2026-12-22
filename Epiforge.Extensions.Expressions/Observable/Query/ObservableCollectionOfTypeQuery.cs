@@ -117,15 +117,11 @@ sealed class ObservableCollectionOfTypeQuery<TElement, TResult>(CollectionObserv
     void FilterAllWithAccess()
     {
         if (!source.HasIndexerPenalty)
-        {
-            var sourceCount = source.HeldCount;
-            memberships.Capacity = sourceCount;
-            for (var i = 0; i < sourceCount; ++i)
-                FilterOntoEnd(source[i]);
-        }
-        else
-            foreach (var element in source)
-                FilterOntoEnd(element);
+            memberships.Capacity = source.HeldCount;
+        var held = source.BeginRead(sourceSubscription);
+        heardNumber = held.Number;
+        foreach (var element in held)
+            FilterOntoEnd(element);
     }
 
     void FilterOntoEnd(TElement element)
@@ -175,12 +171,12 @@ sealed class ObservableCollectionOfTypeQuery<TElement, TResult>(CollectionObserv
         using var changeHold = HoldChangesOf(source);
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
+            sourceSubscription = source.SubscribeDependent(this, true);
             FilterAllWithAccess();
             count = results.Count;
             InheritOperationFault(source.OperationFault);
-            heardNumber = source.ContentsNumber;
-            sourceSubscription = source.SubscribeDependent(this);
         }
+        source.EndTakingUp(sourceSubscription);
     }
 
     void SourceCollectionChanged(NotifyCollectionChangedEventArgs e)

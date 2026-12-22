@@ -2,7 +2,7 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableQuerySubscription
 {
-    const int isHandle = 1, isRemoved = 2, observesChanges = 4, isCut = 8, hasPassed = 16;
+    const int isHandle = 1, isRemoved = 2, observesChanges = 4, isCut = 8, hasPassed = 16, isTakingUp = 32;
 
     internal ObservableQuerySubscription(IObservableQueryDependent dependent, int sequence, bool isHandle)
     {
@@ -15,6 +15,10 @@ sealed class ObservableQuerySubscription
     /// Everything which is or is not so of the subscription, in one word, so that the marks an interrupt leaves cost a subscription none met nothing
     /// </summary>
     int flags;
+    /// <summary>
+    /// What the query has announced since the dependent began to take it up, made with the first of it and touched only with the query held, or nothing where the dependent is not taking it up
+    /// </summary>
+    internal HeardAnnouncements? Heard;
     internal readonly IObservableQueryDependent Dependent;
 
     /// <summary>
@@ -39,15 +43,24 @@ sealed class ObservableQuerySubscription
         Is(isHandle);
 
     /// <summary>
-    /// Gets whether a delivery has to look at the subscription before it delivers through it, which it has only after an interrupt
+    /// Gets whether a delivery has to look at the subscription before it delivers through it, which it has only after an interrupt or while the dependent is taking the query up
     /// </summary>
     internal bool IsMarked =>
-        Is(isCut | hasPassed);
+        Is(isCut | hasPassed | isTakingUp);
 
     internal bool IsRemoved
     {
         get => Is(isRemoved);
         set => Set(isRemoved, value);
+    }
+
+    /// <summary>
+    /// Whether the dependent is reading the query for the first time as it is built, so that what the query announces meanwhile is kept until the dependent has (see <see cref="ObservableQuery.EndTakingUp"/>)
+    /// </summary>
+    internal bool IsTakingUp
+    {
+        get => Is(isTakingUp);
+        set => Set(isTakingUp, value);
     }
 
     internal volatile ObservableQuerySubscription? Next;

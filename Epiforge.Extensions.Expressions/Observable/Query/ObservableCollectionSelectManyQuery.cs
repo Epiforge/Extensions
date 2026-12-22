@@ -300,18 +300,27 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
             }
         });
 
+    /// <summary>
+    /// Observes every projection of the source in order, as they stood when it began, since enumerating one may change the source
+    /// </summary>
+    void ObserveSelectWithAccess()
+    {
+        foreach (var enumerable in ((ScopedObservableCollectionQuery<IEnumerable<TResult>>)select!).query.BeginRead(selectSubscription))
+            ObserveProjectionWithAccess(positions.Count, enumerable);
+    }
+
     protected override void OnInitialization()
     {
         select = source.ObserveSelect(Selector);
         using var changeHold = HoldChangesOf(((ScopedObservableCollectionQuery<IEnumerable<TResult>>)select).query);
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
+            selectSubscription = ((ScopedObservableCollectionQuery<IEnumerable<TResult>>)select).query.SubscribeDependent(this, true);
             OperationFault = select.OperationFault;
-            for (int i = 0, ii = ((ScopedObservableCollectionQuery<IEnumerable<TResult>>)select).query.HeldCount; i < ii; ++i)
-                ObserveProjectionWithAccess(positions.Count, select[i]);
+            ObserveSelectWithAccess();
             count = positions.TotalWeight;
-            selectSubscription = ((ScopedObservableCollectionQuery<IEnumerable<TResult>>)select).query.SubscribeDependent(this);
         }
+        ((ScopedObservableCollectionQuery<IEnumerable<TResult>>)select).query.EndTakingUp(selectSubscription);
     }
 
     void ReleaseProjectionWithAccess(PrefixWeightedSequenceNode<IEnumerable<TResult>?> node)
@@ -455,8 +464,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                     }
                     copies?.Clear();
                     positions.Clear();
-                    for (int i = 0, ii = select!.Count; i < ii; ++i)
-                        ObserveProjectionWithAccess(positions.Count, select[i]);
+                    ObserveSelectWithAccess();
                     eventArgs = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
                     break;
                 default:

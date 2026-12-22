@@ -108,16 +108,32 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
-#pragma warning disable IDE0028 // Simplify collection initialization
-        dictionary = new(source.KeyComparer);
-#pragma warning restore IDE0028 // Simplify collection initialization
-        dictionary.AddRange(source.ReadHeld());
-        sourceSubscription = source.SubscribeDictionaryDependent(this);
+        sourceSubscription = source.SubscribeDictionaryDependent(this, true);
+        Fill();
+        source.EndTakingUp(sourceSubscription, eventArguments =>
+        {
+            if (eventArguments is NotifyDictionaryChangedEventArgs<TKey, TValue> { Action: NotifyDictionaryChangedAction.Reset })
+                Fill();
+            else if (eventArguments is NotifyDictionaryChangedEventArgs<TKey, TValue> change)
+                Apply(change, null);
+        });
         OperationFault = source.OperationFault;
         dictionary.CollectionChanged += DictionaryCollectionChanged;
         ((INotifyDictionaryChanged)dictionary).DictionaryChanged += DictionaryDictionaryChangedBoxed;
         dictionary.DictionaryChanged += DictionaryDictionaryChanged;
         dictionary.PropertyChanged += DictionaryPropertyChanged;
+    }
+
+    /// <summary>
+    /// Makes the dictionary this query keeps, before anything listens to it, holding what the source holds
+    /// </summary>
+    [MemberNotNull(nameof(dictionary))]
+    void Fill()
+    {
+#pragma warning disable IDE0028 // Simplify collection initialization
+        dictionary = new(source.KeyComparer);
+#pragma warning restore IDE0028 // Simplify collection initialization
+        dictionary.AddRange(source.ReadHeldPairs(sourceSubscription));
     }
 
     /// <summary>

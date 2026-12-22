@@ -190,12 +190,10 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
     void BuildWithAccess()
     {
         var index = 0;
-        if (!source.HasIndexerPenalty)
-            for (int i = 0, ii = source.HeldCount; i < ii; ++i)
-                AddOccurrenceWithAccess(source[i], index++, null);
-        else
-            foreach (var element in source)
-                AddOccurrenceWithAccess(element, index++, null);
+        var held = source.BeginRead(sourceSubscription);
+        heardNumber = held.Number;
+        foreach (var element in held)
+            AddOccurrenceWithAccess(element, index++, null);
     }
 
     /// <summary>
@@ -503,6 +501,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
         using var changeHold = HoldChangesOf(source);
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
+            sourceSubscription = source.SubscribeDependent(this, true);
             BuildWithAccess();
             foreach (var key in claimantsByKey.Keys)
             {
@@ -521,9 +520,8 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
             dictionary.DictionaryChanged += DictionaryDictionaryChanged;
             dictionary.PropertyChanging += DictionaryPropertyChanging;
             dictionary.PropertyChanged += DictionaryPropertyChanged;
-            heardNumber = source.ContentsNumber;
-            sourceSubscription = source.SubscribeDependent(this);
         }
+        source.EndTakingUp(sourceSubscription);
     }
 
     void RebuildWithAccess()

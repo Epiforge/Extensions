@@ -253,6 +253,18 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         return held;
     }
 
+    /// <summary>
+    /// Copies the key-value pairs this query holds now, in the order it holds them, for a query built over this one to read while what its read runs changes this one; where the reader is taking this query up, what this query has announced so far is in the copy, and what it announces from then on is not
+    /// </summary>
+    internal List<KeyValuePair<TKey, TValue>> ReadHeldPairs(ObservableQuerySubscription? reader)
+    {
+        var held = new List<KeyValuePair<TKey, TValue>>(HeldCount);
+        foreach (var keyValuePair in this)
+            held.Add(keyValuePair);
+        reader?.Heard?.ForgetChanges();
+        return held;
+    }
+
     ICollection<TKey> IDictionary<TKey, TValue>.Keys =>
         Keys.ToList().AsReadOnly();
 
@@ -768,9 +780,9 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         OweLettingGo(() => UnsubscribeDictionaryDependent(subscription));
 
     /// <summary>
-    /// Subscribes a query derived from this one to its changes, described as changes of a dictionary, which it will receive before any handler subscribed to this query's events; while it is subscribed this query describes its changes so whether or not anything else listens for them
+    /// Subscribes a query derived from this one to its changes, described as changes of a dictionary, which it will receive before any handler subscribed to this query's events; while it is subscribed this query describes its changes so whether or not anything else listens for them; one which takes this query up is told nothing until it has (see <see cref="ObservableQuery.EndTakingUp"/>)
     /// </summary>
-    internal ObservableQuerySubscription SubscribeDictionaryDependent(IObservableQueryDependent dependent)
+    internal ObservableQuerySubscription SubscribeDictionaryDependent(IObservableQueryDependent dependent, bool takesUp = false)
     {
         using (ObservedLock.Enter(changeAccess, this, LockKind.Subscription))
         {
@@ -778,7 +790,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
                 OnChangeObservationBegan(ObservableDictionaryChangeObservation.Dictionary);
             Volatile.Write(ref dictionaryDependents, dictionaryDependents + 1);
         }
-        return SubscribeDependent(dependent);
+        return SubscribeDependent(dependent, takesUp);
     }
 
     public abstract bool TryGetValue(TKey key, out TValue value);

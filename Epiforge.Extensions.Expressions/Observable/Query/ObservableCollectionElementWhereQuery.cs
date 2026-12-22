@@ -712,7 +712,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     }
 
     /// <summary>
-    /// Takes the query's first read, holding the source's change lock only to copy it, read its number and fault and subscribe to it; then each occurrence is given its place, listened to and evaluated, with no lock held, and every place committed at once, the query having nothing to announce to yet. Where reading throws, the query lets go of everything it took and is released
+    /// Takes the query's first read, holding the source's change lock only to subscribe to it, copy it, again where copying it changed it, and read its number and fault; then each occurrence is given its place, listened to and evaluated, with no lock held, and every place committed at once, the query having nothing to announce to yet. Where reading throws, the query lets go of everything it took and is released
     /// </summary>
     void TakeFirstRead()
     {
@@ -721,11 +721,17 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
         Exception? sourceFault;
         using (HoldChangesOf(source))
         {
+            sourceSubscription = source.SubscribeDependent(this, true);
             copy = CopySourceForRead(out rented);
+            while (source.IsToBeReadAgain(sourceSubscription))
+            {
+                if (rented is not null)
+                    RentedArrays.Return(rented, true);
+                copy = CopySourceForRead(out rented);
+            }
             heardNumber = source.ContentsNumber;
             heardCount = copy.Count;
             sourceFault = source.OperationFault;
-            sourceSubscription = source.SubscribeDependent(this);
         }
         try
         {

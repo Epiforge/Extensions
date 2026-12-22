@@ -117,14 +117,16 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
         using var changeHold = HoldChangesOf(first, SecondQuery);
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
+            firstSubscription = first.SubscribeDependent(this, true);
+            secondSubscription = SecondQuery.SubscribeDependent(this, true);
             Begin(first, ref firstPosition);
             Begin(SecondQuery, ref secondPosition);
             count = firstPosition.Count + secondPosition.Count;
-            firstSubscription = first.SubscribeDependent(this);
-            secondSubscription = SecondQuery.SubscribeDependent(this);
             if (observedSecond is not null)
                 Second.PropertyChanged += SecondPropertyChanged;
         }
+        first.EndTakingUpWhole(firstSubscription);
+        SecondQuery.EndTakingUpWhole(secondSubscription);
     }
 
     void SecondPropertyChanged(object? sender, PropertyChangedEventArgs e)

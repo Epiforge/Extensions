@@ -1,0 +1,66 @@
+namespace Epiforge.Extensions.Expressions.Observable.Query;
+
+/// <summary>
+/// What a query held as another began to read it, which stays as it was though what that read runs changes the query, to be enumerated once: in an array rented until the enumeration ends, or as an enumeration the query began, which reads it as it was
+/// </summary>
+readonly struct HeldElements<TElement>
+{
+    internal struct Enumerator :
+        IDisposable
+    {
+        internal Enumerator(TElement[]? rented, int count, IEnumerator<TElement>? begun)
+        {
+            this.rented = rented;
+            this.count = count;
+            this.begun = begun;
+            index = -1;
+        }
+
+        readonly IEnumerator<TElement>? begun;
+        readonly int count;
+        int index;
+        readonly TElement[]? rented;
+
+        public readonly TElement Current =>
+            begun is null ? rented![index] : begun.Current;
+
+        public readonly void Dispose()
+        {
+            if (begun is not null)
+            {
+                begun.Dispose();
+                return;
+            }
+            Array.Clear(rented!, 0, count);
+            RentedArrays.Return(rented!);
+        }
+
+        public bool MoveNext() =>
+            begun?.MoveNext() ?? ++index < count;
+    }
+
+    internal HeldElements(long number, TElement[] rented, int count)
+    {
+        Number = number;
+        this.rented = rented;
+        this.count = count;
+    }
+
+    internal HeldElements(long number, IEnumerator<TElement> begun)
+    {
+        Number = number;
+        this.begun = begun;
+    }
+
+    readonly IEnumerator<TElement>? begun;
+    readonly int count;
+    readonly TElement[]? rented;
+
+    /// <summary>
+    /// Gets the number of the last change of the query's contents these hold (see <see cref="ObservableQuery.ContentsNumber"/>)
+    /// </summary>
+    internal long Number { get; }
+
+    public Enumerator GetEnumerator() =>
+        new(rented, count, begun);
+}

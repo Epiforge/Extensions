@@ -1371,28 +1371,36 @@ abstract class ObservableQuery :
         thrown?.Throw();
     }
 
+    /// <summary>
+    /// Delivers a notification to a dependent
+    /// </summary>
+    static void Deliver(ObservableQuerySubscription subscription, object eventArguments, bool isBoxedDictionaryChange)
+    {
+        if (eventArguments is NotifyCollectionChangedEventArgs collectionChangedEventArgs)
+            subscription.Dependent.OnDependencyCollectionChanged(subscription, collectionChangedEventArgs);
+        else if (eventArguments is PropertyChangedEventArgs propertyChangedEventArgs)
+            subscription.Dependent.OnDependencyPropertyChanged(subscription, propertyChangedEventArgs);
+        else if (eventArguments is PropertyChangingEventArgs propertyChangingEventArgs)
+            subscription.Dependent.OnDependencyPropertyChanging(subscription, propertyChangingEventArgs);
+        else if (ReferenceEquals(eventArguments, KeysChangedNotification))
+            subscription.Dependent.OnDependencyKeysChanged(subscription);
+        else if (isBoxedDictionaryChange)
+            subscription.Dependent.OnDependencyDictionaryChangedBoxed(subscription, (NotifyDictionaryChangedEventArgs<object?, object?>)eventArguments);
+        else
+            subscription.Dependent.OnDependencyDictionaryChanged(subscription, eventArguments);
+    }
+
     void NotifyDependents(object eventArguments, int bound, bool handle, bool isBoxedDictionaryChange, ref ExceptionDispatchInfo? thrown)
     {
         var current = Volatile.Read(ref firstDependent);
         while (current is not null && unchecked(current.Sequence - bound) <= 0)
         {
             var following = current.Next;
-            if (!current.IsRemoved && current.IsHandle == handle && (!current.IsMarked || IsToBeDelivered(current)))
+            if (!current.IsRemoved && current.IsHandle == handle && (!current.IsMarked || IsToBeDelivered(current, eventArguments)))
                 try
                 {
                     ObservableQuerySeams.Delivering?.Invoke(current.Dependent);
-                    if (eventArguments is NotifyCollectionChangedEventArgs collectionChangedEventArgs)
-                        current.Dependent.OnDependencyCollectionChanged(current, collectionChangedEventArgs);
-                    else if (eventArguments is PropertyChangedEventArgs propertyChangedEventArgs)
-                        current.Dependent.OnDependencyPropertyChanged(current, propertyChangedEventArgs);
-                    else if (eventArguments is PropertyChangingEventArgs propertyChangingEventArgs)
-                        current.Dependent.OnDependencyPropertyChanging(current, propertyChangingEventArgs);
-                    else if (ReferenceEquals(eventArguments, KeysChangedNotification))
-                        current.Dependent.OnDependencyKeysChanged(current);
-                    else if (isBoxedDictionaryChange)
-                        current.Dependent.OnDependencyDictionaryChangedBoxed(current, (NotifyDictionaryChangedEventArgs<object?, object?>)eventArguments);
-                    else
-                        current.Dependent.OnDependencyDictionaryChanged(current, eventArguments);
+                    Deliver(current, eventArguments, isBoxedDictionaryChange);
                 }
                 catch (Exception ex) when (Cut(current, ex))
                 {
@@ -1437,10 +1445,18 @@ abstract class ObservableQuery :
     }
 
     /// <summary>
-    /// Determines whether a change is to be delivered through a subscription an interrupt has marked: not where it was cut short, in which case everything is delivered instead, once the calling thread has raised what it is raising, unless it is owed an interrupt itself; nor where the dependent read what the change left already
+    /// Determines whether a change is to be delivered through a subscription an interrupt has marked: not where it was cut short, in which case everything is delivered instead, once the calling thread has raised what it is raising, unless it is owed an interrupt itself; nor where the dependent read what the change left already; nor where the dependent is taking this query up, for which it is kept until it has
     /// </summary>
-    bool IsToBeDelivered(ObservableQuerySubscription subscription)
+    /// <remarks>
+    /// The thread building the dependent holds this query, so another thread announces nothing meanwhile but that this query is disposed of, which it announces without holding it and which no dependent acts on; that is delivered as ever rather than kept
+    /// </remarks>
+    bool IsToBeDelivered(ObservableQuerySubscription subscription, object eventArguments)
     {
+        if (subscription.IsTakingUp && (ChangeLockHolder ?? this).HoldsOwnChanges)
+        {
+            (subscription.Heard ??= new()).Add(eventArguments, deliveringNumber);
+            return false;
+        }
         if (subscription.IsCut)
         {
             if (!OwedInterrupts.IsOwed)
@@ -2005,10 +2021,84 @@ abstract class ObservableQuery :
         collectionObserver.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_QueryDisposed, "Disposed observation of {Query}", this);
 
     /// <summary>
-    /// Subscribes a query derived from this one to its notifications, which it will receive before any handler subscribed to this query's events
+    /// Subscribes a query derived from this one to its notifications, which it will receive before any handler subscribed to this query's events; one which takes this query up subscribes before it first reads it, with this query held, and is told nothing until it has (see <see cref="EndTakingUp"/>)
     /// </summary>
-    internal ObservableQuerySubscription SubscribeDependent(IObservableQueryDependent dependent) =>
-        Subscribe(dependent, false, true);
+    internal ObservableQuerySubscription SubscribeDependent(IObservableQueryDependent dependent, bool takesUp = false) =>
+        Subscribe(dependent, false, true, takesUp);
+
+    /// <summary>
+    /// Ends a dependent's taking this query up once it has first read it, with this query still held: what this query announced since is delivered to the dependent in order, what taking one of them makes this query announce joining the end, and from then on this query delivers to it as it announces
+    /// </summary>
+    /// <param name="subscription">The dependent's subscription to this query</param>
+    /// <param name="deliver">What the dependent does with each announcement, where it is not to be told of it as it is of any other</param>
+    internal void EndTakingUp(ObservableQuerySubscription subscription, Action<object>? deliver = null)
+    {
+        while (subscription.Heard is { } heard && heard.TryTake(out var eventArguments, out var number))
+        {
+            ThrowIfPastBound(subscription);
+            var outer = (deliveringNumber, deliveringQuery);
+            (deliveringNumber, deliveringQuery) = (number, this);
+            try
+            {
+                if (deliver is null)
+                    Deliver(subscription, eventArguments, false);
+                else
+                    deliver(eventArguments);
+            }
+            finally
+            {
+                (deliveringNumber, deliveringQuery) = outer;
+            }
+        }
+        subscription.Heard = null;
+        subscription.IsTakingUp = false;
+    }
+
+    /// <summary>
+    /// Ends a dependent's taking this query up as <see cref="EndTakingUp"/> does, where the dependent reads this query as it stands whatever it is told, which is ahead of all but the last of what was announced: however much that is, the dependent is told everything this query holds, once, and again only where its reading that made this query announce more
+    /// </summary>
+    internal void EndTakingUpWhole(ObservableQuerySubscription subscription)
+    {
+        while (IsToBeReadAgain(subscription))
+        {
+            var outer = (deliveringNumber, deliveringQuery);
+            (deliveringNumber, deliveringQuery) = (0, this);
+            ExceptionDispatchInfo? thrown = null;
+            try
+            {
+                TellWhole(subscription, ref thrown);
+            }
+            finally
+            {
+                (deliveringNumber, deliveringQuery) = outer;
+            }
+            thrown?.Throw();
+        }
+    }
+
+    /// <summary>
+    /// Determines whether a dependent which is taking this query up, and has read it with this query held, is to read it again, since this query announced something as it did; where it did not, the dependent has ended taking it up
+    /// </summary>
+    internal bool IsToBeReadAgain(ObservableQuerySubscription subscription)
+    {
+        if (subscription.Heard is not { } heard || !heard.TryTakeAll())
+        {
+            subscription.Heard = null;
+            subscription.IsTakingUp = false;
+            return false;
+        }
+        ThrowIfPastBound(subscription);
+        return true;
+    }
+
+    /// <summary>
+    /// Throws where changes of this query, each made by what a dependent which is taking it up ran as it took one before, have passed the bound on them, since the build would otherwise never end; only the thread building the dependent makes any (see <see cref="IsToBeDelivered"/>)
+    /// </summary>
+    private protected void ThrowIfPastBound(ObservableQuerySubscription subscription)
+    {
+        if (subscription.Heard is { IsPastBound: true })
+            throw new InvalidOperationException($"{(subscription.Dependent as ObservableQuery)?.Described()} cannot be built, since what it runs as it takes a change of {Described()} makes another, and has gone on doing so past the bound on such changes");
+    }
 
     /// <summary>
     /// Subscribes a reference to this query, through which a consumer listens to it, to its notifications, which it will receive once every query derived from this one has and before any handler subscribed to this query's own events, so that what a consumer's handler finds has been brought up to date, and what one consumer's handler throws keeps no other reference from being told
@@ -2030,7 +2120,7 @@ abstract class ObservableQuery :
         }
     }
 
-    ObservableQuerySubscription Subscribe(IObservableQueryDependent dependent, bool isHandle, bool observesChanges)
+    ObservableQuerySubscription Subscribe(IObservableQueryDependent dependent, bool isHandle, bool observesChanges, bool takesUp = false)
     {
         ArgumentNullException.ThrowIfNull(dependent);
         if (!isHandle && dependent is ObservableQuery reader)
@@ -2042,7 +2132,7 @@ abstract class ObservableQuery :
             if (observesChanges)
                 Volatile.Write(ref changeObservers, changeObservers + 1);
             var sequence = unchecked(dependentSequence + 1);
-            var subscription = new ObservableQuerySubscription(dependent, sequence, isHandle) { ObservesChanges = observesChanges };
+            var subscription = new ObservableQuerySubscription(dependent, sequence, isHandle) { ObservesChanges = observesChanges, IsTakingUp = takesUp };
             subscription.Previous = lastDependent;
             if (lastDependent is null)
                 Volatile.Write(ref firstDependent, subscription);

@@ -228,12 +228,10 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
                 return;
             }
             var set = new SortedSet<Occurrences>(new OccurrencesComparer(Comparer));
-            if (observableCollectionQuery.HasIndexerPenalty)
-                foreach (var value in observableCollectionQuery)
-                    AddWithAccess(set, value);
-            else
-                for (int i = 0, ii = observableCollectionQuery.HeldCount; i < ii; ++i)
-                    AddWithAccess(set, observableCollectionQuery[i]);
+            var held = observableCollectionQuery.BeginRead(observableCollectionQuerySubscription);
+            heardNumber = held.Number;
+            foreach (var value in held)
+                AddWithAccess(set, value);
             occurrences = set;
             ReportExtremeWithAccess(set);
         }
@@ -275,8 +273,9 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(observableCollectionQuery);
+        observableCollectionQuerySubscription = observableCollectionQuery.SubscribeDependent(this, true);
         Evaluate();
-        observableCollectionQuerySubscription = observableCollectionQuery.SubscribeDependent(this);
+        observableCollectionQuery.EndTakingUp(observableCollectionQuerySubscription);
     }
 
     void RemoveWithAccess(SortedSet<Occurrences> set, TResult value)

@@ -1506,7 +1506,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     }
 
     /// <summary>
-    /// Takes the query's first read, holding the source's change lock only to copy it, read its number and fault and subscribe to it; then each distinct element's keys are observed and the elements sorted with no lock held, and every element placed at once, the query having nothing to announce to yet. Where reading throws, the query lets go of everything it took and is released
+    /// Takes the query's first read, holding the source's change lock only to subscribe to it, copy it, again where copying it changed it, and read its number and fault; then each distinct element's keys are observed and the elements sorted with no lock held, and every element placed at once, the query having nothing to announce to yet. Where reading throws, the query lets go of everything it took and is released
     /// </summary>
     void TakeFirstRead()
     {
@@ -1514,10 +1514,12 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         Exception? sourceFault;
         using (HoldChangesOf(source))
         {
-            copy = CopySource();
+            sourceSubscription = source.SubscribeDependent(this, true);
+            do
+                copy = CopySource();
+            while (source.IsToBeReadAgain(sourceSubscription));
             heardNumber = source.ContentsNumber;
             sourceFault = source.OperationFault;
-            sourceSubscription = source.SubscribeDependent(this);
         }
         List<ObservableCollectionOrderingComparer<TElement>.Entry>? observed = null;
         try

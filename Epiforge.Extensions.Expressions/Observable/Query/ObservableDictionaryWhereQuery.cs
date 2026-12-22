@@ -153,8 +153,9 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
         using var changeHold = HoldChangesOf(source);
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
+            sourceSubscription = source.SubscribeDictionaryDependent(this, true);
             var faultList = new FaultList();
-            foreach (var keyValuePair in source)
+            foreach (var keyValuePair in source.ReadHeldPairs(sourceSubscription))
             {
                 var observableExpression = ObserveForThis(Predicate, keyValuePair);
                 observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
@@ -166,10 +167,10 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
             }
             OperationFault = faultList.Fault;
             InheritOperationFault(source.OperationFault);
-            sourceSubscription = source.SubscribeDictionaryDependent(this);
             result.PropertyChanging += ResultPropertyChanging;
             result.PropertyChanged += ResultPropertyChanged;
         }
+        source.EndTakingUp(sourceSubscription);
     }
 
     void AddToResultWithAccess(TKey key, TValue value)
@@ -338,7 +339,7 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
                 pendingSourceChanges?.Clear();
                 var newResult = new ObservableDictionary<TKey, TValue>(source.KeyComparer);
                 var faultList = new FaultList();
-                foreach (var keyValuePair in source)
+                foreach (var keyValuePair in source.ReadHeldPairs(sourceSubscription))
                 {
                     var observableExpression = ObserveForThis(Predicate, keyValuePair);
                     observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;

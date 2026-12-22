@@ -62,9 +62,11 @@ sealed class ObservableCollectionUsingSyncRootQuery<TElement>(CollectionObserver
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
-        elements = new(source.ReadHeld());
+        sourceSubscription = source.SubscribeDependent(this, true);
+        do
+            elements = new(source.ReadHeld());
+        while (source.IsToBeReadAgain(sourceSubscription));
         heardNumber = source.ContentsNumber;
-        sourceSubscription = source.SubscribeDependent(this);
         OperationFault = source.OperationFault;
         elements.CollectionChanged += ElementsCollectionChanged;
         ((INotifyPropertyChanged)elements).PropertyChanged += ElementsPropertyChanged;

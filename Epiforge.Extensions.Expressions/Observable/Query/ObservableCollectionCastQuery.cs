@@ -178,27 +178,23 @@ sealed class ObservableCollectionCastQuery<TElement, TResult>(CollectionObserver
         using var changeHold = HoldChangesOf(source);
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
+            sourceSubscription = source.SubscribeDependent(this, true);
             FaultList? faultList = null;
             CastAllWithAccess(ref faultList);
             OperationFault = faultList?.Fault;
             InheritOperationFault(source.OperationFault);
-            heardNumber = source.ContentsNumber;
-            sourceSubscription = source.SubscribeDependent(this);
         }
+        source.EndTakingUp(sourceSubscription);
     }
 
     void CastAllWithAccess(ref FaultList? faultList)
     {
         if (!source.HasIndexerPenalty)
-        {
-            var count = source.HeldCount;
-            results.Capacity = count;
-            for (var i = 0; i < count; ++i)
-                CastInto(source[i], i, ref faultList, null);
-        }
-        else
-            foreach (var element in source)
-                CastInto(element, results.Count, ref faultList, null);
+            results.Capacity = source.HeldCount;
+        var held = source.BeginRead(sourceSubscription);
+        heardNumber = held.Number;
+        foreach (var element in held)
+            CastInto(element, results.Count, ref faultList, null);
     }
 
     /// <summary>

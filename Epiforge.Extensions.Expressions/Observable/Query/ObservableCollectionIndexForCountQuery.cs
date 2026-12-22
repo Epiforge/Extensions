@@ -69,8 +69,9 @@ sealed class ObservableCollectionIndexForCountQuery<TElement>(CollectionObserver
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(observableCollectionQuery);
-        observableCollectionQuerySubscription = observableCollectionQuery.SubscribeDependent(this);
+        observableCollectionQuerySubscription = observableCollectionQuery.SubscribeDependent(this, true);
         Evaluate();
+        observableCollectionQuery.EndTakingUpWhole(observableCollectionQuerySubscription);
     }
 
     public override string ToString() =>

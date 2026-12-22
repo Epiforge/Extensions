@@ -38,8 +38,9 @@ sealed class ObservableCollectionRankQuery<TElement>(CollectionObserver collecti
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(orderByQuery);
-        orderByQuerySubscription = orderByQuery.SubscribeDependent(this);
+        orderByQuerySubscription = orderByQuery.SubscribeDependent(this, true);
         Evaluate();
+        orderByQuery.EndTakingUpWhole(orderByQuerySubscription);
     }
 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)

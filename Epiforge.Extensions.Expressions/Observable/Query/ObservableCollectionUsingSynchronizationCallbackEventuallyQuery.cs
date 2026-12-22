@@ -93,9 +93,11 @@ sealed class ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TEl
     {
         using var changeHold = HoldChangesOf(source);
         flowing = ExecutionContext.Capture();
-        elements = new(source.ReadHeld());
+        sourceSubscription = source.SubscribeDependent(this, true);
+        do
+            elements = new(source.ReadHeld());
+        while (source.IsToBeReadAgain(sourceSubscription));
         heardNumber = source.ContentsNumber;
-        sourceSubscription = source.SubscribeDependent(this);
         OperationFault = source.OperationFault;
         elements.CollectionChanged += ElementsCollectionChanged;
         ((INotifyPropertyChanged)elements).PropertyChanged += ElementsPropertyChanged;

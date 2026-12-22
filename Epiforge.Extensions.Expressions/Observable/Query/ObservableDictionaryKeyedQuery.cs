@@ -52,7 +52,7 @@ sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver col
             if (KeyComparer is { } keyComparer)
             {
                 sortedDictionary = new SortedDictionary<TKey, TValue>(keyComparer);
-                foreach (var keyValuePair in observableDictionaryQuery)
+                foreach (var keyValuePair in observableDictionaryQuery.ReadHeldPairs(observableDictionaryQuerySubscription))
                     sortedDictionary.Add(keyValuePair.Key, keyValuePair.Value);
             }
             Evaluate();
@@ -97,14 +97,15 @@ sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver col
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(observableDictionaryQuery);
+        observableDictionaryQuerySubscription = observableDictionaryQuery.SubscribeDictionaryDependent(this, true);
         if (KeyComparer is { } keyComparer)
         {
             sortedDictionary = new SortedDictionary<TKey, TValue>(keyComparer);
-            foreach (var keyValuePair in observableDictionaryQuery)
+            foreach (var keyValuePair in observableDictionaryQuery.ReadHeldPairs(observableDictionaryQuerySubscription))
                 sortedDictionary.Add(keyValuePair.Key, keyValuePair.Value);
         }
-        observableDictionaryQuerySubscription = observableDictionaryQuery.SubscribeDictionaryDependent(this);
         Evaluate();
+        observableDictionaryQuery.EndTakingUp(observableDictionaryQuerySubscription);
     }
 
     public override string ToString() =>

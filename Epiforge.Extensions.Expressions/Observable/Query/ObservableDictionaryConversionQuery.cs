@@ -170,16 +170,17 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
         using var changeHold = HoldChangesOf(source);
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
+            sourceSubscription = source.SubscribeDictionaryDependent(this, true);
             FaultList? faultList = null;
             result = new(source.HeldCount, source.KeyComparer);
-            foreach (var keyValuePair in source)
+            foreach (var keyValuePair in source.ReadHeldPairs(sourceSubscription))
                 ConvertInto(keyValuePair, result, ref faultList, null);
             OperationFault = faultList?.Fault;
             InheritOperationFault(source.OperationFault);
-            sourceSubscription = source.SubscribeDictionaryDependent(this);
             result.PropertyChanging += ResultPropertyChanging;
             result.PropertyChanged += ResultPropertyChanged;
         }
+        source.EndTakingUp(sourceSubscription);
     }
 
     void ResultCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
@@ -211,7 +212,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
                     return;
                 pendingSourceChanges?.Clear();
                 var newResult = new ObservableDictionary<TKey, TResult>(source.HeldCount, source.KeyComparer);
-                foreach (var keyValuePair in source)
+                foreach (var keyValuePair in source.ReadHeldPairs(sourceSubscription))
                     ConvertInto(keyValuePair, newResult, ref faultList, null);
                 DiscardSnapshots();
                 result.Reset(newResult);

@@ -64,8 +64,9 @@ sealed class ObservableDictionaryValueForQuery<TKey, TValue>(CollectionObserver 
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(observableDictionaryQuery);
-        observableDictionaryQuerySubscription = observableDictionaryQuery.SubscribeDictionaryDependent(this);
+        observableDictionaryQuerySubscription = observableDictionaryQuery.SubscribeDictionaryDependent(this, true);
         Evaluate();
+        observableDictionaryQuery.EndTakingUpWhole(observableDictionaryQuerySubscription);
     }
 
     public override string ToString() =>
