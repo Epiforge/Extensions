@@ -17,6 +17,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
     /// </summary>
     bool followingSourceChange;
     int nullKeys;
+    bool passedOnResultChange;
     PropertyChangedEventHandler? observableExpressionPropertyChangedHandler;
     readonly Dictionary<TSourceKey, (IObservableExpression<KeyValuePair<TSourceKey, TSourceValue>, KeyValuePair<TKey, TValue>> ObservableExpression, Exception? CommittedFault, KeyValuePair<TKey, TValue> CommittedProjection)> observableExpressions = new(source.KeyComparer);
     /// <summary>
@@ -102,8 +103,9 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
         {
             claimants = [sourceKey];
             DiscardSnapshots();
+            passedOnResultChange = false;
             into.Add(key, projection.Value);
-            if (ReferenceEquals(into, result))
+            if (ReferenceEquals(into, result) && !passedOnResultChange)
                 AnnounceCountOfUnobservedChange();
         }
     }
@@ -276,14 +278,23 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
         valuesSnapshot = null;
     }
 
-    void ResultCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+    void ResultCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        passedOnResultChange = true;
         OnCollectionChanged(e);
+    }
 
-    void ResultDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e) =>
+    void ResultDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
+    {
+        passedOnResultChange = true;
         OnDictionaryChanged(e);
+    }
 
-    void ResultDictionaryChangedBoxed(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e) =>
+    void ResultDictionaryChangedBoxed(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e)
+    {
+        passedOnResultChange = true;
         OnDictionaryChangedBoxed(e);
+    }
 
     void RetractProjectionWithAccess(TSourceKey sourceKey, KeyValuePair<TKey, TValue> projection)
     {
@@ -307,8 +318,10 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
         {
             claimantsByProjectedKey.Remove(key);
             DiscardSnapshots();
+            passedOnResultChange = false;
             result.Remove(key);
-            AnnounceCountOfUnobservedChange();
+            if (!passedOnResultChange)
+                AnnounceCountOfUnobservedChange();
             return;
         }
         --duplicateClaims;
@@ -436,8 +449,10 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
                 foreach (var sourceKeyValuePair in source.ReadHeldPairs(sourceSubscription))
                     ObserveSourceKeyValuePairWithAccess(sourceKeyValuePair, newResult);
                 DiscardSnapshots();
+                passedOnResultChange = false;
                 result.Reset(newResult);
-                AnnounceCountOfUnobservedChange();
+                if (!passedOnResultChange)
+                    AnnounceCountOfUnobservedChange();
 
                 claimantsByProjectedKey.TrimExcess();
                 observableExpressions.TrimExcess();

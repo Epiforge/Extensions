@@ -505,11 +505,11 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     }
 
     /// <summary>
-    /// Announces the count a change leaves where no notification describing the change will be delivered, because nothing is listening for one, so that a subscriber listening only for the count is still told
+    /// Announces the count a change leaves where no notification describing the change will be delivered, because its caller found that none was, so that a subscriber listening only for the count is still told
     /// </summary>
     private protected void AnnounceCountOfUnobservedChange()
     {
-        if (collectionChanged is null && dictionaryChanged is null && dictionaryChangedBoxed is null && Volatile.Read(ref collectionHandles) == 0 && Volatile.Read(ref dictionaryDependents) == 0 && Volatile.Read(ref boxedDictionaryHandles) == 0 && !DeferNotification(countAnnouncement))
+        if (!DeferNotification(countAnnouncement))
             AnnounceCount();
     }
 
