@@ -63,4 +63,33 @@ readonly struct HeldElements<TElement>
 
     public Enumerator GetEnumerator() =>
         new(rented, count, begun);
+
+    /// <summary>
+    /// Reads the rest of the enumeration the query began into an array rented until the enumeration of what this yields ends, so that what is yielded reads nothing of the query
+    /// </summary>
+    internal HeldElements<TElement> ReadWhole(int expectedCount)
+    {
+        var read = 0;
+        var whole = RentedArrays.Rent<TElement>(expectedCount);
+        try
+        {
+            foreach (var element in this)
+            {
+                if (read == whole.Length)
+                {
+                    var larger = RentedArrays.Rent<TElement>(read * 2 + 1);
+                    Array.Copy(whole, larger, read);
+                    (whole, larger) = (larger, whole);
+                    RentedArrays.Return(larger, true);
+                }
+                whole[read++] = element;
+            }
+        }
+        catch
+        {
+            RentedArrays.Return(whole, true);
+            throw;
+        }
+        return new(Number, whole, read);
+    }
 }

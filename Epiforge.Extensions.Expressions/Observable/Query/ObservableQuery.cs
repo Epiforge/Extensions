@@ -21,6 +21,11 @@ static class ObservableQuerySeams
     internal static Action<object>? DeliveringWhole = null;
 
     /// <summary>
+    /// Done with what a query is announcing as a dependent takes the query up, once what is kept for the dependent has been found and before the announcement is added to it, which a test uses to have the dependent end taking the query up just then
+    /// </summary>
+    internal static Action<object>? Hearing = null;
+
+    /// <summary>
     /// Asked with the query taking a change of its source by index, whether to take it as not fitting what the query holds, which a test uses to stand for a defect of the library putting the query out of step with its source
     /// </summary>
     internal static Func<object, bool>? OutOfStep = null;
@@ -206,6 +211,25 @@ abstract class ObservableQuery :
 
         public void Dispose() =>
             query.EndNotificationDeferral();
+    }
+
+    /// <summary>
+    /// Counts the calling thread as one holding a change lock until disposed of (see <see cref="BuildWithoutHolding"/>)
+    /// </summary>
+    private protected readonly ref struct BuildingScope
+    {
+        internal BuildingScope(MadeValues values)
+        {
+            this.values = values;
+            ++heldChangeLocks;
+            ObserverReports.Locked();
+            values.Touch();
+        }
+
+        readonly MadeValues values;
+
+        public void Dispose() =>
+            ChangeLockReleased(values);
     }
 
     /// <summary>
@@ -1278,6 +1302,12 @@ abstract class ObservableQuery :
         new(sources);
 
     /// <summary>
+    /// Counts the calling thread as one holding a change lock for the lifetime of the returned scope, though it holds none, as it builds this query, so that what waits until a thread holds none waits for the build as it does for one which holds what the query is built over throughout
+    /// </summary>
+    private protected BuildingScope BuildWithoutHolding() =>
+        new(collectionObserver.Engine.Values);
+
+    /// <summary>
     /// Holds this query's own changes back for the lifetime of the returned scope, so that a change made and announced within it cannot interleave with a query being built over this one
     /// </summary>
     private protected OwnChangeHold HoldOwnChanges() =>
@@ -1434,6 +1464,53 @@ abstract class ObservableQuery :
     }
 
     /// <summary>
+    /// Counts the elements a change of this query's contents brought, by which a build tells a chain of changes which goes on without end from the changes of many elements
+    /// </summary>
+    internal virtual int CountElementsBrought(object eventArguments) =>
+        1;
+
+    /// <summary>
+    /// Gets the subscription to the source whose elements this query evaluates without holding the source as it first reads it, where it is one which does, looked at only where a thread would wait for this query
+    /// </summary>
+    private protected virtual ObservableQuerySubscription? EvaluatedSource =>
+        null;
+
+    /// <summary>
+    /// Enters the lock under which this query takes what an observation of an element evaluates to, as <see cref="ObservedLock.Enter(object, ILockOwner?, LockKind)"/> does, yielding whether it was entered, which it is not where another thread holds it as it evaluates what this query first read, that thread then taking the observation once it has (see <see cref="TakeObservationsHeard"/>), so that the calling thread, whatever it holds, waits for none of that
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private protected bool TryEnterToTake(object access, object observation, out ObservedLock.MonitorScope entered)
+    {
+        if (!Monitor.TryEnter(access) && !WaitToTake(access, observation))
+        {
+            entered = default;
+            return false;
+        }
+        ObserverReports.Locked();
+        entered = new(access);
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    bool WaitToTake(object access, object observation)
+    {
+        if (EvaluatedSource?.Heard?.TryAddObservation(observation) is true)
+            return false;
+        LockWaits.Wait(access, this, LockKind.Access);
+        return true;
+    }
+
+    /// <summary>
+    /// Takes the observations which other threads had evaluate to something else as this query evaluated what it first read, each as it would have been taken then
+    /// </summary>
+    private protected static void TakeObservationsHeard(Queue<object>? observations, Action<object> take)
+    {
+        if (observations is not null)
+            while (observations.TryDequeue(out var observation))
+                take(observation);
+    }
+
+    /// <summary>
     /// Marks a subscription as cut short where what ended a delivery through it is an interrupt, yielding whether it is; asked as a filter, before anything the delivery was doing is unwound, so that a step it leaves half done announces nothing as it ends
     /// </summary>
     static bool Cut(ObservableQuerySubscription subscription, Exception exception)
@@ -1467,14 +1544,16 @@ abstract class ObservableQuery :
     /// Determines whether a change is to be delivered through a subscription an interrupt has marked: not where it was cut short, in which case everything is delivered instead, once the calling thread has raised what it is raising, unless it is owed an interrupt itself; nor where the dependent read what the change left already; nor where the dependent is taking this query up, for which it is kept until it has
     /// </summary>
     /// <remarks>
-    /// The thread building the dependent holds this query, so another thread announces nothing meanwhile but that this query is disposed of, which it announces without holding it and which no dependent acts on; that is delivered as ever rather than kept
+    /// Where the thread building the dependent holds this query throughout, another thread announces nothing meanwhile but that this query is disposed of, which it announces without holding it and which no dependent acts on; that is delivered as ever rather than kept. Where it does not (see <see cref="HoldToEndTakingUp"/>), what every thread has this query announce is kept until that thread finds nothing left, which it may as another thread announces without holding this query; that thread is then told so by what it found to keep the change in, which is therefore read once
     /// </remarks>
     bool IsToBeDelivered(ObservableQuerySubscription subscription, object eventArguments)
     {
-        if (subscription.IsTakingUp && (ChangeLockHolder ?? this).HoldsOwnChanges)
+        var heard = subscription.Heard;
+        if (subscription.IsTakingUp && (heard is { HearsEveryThread: true } || (ChangeLockHolder ?? this).HoldsOwnChanges))
         {
-            (subscription.Heard ??= new()).Add(eventArguments, deliveringNumber);
-            return false;
+            ObservableQuerySeams.Hearing?.Invoke(eventArguments);
+            if ((heard ?? (subscription.Heard = new(this))).TryAdd(eventArguments, deliveringNumber))
+                return false;
         }
         if (subscription.IsCut)
         {
@@ -1513,8 +1592,7 @@ abstract class ObservableQuery :
             muted = reader;
             if (subscription.IsRemoved)
                 return;
-            OwedInterrupts.Leaf((subscription, ContentsNumber), static passing => passedBy.AddOrUpdate(passing.subscription, new(passing.ContentsNumber)));
-            subscription.HasPassed = true;
+            PassBy(subscription, ContentsNumber);
             ObservableQuerySeams.DeliveringWhole?.Invoke(this);
             var outer = (deliveringNumber, deliveringQuery);
             (deliveringNumber, deliveringQuery) = (0, this);
@@ -1556,6 +1634,15 @@ abstract class ObservableQuery :
             if (muted is not null)
                 Interlocked.Decrement(ref muted.cuts);
         }
+    }
+
+    /// <summary>
+    /// Has a dependent which has read this query's contents as the change of the number specified left them pass by the changes up to that one which are yet to be delivered to it
+    /// </summary>
+    static void PassBy(ObservableQuerySubscription subscription, long number)
+    {
+        OwedInterrupts.Leaf((subscription, number), static passing => passedBy.AddOrUpdate(passing.subscription, new(passing.number)));
+        subscription.HasPassed = true;
     }
 
     /// <summary>
@@ -2040,10 +2127,10 @@ abstract class ObservableQuery :
         collectionObserver.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_QueryDisposed, "Disposed observation of {Query}", this);
 
     /// <summary>
-    /// Subscribes a query derived from this one to its notifications, which it will receive before any handler subscribed to this query's events; one which takes this query up subscribes before it first reads it, with this query held, and is told nothing until it has (see <see cref="EndTakingUp"/>)
+    /// Subscribes a query derived from this one to its notifications, which it will receive before any handler subscribed to this query's events; one which takes this query up subscribes before it first reads it, with this query held, and is told nothing until it has (see <see cref="EndTakingUp"/>), and, where it is to evaluate what it read without holding this query, what every thread has this query announce is kept until then
     /// </summary>
-    internal ObservableQuerySubscription SubscribeDependent(IObservableQueryDependent dependent, bool takesUp = false) =>
-        Subscribe(dependent, false, true, takesUp);
+    internal ObservableQuerySubscription SubscribeDependent(IObservableQueryDependent dependent, bool takesUp = false, bool hearsEveryThread = false) =>
+        Subscribe(dependent, false, true, takesUp, hearsEveryThread);
 
     /// <summary>
     /// Ends a dependent's taking this query up once it has first read it, with this query still held: what this query announced since is delivered to the dependent in order, what taking one of them makes this query announce joining the end, and from then on this query delivers to it as it announces
@@ -2052,6 +2139,7 @@ abstract class ObservableQuery :
     /// <param name="deliver">What the dependent does with each announcement, where it is not to be told of it as it is of any other</param>
     internal void EndTakingUp(ObservableQuerySubscription subscription, Action<object>? deliver = null)
     {
+        var passed = 0L;
         while (subscription.Heard is { } heard && heard.TryTake(out var eventArguments, out var number))
         {
             ThrowIfPastBound(subscription);
@@ -2068,9 +2156,20 @@ abstract class ObservableQuery :
             {
                 (deliveringNumber, deliveringQuery) = outer;
             }
+            if (heard.TryTakeReadNumber(ref passed))
+                PassBy(subscription, passed);
         }
         subscription.Heard = null;
         subscription.IsTakingUp = false;
+    }
+
+    /// <summary>
+    /// Ends a dependent's taking this query up as <see cref="EndTakingUp"/> does, where the dependent evaluated what it first read without holding this query, which is held again for just this
+    /// </summary>
+    internal void HoldToEndTakingUp(ObservableQuerySubscription subscription)
+    {
+        using var changeHold = HoldChangesOf(this);
+        EndTakingUp(subscription);
     }
 
     /// <summary>
@@ -2139,7 +2238,7 @@ abstract class ObservableQuery :
         }
     }
 
-    ObservableQuerySubscription Subscribe(IObservableQueryDependent dependent, bool isHandle, bool observesChanges, bool takesUp = false)
+    ObservableQuerySubscription Subscribe(IObservableQueryDependent dependent, bool isHandle, bool observesChanges, bool takesUp = false, bool hearsEveryThread = false)
     {
         ArgumentNullException.ThrowIfNull(dependent);
         if (!isHandle && dependent is ObservableQuery reader)
@@ -2151,7 +2250,7 @@ abstract class ObservableQuery :
             if (observesChanges)
                 Volatile.Write(ref changeObservers, changeObservers + 1);
             var sequence = unchecked(dependentSequence + 1);
-            var subscription = new ObservableQuerySubscription(dependent, sequence, isHandle) { ObservesChanges = observesChanges, IsTakingUp = takesUp };
+            var subscription = new ObservableQuerySubscription(dependent, sequence, isHandle) { ObservesChanges = observesChanges, IsTakingUp = takesUp, Heard = hearsEveryThread ? new(this, true) : null };
             subscription.Previous = lastDependent;
             if (lastDependent is null)
                 Volatile.Write(ref firstDependent, subscription);

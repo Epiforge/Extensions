@@ -187,10 +187,9 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
         ClaimWithAccess(entry, node, touched);
     }
 
-    void BuildWithAccess()
+    void BuildWithAccess(HeldElements<TElement> held)
     {
         var index = 0;
-        var held = source.BeginRead(sourceSubscription);
         heardNumber = held.Number;
         foreach (var element in held)
             AddOccurrenceWithAccess(element, index++, null);
@@ -237,7 +236,9 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
         if (sender is not IObservableExpression<TElement, Claim> observation || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
         HashSet<TKey>? touched = null;
-        using (ObservedLock.Enter(access, this, LockKind.Access))
+        if (!TryEnterToTake(access, observation, out var entered))
+            return;
+        using (entered)
         {
             if (released || !entries.TryGetValue(observation.Argument, out var entry) || !ReferenceEquals(entry.Observation, observation))
                 return;
@@ -339,6 +340,9 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
 
     void DictionaryPropertyChanging(object? sender, PropertyChangingEventArgs e) =>
         OnPropertyChanging(e);
+
+    private protected override ObservableQuerySubscription? EvaluatedSource =>
+        sourceSubscription;
 
     protected override bool Dispose(bool disposing)
     {
@@ -495,14 +499,17 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
         }
     }
 
+    /// <summary>
+    /// Takes the source up, evaluates what it held without holding it, and then takes what was announced meanwhile (see <see cref="ObservableCollectionQuery{TElement}.TakeUp"/>)
+    /// </summary>
     protected override void OnInitialization()
     {
         pairSelector = PairSelector(KeySelector, ValueSelector);
-        using var changeHold = HoldChangesOf(source);
+        using var building = BuildWithoutHolding();
+        Queue<object>? observationsHeard;
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
-            sourceSubscription = source.SubscribeDependent(this, true);
-            BuildWithAccess();
+            BuildWithAccess(source.TakeUp(this, ref sourceSubscription, out var sourceFault));
             foreach (var key in claimantsByKey.Keys)
             {
                 ref var claimants = ref CollectionsMarshal.GetValueRefOrNullRef(claimantsByKey, key);
@@ -514,21 +521,23 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
                 dictionary.Add(key, WinningClaimantWithAccess(claimants.Nodes).Item.Claim.Value);
             }
             SetOperationFaultWithAccess();
-            InheritOperationFault(source.OperationFault);
+            InheritOperationFault(sourceFault);
             dictionary.CollectionChanged += DictionaryCollectionChanged;
             ((INotifyDictionaryChanged)dictionary).DictionaryChanged += DictionaryDictionaryChangedBoxed;
             dictionary.DictionaryChanged += DictionaryDictionaryChanged;
             dictionary.PropertyChanging += DictionaryPropertyChanging;
             dictionary.PropertyChanged += DictionaryPropertyChanged;
+            observationsHeard = sourceSubscription.Heard?.StopHearingObservations();
         }
-        source.EndTakingUp(sourceSubscription);
+        TakeObservationsHeard(observationsHeard, observation => ClaimEvaluationChanged(observation, ObservableExpression.EvaluationPropertyChangedEventArgs));
+        source.HoldToEndTakingUp(sourceSubscription);
     }
 
     void RebuildWithAccess()
     {
         ReleaseEntriesWhileMutatingWithAccess();
         pendingSourceChanges?.Clear();
-        BuildWithAccess();
+        BuildWithAccess(source.BeginRead(sourceSubscription));
         var replacement = new ObservableDictionary<TKey, TValue>(EqualityComparer);
         foreach (var key in claimantsByKey.Keys)
         {

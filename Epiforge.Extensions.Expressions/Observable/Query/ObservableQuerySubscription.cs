@@ -16,7 +16,7 @@ sealed class ObservableQuerySubscription
     /// </summary>
     int flags;
     /// <summary>
-    /// What the query has announced since the dependent began to take it up, made with the first of it and touched only with the query held, or nothing where the dependent is not taking it up
+    /// What the query has announced since the dependent began to take it up, made with the first of it, or with the subscription where what every thread has it announce is kept, or nothing where the dependent is not taking it up
     /// </summary>
     internal HeardAnnouncements? Heard;
     internal readonly IObservableQueryDependent Dependent;

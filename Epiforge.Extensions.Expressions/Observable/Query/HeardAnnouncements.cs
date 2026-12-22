@@ -3,44 +3,109 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 /// <summary>
 /// What a query announced while one built over it was taking it up, in order, each with the number of the change of contents it describes and its generation, which is one where the first read made it announce that and otherwise one more than that of what the dependent was taking as it did
 /// </summary>
-sealed class HeardAnnouncements
+/// <remarks>
+/// A dependent which evaluates what it first reads without holding the query has what other threads have the query announce meanwhile kept as well, and the observations they have evaluate to something else, so that none waits for the build; that is why these are touched under a lock, held for a few statements which run no code of the consumer's. What other threads made is of the first generation, is never counted toward the bound, and is no reason to read the query again
+/// </remarks>
+sealed class HeardAnnouncements(ObservableQuery source, bool hearsEveryThread = false)
 {
     /// <summary>
-    /// How many changes may be made of generations past the first before the build is taken for one which would never end, which bounds those which multiply, as the bound on generations does those which do not
+    /// How many changes of generations past the first a build may always hear, before their number is held against how many elements the first brought
     /// </summary>
-    const int laterChangeBound = 65536;
+    const int laterChangeFloor = 1 << 20;
+    /// <summary>
+    /// How many changes of generations past the first a build may hear for each element the first brought
+    /// </summary>
+    const int laterChangesForEachElement = 16;
 
-    Queue<(object EventArguments, long Number, int Generation)> announcements = new();
+    Queue<(object EventArguments, long Number, int Generation, bool IsOwn)> announcements = new();
+    readonly int builder = Environment.CurrentManagedThreadId;
+    long firstElements;
     int generation;
-    int laterChanges;
+    bool hearsObservations = hearsEveryThread;
+    bool hearsOthers = hearsEveryThread;
+    long laterChanges;
+    Queue<object>? observations;
+    /// <summary>
+    /// The number of the last change of contents the dependent read as it took one of these, up to which it has every change, or zero where it has read none so
+    /// </summary>
+    long readNumber;
 
+    /// <summary>
+    /// Gets whether the thread building the dependent made any change of contents since the dependent last read them
+    /// </summary>
     internal bool HasChanges { get; private set; }
 
     /// <summary>
-    /// Gets whether so many changes, each made as the dependent took one before it, have been heard that the build is taken for one which would never end
+    /// Gets whether what other threads have the query announce was ever to be kept
+    /// </summary>
+    internal bool HearsEveryThread =>
+        hearsEveryThread;
+
+    /// <summary>
+    /// Gets whether so many changes, each made as the dependent took one before it, have been heard that the build is taken for one which would never end: a chain of more generations than the bound, or, since each generation may make a larger one, more changes than what the first generation brought accounts for
     /// </summary>
     internal bool IsPastBound =>
-        generation > QueryTurnSeams.GenerationBound || laterChanges > laterChangeBound;
+        generation > QueryTurnSeams.GenerationBound || laterChanges > Math.Max(laterChangeFloor, laterChangesForEachElement * firstElements);
 
-    internal void Add(object eventArguments, long number)
+    /// <summary>
+    /// Adds what the query announced, yielding whether it is kept, as what another thread had it announce is only until <see cref="TryTake"/> has found nothing left
+    /// </summary>
+    internal bool TryAdd(object eventArguments, long number)
     {
-        announcements.Enqueue((eventArguments, number, generation + 1));
-        if (!IsChange(eventArguments))
-            return;
+        var isOwn = Environment.CurrentManagedThreadId == builder;
+        using (OwedInterrupts.EnterLeaf(this))
+        {
+            if (!isOwn && !hearsOthers)
+                return false;
+            announcements.Enqueue((eventArguments, number, isOwn ? generation + 1 : 1, isOwn));
+        }
+        if (!isOwn || !IsChange(eventArguments))
+            return true;
         HasChanges = true;
-        if (generation > 0)
+        if (generation == 0)
+            firstElements += source.CountElementsBrought(eventArguments);
+        else
             ++laterChanges;
+        return true;
     }
 
     /// <summary>
-    /// Forgets the changes of contents, since the dependent has just read what they left; what else was announced describes no contents and is kept
+    /// Adds an observation of an element which another thread had evaluate to something else, yielding whether it is kept, which it is until <see cref="StopHearingObservations"/>
     /// </summary>
-    internal void ForgetChanges()
+    internal bool TryAddObservation(object observation)
     {
-        if (!HasChanges)
+        using (OwedInterrupts.EnterLeaf(this))
+        {
+            if (hearsObservations)
+                (observations ??= new()).Enqueue(observation);
+            return hearsObservations;
+        }
+    }
+
+    /// <summary>
+    /// Has another thread which has an observation evaluate to something else wait for the dependent from now on, since the dependent has evaluated all it first read, yielding the observations kept
+    /// </summary>
+    internal Queue<object>? StopHearingObservations()
+    {
+        using (OwedInterrupts.EnterLeaf(this))
+        {
+            hearsObservations = false;
+            return observations;
+        }
+    }
+
+    /// <summary>
+    /// Forgets the changes of contents, since the dependent has just read what they left, up to the change of the number specified; what else was announced describes no contents and is kept
+    /// </summary>
+    internal void ForgetChanges(long number)
+    {
+        if (!HasChanges && !hearsEveryThread)
             return;
-        announcements = new(announcements.Where(static announcement => !IsChange(announcement.EventArguments)));
+        using (OwedInterrupts.EnterLeaf(this))
+            announcements = new(announcements.Where(static announcement => !IsChange(announcement.EventArguments)));
         HasChanges = false;
+        if (hearsEveryThread && generation > 0)
+            readNumber = number;
     }
 
     static bool IsChange(object eventArguments) =>
@@ -49,21 +114,40 @@ sealed class HeardAnnouncements
     /// <summary>
     /// Forgets the changes of contents as <see cref="ForgetChanges"/> does, since the dependent is about to read again what they left, so that what that makes the query announce is of the next generation
     /// </summary>
-    internal void StartOver()
+    internal void StartOver(long number)
     {
-        ForgetChanges();
+        ForgetChanges(number);
         ++generation;
     }
 
+    /// <summary>
+    /// Takes the next of what was announced, passing by what another thread announced only after the dependent had read the change it describes, or, where there is none, has nothing another thread announces be kept from then on, so that nothing is kept which would not be taken
+    /// </summary>
     internal bool TryTake(out object eventArguments, out long number)
     {
-        if (!announcements.TryDequeue(out var announcement))
+        using (OwedInterrupts.EnterLeaf(this))
         {
+            while (announcements.TryDequeue(out var announcement))
+            {
+                (eventArguments, number, generation, var isOwn) = announcement;
+                if (isOwn || number == 0 || number > readNumber || !IsChange(eventArguments))
+                    return true;
+            }
+            hearsOthers = false;
             eventArguments = null!;
             number = 0;
             return false;
         }
-        (eventArguments, number, generation) = announcement;
+    }
+
+    /// <summary>
+    /// Takes the number of the last change of contents the dependent read as it took one of these, yielding whether it read any since this was last asked
+    /// </summary>
+    internal bool TryTakeReadNumber(ref long number)
+    {
+        if (readNumber <= number)
+            return false;
+        number = readNumber;
         return true;
     }
 
@@ -72,9 +156,12 @@ sealed class HeardAnnouncements
     /// </summary>
     internal bool TryTakeAll()
     {
-        if (announcements.Count == 0)
-            return false;
-        announcements.Clear();
+        using (OwedInterrupts.EnterLeaf(this))
+        {
+            if (announcements.Count == 0)
+                return false;
+            announcements.Clear();
+        }
         HasChanges = false;
         ++generation;
         return true;

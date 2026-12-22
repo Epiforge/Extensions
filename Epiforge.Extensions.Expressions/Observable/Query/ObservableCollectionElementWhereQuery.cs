@@ -717,21 +717,34 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     void TakeFirstRead()
     {
         IReadOnlyList<TElement> copy;
-        TElement[]? rented;
+        TElement[]? rented = null;
         Exception? sourceFault;
-        using (HoldChangesOf(source))
+        try
         {
-            sourceSubscription = source.SubscribeDependent(this, true);
-            copy = CopySourceForRead(out rented);
-            while (source.IsToBeReadAgain(sourceSubscription))
+            using (HoldChangesOf(source))
             {
-                if (rented is not null)
-                    RentedArrays.Return(rented, true);
+                sourceSubscription = source.SubscribeDependent(this, true);
                 copy = CopySourceForRead(out rented);
+                while (source.IsToBeReadAgain(sourceSubscription))
+                {
+                    if (rented is not null)
+                    {
+                        var superseded = rented;
+                        rented = null;
+                        RentedArrays.Return(superseded, true);
+                    }
+                    copy = CopySourceForRead(out rented);
+                }
+                heardNumber = source.ContentsNumber;
+                heardCount = copy.Count;
+                sourceFault = source.OperationFault;
             }
-            heardNumber = source.ContentsNumber;
-            heardCount = copy.Count;
-            sourceFault = source.OperationFault;
+        }
+        catch
+        {
+            if (rented is not null)
+                RentedArrays.Return(rented, true);
+            throw;
         }
         try
         {

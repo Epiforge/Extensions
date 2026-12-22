@@ -134,6 +134,9 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
     internal override bool HasIndexerPenalty =>
         true;
 
+    private protected override ObservableQuerySubscription? EvaluatedSource =>
+        sourceSubscription;
+
     protected override bool Dispose(bool disposing)
     {
         if (disposing)
@@ -189,7 +192,9 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<TElement, TResult> observableExpression || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
-        using (ObservedLock.Enter(access, this, LockKind.Access))
+        if (!TryEnterToTake(access, observableExpression, out var entered))
+            return;
+        using (entered)
         {
             if (released)
                 return;
@@ -431,7 +436,9 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
     void TakeUnheard(UnheardObservation<TElement, TResult> placeholder)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
-        using (ObservedLock.Enter(access, this, LockKind.Access))
+        if (!TryEnterToTake(access, placeholder, out var entered))
+            return;
+        using (entered)
             if (!released && !placeholder.IsDisposed)
                 placeholder.Evaluate();
     }
@@ -537,24 +544,28 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
         var observed = new List<(Projection Item, int Weight)>(source.HasIndexerPenalty ? 0 : Math.Min(source.HeldCount, placementChunk));
         try
         {
-            ObserveSourceWithAccess(observed, ref faultList);
+            ObserveHeldWithAccess(source.BeginRead(sourceSubscription), observed, ref faultList);
         }
         catch
         {
-            ExceptionDispatchInfo? alsoThrown = null;
-            for (int i = 0, ii = observed.Count; i < ii; ++i)
-            {
-                var observableExpression = observed[i].Item.ObservableExpression;
-                observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
-                DisposePastAThrow(observableExpression, ref alsoThrown);
-            }
+            LetGoOfUnplacedWithAccess(observed);
             throw;
         }
     }
 
-    void ObserveSourceWithAccess(List<(Projection Item, int Weight)> observed, ref FaultList? faultList)
+    void LetGoOfUnplacedWithAccess(List<(Projection Item, int Weight)> observed)
     {
-        var held = source.BeginRead(sourceSubscription);
+        ExceptionDispatchInfo? alsoThrown = null;
+        for (int i = 0, ii = observed.Count; i < ii; ++i)
+        {
+            var observableExpression = observed[i].Item.ObservableExpression;
+            observableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
+            DisposePastAThrow(observableExpression, ref alsoThrown);
+        }
+    }
+
+    void ObserveHeldWithAccess(HeldElements<TElement> held, List<(Projection Item, int Weight)> observed, ref FaultList? faultList)
+    {
         foreach (var element in held)
         {
             if (ObserveElementForPlacementWithAccess(element, observed) is { } fault)
@@ -586,27 +597,30 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
     }
 
     /// <summary>
-    /// Subscribes to the source to take it up and observes it, taking what the elements announced as it was observed, and then, once it has ended taking the source up, everything the source holds where the source announced anything meanwhile; a throw in observing it or taking what the elements announced leaves the query holding nothing and subscribed to nothing
+    /// Takes the source up and evaluates what it held without holding it, taking what the elements announced as it did, and then what the source announced meanwhile (see <see cref="ObservableCollectionQuery{TElement}.TakeUp"/>); a throw in observing it or taking what the elements announced leaves the query holding nothing and subscribed to nothing
     /// </summary>
     protected override void OnInitialization()
     {
-        using var changeHold = HoldChangesOf(source);
+        using var building = BuildWithoutHolding();
+        Queue<object>? observationsHeard;
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             var sourceTaking = new SourceTaking(this, true);
             var observed = false;
             FaultList? faultList = null;
-            sourceSubscription = source.SubscribeDependent(this, true);
+            var unplaced = new List<(Projection Item, int Weight)>(source.HasIndexerPenalty ? 0 : Math.Min(source.HeldCount, placementChunk));
             try
             {
-                ObserveSourceWithAccess(ref faultList);
+                ObserveHeldWithAccess(source.TakeUp(this, ref sourceSubscription, out var sourceFault), unplaced, ref faultList);
                 OperationFault = faultList?.Fault;
-                InheritOperationFault(source.OperationFault);
+                InheritOperationFault(sourceFault);
                 observed = true;
                 sourceTaking.Dispose();
             }
             catch
             {
+                if (!observed)
+                    LetGoOfUnplacedWithAccess(unplaced);
                 released = true;
                 ExceptionDispatchInfo? alsoThrown = null;
                 ReleaseObservationsWithAccess(ref alsoThrown);
@@ -614,8 +628,18 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
                     sourceTaking.Dispose();
                 throw;
             }
+            observationsHeard = sourceSubscription.Heard?.StopHearingObservations();
         }
-        source.EndTakingUp(sourceSubscription);
+        TakeObservationsHeard(observationsHeard, TakeObservationHeard);
+        source.HoldToEndTakingUp(sourceSubscription);
+    }
+
+    void TakeObservationHeard(object observation)
+    {
+        if (observation is UnheardObservation<TElement, TResult> placeholder)
+            HearUnheard(placeholder);
+        else
+            ObservableExpressionPropertyChanged(observation, ObservableExpression.EvaluationPropertyChangedEventArgs);
     }
 
     /// <summary>

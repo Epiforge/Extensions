@@ -276,9 +276,12 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         var held = new List<KeyValuePair<TKey, TValue>>(HeldCount);
         foreach (var keyValuePair in this)
             held.Add(keyValuePair);
-        reader?.Heard?.ForgetChanges();
+        reader?.Heard?.ForgetChanges(ContentsNumber);
         return held;
     }
+
+    internal override int CountElementsBrought(object eventArguments) =>
+        eventArguments is NotifyDictionaryChangedEventArgs<TKey, TValue> { Action: not NotifyDictionaryChangedAction.Reset } e ? e.NewItems.Count : HeldCount;
 
     ICollection<TKey> IDictionary<TKey, TValue>.Keys =>
         Keys.ToList().AsReadOnly();
