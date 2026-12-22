@@ -49,7 +49,8 @@ public class ExpressionObserver :
             case BinaryExpression binaryExpression:
                 var left = ReplaceParameters(parameterTranslation, refusesByRefLike, binaryExpression.Left);
                 var right = ReplaceParameters(parameterTranslation, refusesByRefLike, binaryExpression.Right);
-                return ReferenceEquals(left, binaryExpression.Left) && ReferenceEquals(right, binaryExpression.Right) ? binaryExpression : Expression.MakeBinary(binaryExpression.NodeType, left, right, binaryExpression.IsLiftedToNull, binaryExpression.Method, binaryExpression.Conversion);
+                var conversion = binaryExpression.Conversion is { } binaryExpressionConversion ? SpanCallsOverArrays.In(binaryExpressionConversion) : null;
+                return ReferenceEquals(left, binaryExpression.Left) && ReferenceEquals(right, binaryExpression.Right) && ReferenceEquals(conversion, binaryExpression.Conversion) ? binaryExpression : Expression.MakeBinary(binaryExpression.NodeType, left, right, binaryExpression.IsLiftedToNull, binaryExpression.Method, conversion);
             case ConditionalExpression conditionalExpression:
                 var test = ReplaceParameters(parameterTranslation, refusesByRefLike, conditionalExpression.Test);
                 var ifTrue = ReplaceParameters(parameterTranslation, refusesByRefLike, conditionalExpression.IfTrue);
@@ -91,6 +92,8 @@ public class ExpressionObserver :
                         replacedBindings[i] = memberAssignment.Update(assigned);
                 }
                 return ReferenceEquals(initialized, memberInitExpression.NewExpression) && replacedBindings is null ? memberInitExpression : Expression.MemberInit(initialized, replacedBindings ?? (IEnumerable<MemberBinding>)bindings);
+            case MethodCallExpression methodCallExpression when SpanCallsOverArrays.OverArrays(methodCallExpression) is { } overArrays:
+                return ReplaceParameters(parameterTranslation, refusesByRefLike, overArrays);
             case MethodCallExpression methodCallExpression:
                 var callObject = methodCallExpression.Object is { } objectExpression ? ReplaceParameters(parameterTranslation, refusesByRefLike, objectExpression) : null;
                 var callArguments = ReplaceParameters(parameterTranslation, refusesByRefLike, methodCallExpression.Arguments);

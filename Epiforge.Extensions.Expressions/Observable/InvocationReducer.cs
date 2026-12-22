@@ -73,6 +73,11 @@ sealed class InvocationReducer :
     static readonly object unread = new();
 
     /// <summary>
+    /// How many quotes the node being visited is within; a reducer visits one lambda and is discarded, so nothing thrown as it visits leaves a count behind
+    /// </summary>
+    int quotations;
+
+    /// <summary>
     /// Yields the constant a default value evaluates to, which the graph also substitutes for it when it replaces parameters, so that the two mechanisms observe the same constant
     /// </summary>
     /// <remarks>
@@ -151,5 +156,21 @@ sealed class InvocationReducer :
         if (EachArgumentCanBeSubstituted(lambdaExpression.Parameters, visited.Arguments, counter) && LambdaInvocationRewriter.Apply(lambdaExpression, [.. visited.Arguments]) is { } reduced)
             return Visit(reduced)!;
         return Let(lambdaExpression, visited.Arguments, counter) is { } let ? Visit(let)! : visited;
+    }
+
+    /// <summary>
+    /// Puts a call which takes arrays in place of one which takes them converted to spans, as the graph does when it replaces parameters, leaving what is quoted as it is, since a quoted lambda is a value for the method given it, which the graph does not look into
+    /// </summary>
+    protected override Expression VisitMethodCall(MethodCallExpression node) =>
+        base.VisitMethodCall(quotations == 0 && SpanCallsOverArrays.OverArrays(node) is { } overArrays ? overArrays : node);
+
+    protected override Expression VisitUnary(UnaryExpression node)
+    {
+        if (node.NodeType is not ExpressionType.Quote)
+            return base.VisitUnary(node);
+        ++quotations;
+        var visited = base.VisitUnary(node);
+        --quotations;
+        return visited;
     }
 }
