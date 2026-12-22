@@ -909,11 +909,12 @@ abstract class ObservableQuery :
     /// </summary>
     private protected static void Subscribe(object owner, Action subscription)
     {
+        var noted = HousekeepingFaults.Noted;
         try
         {
             subscription();
         }
-        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, owner))
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, owner, noted))
         {
         }
     }
@@ -923,6 +924,7 @@ abstract class ObservableQuery :
     /// </summary>
     private protected void LetGoOf(object owner, Action removal, ref ExceptionDispatchInfo? thrown)
     {
+        var noted = HousekeepingFaults.Noted;
         try
         {
             removal();
@@ -931,7 +933,7 @@ abstract class ObservableQuery :
         {
             OweLettingGo(removal);
         }
-        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, owner))
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, owner, noted))
         {
         }
         catch (Exception ex)
@@ -1297,9 +1299,26 @@ abstract class ObservableQuery :
         collectionObserver.Engine.Owed.TryAgainToRead();
 
     /// <summary>
-    /// Initializes this query once, holding the query's own monitor as the lock on its lifetime, which nothing outside the library can take since a query is handed out only behind a scoped wrapper, so that the lock allocates nothing
+    /// Initializes this query once, what that throws being forgotten as anything's where nothing of the library is there to report it, so that it is the consumer's to take
     /// </summary>
     internal void Initialize()
+    {
+        try
+        {
+            InitializeOnce();
+        }
+        catch (Exception ex) when (ex is not ThreadAbortException)
+        {
+            if (!ObserverReports.IsInside)
+                HousekeepingFaults.Forget(ex);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Initializes this query once, holding the query's own monitor as the lock on its lifetime, which nothing outside the library can take since a query is handed out only behind a scoped wrapper, so that the lock allocates nothing
+    /// </summary>
+    void InitializeOnce()
     {
         using (ObservedLock.Enter(this, this, LockKind.Lifetime))
         {

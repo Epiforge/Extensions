@@ -414,8 +414,11 @@ public class ExpressionObserver :
     /// <summary>
     /// Reports an exception an observation of this observer caught rather than let it leave a change
     /// </summary>
-    internal void Report(Exception exception, ObserverFaultKind kind, object? subject, IObservableExpression observation) =>
+    internal void Report(Exception exception, ObserverFaultKind kind, object? subject, IObservableExpression observation)
+    {
+        HousekeepingFaults.Reported(exception, kind, subject);
         ObserverReports.Report(new ExpressionObserverUnhandledExceptionEventArgs(this, exception, kind, subject, observation));
+    }
 
     /// <inheritdoc/>
     public bool BlockOnAsyncDisposal { get; }
@@ -1279,6 +1282,7 @@ public class ExpressionObserver :
     /// </summary>
     internal void DisposeIfPossible(object? value)
     {
+        var noted = HousekeepingFaults.Noted;
         try
         {
             if (!PreferAsyncDisposal && value is IDisposable preferredDisposable)
@@ -1293,7 +1297,7 @@ public class ExpressionObserver :
             else if (value is IDisposable disposable)
                 disposable.Dispose();
         }
-        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ValueDisposal, value))
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ValueDisposal, value, noted))
         {
             throw;
         }

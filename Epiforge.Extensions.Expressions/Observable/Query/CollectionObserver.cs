@@ -53,8 +53,11 @@ public class CollectionObserver :
     /// <summary>
     /// Reports an exception a query of this observer caught rather than let it leave a change
     /// </summary>
-    internal void Report(Exception exception, ObserverFaultKind kind, object? subject, IObservableQuery? query, bool ownsQuery = false) =>
+    internal void Report(Exception exception, ObserverFaultKind kind, object? subject, IObservableQuery? query, bool ownsQuery = false)
+    {
+        HousekeepingFaults.Reported(exception, kind, subject);
         ObserverReports.Report(new CollectionObserverUnhandledExceptionEventArgs(this, exception, kind, subject, query, ownsQuery));
+    }
 
     void IHousekeepingReporter.ReportHousekeeping(Exception exception, ObserverFaultKind kind, object? subject) =>
         Report(exception, kind, subject, null);

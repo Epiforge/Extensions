@@ -160,6 +160,7 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
     /// </summary>
     void StopHearingSecond(ref ExceptionDispatchInfo? thrown)
     {
+        var noted = HousekeepingFaults.Noted;
         try
         {
             Second.PropertyChanged -= SecondPropertyChanged;
@@ -168,7 +169,7 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
         {
             OweLettingGo(() => Second.PropertyChanged -= SecondPropertyChanged);
         }
-        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, Second))
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, Second, noted))
         {
         }
         catch (Exception ex)

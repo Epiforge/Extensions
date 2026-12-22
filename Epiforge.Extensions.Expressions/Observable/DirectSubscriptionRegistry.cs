@@ -369,6 +369,7 @@ sealed class DirectSubscriptionRegistry
 
     internal static void Register(object source, DirectSubscriptionRegistration registration, Delegate handler)
     {
+        var noted = HousekeepingFaults.Noted;
         try
         {
             switch (registration)
@@ -384,7 +385,7 @@ sealed class DirectSubscriptionRegistry
                     break;
             }
         }
-        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, source))
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, source, noted))
         {
             throw;
         }
@@ -403,6 +404,7 @@ sealed class DirectSubscriptionRegistry
 
     internal static void Unregister(object source, DirectSubscriptionRegistration registration, Delegate handler)
     {
+        var noted = HousekeepingFaults.Noted;
         try
         {
             switch (registration)
@@ -418,7 +420,7 @@ sealed class DirectSubscriptionRegistry
                     break;
             }
         }
-        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, source))
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, source, noted))
         {
             throw;
         }

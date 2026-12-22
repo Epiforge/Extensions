@@ -58,6 +58,7 @@ sealed class ObservableConstantExpression(ExpressionObserver observer, ConstantE
     void Hear()
     {
         var value = ConstantExpression.Value;
+        var noted = HousekeepingFaults.Noted;
         try
         {
             if (observer.ConstantExpressionsListenForDictionaryChanged && value is INotifyDictionaryChanged dictionaryChanged)
@@ -65,7 +66,7 @@ sealed class ObservableConstantExpression(ExpressionObserver observer, ConstantE
             else
                 ((INotifyCollectionChanged)value!).CollectionChanged += ValueChanged;
         }
-        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, value))
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, value, noted))
         {
             throw;
         }
@@ -110,6 +111,7 @@ sealed class ObservableConstantExpression(ExpressionObserver observer, ConstantE
     void Unhear()
     {
         var value = ConstantExpression.Value;
+        var noted = HousekeepingFaults.Noted;
         try
         {
             if (observer.ConstantExpressionsListenForDictionaryChanged && value is INotifyDictionaryChanged dictionaryChanged)
@@ -117,7 +119,7 @@ sealed class ObservableConstantExpression(ExpressionObserver observer, ConstantE
             else
                 ((INotifyCollectionChanged)value!).CollectionChanged -= ValueChanged;
         }
-        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, value))
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, value, noted))
         {
             throw;
         }

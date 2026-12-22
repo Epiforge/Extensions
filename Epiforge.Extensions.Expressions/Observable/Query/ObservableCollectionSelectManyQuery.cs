@@ -226,11 +226,12 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
             nodes.Add(positions.Insert(index, enumerable, ContentsWithAccess(enumerable).Count()));
         else if (enumerable is INotifyCollectionChanged collectionChangedNotifier)
         {
+            var noted = HousekeepingFaults.Noted;
             try
             {
                 collectionChangedNotifier.CollectionChanged += CollectionChangedNotifierCollectionChanged;
             }
-            catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, collectionChangedNotifier))
+            catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, collectionChangedNotifier, noted))
             {
             }
             catch (Exception ex)
@@ -264,6 +265,8 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
         if (enumerableNodes is { } observedEnumerables)
             foreach (var (enumerable, _) in observedEnumerables)
                 if (enumerable is INotifyCollectionChanged collectionChangedNotifier)
+                {
+                    var noted = HousekeepingFaults.Noted;
                     try
                     {
                         collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
@@ -272,13 +275,14 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                     {
                         OweStoppingHearing(collectionChangedNotifier);
                     }
-                    catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, collectionChangedNotifier))
+                    catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, collectionChangedNotifier, noted))
                     {
                     }
                     catch (Exception ex)
                     {
                         Keep(ref thrown, ex);
                     }
+                }
     }
 
     void OweStoppingHearing(INotifyCollectionChanged collectionChangedNotifier) =>
@@ -336,6 +340,8 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
             enumerableNodes!.Remove(enumerable);
             copies?.Remove(enumerable);
             if (enumerable is INotifyCollectionChanged collectionChangedNotifier)
+            {
+                var noted = HousekeepingFaults.Noted;
                 try
                 {
                     collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
@@ -344,13 +350,14 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                 {
                     OweHearingSettled(enumerable, collectionChangedNotifier);
                 }
-                catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, collectionChangedNotifier))
+                catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, collectionChangedNotifier, noted))
                 {
                 }
                 catch (Exception ex)
                 {
                     KeepWhileMutating(ExceptionDispatchInfo.Capture(ex));
                 }
+            }
         }
     }
 
@@ -444,6 +451,8 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                         ExceptionDispatchInfo? thrown = null;
                         foreach (var (enumerable, _) in resetEnumerables)
                             if (enumerable is INotifyCollectionChanged collectionChangedNotifier)
+                            {
+                                var noted = HousekeepingFaults.Noted;
                                 try
                                 {
                                     collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
@@ -452,13 +461,14 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                                 {
                                     OweHearingSettled(enumerable, collectionChangedNotifier);
                                 }
-                                catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, collectionChangedNotifier))
+                                catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, collectionChangedNotifier, noted))
                                 {
                                 }
                                 catch (Exception ex)
                                 {
                                     Keep(ref thrown, ex);
                                 }
+                            }
                         resetEnumerables.Clear();
                         KeepWhileMutating(thrown);
                     }

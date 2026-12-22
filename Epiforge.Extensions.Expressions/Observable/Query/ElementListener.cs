@@ -1645,7 +1645,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
                 }
                 catch (Exception ex) when (ex is not ThreadAbortException)
                 {
-                    HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, target);
                     owner.ReportHousekeeping(ex, ObserverFaultKind.EventAccessor, target);
                 }
             }
@@ -1672,7 +1671,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
-            HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, target);
             owner.ReportHousekeeping(ex, ObserverFaultKind.EventAccessor, target);
         }
         try
@@ -1682,7 +1680,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
-            HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, target);
             owner.ReportHousekeeping(ex, ObserverFaultKind.EventAccessor, target);
         }
     }
@@ -2193,14 +2190,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             return;
         var listensToMembers = ListensToMembers(element);
         if (listensToMembers)
-            try
-            {
-                Add(element!, DirectSubscriptionRegistration.PropertyChanged, elementPropertyChangedHandler ??= ElementPropertyChanged, elementChanged, element);
-            }
-            catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, element))
-            {
-                throw;
-            }
+            Add(element!, DirectSubscriptionRegistration.PropertyChanged, elementPropertyChangedHandler ??= ElementPropertyChanged, elementChanged, element);
         if (ContentsKind(element) is var contents and not DirectSubscriptionKind.None)
             try
             {
@@ -2211,7 +2201,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             }
             catch (Exception ex) when (ex is not ThreadAbortException)
             {
-                HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, element);
                 if (listensToMembers)
                     try
                     {
@@ -2219,7 +2208,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
                     }
                     catch (Exception undoing) when (undoing is not ThreadAbortException)
                     {
-                        HousekeepingFaults.Note(undoing, ObserverFaultKind.EventAccessor, element);
                         owner.ReportHousekeeping(undoing, ObserverFaultKind.EventAccessor, element);
                     }
                 throw;
@@ -2450,7 +2438,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
-            HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, target.Source);
             owner.ReportHousekeeping(ex, ObserverFaultKind.EventAccessor, target.Source);
             return false;
         }
@@ -2511,9 +2498,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
                 Remove(source, DirectSubscriptionRegistration.CollectionChanged, (NotifyCollectionChangedEventHandler)target.CollectionChanged);
             if (target.ListensToDictionaryChanged)
                 Remove(source, DirectSubscriptionRegistration.DictionaryChanged, (EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>>)target.DictionaryChanged);
-        }
-        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, source))
-        {
         }
         catch (Exception ex)
         {
@@ -2658,7 +2642,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
-            HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, target);
             owner.ReportHousekeeping(ex, ObserverFaultKind.EventAccessor, target);
             return false;
         }
@@ -2706,9 +2689,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
                     Remove(target, DirectSubscriptionRegistration.DictionaryChanged, handler);
                 else
                     Remove(target, DirectSubscriptionRegistration.CollectionChanged, handler);
-            }
-            catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, target))
-            {
             }
             catch (Exception ex)
             {
@@ -3045,7 +3025,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             }
             catch (Exception ex) when (ex is not ThreadAbortException)
             {
-                HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, element);
                 thrown = ExceptionDispatchInfo.Capture(ex);
             }
         if (ContentsKind(element) is var contents and not DirectSubscriptionKind.None)
@@ -3061,7 +3040,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             }
             catch (Exception ex) when (ex is not ThreadAbortException)
             {
-                HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, element);
                 if (thrown is null)
                     thrown = ExceptionDispatchInfo.Capture(ex);
                 else

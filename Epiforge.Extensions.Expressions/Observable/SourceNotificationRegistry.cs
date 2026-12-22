@@ -81,6 +81,7 @@ sealed class SourceNotificationOwner :
     /// </summary>
     internal void Register()
     {
+        var noted = HousekeepingFaults.Noted;
         try
         {
             switch (kind)
@@ -96,7 +97,7 @@ sealed class SourceNotificationOwner :
                     break;
             }
         }
-        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, source))
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, source, noted))
         {
             throw;
         }
@@ -273,6 +274,7 @@ sealed class SourceNotificationOwner :
 
     internal void Unregister()
     {
+        var noted = HousekeepingFaults.Noted;
         try
         {
             switch (kind)
@@ -288,7 +290,7 @@ sealed class SourceNotificationOwner :
                     break;
             }
         }
-        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, source))
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, source, noted))
         {
             throw;
         }

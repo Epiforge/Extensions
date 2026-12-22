@@ -8,7 +8,7 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\**\*.cs" Exclude="..\Epiforge.Extensions.Expressions.Tests\bin\**;..\Epiforge.Extensions.Expressions.Tests\obj\**;..\Epiforge.Extensions.Expressions.Tests\TestResults\**;..\Epiforge.Extensions.Expressions.Tests\Observable\Query\ConcatenationUnderChange.cs" LinkBase="Linked" />
+        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\**\*.cs" Exclude="..\Epiforge.Extensions.Expressions.Tests\bin\**;..\Epiforge.Extensions.Expressions.Tests\obj\**;..\Epiforge.Extensions.Expressions.Tests\TestResults\**;..\Epiforge.Extensions.Expressions.Tests\Observable\Query\ConcatenationUnderChange.cs;..\Epiforge.Extensions.Expressions.Tests\Observable\Query\ReportsOfAnExceptionThrownAgainByAForeignQuery.cs" LinkBase="Linked" />
     </ItemGroup>
 
     <ItemGroup>
