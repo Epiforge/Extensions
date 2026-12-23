@@ -42,11 +42,23 @@ sealed class SequenceCopy<TElement>(ObservableQuery owner, IEnumerable sequence)
             enumerator = elements.GetEnumerator();
     }
 
+    /// <summary>
+    /// How many changes of the sequence this has been told of, by which one is told to have been made while the sequence announcing another was being read
+    /// </summary>
+    long changesPlaced;
+    /// <summary>
+    /// The sequence, where it says how many elements it has other than as a collection of the type of this copy's
+    /// </summary>
+    readonly ICollection? counted = sequence is IEnumerable<TElement> ? null : sequence as ICollection;
     List<TElement>? elements;
     /// <summary>
     /// The number of the last change heard while the sequence was being read for the first time, the highest there is where the change had none, or zero where none was
     /// </summary>
     long heardEarly;
+    /// <summary>
+    /// Whether no change has been made to the copy since the sequence was read, so that the next may be one it holds already
+    /// </summary>
+    bool isAsRead;
     bool isLent;
     /// <summary>
     /// Whether an interrupt, or the sequence as it was read again, kept a change the sequence announced from being made to the copy, so that the sequence is to be read again for the next
@@ -77,6 +89,7 @@ sealed class SequenceCopy<TElement>(ObservableQuery owner, IEnumerable sequence)
             {
                 if (heardEarly == 0 || takenUp.Holds(heardEarly))
                 {
+                    isAsRead = !takenUp.IsOfQuery;
                     Volatile.Write(ref elements, read);
                     return;
                 }
@@ -97,7 +110,20 @@ sealed class SequenceCopy<TElement>(ObservableQuery owner, IEnumerable sequence)
                     heardEarly = takenUp.Delivering is var number && number == 0 ? long.MaxValue : Math.Max(heardEarly, number);
                     return false;
                 }
-        return takenUp.Place(ref e);
+        if (!takenUp.Place(ref e))
+            return false;
+        var placed = ++changesPlaced;
+        if (!isAsRead || isStale || e.Action is NotifyCollectionChangedAction.Reset)
+            return true;
+        isAsRead = false;
+        var isHeld = HeldChange.IsIn(elements!, sequence, counted, e);
+        if (changesPlaced != placed)
+        {
+            e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
+            return true;
+        }
+        isAsRead = isHeld;
+        return !isHeld;
     }
 
     /// <summary>
@@ -149,6 +175,7 @@ sealed class SequenceCopy<TElement>(ObservableQuery owner, IEnumerable sequence)
         if (afresh is not null)
         {
             elements = afresh;
+            isAsRead = !takenUp.IsOfQuery;
             isLent = false;
             isStale = false;
             return;

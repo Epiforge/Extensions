@@ -4,11 +4,6 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
     ObservableCollectionQuery<TResult>(collectionObserver),
     IObservableQueryDependent
 {
-    /// <summary>
-    /// Tells whether two elements are the very same one, or equal values where they are not references
-    /// </summary>
-    static readonly IEqualityComparer<TResult> sameElement = typeof(TResult).IsValueType ? EqualityComparer<TResult>.Default : (IEqualityComparer<TResult>)(object)ReferenceEqualityComparer.Instance;
-
     readonly object access = new();
     /// <summary>
     /// What this query was told each sequence which announces its changes holds, and how far into those changes that is
@@ -117,7 +112,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
             {
                 copy.IsAsRead = false;
                 copies[enumerable] = copy;
-                var isHeld = IsHeldAlready(copy.Elements, enumerable, e);
+                var isHeld = HeldChange.IsIn(copy.Elements, enumerable, null, e);
                 if (changesTaken != taken)
                 {
                     FollowInnerChange(enumerable, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset), ref thrown);
@@ -240,52 +235,6 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
         if (enumerableNodes is { } observedEnumerables)
             return ref CollectionsMarshal.GetValueRefOrNullRef(observedEnumerables, enumerable);
         return ref Unsafe.NullRef<NodeSet<IEnumerable<TResult>?>>();
-    }
-
-    /// <summary>
-    /// Determines whether a copy no change has been made to since its sequence was read holds the change the sequence is announcing, having been read once the sequence had made the change and before this query was told of it, as one is which is read when something else which hears the sequence changes what this query flattens
-    /// </summary>
-    /// <remarks>
-    /// A copy which does not hold the change differs from the sequence unless the change leaves the sequence as it was, which is found first, from the copy alone, and is not one the copy holds, so that it is made and announced as any other; where the sequence cannot be read as it announces, the change is taken as one the copy does not hold
-    /// </remarks>
-    static bool IsHeldAlready(List<TResult> copy, IEnumerable<TResult> enumerable, NotifyCollectionChangedEventArgs e)
-    {
-        try
-        {
-            return !LeavesAsItWas(copy, e) && enumerable.SequenceEqual(copy, sameElement);
-        }
-        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-        {
-            return false;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Determines whether a change which says precisely what it did would leave a copy as it is
-    /// </summary>
-    static bool LeavesAsItWas(List<TResult> copy, NotifyCollectionChangedEventArgs e)
-    {
-        switch (e.Action)
-        {
-            case NotifyCollectionChangedAction.Add:
-                return e.NewItems!.Count == 0;
-            case NotifyCollectionChangedAction.Remove:
-                return e.OldItems!.Count == 0;
-            case NotifyCollectionChangedAction.Replace:
-                return e.OldItems!.Cast<TResult>().SequenceEqual(e.NewItems!.Cast<TResult>(), sameElement);
-            default:
-                var moved = e.OldItems!.Count;
-                var first = Math.Min(e.OldStartingIndex, e.NewStartingIndex);
-                var affected = Math.Abs(e.OldStartingIndex - e.NewStartingIndex) + moved;
-                for (var i = 0; i < affected; ++i)
-                    if (!sameElement.Equals(copy[first + i], copy[first + (i + moved) % affected]))
-                        return false;
-                return true;
-        }
     }
 
     void ObserveProjectionWithAccess(int index, IEnumerable<TResult>? enumerable)
