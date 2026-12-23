@@ -8,6 +8,7 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 /// </remarks>
 struct TakenUpSequence(IEnumerable sequence)
 {
+    readonly ICollection? counted = sequence is IObservableQuery ? null : sequence as ICollection;
     long heard;
     readonly ObservableQuery? query = (sequence as IObservableQueryHandle)?.Query;
     long read;
@@ -23,6 +24,47 @@ struct TakenUpSequence(IEnumerable sequence)
     /// </summary>
     internal readonly bool IsOfQuery =>
         query is not null;
+
+    /// <summary>
+    /// Copies what the sequence holds, with room for more where it says how many elements it has, which a query of this library is not asked, since that may have it enumerate a sequence of the consumer's or wait for a synchronization context
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The number of elements the sequence has changed as they were copied</exception>
+    readonly List<TElement> CopyOf<TElement>(IEnumerable<TElement> sequence)
+    {
+        if (sequence is not IObservableQuery)
+        {
+            if (sequence is ICollection<TElement> collection)
+                return CopyOf(collection);
+            if (counted?.Count is { } count and > 0)
+            {
+                var copy = new List<TElement>(CopyCapacity.WithRoom(count));
+                copy.AddRange(sequence);
+                return copy;
+            }
+        }
+        return ObservableCollectionQuery<TElement>.CopyOf(sequence);
+    }
+
+    /// <summary>
+    /// Copies a collection, throwing where its count is found to have changed meanwhile, as enumerating it would, since it copies itself without saying so, and one with room for more would then be wrong
+    /// </summary>
+    static List<TElement> CopyOf<TElement>(ICollection<TElement> collection)
+    {
+        const string changed = "The collection was modified as it was copied to be observed.";
+        var count = collection.Count;
+        var copy = new List<TElement>(CopyCapacity.WithRoom(count));
+        try
+        {
+            copy.AddRange(collection);
+        }
+        catch (ArgumentException ex) when (collection.Count != count)
+        {
+            throw new InvalidOperationException(changed, ex);
+        }
+        if (collection.Count != copy.Count)
+            throw new InvalidOperationException(changed);
+        return copy;
+    }
 
     /// <summary>
     /// Determines whether what was last read holds a change already
@@ -52,7 +94,7 @@ struct TakenUpSequence(IEnumerable sequence)
     internal List<TElement> Read<TElement>(IEnumerable<TElement> sequence)
     {
         var before = query?.ContentsNumber ?? 0;
-        var elements = ObservableCollectionQuery<TElement>.CopyOf(sequence);
+        var elements = CopyOf(sequence);
         ObservableQuerySeams.Read?.Invoke(sequence);
         if (query is null)
             return elements;

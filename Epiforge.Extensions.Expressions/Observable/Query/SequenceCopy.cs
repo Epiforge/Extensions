@@ -156,14 +156,15 @@ sealed class SequenceCopy<TElement>(ObservableQuery owner, IEnumerable sequence)
         if (isLent)
         {
             if (Volatile.Read(ref liveEnumerations) > 0)
-                elements = [.. elements!];
+                elements = CopyCapacity.Copy(elements!, Math.Max(0, (e.NewItems?.Count ?? 0) - (e.OldItems?.Count ?? 0)));
             isLent = false;
         }
         var held = elements!;
         switch (e.Action)
         {
             case NotifyCollectionChangedAction.Add:
-                ListEdits.InsertAll(held, e.NewStartingIndex, e.NewItems!);
+                CopyCapacity.Reserve(held, e.NewItems!.Count);
+                ListEdits.InsertAll(held, e.NewStartingIndex, e.NewItems);
                 break;
             case NotifyCollectionChangedAction.Remove:
                 held.RemoveRange(e.OldStartingIndex, e.OldItems!.Count);
@@ -174,7 +175,8 @@ sealed class SequenceCopy<TElement>(ObservableQuery owner, IEnumerable sequence)
                 break;
             case NotifyCollectionChangedAction.Replace:
                 held.RemoveRange(e.OldStartingIndex, e.OldItems!.Count);
-                ListEdits.InsertAll(held, e.OldStartingIndex, e.NewItems!);
+                CopyCapacity.Reserve(held, e.NewItems!.Count);
+                ListEdits.InsertAll(held, e.OldStartingIndex, e.NewItems);
                 break;
             default:
                 ListEdits.MoveRange(held, e.OldStartingIndex, e.NewStartingIndex, e.OldItems!.Count);
