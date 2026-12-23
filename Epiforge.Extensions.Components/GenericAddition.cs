@@ -13,7 +13,18 @@ public static class GenericAddition<TLeftAddend, TRightAddend, TSum>
     {
         var leftAddend = Expression.Parameter(typeof(TLeftAddend), "leftAddend");
         var rightAddend = Expression.Parameter(typeof(TRightAddend), "rightAddend");
-        return Expression.Lambda<Func<TLeftAddend, TRightAddend, TSum>>(Expression.Add(leftAddend, rightAddend), leftAddend, rightAddend).Compile();
+        Expression sum;
+        try
+        {
+            sum = Expression.Add(leftAddend, rightAddend);
+        }
+        catch (NotSupportedException) when (typeof(TLeftAddend) == typeof(TSum) && typeof(TRightAddend) == typeof(TSum) && Nullable.GetUnderlyingType(typeof(TSum)) is not null)
+        {
+            var type = Nullable.GetUnderlyingType(typeof(TSum))!;
+            var addValues = Expression.Lambda<Func<TLeftAddend, TRightAddend, TSum>>(Expression.Convert(Expression.Add(Expression.Convert(leftAddend, type), Expression.Convert(rightAddend, type)), typeof(TSum)), leftAddend, rightAddend).Compile();
+            return (left, right) => left is null || right is null ? default! : addValues(left, right);
+        }
+        return Expression.Lambda<Func<TLeftAddend, TRightAddend, TSum>>(sum, leftAddend, rightAddend).Compile();
     }, LazyThreadSafetyMode.PublicationOnly);
 
     /// <summary>

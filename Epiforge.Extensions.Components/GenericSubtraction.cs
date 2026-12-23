@@ -13,7 +13,18 @@ public static class GenericSubtraction<TMinuend, TSubtrahend, TDifference>
     {
         var minuend = Expression.Parameter(typeof(TMinuend), "minuend");
         var subtrahend = Expression.Parameter(typeof(TSubtrahend), "subtrahend");
-        return Expression.Lambda<Func<TMinuend, TSubtrahend, TDifference>>(Expression.Subtract(minuend, subtrahend), minuend, subtrahend).Compile();
+        Expression difference;
+        try
+        {
+            difference = Expression.Subtract(minuend, subtrahend);
+        }
+        catch (NotSupportedException) when (typeof(TMinuend) == typeof(TDifference) && typeof(TSubtrahend) == typeof(TDifference) && Nullable.GetUnderlyingType(typeof(TDifference)) is not null)
+        {
+            var type = Nullable.GetUnderlyingType(typeof(TDifference))!;
+            var subtractValues = Expression.Lambda<Func<TMinuend, TSubtrahend, TDifference>>(Expression.Convert(Expression.Subtract(Expression.Convert(minuend, type), Expression.Convert(subtrahend, type)), typeof(TDifference)), minuend, subtrahend).Compile();
+            return (left, right) => left is null || right is null ? default! : subtractValues(left, right);
+        }
+        return Expression.Lambda<Func<TMinuend, TSubtrahend, TDifference>>(difference, minuend, subtrahend).Compile();
     }, LazyThreadSafetyMode.PublicationOnly);
 
     /// <summary>

@@ -421,6 +421,63 @@ public class TotalsOfNullableValues
         play(number => new System.Numerics.Complex(number, 0), null, new System.Numerics.Complex(10, 0));
     }
 
+    static void SumOfATypeWhichIsNotPrimitive<T>(Func<int, T> of)
+        where T : struct
+    {
+        var values = new ObservableRangeCollection<T?>([of(1), null, of(4)]);
+        using var query = CollectionObserverHelpers.Create().ObserveReadOnlyList(values);
+        using var sum = query.ObserveSum();
+        Assert.AreEqual((null, (T?)of(5)), sum.Evaluation);
+        values[1] = of(4);
+        Assert.AreEqual((null, (T?)of(9)), sum.Evaluation);
+        values.RemoveAt(0);
+        Assert.AreEqual((null, (T?)of(8)), sum.Evaluation);
+        values.Clear();
+        Assert.AreEqual((null, (T?)of(0)), sum.Evaluation);
+    }
+
+    [TestMethod]
+    public void ASumOfNullableBigIntegersIsRightWithAndWithoutDynamicCode() =>
+        SumOfATypeWhichIsNotPrimitive(number => new System.Numerics.BigInteger(number));
+
+#if IS_NET_7_0_OR_GREATER
+    [TestMethod]
+    public void ASumOfNullableInt128sIsRightWithAndWithoutDynamicCode() =>
+        SumOfATypeWhichIsNotPrimitive(number => (Int128)number);
+#endif
+
+    /// <summary>
+    /// A structure of the consumer's own whose operators take values, which the language lifts to nullable ones
+    /// </summary>
+    readonly record struct Distance(int Value)
+    {
+        public static Distance operator +(Distance left, Distance right) =>
+            new(left.Value + right.Value);
+
+        public static Distance operator -(Distance left, Distance right) =>
+            new(left.Value - right.Value);
+    }
+
+    [TestMethod]
+    public void ASumOfANullableStructureOfTheConsumersOwnIsRightWithAndWithoutDynamicCode() =>
+        SumOfATypeWhichIsNotPrimitive(number => new Distance(number));
+
+    /// <summary>
+    /// A structure of the consumer's own which declares operators only for its nullable form
+    /// </summary>
+    readonly record struct Allowance(int Value)
+    {
+        public static Allowance? operator +(Allowance? left, Allowance? right) =>
+            left is { } leftValue && right is { } rightValue ? new(leftValue.Value + rightValue.Value) : null;
+
+        public static Allowance? operator -(Allowance? left, Allowance? right) =>
+            left is { } leftValue && right is { } rightValue ? new(leftValue.Value - rightValue.Value) : null;
+    }
+
+    [TestMethod]
+    public void ASumOfAStructureWhoseOperatorsTakeItsNullableFormIsRightWithAndWithoutDynamicCode() =>
+        SumOfATypeWhichIsNotPrimitive(number => new Allowance(number));
+
     /// <summary>
     /// An average of a type which isn't nullable still has none of nothing
     /// </summary>
