@@ -6,14 +6,14 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 /// <remarks>
 /// Two of these are equal when they wrap the same key comparer, which is what lets two observations of the same key selector and comparer share one comparison query
 /// </remarks>
-sealed class ObservableCollectionKeyComparer<TElement, TKey>(IComparer<TKey> keyComparer) :
+class ObservableCollectionKeyComparer<TElement, TKey>(IComparer<TKey> keyComparer) :
     IComparer<(TElement, TKey)>
 {
     internal static readonly Expression<Func<(TElement, TKey), TElement>> ElementOf = OwedInterrupts.Once<Expression<Func<(TElement, TKey), TElement>>>(static () => keyed => keyed.Item1);
 
     readonly IComparer<TKey> keyComparer = keyComparer;
 
-    public int Compare((TElement, TKey) x, (TElement, TKey) y) =>
+    public virtual int Compare((TElement, TKey) x, (TElement, TKey) y) =>
         keyComparer.Compare(x.Item2, y.Item2);
 
     public override bool Equals(object? obj) =>

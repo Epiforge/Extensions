@@ -1226,7 +1226,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     {
         ArgumentNullException.ThrowIfNull(keySelector);
         ArgumentNullException.ThrowIfNull(comparer);
-        var comparison = ObserveComparison(KeyPairings<TKey>.For(keySelector), soughtComparison, new ObservableCollectionKeyComparer<TElement, TKey>(comparer));
+        var comparison = ObserveComparison(KeyPairings<TKey>.For(keySelector), soughtComparison, soughtComparison > 0 ? new ObservableCollectionKeyComparer<TElement, TKey>(comparer) : new ObservableCollectionLeastKeyComparer<TElement, TKey>(comparer));
         try
         {
             var element = comparison.ObserveTransform(ObservableCollectionKeyComparer<TElement, TKey>.ElementOf);
