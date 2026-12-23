@@ -112,25 +112,28 @@ sealed class ObservableCollectionIndividualChangesQuery<TElement> :
     void FollowSourceChange(NotifyCollectionChangedEventArgs e)
     {
         if (e.Action is NotifyCollectionChangedAction.Reset)
+        {
             using (ObservedLock.Enter(access, this, LockKind.Access))
             {
                 pendingSourceChanges?.Clear();
                 elements.Reset(source.ReadHeld());
             }
+            RaiseNotificationsDeferredSoFar();
+        }
         else if (e.Action is NotifyCollectionChangedAction.Move)
         {
             var count = e.OldItems?.Count ?? 0;
             if (e.OldStartingIndex != e.NewStartingIndex && count > 0)
             {
-                var extractionIndex = e.OldStartingIndex;
-                var insertionIndex = e.NewStartingIndex - 1;
+                var movesForward = e.OldStartingIndex < e.NewStartingIndex;
                 for (var i = 0; i < count; ++i)
                 {
                     using (ObservedLock.Enter(access, this, LockKind.Access))
-                        elements.Move(extractionIndex, ++insertionIndex);
+                        if (movesForward)
+                            elements.Move(e.OldStartingIndex, e.NewStartingIndex + count - 1);
+                        else
+                            elements.Move(e.OldStartingIndex + i, e.NewStartingIndex + i);
                     RaiseNotificationsDeferredSoFar();
-                    if (e.OldStartingIndex > e.NewStartingIndex)
-                        ++extractionIndex;
                 }
             }
         }
