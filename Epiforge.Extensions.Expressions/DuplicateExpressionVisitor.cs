@@ -6,6 +6,7 @@ sealed class DuplicateExpressionVisitor :
     [return: NotNullIfNotNull(nameof(node))]
     public override Expression? Visit(Expression? node)
     {
+        StackRoom.Ensure();
         if (node is DynamicExpression dynamic)
             return VisitDynamic(dynamic);
         return base.Visit(node);
@@ -57,14 +58,17 @@ sealed class DuplicateExpressionVisitor :
     protected override MemberAssignment VisitMemberAssignment(MemberAssignment node) =>
         Expression.Bind(node.Member, Visit(node.Expression));
 
-    protected override MemberBinding VisitMemberBinding(MemberBinding node) =>
-        node.BindingType switch
+    protected override MemberBinding VisitMemberBinding(MemberBinding node)
+    {
+        StackRoom.Ensure();
+        return node.BindingType switch
         {
             MemberBindingType.Assignment => VisitMemberAssignment((MemberAssignment)node),
             MemberBindingType.ListBinding => VisitMemberListBinding((MemberListBinding)node),
             MemberBindingType.MemberBinding => VisitMemberMemberBinding((MemberMemberBinding)node),
             _ => throw new NotSupportedException($"Unhandled binding type: {node.BindingType}"),
         };
+    }
 
     protected override Expression VisitMemberInit(MemberInitExpression node) =>
         Expression.MemberInit((NewExpression)Visit(node.NewExpression), node.Bindings.Select(VisitMemberBinding));

@@ -3,7 +3,7 @@ namespace Epiforge.Extensions.Expressions;
 static class ExpressionKeyStability
 {
     sealed class ConstantVisitor :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         internal bool Stable = true;
 

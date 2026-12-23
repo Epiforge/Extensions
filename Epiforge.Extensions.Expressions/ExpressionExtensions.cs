@@ -9,6 +9,7 @@ public static class ExpressionExtensions
     /// Duplicates the specified expression tree
     /// </summary>
     /// <param name="expression">The expression tree</param>
+    /// <exception cref="InsufficientExecutionStackException"><paramref name="expression"/> is nested too deeply for the stack of the calling thread</exception>
     public static Expression Duplicate(this Expression expression)
     {
         ArgumentNullException.ThrowIfNull(expression);
@@ -21,8 +22,10 @@ public static class ExpressionExtensions
     static bool IsValidInstance(Type instanceType, Type declaringType) =>
         instanceType == declaringType || !instanceType.IsValueType && declaringType.IsAssignableFrom(instanceType);
 
-    static MemberBinding SubstituteMethodsInBinding(MemberBinding memberBinding, (MethodInfo replace, MethodInfo substitution)[] substitutions) =>
-        memberBinding switch
+    static MemberBinding SubstituteMethodsInBinding(MemberBinding memberBinding, (MethodInfo replace, MethodInfo substitution)[] substitutions)
+    {
+        StackRoom.Ensure();
+        return memberBinding switch
         {
             MemberAssignment memberAssignment =>
                 Expression.Bind
@@ -44,6 +47,7 @@ public static class ExpressionExtensions
                 ),
             _ => memberBinding
         };
+    }
 
     static MethodInfo SubstituteMethod(MethodInfo methodInfo, (MethodInfo replace, MethodInfo substitution)[] substitutions)
     {
@@ -59,6 +63,7 @@ public static class ExpressionExtensions
     /// <param name="substitutions">The substitutions to perform</param>
     /// <exception cref="ArgumentException">One or more of the elements in <paramref name="substitutions"/> do not have matching signatures</exception>
     /// <exception cref="ArgumentNullException"><paramref name="expression"/> or <paramref name="substitutions"/> is <c>null</c></exception>
+    /// <exception cref="InsufficientExecutionStackException"><paramref name="expression"/> is nested too deeply for the stack of the calling thread</exception>
     public static Expression SubstituteMethods(this Expression expression, params (MethodInfo replace, MethodInfo substitution)[] substitutions)
     {
         ArgumentNullException.ThrowIfNull(expression);
@@ -75,6 +80,7 @@ public static class ExpressionExtensions
     [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Rebuilds a node the caller's expression already contains, with the same types and members, so whatever this needs the caller's own expression needed first")]
     static Expression SubstituteMethodsImplementation(Expression expression, (MethodInfo replace, MethodInfo substitution)[] substitutions)
     {
+        StackRoom.Ensure();
         try
         {
             return expression switch
@@ -319,7 +325,7 @@ public static class ExpressionExtensions
             ExceptionDispatchInfo.Capture(ex).Throw();
             throw;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not InsufficientExecutionStackException)
         {
             throw new ExpressionProcessingException(expression, ex);
         }

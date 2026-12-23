@@ -55,23 +55,33 @@ public sealed class ExpressionEqualityComparer :
             AddHash(ref hashCode, expressions[i]);
     }
 
-    static void AddHash(ref System.HashCode hashCode, MemberBinding binding)
+    /// <summary>
+    /// Adds what bindings record to a hash, those nested within others after every one of those others rather than within them, so that how deeply they are nested takes nothing from the thread's stack
+    /// </summary>
+    static void AddHash(ref System.HashCode hashCode, IReadOnlyList<MemberBinding> bindings)
     {
-        hashCode.Add(binding.BindingType);
-        hashCode.Add(binding.Member);
-        switch (binding)
+        List<IReadOnlyList<MemberBinding>>? nested = null;
+        for (var i = -1; i < (nested?.Count ?? 0); ++i)
         {
-            case MemberAssignment memberAssignment:
-                AddHash(ref hashCode, memberAssignment.Expression);
-                break;
-            case MemberListBinding memberListBinding:
-                AddHash(ref hashCode, memberListBinding.Initializers);
-                break;
-            case MemberMemberBinding memberMemberBinding:
-                hashCode.Add(memberMemberBinding.Bindings.Count);
-                foreach (var nestedBinding in memberMemberBinding.Bindings)
-                    AddHash(ref hashCode, nestedBinding);
-                break;
+            var added = i < 0 ? bindings : nested![i];
+            hashCode.Add(added.Count);
+            foreach (var binding in added)
+            {
+                hashCode.Add(binding.BindingType);
+                hashCode.Add(binding.Member);
+                switch (binding)
+                {
+                    case MemberAssignment memberAssignment:
+                        AddHash(ref hashCode, memberAssignment.Expression);
+                        break;
+                    case MemberListBinding memberListBinding:
+                        AddHash(ref hashCode, memberListBinding.Initializers);
+                        break;
+                    case MemberMemberBinding memberMemberBinding:
+                        (nested ??= []).Add(memberMemberBinding.Bindings);
+                        break;
+                }
+            }
         }
     }
 
@@ -86,7 +96,7 @@ public sealed class ExpressionEqualityComparer :
     }
 
     /// <summary>
-    /// Composes the structural hash of an expression tree from what it records of its root and the hashes of its subtrees, in the order <see cref="ExpressionDiagramGenerator"/> diagrams them
+    /// Composes the structural hash of an expression tree from what it records of its root and the hashes of its subtrees
     /// </summary>
     [SuppressMessage("Maintainability", "CA1502: Avoid excessive complexity")]
     [SuppressMessage("Code Analysis", "CA1506: Avoid excessive class coupling")]
@@ -180,9 +190,7 @@ public sealed class ExpressionEqualityComparer :
                 break;
             case MemberInitExpression memberInit:
                 AddHash(ref hashCode, memberInit.NewExpression);
-                hashCode.Add(memberInit.Bindings.Count);
-                foreach (var binding in memberInit.Bindings)
-                    AddHash(ref hashCode, binding);
+                AddHash(ref hashCode, memberInit.Bindings);
                 break;
             case MethodCallExpression methodCall:
                 AddHash(ref hashCode, methodCall.Object);
@@ -248,9 +256,50 @@ public sealed class ExpressionEqualityComparer :
     {
         if (cachedShapes.TryGetValue(expression, out var cachedShape))
             return cachedShape;
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            KeepShapesWithin(expression);
+        return KeepShape(expression);
+    }
+
+    static Shape KeepShape(Expression expression)
+    {
         var shape = new Shape(ComposeHash(expression));
         Observable.OwedInterrupts.Leaf((expression, shape), static caching => cachedShapes.AddOrUpdate(caching.expression, caching.shape));
         return shape;
+    }
+
+    /// <summary>
+    /// Keeps what is kept of every subtree of an expression tree, each after those within it, so that the hash of the tree can be composed where the thread's stack has no room left to compose it by recursion
+    /// </summary>
+    static void KeepShapesWithin(Expression expression)
+    {
+        var diagram = new List<object?>();
+        var iterationState = new ExpressionDiagramGenerator.IterationState();
+        var parts = new List<object?> { expression };
+        var met = new HashSet<Expression>(ReferenceEqualityComparer.Instance);
+        while (parts.Count > 0)
+        {
+            var last = parts.Count - 1;
+            var part = parts[last];
+            if (part is Expression node)
+            {
+                if (node is ConstantExpression or ParameterExpression || cachedShapes.TryGetValue(node, out _))
+                {
+                    parts.RemoveAt(last);
+                    continue;
+                }
+                if (!met.Add(node))
+                {
+                    parts.RemoveAt(last);
+                    KeepShape(node);
+                    continue;
+                }
+            }
+            else
+                parts.RemoveAt(last);
+            ExpressionDiagramGenerator.Record(part, iterationState, diagram, parts);
+            diagram.Clear();
+        }
     }
 
     /// <summary>
