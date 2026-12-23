@@ -11,11 +11,14 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
 #endif
 
     Func<TResult, TResult, TResult>? add;
-    Func<TResult, TResult, TResult>? divide;
     /// <summary>
     /// The number of the last change of contents of the projection this query has taken, which is that of the contents it read whole where it last read them whole, so that a change it has read already is not taken again as it is announced
     /// </summary>
     long heardNumber;
+    /// <summary>
+    /// Whether the projection could not be totaled as it was last read whole, so that there is no sum for a change to be taken into
+    /// </summary>
+    bool isWithoutSum;
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     IObservableCollectionQuery<TResult>? select;
     ObservableQuerySubscription? selectSubscription;
@@ -46,7 +49,7 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
     protected override void OnInitialization()
     {
         add = GenericAddition<TResult, TResult, TResult>.Instance;
-        divide = GenericDivision<TResult, TResult, TResult>.Instance;
+        _ = GenericDivision<TResult, TResult, TResult>.Instance;
         subtract = GenericSubtraction<TResult, TResult, TResult>.Instance;
         select = observableCollectionQuery.ObserveSelect(Selector);
         using var changeHold = HoldChangesOf(Unscoped(select));
@@ -55,15 +58,30 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
         selectSubscription = Unscoped(select).SubscribeDependent(this);
     }
 
-    void Publish()
+    void Publish(Exception? fault = null)
     {
         if (select!.OperationFault is { } selectFault)
-            Evaluation = (selectFault, default)!;
-        else
+        {
+            Evaluation = (selectFault, default!);
+            return;
+        }
+        var average = default(TResult)!;
+        if (fault is null)
         {
             var count = ((ObservableCollectionQuery<TResult>)Unscoped(select)).HeldCount;
-            Evaluation = count > 0 ? (null, divide!(sum, CountAsResult(count))) : (OwnFault(ExceptionHelper.SequenceContainsNoElements), default!);
+            if (count > 0)
+                try
+                {
+                    average = GenericDivision<TResult, TResult, TResult>.Instance(sum, CountAsResult(count));
+                }
+                catch (OverflowException ex)
+                {
+                    fault = ex;
+                }
+            else
+                fault = ExceptionHelper.SequenceContainsNoElements;
         }
+        Evaluation = (fault is null ? null : OwnFault(fault), average);
     }
 
     /// <summary>
@@ -91,8 +109,8 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
     void Recompute()
     {
         heardNumber = Unscoped(select!).ContentsNumber;
-        sum = select!.Aggregate(default!, add!);
-        Publish();
+        isWithoutSum = !ObservableCollectionSumQuery<TElement, TResult>.TryTotal(select!, add!, out sum, out var fault);
+        Publish(fault);
     }
 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
@@ -107,9 +125,14 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
                 case NotifyCollectionChangedAction.Add:
                 case NotifyCollectionChangedAction.Remove:
                 case NotifyCollectionChangedAction.Replace:
-                    sum = subtract!(sum, ObservableCollectionSumQuery<TElement, TResult>.Total(e.OldItems, add!));
-                    sum = add!(sum, ObservableCollectionSumQuery<TElement, TResult>.Total(e.NewItems, add!));
-                    Publish();
+                    if (!isWithoutSum && ObservableCollectionSumQuery<TElement, TResult>.TryChange(ref sum, e, add!, subtract!))
+                        Publish();
+                    else
+                        Recompute();
+                    break;
+                case NotifyCollectionChangedAction.Move:
+                    if (isWithoutSum || !ObservableCollectionSumQuery<TElement, TResult>.IsFinite(sum))
+                        Recompute();
                     break;
                 case NotifyCollectionChangedAction.Reset:
                     Recompute();

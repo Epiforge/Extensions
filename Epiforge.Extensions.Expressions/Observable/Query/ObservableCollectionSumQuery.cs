@@ -46,7 +46,14 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         heardNumber = Unscoped(select!).ContentsNumber;
         using (ObservedLock.Enter(access, this, LockKind.Access))
-            Evaluation = select!.OperationFault is { } selectFault ? (selectFault, default)! : (null, select.Aggregate(default(TResult)!, add!));
+        {
+            if (select!.OperationFault is { } selectFault)
+                Evaluation = (selectFault, default!);
+            else if (TryTotal(select, add!, out var total, out var fault))
+                Evaluation = (null, total);
+            else
+                Evaluation = (OwnFault(fault), default!);
+        }
     }
 
     protected override void OnInitialization()
@@ -70,15 +77,15 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
             case NotifyCollectionChangedAction.Add:
             case NotifyCollectionChangedAction.Remove:
             case NotifyCollectionChangedAction.Replace:
-                if (Evaluation.Fault is not null)
-                    Evaluate();
+                var (fault, total) = Evaluation;
+                if (fault is null && TryChange(ref total, e, add!, subtract!))
+                    Evaluation = (null, total);
                 else
-                {
-                    var value = Evaluation.Result;
-                    value = subtract!(value, Total(e.OldItems, add!));
-                    value = add!(value, Total(e.NewItems, add!));
-                    Evaluation = (null, value);
-                }
+                    Evaluate();
+                break;
+            case NotifyCollectionChangedAction.Move:
+                if (Evaluation.Fault is not null || !IsFinite(Evaluation.Result))
+                    Evaluate();
                 break;
             case NotifyCollectionChangedAction.Reset:
                 Evaluate();
@@ -96,6 +103,22 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
     }
 
     /// <summary>
+    /// Determines whether a total is neither an infinity nor a value which is no number, from which nothing taken away brings it back; a type which can hold neither has no other, and the test costs it nothing
+    /// </summary>
+    internal static bool IsFinite(TResult total)
+    {
+        if (typeof(TResult) == typeof(double))
+            return double.IsFinite((double)(object)total!);
+        if (typeof(TResult) == typeof(float))
+            return float.IsFinite((float)(object)total!);
+        if (typeof(TResult) == typeof(Half))
+            return Half.IsFinite((Half)(object)total!);
+        if (typeof(TResult) == typeof(System.Numerics.Complex))
+            return System.Numerics.Complex.IsFinite((System.Numerics.Complex)(object)total!);
+        return true;
+    }
+
+    /// <summary>
     /// Totals the elements an announcement carries, starting from the default as <see cref="Enumerable.Aggregate{TSource, TAccumulate}(IEnumerable{TSource}, TAccumulate, Func{TAccumulate, TSource, TAccumulate})"/> did, without the cast sequence and its enumerator
     /// </summary>
     internal static TResult Total(IList? items, Func<TResult, TResult, TResult> add)
@@ -105,6 +128,46 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
             for (int i = 0, ii = items.Count; i < ii; ++i)
                 total = add(total, (TResult)items[i]!);
         return total;
+    }
+
+    /// <summary>
+    /// Takes an announced change into a total, yielding <c>false</c>, with the total as it was, where that is or becomes other than finite, or the arithmetic throws, as it may on the way to a total which is within the range, so that the total is to be read whole
+    /// </summary>
+    internal static bool TryChange(ref TResult total, NotifyCollectionChangedEventArgs e, Func<TResult, TResult, TResult> add, Func<TResult, TResult, TResult> subtract)
+    {
+        if (!IsFinite(total))
+            return false;
+        try
+        {
+            var changed = add(subtract(total, Total(e.OldItems, add)), Total(e.NewItems, add));
+            if (!IsFinite(changed))
+                return false;
+            total = changed;
+            return true;
+        }
+        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Totals everything a query holds, yielding <c>false</c>, with what was thrown, where it cannot be totaled
+    /// </summary>
+    internal static bool TryTotal(IObservableCollectionQuery<TResult> query, Func<TResult, TResult, TResult> add, out TResult total, [NotNullWhen(false)] out Exception? fault)
+    {
+        try
+        {
+            total = query.Aggregate(default(TResult)!, add);
+            fault = null;
+            return true;
+        }
+        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        {
+            total = default!;
+            fault = ex;
+            return false;
+        }
     }
 
     public override string ToString() =>
