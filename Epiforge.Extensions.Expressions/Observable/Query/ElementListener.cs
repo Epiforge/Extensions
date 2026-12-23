@@ -2362,7 +2362,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             }
             if (was is not null)
             {
-                Leave(unit, link, was);
+                Leave(unit, run!, link, was);
                 run![link] = null;
             }
             if (now is not null && Join(unit, link, now, out var first) is { } joined)
@@ -2454,12 +2454,15 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     }
 
     /// <summary>
-    /// Takes a unit out of the readers of what one of its links led to, the listener no longer listening to it once it has no reader, identified by reference
+    /// Takes a unit out of the readers of what one of its links led to, unless another of its links sharing the first one's bit still leads there, the listener no longer listening to it once it has no reader, identified by reference
     /// </summary>
-    void Leave(object unit, int link, FollowedTarget target)
+    void Leave(object unit, FollowedTarget?[] run, int link, FollowedTarget target)
     {
         if (!target.Readers.TryGetValue(unit, out var readingLinks))
             return;
+        for (var sharing = link % 63; sharing < run.Length; sharing += 63)
+            if (sharing != link && ReferenceEquals(run[sharing], target))
+                return;
         readingLinks &= ~LinkBit(link);
         if (readingLinks != 0)
         {
@@ -2486,7 +2489,8 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             if (run[link] is { } target)
                 try
                 {
-                    Leave(unit, link, target);
+                    run[link] = null;
+                    Leave(unit, run, link, target);
                 }
                 catch (Exception ex) when (ex is not ThreadAbortException)
                 {
