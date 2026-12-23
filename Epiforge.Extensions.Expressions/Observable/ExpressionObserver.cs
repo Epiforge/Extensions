@@ -346,7 +346,7 @@ public class ExpressionObserver :
         PreferAsyncDisposal = options.PreferAsyncDisposal;
         UseObservationAcceleration = options.UseObservationAcceleration;
         disposeConstructedTypes = [..options.DisposeConstructedTypes.Keys];
-        disposeMethodReturnValues = [..options.DisposeMethodReturnValues.Keys];
+        disposeMethodReturnValues = [..SpanCallsOverArrays.WithThosePutInPlace(options.DisposeMethodReturnValues.Keys)];
         ignoredPropertyChangeNotifications = [..options.IgnoredPropertyChangeNotifications.Keys];
         Logger = options.Logger;
         Engine = new(this);
