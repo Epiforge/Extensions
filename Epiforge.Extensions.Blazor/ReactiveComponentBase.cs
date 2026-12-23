@@ -93,7 +93,8 @@ public abstract class ReactiveComponentBase :
     /// </summary>
     /// <typeparam name="T">The type of the value</typeparam>
     /// <param name="valueAccessor">An expression reading a chain of members from a constant</param>
-    /// <exception cref="ArgumentException"><paramref name="valueAccessor"/> is not a chain of members read from a constant, or some part of it is null</exception>
+    /// <exception cref="ArgumentException"><paramref name="valueAccessor"/> is not a chain of members read from a constant, or some part of it is null, which an empty nullable is not</exception>
+    /// <exception cref="InvalidOperationException"><paramref name="valueAccessor"/> reads a member of the value of an empty nullable</exception>
     protected IObservedBinding<T> Binding<T>(Expression<Func<T>> valueAccessor) =>
         reactivityManager.Binding(valueAccessor);
 
@@ -105,7 +106,8 @@ public abstract class ReactiveComponentBase :
     /// <param name="valueAccessor">An expression reading a chain of members from a constant</param>
     /// <param name="converter">A function converting the value</param>
     /// <param name="reverseConverter">A function converting back to the value</param>
-    /// <exception cref="ArgumentException"><paramref name="valueAccessor"/> is not a chain of members read from a constant, or some part of it is null</exception>
+    /// <exception cref="ArgumentException"><paramref name="valueAccessor"/> is not a chain of members read from a constant, or some part of it is null, which an empty nullable is not</exception>
+    /// <exception cref="InvalidOperationException"><paramref name="valueAccessor"/> reads a member of the value of an empty nullable</exception>
     protected IObservedBinding<TTarget> Binding<TSource, TTarget>(Expression<Func<TSource>> valueAccessor, Func<TSource, TTarget> converter, Func<TTarget, TSource> reverseConverter) =>
         reactivityManager.Binding(valueAccessor, converter, reverseConverter);
 
@@ -209,7 +211,8 @@ public abstract class ReactiveComponentBase :
     /// <typeparam name="T">The type of the value</typeparam>
     /// <param name="valueAccessor">An expression reading a chain of members from a constant</param>
     /// <returns>The value</returns>
-    /// <exception cref="ArgumentException"><paramref name="valueAccessor"/> is not a chain of members read from a constant, or some part of it is null</exception>
+    /// <exception cref="ArgumentException"><paramref name="valueAccessor"/> is not a chain of members read from a constant, or some part of it is null, which an empty nullable is not</exception>
+    /// <exception cref="InvalidOperationException"><paramref name="valueAccessor"/> reads the value of an empty nullable</exception>
     protected T Observed<T>(Expression<Func<T>> valueAccessor) =>
         reactivityManager.Observed(valueAccessor);
 
@@ -219,7 +222,8 @@ public abstract class ReactiveComponentBase :
     /// <typeparam name="T">The type of the value</typeparam>
     /// <param name="valueAccessor">An expression reading a chain of members from a constant</param>
     /// <returns>The value</returns>
-    /// <exception cref="ArgumentException"><paramref name="valueAccessor"/> is not a chain of members read from a constant, or some part of it is null</exception>
+    /// <exception cref="ArgumentException"><paramref name="valueAccessor"/> is not a chain of members read from a constant, or some part of it is null, which an empty nullable is not</exception>
+    /// <exception cref="InvalidOperationException"><paramref name="valueAccessor"/> reads the value of an empty nullable</exception>
     protected T ObservedCollection<T>(Expression<Func<T>> valueAccessor) =>
         reactivityManager.ObservedCollection(valueAccessor);
 

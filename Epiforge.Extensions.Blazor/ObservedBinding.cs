@@ -9,23 +9,29 @@ sealed class ObservedBinding<T>(LambdaExpression valueAccessor, object? root, Me
         {
             if (path is null)
                 return (T)root!;
-            var steps = path.Steps;
-            var last = steps.Length - 1;
-            var target = root ?? throw new NullReferenceException();
-            for (var i = 0; i < last; ++i)
-                target = steps[i].Read(target) ?? throw new NullReferenceException();
-            return steps[last].Read<T>(target);
+            return path.Steps[^1].Read<T>(ReadTarget(path.Steps));
         }
         set
         {
             if (path is null || !path.IsWritable)
                 throw new InvalidOperationException($"Unable to set the value of '{valueAccessor}'. The target is read-only.");
-            var steps = path.Steps;
-            var last = steps.Length - 1;
-            var target = root ?? throw new NullReferenceException();
-            for (var i = 0; i < last; ++i)
-                target = steps[i].Read(target) ?? throw new NullReferenceException();
-            path.Write(target, value);
+            path.Write(ReadTarget(path.Steps)!, value);
+        }
+    }
+
+    /// <summary>
+    /// Reads the object from which the last member is read, or <see langword="null"/> where that is a nullable holding no value
+    /// </summary>
+    object? ReadTarget(MemberPath[] steps)
+    {
+        var target = root;
+        for (var i = 0; ; ++i)
+        {
+            if (target is null && !steps[i].IsOfNullable)
+                throw new NullReferenceException();
+            if (i == steps.Length - 1)
+                return target;
+            target = steps[i].Read(target);
         }
     }
 }

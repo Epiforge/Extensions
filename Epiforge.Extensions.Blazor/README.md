@@ -38,6 +38,7 @@ Each object is read only after it has been subscribed, so a change which lands b
 
 Some expressions are refused with an `ArgumentException`: a method call, an indexer, an operator, a conversion such as boxing, or a chain starting from a static member.
 So is a chain with a null partway along it, after the objects before the null have been subscribed, so that the component hears when the missing object arrives.
+An empty nullable is no such null: its `HasValue` is `false`, and reading its `Value` throws `InvalidOperationException`.
 
 # What Stays Observed
 Only what the latest render used.

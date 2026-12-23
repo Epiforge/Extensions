@@ -11,8 +11,8 @@ public interface IReactivityManager :
     /// </summary>
     /// <typeparam name="T">The type of the value</typeparam>
     /// <param name="valueAccessor">An expression reading a chain of members from a constant</param>
-    /// <exception cref="ArgumentException"><paramref name="valueAccessor"/> is not a chain of members read from a constant, or some part of it is null</exception>
-    /// <exception cref="InvalidOperationException">The reactivity manager is not initialized</exception>
+    /// <exception cref="ArgumentException"><paramref name="valueAccessor"/> is not a chain of members read from a constant, or some part of it is null, which an empty nullable is not</exception>
+    /// <exception cref="InvalidOperationException">The reactivity manager is not initialized, or <paramref name="valueAccessor"/> reads a member of the value of an empty nullable</exception>
     /// <exception cref="ObjectDisposedException">The reactivity manager is disposed</exception>
     IObservedBinding<T> Binding<T>(Expression<Func<T>> valueAccessor);
 
@@ -24,8 +24,8 @@ public interface IReactivityManager :
     /// <param name="valueAccessor">An expression reading a chain of members from a constant</param>
     /// <param name="converter">A function converting the value</param>
     /// <param name="reverseConverter">A function converting back to the value</param>
-    /// <exception cref="ArgumentException"><paramref name="valueAccessor"/> is not a chain of members read from a constant, or some part of it is null</exception>
-    /// <exception cref="InvalidOperationException">The reactivity manager is not initialized</exception>
+    /// <exception cref="ArgumentException"><paramref name="valueAccessor"/> is not a chain of members read from a constant, or some part of it is null, which an empty nullable is not</exception>
+    /// <exception cref="InvalidOperationException">The reactivity manager is not initialized, or <paramref name="valueAccessor"/> reads a member of the value of an empty nullable</exception>
     /// <exception cref="ObjectDisposedException">The reactivity manager is disposed</exception>
     IObservedBinding<TTarget> Binding<TSource, TTarget>(Expression<Func<TSource>> valueAccessor, Func<TSource, TTarget> converter, Func<TTarget, TSource> reverseConverter);
 
@@ -53,8 +53,8 @@ public interface IReactivityManager :
     /// <typeparam name="T">The type of the value</typeparam>
     /// <param name="valueAccessor">An expression reading a chain of members from a constant</param>
     /// <returns>The value</returns>
-    /// <exception cref="ArgumentException"><paramref name="valueAccessor"/> is not a chain of members read from a constant, or some part of it is null</exception>
-    /// <exception cref="InvalidOperationException">The reactivity manager is not initialized</exception>
+    /// <exception cref="ArgumentException"><paramref name="valueAccessor"/> is not a chain of members read from a constant, or some part of it is null, which an empty nullable is not</exception>
+    /// <exception cref="InvalidOperationException">The reactivity manager is not initialized, or <paramref name="valueAccessor"/> reads the value of an empty nullable</exception>
     /// <exception cref="ObjectDisposedException">The reactivity manager is disposed</exception>
     T Observed<T>(Expression<Func<T>> valueAccessor);
 
@@ -64,8 +64,8 @@ public interface IReactivityManager :
     /// <typeparam name="T">The type of the value</typeparam>
     /// <param name="valueAccessor">An expression reading a chain of members from a constant</param>
     /// <returns>The value</returns>
-    /// <exception cref="ArgumentException"><paramref name="valueAccessor"/> is not a chain of members read from a constant, or some part of it is null</exception>
-    /// <exception cref="InvalidOperationException">The reactivity manager is not initialized</exception>
+    /// <exception cref="ArgumentException"><paramref name="valueAccessor"/> is not a chain of members read from a constant, or some part of it is null, which an empty nullable is not</exception>
+    /// <exception cref="InvalidOperationException">The reactivity manager is not initialized, or <paramref name="valueAccessor"/> reads the value of an empty nullable</exception>
     /// <exception cref="ObjectDisposedException">The reactivity manager is disposed</exception>
     T ObservedCollection<T>(Expression<Func<T>> valueAccessor);
 

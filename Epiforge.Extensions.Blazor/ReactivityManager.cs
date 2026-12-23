@@ -334,29 +334,31 @@ sealed class ReactivityManager :
     }
 
     /// <summary>
-    /// Touches the observation of a chain of members read from a root, subscribing to every object along the chain which announces property changes before reading from it, and returns the object from which the last member is read
+    /// Touches the observation of a chain of members read from a root, subscribing to every object along the chain which announces property changes before reading from it, and returns the object from which the last member is read, or <see langword="null"/> where that is a nullable holding no value; a root which is one is not observed, since nothing it holds can announce a change
     /// </summary>
-    (Observation observation, object target) Traverse(object? root, MemberPath path)
+    (Observation? observation, object? target) Traverse(object? root, MemberPath path)
     {
-        if (root is null)
+        var steps = path.Steps;
+        if (root is null && !steps[0].IsOfNullable)
             throw new ArgumentException(unresolvableMessage, "valueAccessor");
-        var observation = GetObservation(root, path);
-        if (observation.Stamp != cycle)
+        var observation = root is null ? null : GetObservation(root, path);
+        if (observation is not null && observation.Stamp != cycle)
         {
             observation.Stamp = cycle;
             ++touchedObservations;
         }
-        var steps = path.Steps;
         var last = steps.Length - 1;
         var target = root;
         for (var i = 0; ; ++i)
         {
             var step = steps[i];
             if (target is INotifyPropertyChanged)
-                TouchSlot(observation, i, target, step.Name);
+                TouchSlot(observation!, i, target, step.Name);
             if (i == last)
                 return (observation, target);
-            target = step.Read(target) ?? throw new ArgumentException(unresolvableMessage, "valueAccessor");
+            target = step.Read(target);
+            if (target is null && !steps[i + 1].IsOfNullable)
+                throw new ArgumentException(unresolvableMessage, "valueAccessor");
         }
     }
 }

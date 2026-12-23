@@ -9,5 +9,6 @@ public interface IObservedBinding<T>
     /// <summary>
     /// Gets/sets the value
     /// </summary>
+    /// <exception cref="InvalidOperationException">What is read is the value of an empty nullable, or a member of it</exception>
     T Value { get; set; }
 }

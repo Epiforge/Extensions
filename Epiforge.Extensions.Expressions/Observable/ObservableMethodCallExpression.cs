@@ -15,6 +15,18 @@ sealed class ObservableMethodCallExpression(ExpressionObserver observer, MethodC
 
     internal readonly MethodCallExpression MethodCallExpression = methodCallExpression;
 
+    /// <summary>
+    /// Invokes a method every object has on a nullable which holds no value, giving what the nullable's own gives, as compiled code does: a compiler has the expression call the method as the object declares it, which cannot be invoked on null
+    /// </summary>
+    static object? InvokeInheritedOnEmptyNullable(MethodInfo method, IReadOnlyList<ObservableExpression> arguments) =>
+        method.Name switch
+        {
+            nameof(Equals) => BooleanBoxes.Box(arguments[0].Evaluation.Result is null),
+            nameof(GetHashCode) => 0,
+            nameof(ToString) => string.Empty,
+            _ => throw new NullReferenceException()
+        };
+
     protected override bool DisposeCore()
     {
         var removedFromCache = observer.ExpressionDisposed(this);
@@ -58,7 +70,7 @@ sealed class ObservableMethodCallExpression(ExpressionObserver observer, MethodC
                 Evaluation = (argumentFault, defaultResult);
                 observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, argumentFault, "{MethodCallExpression} argument faulted: {Fault}", MethodCallExpression, argumentFault);
             }
-            else if (method is { IsStatic: false } && objectResult is null)
+            else if (objectResult is null && @object is not null && !IsNullable(MethodCallExpression.Object!))
             {
                 var nullReference = new NullReferenceException();
                 Evaluation = (nullReference, defaultResult);
@@ -66,7 +78,7 @@ sealed class ObservableMethodCallExpression(ExpressionObserver observer, MethodC
             }
             else
             {
-                var value = methodInvoker is not { } invoker ? null : couldHandBack && arguments is { } operands ? InvokeHandingBack(invoker, objectResult, operands) : Invoke(invoker, objectResult, arguments);
+                var value = objectResult is null && @object is not null && Nullable.GetUnderlyingType(method!.DeclaringType!) is null ? InvokeInheritedOnEmptyNullable(method, arguments!) : methodInvoker is not { } invoker ? null : couldHandBack && arguments is { } operands ? InvokeHandingBack(invoker, objectResult, operands) : Invoke(invoker, objectResult, arguments);
                 Evaluation = (null, value);
                 observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{MethodCallExpression} evaluated: {Value}", MethodCallExpression, value);
             }

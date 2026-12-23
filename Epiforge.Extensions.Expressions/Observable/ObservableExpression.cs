@@ -98,6 +98,12 @@ abstract class ObservableExpression :
         return null;
     }
 
+    /// <summary>
+    /// Determines whether an expression yields a nullable, which is null once boxed where it holds no value, though it is no null reference and its members can be read and called
+    /// </summary>
+    private protected static bool IsNullable(Expression expression) =>
+        Nullable.GetUnderlyingType(expression.Type) is not null;
+
     static object? SharedDefaultsValueFactory(Type type) =>
         ExpressionObserverOptions.CannotBeDisposed(type) ? type.FastDefault() : null;
 

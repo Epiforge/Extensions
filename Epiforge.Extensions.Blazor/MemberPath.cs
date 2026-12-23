@@ -22,6 +22,7 @@ sealed class MemberPath
     {
         this.parent = parent;
         this.member = member;
+        IsOfNullable = member?.DeclaringType is { } declaringType && Nullable.GetUnderlyingType(declaringType) is not null;
         Name = member?.Name ?? string.Empty;
     }
 
@@ -30,10 +31,15 @@ sealed class MemberPath
     ContainerVerdict? containerVerdict;
     readonly MemberInfo? member;
     readonly MemberPath? parent;
-    Func<object, object?>? reader;
+    Func<object?, object?>? reader;
     MemberPath[]? steps;
     object? typedReader;
     Action<object, object?>? writer;
+
+    /// <summary>
+    /// Gets whether a nullable declares this member, which can then be read from <see langword="null"/>, as that is what a nullable holding no value is once boxed
+    /// </summary>
+    public bool IsOfNullable { get; }
 
     public bool IsWritable =>
         member switch
@@ -89,12 +95,14 @@ sealed class MemberPath
         return AddChild(childMember);
     }
 
-    Func<object, object?> CreateReader()
+    Func<object?, object?> CreateReader()
     {
         if (RuntimeFeature.IsDynamicCodeSupported)
             return EmitReader<object?>();
         if (member is FieldInfo fieldInfo)
             return fieldInfo.GetValue;
+        if (IsOfNullable)
+            return Name == nameof(Nullable<int>.HasValue) ? static target => target is not null : static target => target ?? throw new InvalidOperationException("Nullable object must have a value.");
         var property = (PropertyInfo)member!;
         return target => property.GetValue(target, BindingFlags.DoNotWrapExceptions, null, null, null);
     }
@@ -121,7 +129,7 @@ sealed class MemberPath
     }
 
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The code which needs dynamic code runs only where RuntimeFeature.IsDynamicCodeSupported is true, which the analyzer recognizes as a guard from .NET 9 on")]
-    Func<object, TResult> EmitReader<TResult>()
+    Func<object?, TResult> EmitReader<TResult>()
     {
         var declaringType = member!.DeclaringType!;
         var method = new DynamicMethod($"Read_{member.Name}", typeof(TResult), [typeof(object)], typeof(MemberPath).Module, true);
@@ -143,7 +151,7 @@ sealed class MemberPath
         if (memberType.IsValueType && !typeof(TResult).IsValueType)
             il.Emit(OpCodes.Box, memberType);
         il.Emit(OpCodes.Ret);
-        return (Func<object, TResult>)method.CreateDelegate(typeof(Func<object, TResult>));
+        return (Func<object?, TResult>)method.CreateDelegate(typeof(Func<object?, TResult>));
     }
 
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The code which needs dynamic code runs only where RuntimeFeature.IsDynamicCodeSupported is true, which the analyzer recognizes as a guard from .NET 9 on")]
@@ -181,13 +189,13 @@ sealed class MemberPath
         return verdict.IsCompilerGenerated;
     }
 
-    public object? Read(object target) =>
+    public object? Read(object? target) =>
         (reader ??= CreateReader())(target);
 
-    public T Read<T>(object target)
+    public T Read<T>(object? target)
     {
         var typed = typedReader;
-        if (typed is Func<object, T> typedRead)
+        if (typed is Func<object?, T> typedRead)
             return typedRead(target);
         if (typed is null)
         {

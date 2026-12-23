@@ -73,7 +73,7 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
                     this.observableExpressionResult = observableExpressionResult;
                     SubscribeToExpressionValueNotifications();
                 }
-                if (!getMethod.IsStatic && observableExpressionResult is null)
+                if (!getMethod.IsStatic && observableExpressionResult is null && !IsNullable(MemberExpression.Expression!))
                 {
                     var nullReference = new NullReferenceException();
                     Evaluation = (nullReference, defaultResult);
