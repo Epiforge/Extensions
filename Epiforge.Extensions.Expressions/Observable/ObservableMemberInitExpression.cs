@@ -58,15 +58,23 @@ sealed class ObservableMemberInitExpression(ExpressionObserver observer, MemberI
             {
                 var value = newObservableExpression?.Construct();
                 if (memberAssignments is { } evaluatingMemberAssignments)
-                    for (int i = 0, ii = evaluatingMemberAssignments.Length; i < ii; ++i)
+                    try
                     {
-                        var memberAssignment = evaluatingMemberAssignments[i];
-                        if (memberAssignment.Member is FieldInfo field)
-                            field.SetValue(value, memberAssignment.Expression.Evaluation.Result);
-                        else if (memberAssignment.Member is PropertyInfo property)
-                            property.FastSetValue(value, memberAssignment.Expression.Evaluation.Result);
-                        else
-                            throw new NotSupportedException("Cannot handle member that is not a field or property");
+                        for (int i = 0, ii = evaluatingMemberAssignments.Length; i < ii; ++i)
+                        {
+                            var memberAssignment = evaluatingMemberAssignments[i];
+                            if (memberAssignment.Member is FieldInfo field)
+                                field.SetValue(value, memberAssignment.Expression.Evaluation.Result);
+                            else if (memberAssignment.Member is PropertyInfo property)
+                                property.FastSetValue(value, memberAssignment.Expression.Evaluation.Result);
+                            else
+                                throw new NotSupportedException("Cannot handle member that is not a field or property");
+                        }
+                    }
+                    catch
+                    {
+                        SetAside(null, value);
+                        throw;
                     }
                 Evaluation = (null, value);
                 observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{MemberInitExpression} evaluated: {Value}", MemberInitExpression, value);

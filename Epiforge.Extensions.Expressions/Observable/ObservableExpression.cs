@@ -160,7 +160,7 @@ abstract class ObservableExpression :
         true;
     readonly FastEqualityComparer resultEqualityComparer;
     /// <summary>
-    /// What taking a value threw, by telling a dependent, disposing of the value replaced or disposing of a value made again equal to the one held, for each node this thread is evaluating or building, kept for it to throw once the evaluation has ended; made only once something throws, so that a node costs nothing for it
+    /// What taking a value threw, by telling a dependent, disposing of the value replaced or disposing of a value set aside, for each node this thread is evaluating or building, kept for it to throw once the evaluation has ended; made only once something throws, so that a node costs nothing for it
     /// </summary>
     [ThreadStatic]
     static List<(ObservableExpression Node, ExceptionDispatchInfo Thrown)>? thrownTaking;
@@ -194,7 +194,18 @@ abstract class ObservableExpression :
         {
             var (currentFault, currentResult) = CurrentEvaluation;
             var isInterrupted = OwedInterrupts.IsInterrupt(value.Fault) && !ReferenceEquals(currentFault, value.Fault);
-            if (!ReferenceEquals(currentFault, value.Fault) || IsFirstMade(currentResult, value.Result) || DirectRemake.IsRetiring(currentResult, value.Result) || !resultEqualityComparer.Equals(currentResult, value.Result))
+            var isChanged = !ReferenceEquals(currentFault, value.Fault) || IsFirstMade(currentResult, value.Result) || DirectRemake.IsRetiring(currentResult, value.Result);
+            if (!isChanged)
+                try
+                {
+                    isChanged = !resultEqualityComparer.Equals(currentResult, value.Result);
+                }
+                catch
+                {
+                    SetAside(currentResult, value.Result);
+                    throw;
+                }
+            if (isChanged)
             {
                 var newEvaluation = value.Fault is { } fault ? new FaultedEvaluation(fault) : value.Result;
                 HoldIfDisposed(value.Result);
@@ -206,11 +217,8 @@ abstract class ObservableExpression :
                     observer.Owed.Owe(this, EvaluateIfInterrupted);
                 Took(currentResult);
             }
-            else if (value.Result is IDisposable or IAsyncDisposable && !ReferenceEquals(currentResult, value.Result) && !IsPerhapsHandedOutAgain(currentResult, value.Result))
-            {
-                HoldIfDisposed(value.Result);
-                SetAside(value.Result);
-            }
+            else
+                SetAside(currentResult, value.Result);
         }
     }
 
@@ -555,10 +563,13 @@ abstract class ObservableExpression :
     }
 
     /// <summary>
-    /// Disposes of a value made again equal to the one this node holds, which the node keeps instead, where it disposes of its values; what that throws is thrown or kept as <see cref="Took"/> throws or keeps it
+    /// Disposes of a value made which this node never comes to hold, since it equals the one the node holds, or since the consumer's code threw as it was initialized or compared, where the node disposes of its values and the value is not the very one it holds; what that throws is thrown or kept as <see cref="Took"/> throws or keeps it
     /// </summary>
-    void SetAside(object? made)
+    private protected void SetAside(object? current, object? made)
     {
+        if (made is not (IDisposable or IAsyncDisposable) || ReferenceEquals(current, made) || IsPerhapsHandedOutAgain(current, made))
+            return;
+        HoldIfDisposed(made);
         try
         {
             DisposeIfNecessaryAndPossible(made);
@@ -604,7 +615,7 @@ abstract class ObservableExpression :
     }
 
     /// <summary>
-    /// Throws what taking a value, or setting aside one made again equal to it, threw, unless this thread is evaluating or building the node, in which case the first is kept for it to throw once the evaluation has ended and a later one for the node is reported, so that the node never takes it for its own fault
+    /// Throws what taking a value, or setting one aside, threw, unless this thread is evaluating or building the node, in which case the first is kept for it to throw once the evaluation has ended and a later one for the node is reported, so that the node never takes it for its own fault
     /// </summary>
     void ThrowOrKeep(ExceptionDispatchInfo thrown)
     {
