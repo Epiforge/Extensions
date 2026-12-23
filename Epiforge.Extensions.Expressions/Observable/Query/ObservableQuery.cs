@@ -1426,12 +1426,14 @@ abstract class ObservableQuery :
                 return;
             collectionObserver.Engine.Values.Touch();
             collectionObserver.Engine.Owed.TryAgainToRead();
+            var lookUp = KeyLookUp.Begin();
             try
             {
                 OnInitialization();
             }
             catch
             {
+                lookUp.Dispose();
                 if (Observations > 0)
                     try
                     {
@@ -1443,6 +1445,7 @@ abstract class ObservableQuery :
                     }
                 throw;
             }
+            lookUp.Dispose();
             OnInitialized();
             isInitialized = true;
             collectionObserver.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_QueryInitialized, "Initialized observation of {Query}", this);

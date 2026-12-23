@@ -54,6 +54,12 @@ readonly ref struct ObserverReports
     static UntilTheEnd? untilTheEnd;
 
     /// <summary>
+    /// Gets how many calls into the library the thread is inside, one within another
+    /// </summary>
+    internal static int Depth =>
+        depth;
+
+    /// <summary>
     /// Gets whether the thread holds a lock of the library, under which nothing made again runs consumer code
     /// </summary>
     internal static bool HoldsLock =>

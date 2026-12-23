@@ -55,6 +55,9 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
     internal override IEqualityComparer<TKey> KeyComparer =>
         source.KeyComparer;
 
+    internal override IComparer<TKey>? KeyOrdering =>
+        source.KeyOrdering;
+
     public override IEnumerable<TKey> Keys
     {
         get

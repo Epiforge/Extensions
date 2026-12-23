@@ -255,6 +255,12 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     internal virtual IEqualityComparer<TKey> KeyComparer =>
         EqualityComparer<TKey>.Default;
 
+    /// <summary>
+    /// Gets the comparer by which the dictionary behind this query sorts the keys this query holds, or a null reference where it does not sort them or does not tell what by
+    /// </summary>
+    internal virtual IComparer<TKey>? KeyOrdering =>
+        null;
+
     public abstract IEnumerable<TKey> Keys { get; }
 
     /// <summary>
@@ -1131,11 +1137,11 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirst() =>
-        ObserveFirst(DefaultComparison<TKey>.Comparer);
+        ObserveFirst(KeyOrdering ?? DefaultComparison<TKey>.Comparer);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirst(Expression<Func<TKey, TValue, bool>> predicate) =>
-        ObserveFirst(predicate, DefaultComparison<TKey>.Comparer);
+        ObserveFirst(predicate, KeyOrdering ?? DefaultComparison<TKey>.Comparer);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirst(IComparer<TKey> comparer) =>
@@ -1160,11 +1166,11 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault() =>
-        ObserveFirstOrDefault(DefaultComparison<TKey>.Comparer);
+        ObserveFirstOrDefault(KeyOrdering ?? DefaultComparison<TKey>.Comparer);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault(Expression<Func<TKey, TValue, bool>> predicate) =>
-        ObserveFirstOrDefault(predicate, DefaultComparison<TKey>.Comparer);
+        ObserveFirstOrDefault(predicate, KeyOrdering ?? DefaultComparison<TKey>.Comparer);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault(IComparer<TKey> comparer) =>
@@ -1221,11 +1227,11 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLast() =>
-        ObserveLast(DefaultComparison<TKey>.Comparer);
+        ObserveLast(KeyOrdering ?? DefaultComparison<TKey>.Comparer);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLast(Expression<Func<TKey, TValue, bool>> predicate) =>
-        ObserveLast(predicate, DefaultComparison<TKey>.Comparer);
+        ObserveLast(predicate, KeyOrdering ?? DefaultComparison<TKey>.Comparer);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLast(IComparer<TKey> comparer) =>
@@ -1250,11 +1256,11 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault() =>
-        ObserveLastOrDefault(DefaultComparison<TKey>.Comparer);
+        ObserveLastOrDefault(KeyOrdering ?? DefaultComparison<TKey>.Comparer);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault(Expression<Func<TKey, TValue, bool>> predicate) =>
-        ObserveLastOrDefault(predicate, DefaultComparison<TKey>.Comparer);
+        ObserveLastOrDefault(predicate, KeyOrdering ?? DefaultComparison<TKey>.Comparer);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault(IComparer<TKey> comparer) =>
@@ -1538,6 +1544,12 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TValue> ObserveValueForOrDefault(TKey key) =>
         ObserveValueFor(key, true);
+
+    /// <summary>
+    /// Looks up a key in something kept on the specified context as <see cref="ObservableQuery.ReadOnContext{T}(SynchronizationContext, Func{T})"/> reads it, marked there as a consumer's look-up where it is one and what the comparer throws would otherwise be noted
+    /// </summary>
+    private protected T LookUpOnContext<T>(SynchronizationContext synchronizationContext, Func<T> lookUp) =>
+        ReadOnContext(synchronizationContext, KeyLookUp.IsUnderway && KeyComparer is IKeyEqualityNotingThrows ? KeyLookUp.Carry(lookUp) : lookUp);
 
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TValue> ObserveValueFor(TKey key, bool notFoundIsDefault)

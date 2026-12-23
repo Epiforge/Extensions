@@ -14,6 +14,9 @@ sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserve
     internal override IEqualityComparer<TKey> KeyComparer =>
         source.KeyComparer;
 
+    internal override IComparer<TKey>? KeyOrdering =>
+        source.KeyOrdering;
+
     private protected override int CurrentCount =>
         observableConcurrentDictionary!.Count;
 

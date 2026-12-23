@@ -392,7 +392,9 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     public bool ContainsKey(TKey key)
     {
         using var call = OwedInterrupts.MayThrow(query, "a read");
-        return call.Done(Read.ContainsKey(key));
+        var read = Read;
+        using var lookUp = KeyLookUp.Begin();
+        return call.Done(read.ContainsKey(key));
     }
 
     public void CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex)
@@ -411,13 +413,17 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     public IReadOnlyList<KeyValuePair<TKey, TValue>> GetRange(IEnumerable<TKey> keys)
     {
         using var call = OwedInterrupts.MayThrow(query, "a read");
-        return call.Done(Read.GetRange(keys));
+        var read = Read;
+        using var lookUp = KeyLookUp.Begin();
+        return call.Done(read.GetRange(keys));
     }
 
     public bool TryGetValue(TKey key, out TValue value)
     {
         using var call = OwedInterrupts.MayThrow(query, "a read");
-        return call.Done(Read.TryGetValue(key, out value));
+        var read = Read;
+        using var lookUp = KeyLookUp.Begin();
+        return call.Done(read.TryGetValue(key, out value));
     }
 
     public TValue this[TKey key]
@@ -425,7 +431,9 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         get
         {
             using var call = OwedInterrupts.MayThrow(query, "a read");
-            return call.Done(Read[key]);
+            var read = Read;
+            using var lookUp = KeyLookUp.Begin();
+            return call.Done(read[key]);
         }
     }
 
@@ -434,7 +442,9 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         get
         {
             using var call = OwedInterrupts.MayThrow(query, "a read");
-            return call.Done(((IDictionary<TKey, TValue>)Read)[key]);
+            var read = (IDictionary<TKey, TValue>)Read;
+            using var lookUp = KeyLookUp.Begin();
+            return call.Done(read[key]);
         }
         set => ((IDictionary<TKey, TValue>)query)[key] = value;
     }
@@ -475,7 +485,9 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     bool ICollection<KeyValuePair<TKey, TValue>>.Contains(KeyValuePair<TKey, TValue> item)
     {
         using var call = OwedInterrupts.MayThrow(query, "a read");
-        return call.Done(((ICollection<KeyValuePair<TKey, TValue>>)Read).Contains(item));
+        var read = (ICollection<KeyValuePair<TKey, TValue>>)Read;
+        using var lookUp = KeyLookUp.Begin();
+        return call.Done(read.Contains(item));
     }
 
     bool IDictionary<TKey, TValue>.Remove(TKey key) =>

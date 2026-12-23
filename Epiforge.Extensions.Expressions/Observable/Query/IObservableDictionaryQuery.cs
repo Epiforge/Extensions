@@ -101,7 +101,10 @@ public interface IObservableDictionaryQuery<TKey, TValue> :
     /// Continuously returns the first key/value pair of the dictionary
     /// </summary>
     /// <returns>The first key/value pair in the dictionary</returns>
-    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two keys could be compared without a comparer</exception>
+    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two keys could be compared without a comparer, and the dictionary sorts its keys by no comparer of its own</exception>
+    /// <remarks>
+    /// The order is the one the dictionary sorts its keys by, which filtering, casting or synchronizing it keeps, and otherwise that of the default comparer of <typeparamref name="TKey"/>. A dictionary behind a read-only wrapper is taken for one with no order of its own, so pass the comparer
+    /// </remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirst();
 
@@ -110,7 +113,10 @@ public interface IObservableDictionaryQuery<TKey, TValue> :
     /// </summary>
     /// <param name="predicate">A function to test each key/value pair for a condition</param>
     /// <returns>The first key/value pair in the dictionary that passes the test in the predicate function</returns>
-    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two keys could be compared without a comparer</exception>
+    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two keys could be compared without a comparer, and the dictionary sorts its keys by no comparer of its own</exception>
+    /// <remarks>
+    /// The order is the one the dictionary sorts its keys by, which filtering, casting or synchronizing it keeps, and otherwise that of the default comparer of <typeparamref name="TKey"/>. A dictionary behind a read-only wrapper is taken for one with no order of its own, so pass the comparer
+    /// </remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirst(Expression<Func<TKey, TValue, bool>> predicate);
 
@@ -135,7 +141,10 @@ public interface IObservableDictionaryQuery<TKey, TValue> :
     /// Continuously returns the first key/value pair of the dictionary, or a default value if the dictionary contains no key/value pairs
     /// </summary>
     /// <returns><c>default</c>(<see cref="KeyValuePair{TKey, TValue}"/>) if the dictionary is empty; otherwise, the first key/value pair in the dictionary</returns>
-    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two keys could be compared without a comparer</exception>
+    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two keys could be compared without a comparer, and the dictionary sorts its keys by no comparer of its own</exception>
+    /// <remarks>
+    /// The order is the one the dictionary sorts its keys by, which filtering, casting or synchronizing it keeps, and otherwise that of the default comparer of <typeparamref name="TKey"/>. A dictionary behind a read-only wrapper is taken for one with no order of its own, so pass the comparer
+    /// </remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault();
 
@@ -144,7 +153,10 @@ public interface IObservableDictionaryQuery<TKey, TValue> :
     /// </summary>
     /// <param name="predicate">A function to test each key/value pair for a condition</param>
     /// <returns><c>default</c>(<see cref="KeyValuePair{TKey, TValue}"/>) if the dictionary is empty or if no key/value pair passes the test specified by <paramref name="predicate"/>; otherwise, the first key/value pair in the dictionary that passes the test specified by <paramref name="predicate"/></returns>
-    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two keys could be compared without a comparer</exception>
+    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two keys could be compared without a comparer, and the dictionary sorts its keys by no comparer of its own</exception>
+    /// <remarks>
+    /// The order is the one the dictionary sorts its keys by, which filtering, casting or synchronizing it keeps, and otherwise that of the default comparer of <typeparamref name="TKey"/>. A dictionary behind a read-only wrapper is taken for one with no order of its own, so pass the comparer
+    /// </remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault(Expression<Func<TKey, TValue, bool>> predicate);
 
@@ -169,7 +181,10 @@ public interface IObservableDictionaryQuery<TKey, TValue> :
     /// Continuously returns the last key/value pair of the dictionary
     /// </summary>
     /// <returns>The value at the last position in the dictionary</returns>
-    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two keys could be compared without a comparer</exception>
+    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two keys could be compared without a comparer, and the dictionary sorts its keys by no comparer of its own</exception>
+    /// <remarks>
+    /// The order is the one the dictionary sorts its keys by, which filtering, casting or synchronizing it keeps, and otherwise that of the default comparer of <typeparamref name="TKey"/>. A dictionary behind a read-only wrapper is taken for one with no order of its own, so pass the comparer
+    /// </remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLast();
 
@@ -178,7 +193,10 @@ public interface IObservableDictionaryQuery<TKey, TValue> :
     /// </summary>
     /// <param name="predicate">A function to test each key/value pair for a condition</param>
     /// <returns>The last key/value pair in the dictionary that passes the test in the predicate function</returns>
-    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two keys could be compared without a comparer</exception>
+    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two keys could be compared without a comparer, and the dictionary sorts its keys by no comparer of its own</exception>
+    /// <remarks>
+    /// The order is the one the dictionary sorts its keys by, which filtering, casting or synchronizing it keeps, and otherwise that of the default comparer of <typeparamref name="TKey"/>. A dictionary behind a read-only wrapper is taken for one with no order of its own, so pass the comparer
+    /// </remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLast(Expression<Func<TKey, TValue, bool>> predicate);
 
@@ -203,7 +221,10 @@ public interface IObservableDictionaryQuery<TKey, TValue> :
     /// Continuously returns the last key/value pair of the dictionary, or a default value if the dictionary contains no key/value pairs
     /// </summary>
     /// <returns><c>default</c>(<see cref="KeyValuePair{TKey, TValue}"/>) if the dictionary is empty; otherwise, the last key/value pair in the dictionary</returns>
-    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two keys could be compared without a comparer</exception>
+    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two keys could be compared without a comparer, and the dictionary sorts its keys by no comparer of its own</exception>
+    /// <remarks>
+    /// The order is the one the dictionary sorts its keys by, which filtering, casting or synchronizing it keeps, and otherwise that of the default comparer of <typeparamref name="TKey"/>. A dictionary behind a read-only wrapper is taken for one with no order of its own, so pass the comparer
+    /// </remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault();
 
@@ -212,7 +233,10 @@ public interface IObservableDictionaryQuery<TKey, TValue> :
     /// </summary>
     /// <param name="predicate">A function to test each element for a condition</param>
     /// <returns><c>default</c>(<see cref="KeyValuePair{TKey, TValue}"/>) if the dictionary is empty or if no key/value pairs pass the test in the predicate function; otherwise, the last key/value pair that passes the test in the predicate function</returns>
-    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two keys could be compared without a comparer</exception>
+    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two keys could be compared without a comparer, and the dictionary sorts its keys by no comparer of its own</exception>
+    /// <remarks>
+    /// The order is the one the dictionary sorts its keys by, which filtering, casting or synchronizing it keeps, and otherwise that of the default comparer of <typeparamref name="TKey"/>. A dictionary behind a read-only wrapper is taken for one with no order of its own, so pass the comparer
+    /// </remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault(Expression<Func<TKey, TValue, bool>> predicate);
 

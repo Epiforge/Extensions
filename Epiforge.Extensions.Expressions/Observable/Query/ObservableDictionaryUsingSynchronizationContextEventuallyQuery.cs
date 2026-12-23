@@ -43,10 +43,13 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
     internal readonly SynchronizationContext SynchronizationContext = synchronizationContext;
 
     public override TValue this[TKey key] =>
-        ReadOnContext(SynchronizationContext, () => dictionary![key]);
+        LookUpOnContext(SynchronizationContext, () => dictionary![key]);
 
     internal override IEqualityComparer<TKey> KeyComparer =>
         source.KeyComparer;
+
+    internal override IComparer<TKey>? KeyOrdering =>
+        source.KeyOrdering;
 
     private protected override int CountAsAnnounced =>
         ReadOnContext(SynchronizationContext, () => base.CountAsAnnounced);
@@ -67,10 +70,10 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
         ReadOnContext(SynchronizationContext, () => dictionary!.Values.ToList().AsReadOnly());
 
     public override bool Contains(KeyValuePair<TKey, TValue> item) =>
-        ReadOnContext(SynchronizationContext, () => dictionary!.Contains(item));
+        LookUpOnContext(SynchronizationContext, () => dictionary!.Contains(item));
 
     public override bool ContainsKey(TKey key) =>
-        ReadOnContext(SynchronizationContext, () => dictionary!.ContainsKey(key));
+        LookUpOnContext(SynchronizationContext, () => dictionary!.ContainsKey(key));
 
     public override void CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex) =>
         ReadOnContext(SynchronizationContext, () => ((ICollection<KeyValuePair<TKey, TValue>>)dictionary!).CopyTo(array, arrayIndex));
@@ -118,7 +121,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
         ReadOnContext(SynchronizationContext, () => (IEnumerator<KeyValuePair<TKey, TValue>>)dictionary!.ToList().GetEnumerator());
 
     public override IReadOnlyList<KeyValuePair<TKey, TValue>> GetRange(IEnumerable<TKey> keys) =>
-        ReadOnContext(SynchronizationContext, () => dictionary!.GetRange(keys));
+        LookUpOnContext(SynchronizationContext, () => dictionary!.GetRange(keys));
 
     protected override void OnInitialization()
     {
@@ -322,7 +325,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
     public override bool TryGetValue(TKey key, out TValue value)
     {
         bool success;
-        (success, value) = ReadOnContext(SynchronizationContext, () => (dictionary!.TryGetValue(key, out var value), value));
+        (success, value) = LookUpOnContext(SynchronizationContext, () => (dictionary!.TryGetValue(key, out var value), value));
         return success;
     }
 }

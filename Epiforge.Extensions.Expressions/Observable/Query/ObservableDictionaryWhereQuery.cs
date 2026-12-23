@@ -56,6 +56,9 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
     internal override IEqualityComparer<TKey> KeyComparer =>
         source.KeyComparer;
 
+    internal override IComparer<TKey>? KeyOrdering =>
+        source.KeyOrdering;
+
     public override IEnumerable<TKey> Keys
     {
         get

@@ -9,5 +9,6 @@ public interface ISortKeys<TKey>
     /// <summary>
     /// Gets the <see cref="IComparer{TKey}"/> that is used to sort keys
     /// </summary>
+    /// <remarks>The comparer also decides which keys are the same: two keys it orders alike are one key, so the data structure must not hold both</remarks>
     IComparer<TKey> Comparer { get; }
 }

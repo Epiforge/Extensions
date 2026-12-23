@@ -14,14 +14,62 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
 
     static readonly bool isValueType = typeof(TValue).IsValueType;
 
+    /// <summary>
+    /// The equality by which the queries built over this one tell its keys apart, noting to this query what the consumer's comparer throws, since a query it is thrown in may be left holding other than the dictionary does
+    /// </summary>
+    sealed class NotingKeyEquality(ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue> query, IEqualityComparer<TKey> equality) :
+        IEqualityComparer<TKey>,
+        IKeyEqualityNotingThrows
+    {
+        internal IEqualityComparer<TKey> Equality { get; } = equality;
+
+        public bool Equals(TKey? x, TKey? y)
+        {
+            var noted = HousekeepingFaults.Noted;
+            try
+            {
+                return Equality.Equals(x, y);
+            }
+            catch (Exception ex) when (query.Note(ex, noted))
+            {
+                throw;
+            }
+        }
+
+        public int GetHashCode([DisallowNull] TKey obj)
+        {
+            var noted = HousekeepingFaults.Noted;
+            try
+            {
+                return Equality.GetHashCode(obj);
+            }
+            catch (Exception ex) when (query.Note(ex, noted))
+            {
+                throw;
+            }
+        }
+
+        internal static NotingKeyEquality For(ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue> query, IEqualityComparer<TKey> equality) =>
+            query.notingKeyEquality is { } noting && ReferenceEquals(noting.Equality, equality) ? noting : query.notingKeyEquality = new(query, equality);
+    }
+
     Dictionary<TKey, TValue>? copy;
     bool dictionaryChangedSubscribed;
     bool boxedDictionaryChangedSubscribed;
     bool collectionChangedSubscribed;
     /// <summary>
+    /// What the comparer of a dictionary which may hold keys it orders alike threw as it was used since all of the dictionary was last read, whether by this query or by one built over it, or a null reference
+    /// </summary>
+    volatile Exception? comparisonThrown;
+    /// <summary>
     /// Whether a change the dictionary announced was not made to the copy, reading the change or the dictionary having thrown, so that all of the dictionary is to be read for the next
     /// </summary>
     volatile bool isBehind;
+    /// <summary>
+    /// Whether the dictionary may hold keys apart which the comparer it tells of orders alike, which no sorted dictionary of the framework or of this library does
+    /// </summary>
+    readonly bool mayHoldKeysOrderedAlike = readOnlyDictionary is ISortKeys<TKey> and not ObservableSortedDictionary<TKey, TValue> and not NullableKeySortedDictionary<TKey, TValue>;
+    volatile NotingKeyEquality? notingKeyEquality;
     bool propertyChangingSubscribed;
     bool propertyChangedSubscribed;
     /// <summary>
@@ -49,11 +97,19 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
 #if IS_NET_8_0_OR_GREATER
             FrozenDictionary<TKey, TValue> frozenDictionary => frozenDictionary.Comparer,
 #endif
-            SortedDictionary<TKey, TValue> sortedDictionary => OrderedKeyEquality<TKey>.For(sortedDictionary.Comparer),
-            SortedList<TKey, TValue> sortedList => OrderedKeyEquality<TKey>.For(sortedList.Comparer),
-            ImmutableSortedDictionary<TKey, TValue> immutableSortedDictionary => OrderedKeyEquality<TKey>.For(immutableSortedDictionary.KeyComparer),
-            ObservableSortedDictionary<TKey, TValue> observableSortedDictionary => OrderedKeyEquality<TKey>.For(observableSortedDictionary.Comparer),
+            _ when KeyOrdering is { } ordering => mayHoldKeysOrderedAlike ? NotingKeyEquality.For(this, OrderedKeyEquality<TKey>.For(ordering)) : OrderedKeyEquality<TKey>.For(ordering),
             _ => EqualityComparer<TKey>.Default
+        };
+
+    internal override IComparer<TKey>? KeyOrdering =>
+        ReadOnlyDictionary switch
+        {
+            ISortKeys<TKey> sortKeys => sortKeys.Comparer,
+            SortedDictionary<TKey, TValue> sortedDictionary => sortedDictionary.Comparer,
+            SortedList<TKey, TValue> sortedList => sortedList.Comparer,
+            ImmutableSortedDictionary<TKey, TValue> immutableSortedDictionary => immutableSortedDictionary.KeyComparer,
+            ImmutableSortedDictionary<TKey, TValue>.Builder immutableSortedDictionaryBuilder => immutableSortedDictionaryBuilder.KeyComparer,
+            _ => null
         };
 
     public override IEnumerable<TKey> Keys =>
@@ -100,7 +156,8 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
         catch (Exception ex) when (FallsBehind(isMade, ex))
         {
             Reconcile();
-            throw;
+            if (!mayHoldKeysOrderedAlike)
+                throw;
         }
     }
 
@@ -205,7 +262,8 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
         catch (Exception ex) when (FallsBehind(isMade, ex))
         {
             Reconcile();
-            throw;
+            if (!mayHoldKeysOrderedAlike)
+                throw;
         }
     }
 
@@ -249,7 +307,8 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
         catch (Exception ex) when (FallsBehind(isMade, ex))
         {
             Reconcile();
-            throw;
+            if (!mayHoldKeysOrderedAlike)
+                throw;
         }
     }
 
@@ -275,6 +334,8 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
     /// <returns><c>true</c> if the change was applied; otherwise, <c>false</c>, and the key must be reconciled instead</returns>
     bool Follow(NotifyDictionaryChangedEventArgs<TKey, TValue> e, ref bool isMade)
     {
+        if (mayHoldKeysOrderedAlike)
+            return false;
         using var changeHold = HoldOwnChanges();
         var kept = copy!;
         switch (e.Action)
@@ -331,6 +392,53 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
             throw new NotSupportedException();
     }
 
+    /// <summary>
+    /// Determines whether the dictionary holds a key and the one of those specified which its comparer orders alike with it both or neither, and as far as can be told as the same pair, rather than telling them apart
+    /// </summary>
+    bool AreAlikeInTheDictionary(IEnumerable<TKey> keys, TKey key)
+    {
+        var isPresent = ReadOnlyDictionary.TryGetValue(key, out var value);
+        return ReadOnlyDictionary.TryGetValue(FirstAlike(keys, key), out var otherValue) == isPresent && (!isPresent || IsSame(value!, otherValue!));
+    }
+
+    /// <summary>
+    /// Yields the first of the keys specified, one of which is, that the comparer orders alike with a key
+    /// </summary>
+    TKey FirstAlike(IEnumerable<TKey> keys, TKey key)
+    {
+        var equality = KeyComparer;
+        return keys.First(other => equality.Equals(other, key));
+    }
+
+    /// <summary>
+    /// Finds two keys the dictionary holds which its comparer orders alike, so that a query taking them for one key would hold one of their pairs only, yielding the exception which names them, or a null reference where there are none
+    /// </summary>
+    ArgumentException? FindKeysOrderedAlike()
+    {
+        if (!mayHoldKeysOrderedAlike)
+            return null;
+        var equality = KeyComparer;
+        ISet<TKey> seen = equality is NotingKeyEquality { Equality: OrderedKeyEquality<TKey> } ? new SortedSet<TKey>(KeyOrdering) : new HashSet<TKey>(equality);
+        foreach (var (key, _) in ReadOnlyDictionary)
+            if (!seen.Add(key))
+                return new ArgumentException($"the comparer the dictionary gives as an {nameof(ISortKeys<>)} orders the keys {TextOf(FirstAlike(seen, key))} and {TextOf(key)} alike, which makes them one key, and the dictionary holds both");
+        return null;
+    }
+
+    /// <summary>
+    /// Notes that all of the dictionary is to be read again, its comparer having thrown, unless it was interrupted or a consumer's look-up had it compare, and whose code threw, always yielding <see langword="false"/>, so that it serves as an exception filter which catches nothing; the query shows the exception as its fault once the thread holds no lock of the library, unless all of the dictionary was read by then
+    /// </summary>
+    bool Note(Exception exception, int notedBefore)
+    {
+        if (OwedInterrupts.IsFault(exception) && !KeyLookUp.IsUnderway)
+        {
+            comparisonThrown = exception;
+            isBehind = true;
+            ObserverReports.DoOutside(new(collectionObserver.Engine.Values, this, ShowComparisonThrown));
+        }
+        return HousekeepingFaults.Note(exception, ObserverFaultKind.ConsumerComparison, null, notedBefore);
+    }
+
     static bool IsSame(TValue value, TValue otherValue) =>
         isValueType ? EqualityComparer<TValue>.Default.Equals(value, otherValue) : ReferenceEquals(value, otherValue);
 
@@ -379,6 +487,8 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
                         propertyChangedNotifier.PropertyChanged += PropertyChangedNotifierPropertyChanged;
                         propertyChangedSubscribed = true;
                     });
+                if (FindKeysOrderedAlike() is { } refusal)
+                    throw refusal;
             }
         }
         catch
@@ -436,6 +546,8 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
         var taking = takingUp!;
         while (true)
         {
+            if (FindKeysOrderedAlike() is { } refusal)
+                throw refusal;
             var read = new Dictionary<TKey, TValue>(ReadOnlyDictionary, KeyComparer);
             ObservableQuerySeams.Read?.Invoke(ReadOnlyDictionary);
             using (ObservedLock.Enter(taking, this, LockKind.Access))
@@ -498,18 +610,31 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
     /// <summary>
     /// Brings the copy into agreement with the dictionary for each key a change named, reading each from the dictionary rather than from the change, so that changes announced out of the order they were made still leave the copy agreeing with the dictionary
     /// </summary>
+    /// <remarks>
+    /// Where the dictionary may tell keys apart which the copy takes for one, all of it is read again unless the keys named are held by both alike and leave both holding as many, or where its comparer throws before the change is made to the copy, which a change is made to beside the one in use so that none of it is held where any of it throws; and what is left of a change is dropped, all of the dictionary being read instead, where it changed again as part of the change was announced
+    /// </remarks>
     void Reconcile(List<TKey> keys, ref bool isMade)
     {
         using var changeHold = HoldOwnChanges();
+        if (mayHoldKeysOrderedAlike && isBehind)
+        {
+            Reconcile();
+            return;
+        }
         var kept = copy!;
         List<KeyValuePair<TKey, TValue>>? added = null, removed = null, replacements = null, replaced = null;
         HashSet<TKey>? seen = keys.Count > 1 ? new(KeyComparer) : null;
+        var isAgreeing = true;
         foreach (var key in keys)
         {
             if (seen is not null && !seen.Add(key))
+            {
+                isAgreeing &= !mayHoldKeysOrderedAlike || AreAlikeInTheDictionary(seen, key);
                 continue;
+            }
             var isPresent = ReadOnlyDictionary.TryGetValue(key, out var value);
             var wasPresent = kept.TryGetValue(key, out var keptValue);
+            isAgreeing &= !mayHoldKeysOrderedAlike || !wasPresent || AreAlikeInTheDictionary(kept.Keys, key);
             if (isPresent && !wasPresent)
                 (added ??= []).Add(new(key, value!));
             else if (isPresent && !IsSame(value!, keptValue!))
@@ -520,34 +645,135 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
             else if (!isPresent && wasPresent)
                 (removed ??= []).Add(new(key, keptValue!));
         }
+        if (!isAgreeing || mayHoldKeysOrderedAlike && ReadOnlyDictionary.Count != kept.Count + (added?.Count ?? 0) - (removed?.Count ?? 0))
+        {
+            Reconcile();
+            return;
+        }
+        Dictionary<TKey, TValue>? afterRemoval = null, afterReplacement = null, afterAddition = null;
+        if (mayHoldKeysOrderedAlike)
+        {
+            if (removed is not null)
+            {
+                afterRemoval = new(kept, kept.Comparer);
+                foreach (var keyValuePair in removed)
+                    afterRemoval.Remove(keyValuePair.Key);
+            }
+            if (replacements is not null)
+            {
+                afterReplacement = new(afterRemoval ?? kept, kept.Comparer);
+                foreach (var keyValuePair in replacements)
+                    afterReplacement[keyValuePair.Key] = keyValuePair.Value;
+            }
+            if (added is not null)
+            {
+                afterAddition = new(afterReplacement ?? afterRemoval ?? kept, kept.Comparer);
+                foreach (var keyValuePair in added)
+                    afterAddition.Add(keyValuePair.Key, keyValuePair.Value);
+            }
+            if (removed is null && replacements is null && added is null)
+                copy = new(kept, kept.Comparer);
+        }
         isMade = true;
         if (removed is not null)
         {
-            foreach (var keyValuePair in removed)
-                kept.Remove(keyValuePair.Key);
+            if (afterRemoval is not null)
+                copy = kept = afterRemoval;
+            else
+                foreach (var keyValuePair in removed)
+                    kept.Remove(keyValuePair.Key);
             OnChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Remove, removed));
         }
+        if ((replacements ?? added) is not null && IsOvertaken(kept))
+            return;
         if (replacements is not null)
         {
-            foreach (var keyValuePair in replacements)
-                kept[keyValuePair.Key] = keyValuePair.Value;
+            if (afterReplacement is not null)
+                copy = kept = afterReplacement;
+            else
+                foreach (var keyValuePair in replacements)
+                    kept[keyValuePair.Key] = keyValuePair.Value;
             OnChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Replace, replacements, replaced));
         }
+        if (replacements is not null && added is not null && IsOvertaken(kept))
+            return;
         if (added is not null)
         {
-            foreach (var keyValuePair in added)
-                kept.Add(keyValuePair.Key, keyValuePair.Value);
+            if (afterAddition is not null)
+                copy = kept = afterAddition;
+            else
+                foreach (var keyValuePair in added)
+                    kept.Add(keyValuePair.Key, keyValuePair.Value);
             OnChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Add, added));
         }
+        if (comparisonThrown is not null)
+            Reconcile();
+    }
+
+    /// <summary>
+    /// Determines whether a dictionary which may hold keys its comparer orders alike changed, or is to be read again, since the copy given was the one in use, as a handler of part of a change can have it do, in which case all of it is read so that what is left of the change is not made to other than it was worked out from; every change followed puts another copy in use, one which leaves the pairs as they were too
+    /// </summary>
+    bool IsOvertaken(Dictionary<TKey, TValue> kept)
+    {
+        if (!mayHoldKeysOrderedAlike || !isBehind && ReferenceEquals(copy, kept))
+            return false;
+        if (!isBehind || comparisonThrown is not null)
+            Reconcile();
+        return true;
     }
 
     void Reconcile()
     {
         using var changeHold = HoldOwnChanges();
         isBehind = true;
-        copy = new Dictionary<TKey, TValue>(ReadOnlyDictionary, KeyComparer);
+        Exception? fault;
+        try
+        {
+            fault = FindKeysOrderedAlike();
+            if (fault is null)
+                copy = new Dictionary<TKey, TValue>(ReadOnlyDictionary, KeyComparer);
+        }
+        catch (Exception ex) when (mayHoldKeysOrderedAlike && OwedInterrupts.IsFault(ex))
+        {
+            fault = ex;
+        }
+        if (fault is not null)
+        {
+            OperationFault = fault;
+            return;
+        }
+        comparisonThrown = null;
         isBehind = false;
         OnChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Reset));
+        if (comparisonThrown is { } thrown)
+            OperationFault = thrown;
+        else if (!isBehind)
+            OperationFault = null;
+    }
+
+    /// <summary>
+    /// Shows what the comparer threw as this query's fault, and so as that of every query built over it, where all of the dictionary was not read since and the query shows no fault yet, until the dictionary's next change has all of it read
+    /// </summary>
+    void ShowComparisonThrown()
+    {
+        using var changeHold = HoldOwnChanges();
+        if (OperationFault is null && comparisonThrown is { } thrown)
+            OperationFault = thrown;
+    }
+
+    /// <summary>
+    /// Yields the text of a key, or its type where making the text throws
+    /// </summary>
+    static string TextOf(TKey key)
+    {
+        try
+        {
+            return $"\"{key}\"";
+        }
+        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        {
+            return $"of the type {key.GetType()} whose text could not be made";
+        }
     }
 
     public override string ToString() =>
