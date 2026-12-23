@@ -83,7 +83,7 @@ The first version of this class had no observation-only arms and could not separ
 
 ### Chains of queries
 
-`OperatorConstructionBenchmarks` builds each operator over 256 standing collections, and `Slice` builds the seven queries GS5 builds for a time slice. The before is the overnight 6.1.0 run, `BenchmarkRun-20260927-031028`. At zero elements no expression is observed, so nothing 6.1.1 or 7.0.0 changed in observation reaches those rows. The middle column is this change as first written, `BenchmarkRun-20260928-022733`.
+`OperatorConstructionBenchmarks` builds each operator over 256 standing collections, and `Slice` builds the seven queries an application builds for a slice. The before is the overnight 6.1.0 run, `BenchmarkRun-20260927-031028`. At zero elements no expression is observed, so nothing 6.1.1 or 7.0.0 changed in observation reaches those rows. The middle column is this change as first written, `BenchmarkRun-20260928-022733`.
 
 | arm, zero elements | 6.1.0 | first written | after |
 |---|---:|---:|---:|

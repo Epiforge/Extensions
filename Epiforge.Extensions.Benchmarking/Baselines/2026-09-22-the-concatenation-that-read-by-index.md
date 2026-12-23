@@ -4,7 +4,7 @@
 
 ## The question
 
-The comparison, element and filter queries, and the list operations on every collection query, choose between reading their source by index and enumerating it by the penalty the source reports. A concatenation, a prepending and an appending reported none, whatever their sources charged, so a maximum over a concatenation of two projections read it element by element through the concatenation's indexer and paid the projections' indexed cost on every read. GS5 builds exactly this shape. The request was to make the flag honest; the question here was what it was costing.
+The comparison, element and filter queries, and the list operations on every collection query, choose between reading their source by index and enumerating it by the penalty the source reports. A concatenation, a prepending and an appending reported none, whatever their sources charged, so a maximum over a concatenation of two projections read it element by element through the concatenation's indexer and paid the projections' indexed cost on every read. An application builds exactly this shape. The request was to make the flag honest; the question here was what it was costing.
 
 ## The measurement
 

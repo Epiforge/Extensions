@@ -133,7 +133,7 @@ public class SharedPartsOfTheListener
     }
 
     /// <summary>
-    /// A parameter read, made as GS5's formula engine makes it (an invocation of a lambda reading a dictionary which announces its changes, by a constant key), inside the branch of a condition, is taken when a unit first reaches the branch, and a change of the dictionary evaluates the units which reached it again
+    /// A parameter read, made as an application's formula engine makes it (an invocation of a lambda reading a dictionary which announces its changes, by a constant key), inside the branch of a condition, is taken when a unit first reaches the branch, and a change of the dictionary evaluates the units which reached it again
     /// </summary>
     [TestMethod]
     public void AParameterReadInsideABranchIsTakenWhenAUnitFirstReachesIt()

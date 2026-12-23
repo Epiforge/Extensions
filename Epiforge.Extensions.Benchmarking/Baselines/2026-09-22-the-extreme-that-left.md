@@ -4,7 +4,7 @@
 
 ## The question
 
-GS5 measured `ObserveMax` with a culture comparer at 47.6 μs a pair of changes at 4,096 elements when the change evicted the maximum, against 7.9 μs for the ordering and first element it had been using, and reverted. The query rescanned every element whenever the value it held left. The release notes had quoted a 3.07x advantage for the comparer form; that figure measured construction alone and was relayed without saying so.
+An application measured `ObserveMax` with a culture comparer at 47.6 μs a pair of changes at 4,096 elements when the change evicted the maximum, against 7.9 μs for the ordering and first element it had been using, and reverted. The query rescanned every element whenever the value it held left. The release notes had quoted a 3.07x advantage for the comparer form; that figure measured construction alone and was relayed without saying so.
 
 ## Reproduced first
 
@@ -42,7 +42,7 @@ Every prediction held. Break-even was 3.3% of changes evicting at 4,096 and 31% 
 | first of a descending ordering — control | 966.53 μs / 1,619,472 B | 954.90 μs / 1,619,472 B |
 | count ahead of one element — control | 488.67 μs / 931,028 B | 502.02 μs / 931,028 B |
 
-**An eviction is 33.1x cheaper at 4,096 and 2.25x cheaper than the ordering. A change which leaves the maximum alone is 5.2x dearer than it was and 1.21x cheaper than the ordering.** At 256 the maximum and the ordering are level on a change which leaves the maximum alone. So in no measured shape is the comparer form now worse than the ordering, which is what GS5 asked for first. Construction rose 1.43x with an ordinal comparer and 2.34x with the default, and remains 1.26x to 2.13x cheaper than the ordering and 1.66x lighter. The query holds 88 bytes for each distinct value.
+**An eviction is 33.1x cheaper at 4,096 and 2.25x cheaper than the ordering. A change which leaves the maximum alone is 5.2x dearer than it was and 1.21x cheaper than the ordering.** At 256 the maximum and the ordering are level on a change which leaves the maximum alone. So in no measured shape is the comparer form now worse than the ordering, which is what the application asked for first. Construction rose 1.43x with an ordinal comparer and 2.34x with the default, and remains 1.26x to 2.13x cheaper than the ordering and 1.66x lighter. The query holds 88 bytes for each distinct value.
 
 ## Wrong in direction
 

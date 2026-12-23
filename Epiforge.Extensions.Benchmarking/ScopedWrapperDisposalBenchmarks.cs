@@ -4,7 +4,7 @@ namespace Epiforge.Extensions.Benchmarking;
 /// Prices creating and disposing many scoped wrappers over one shared query, in the order they were created and in reverse
 /// </summary>
 /// <remarks>
-/// GS5 asks one shared query for a lookup once per time slice and disposes the wrappers it is handed in the order it received them. Each wrapper attaches handlers of its own to the shared query when it is made, whether or not anything subscribes to the wrapper, and removing a handler from a delegate list searches it from the end and copies what remains. A standing wrapper keeps each shared query alive between operations, so that every arm measures wrappers and nothing else
+/// An application asks one shared query for a lookup once per slice and disposes the wrappers it is handed in the order it received them. Each wrapper attaches handlers of its own to the shared query when it is made, whether or not anything subscribes to the wrapper, and removing a handler from a delegate list searches it from the end and copies what remains. A standing wrapper keeps each shared query alive between operations, so that every arm measures wrappers and nothing else
 /// </remarks>
 [MemoryDiagnoser]
 public class ScopedWrapperDisposalBenchmarks

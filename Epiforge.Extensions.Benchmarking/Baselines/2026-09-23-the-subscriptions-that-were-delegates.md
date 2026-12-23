@@ -4,7 +4,7 @@
 
 ## The question
 
-GS5's heap on 6.0.5, at the point its person query over 4,096 time slices had been built, held 56 handler delegates a slice at 64 bytes each: 18% of 19.5 KB. They were the subscriptions of queries to the queries they were built over, three to a projection, one to a filter, four to a concatenation, and six to a flattening, which subscribed to its projection through that projection's scoped wrapper and so paid for the wrapper's own three as well. Every `-=` at disposal built a new delegate from a method group to find the old one, which is why GS5's allocation profile on 6.0.4 charged 8.9% of all sampled bytes to delegates allocated inside `Dispose`.
+An application's heap on 6.0.5, at the point its person query over 4,096 slices had been built, held 56 handler delegates a slice at 64 bytes each: 18% of 19.5 KB. They were the subscriptions of queries to the queries they were built over, three to a projection, one to a filter, four to a concatenation, and six to a flattening, which subscribed to its projection through that projection's scoped wrapper and so paid for the wrapper's own three as well. Every `-=` at disposal built a new delegate from a method group to find the old one, which is why the application's allocation profile on 6.0.4 charged 8.9% of all sampled bytes to delegates allocated inside `Dispose`.
 
 ## The precedent
 
@@ -18,7 +18,7 @@ The observable expression graph moved off `PropertyChanged` for the same reason:
 
 ## Before and after
 
-256 builds and disposals over standing sources, lambdas held, GS5's optimizer. Allocation includes what disposal allocates, which is where most of the difference in the flattening and concatenation arms comes from.
+256 builds and disposals over standing sources, lambdas held, the application's optimizer. Allocation includes what disposal allocates, which is where most of the difference in the flattening and concatenation arms comes from.
 
 | arm | 0 elements, before | after | 1 element, before | after |
 |---|---:|---:|---:|---:|
@@ -30,7 +30,7 @@ The observable expression graph moved off `PropertyChanged` for the same reason:
 | SelectMany | 152.64 μs / 574 KB | **108.87 μs / 326 KB** | 208.10 μs / 844 KB | **162.85 μs / 596 KB** |
 | Slice | 849.22 μs / 2,732 KB | **642.42 μs / 1,800 KB** | 1,593.04 μs / 3,980 KB | **1,297.00 μs / 3,048 KB** |
 
-GS5's chain for one slice holding one trait value fell from 15.5 KB to 11.9 KB allocated and from 6.2 μs to 5.1 μs; with none, from 10.7 KB to 7.0 KB and from 3.3 μs to 2.5 μs. **Root is 24 bytes a query heavier**: the registry's first, last and sequence fields on every query, used or not. Where is 4.51 μs slower over 256 builds at no elements and 2.84 at one; its one delegate became one subscription and a field, so it gains least, and nothing in the change reaches a filter's work.
+The application's chain for one slice holding one value fell from 15.5 KB to 11.9 KB allocated and from 6.2 μs to 5.1 μs; with none, from 10.7 KB to 7.0 KB and from 3.3 μs to 2.5 μs. **Root is 24 bytes a query heavier**: the registry's first, last and sequence fields on every query, used or not. Where is 4.51 μs slower over 256 builds at no elements and 2.84 at one; its one delegate became one subscription and a field, so it gains least, and nothing in the change reaches a filter's work.
 
 ## Predictions scored
 
@@ -42,4 +42,4 @@ GS5's chain for one slice holding one trait value fell from 15.5 KB to 11.9 KB a
 
 ## What has not been measured
 
-GS5's traversal and heap on this version; the prediction for its live graph was about 1.3 KB a slice less, 7%. `QueryLambdaReuseBenchmarks`, the source of the README's figures on holding lambdas, which remain 6.0.4's. The graph's own live walk of its dependents, which has the exposure this change guards against in queries.
+The application's traversal and heap on this version; the prediction for its live graph was about 1.3 KB a slice less, 7%. `QueryLambdaReuseBenchmarks`, the source of the README's figures on holding lambdas, which remain 6.0.4's. The graph's own live walk of its dependents, which has the exposure this change guards against in queries.

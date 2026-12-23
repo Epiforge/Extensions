@@ -4,7 +4,7 @@
 
 ## The question
 
-GS5 profiled a traversal which calls `ObserveCast` once for each of 4,096 time slices and found 12.8% of its time compiling the cast's lambda. `ObserveCast` wrote `element => (TResult)(object)element!` in its body, so every call built a new expression tree, and the observer's caches of optimized and compiled lambdas, and the optimizer memo in front of them, all match by reference. Every call paid for an optimizer pass, an analysis and a compilation, and left a dynamic method for the finalizer.
+An application profiled a traversal which calls `ObserveCast` once for each of 4,096 slices and found 12.8% of its time compiling the cast's lambda. `ObserveCast` wrote `element => (TResult)(object)element!` in its body, so every call built a new expression tree, and the observer's caches of optimized and compiled lambdas, and the optimizer memo in front of them, all match by reference. Every call paid for an optimizer pass, an analysis and a compilation, and left a dynamic method for the finalizer.
 
 ## How far it reached
 
@@ -24,7 +24,7 @@ A sweep of `Observable\Query` found the same shape at more sites than the two re
 
 ## The measurement
 
-Each arm builds one query over each of 256 standing one-element sources and then disposes all of them, under `ExpressionOptimizer.tryVisit` as GS5 configures. The after column is the final run, of the code as released; the run before it, of the first cut, was within 5% of it on every other arm and differed materially only in `OrderByRebuilt`, below.
+Each arm builds one query over each of 256 standing one-element sources and then disposes all of them, under `ExpressionOptimizer.tryVisit` as the application configures. The after column is the final run, of the code as released; the run before it, of the first cut, was within 5% of it on every other arm and differed materially only in `OrderByRebuilt`, below.
 
 | arm | before | after | |
 |---|---:|---:|---:|

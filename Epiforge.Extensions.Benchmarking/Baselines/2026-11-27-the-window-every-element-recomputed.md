@@ -4,7 +4,7 @@
 
 ## The question
 
-Grindstone filters time slices by comparing each against a window built from its clock: from the start of today to the start of tomorrow, today being the clock's time truncated to its day. The window reads nothing of the slice, so it moves only at midnight, but the clock announces every second, and on the fast path each slice's observation subscribed to the clock and recomputed the window itself. Grindstone measured one tick at 7.7 ms with 800 slices across 80 perspectives and 678 ms with 8,000 across 800.
+An application filters slices by comparing each against a window built from its clock: from the start of today to the start of tomorrow, today being the clock's time truncated to its day. The window reads nothing of the slice, so it moves only at midnight, but the clock announces every second, and on the fast path each slice's observation subscribed to the clock and recomputed the window itself. The application measured one tick at 7.7 ms with 800 slices across 80 views and 678 ms with 8,000 across 800.
 
 A part of a lambda observed directly which reads nothing of the argument and can change is now observed once for every observation of that lambda, as the graph observes the node it caches for that part, and an observation is evaluated again only when the part's value changes. Every such part reached outside the operands the lambda defers is observed in one shared observation, so an element is subscribed and told once however many it reads; one reached only inside such an operand is observed alone, when an evaluation first reaches it. An element still pins what a part reads through something which cannot announce, and elements share only what they pinned alike.
 
@@ -12,7 +12,7 @@ The question is what a tick costs a filtered query when the window stays and whe
 
 ## One tick
 
-The predicate is composed as Grindstone composes one, every function an invocation of a small lambda over its arguments' expressions. The 1,000 and 10,000 slices are spread over thirty days. A still tick moves the clock a second within its day; a moving tick moves it a day, which moves the window and changes the membership of two days' slices. The two-ends arm passes the window's ends to the comparison as two arguments rather than one value, so each slice reads two shared parts which a moving tick moves together. The control ticks a clock nothing observes. The clock announces two properties, each changing and changed, per tick.
+The predicate is composed as the application composes one, every function an invocation of a small lambda over its arguments' expressions. The 1,000 and 10,000 slices are spread over thirty days. A still tick moves the clock a second within its day; a moving tick moves it a day, which moves the window and changes the membership of two days' slices. The two-ends arm passes the window's ends to the comparison as two arguments rather than one value, so each slice reads two shared parts which a moving tick moves together. The control ticks a clock nothing observes. The clock announces two properties, each changing and changed, per tick.
 
 | arm | 7.1.7 | current | | 7.1.7 | current |
 |---|---:|---:|---:|---:|---:|

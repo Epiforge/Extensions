@@ -1,10 +1,10 @@
 namespace Epiforge.Extensions.Benchmarking;
 
 /// <summary>
-/// Prices building and disposing each operator GS5's traversal builds for a time slice, over sources of zero and one element, and the whole chain it builds for one
+/// Prices building and disposing each operator an application's traversal builds for a slice, over sources of zero and one element, and the whole chain it builds for one
 /// </summary>
 /// <remarks>
-/// GS5 builds about eight queries for each time slice, and most of its slices hold one trait value and no list values. Each arm builds over each of 256 standing sources, none of which shares a query with another, with lambdas held in static fields so that no arm pays the compiler or an optimizer miss, and then disposes everything it built. <see cref="Root"/> builds a source query over a collection nothing else observes. <see cref="Slice"/> builds what <c>TraverseTraitValues</c> builds from a lookup's grouping: a cast, a filter, a projection of what passed, two flattenings of that projection and two concatenations
+/// The application builds about eight queries for each slice, and most of its slices hold one value and no list values. Each arm builds over each of 256 standing sources, none of which shares a query with another, with lambdas held in static fields so that no arm pays the compiler or an optimizer miss, and then disposes everything it built. <see cref="Root"/> builds a source query over a collection nothing else observes. <see cref="Slice"/> builds what the application's traversal builds from a lookup's grouping: a cast, a filter, a projection of what passed, two flattenings of that projection and two concatenations
 /// </remarks>
 [AgainstReleasedExpressions("7.1.3")]
 [MemoryDiagnoser]
@@ -116,15 +116,15 @@ public class OperatorConstructionBenchmarks
             var references = source.ObserveWhere(rankIsNonNegative);
             var values = references.ObserveSelect(itself);
             var up = values.ObserveSelectMany(emptyArray);
-            var traitValues = values.ObserveSelectMany(emptyEnumerable);
+            var down = values.ObserveSelectMany(emptyEnumerable);
             var withUp = associated.ObserveConcat(up);
             built[b++] = associated;
             built[b++] = references;
             built[b++] = values;
             built[b++] = up;
-            built[b++] = traitValues;
+            built[b++] = down;
             built[b++] = withUp;
-            built[b++] = withUp.ObserveConcat(traitValues);
+            built[b++] = withUp.ObserveConcat(down);
         }
         Release(b);
     }

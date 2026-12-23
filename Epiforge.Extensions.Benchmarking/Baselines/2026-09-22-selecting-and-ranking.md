@@ -4,7 +4,7 @@
 
 ## The question
 
-GS5 asked for four things its formulas need: a maximum and minimum under a comparer of its choosing, the element with the extreme key, the element at a position computed from the count, and a live rank. The before-run priced what it does today for each; the after-run priced the operators that replace those shapes.
+An application asked for four things its formulas need: a maximum and minimum under a comparer of its choosing, the element with the extreme key, the element at a position computed from the count, and a live rank. The before-run priced what it does today for each; the after-run priced the operators that replace those shapes.
 
 ## The measurement
 
@@ -12,7 +12,7 @@ GS5 asked for four things its formulas need: a maximum and minimum under a compa
 |---|---:|---:|---:|
 | floor: a change nobody observes | 17.01 ns / 96 B | 16.70 ns / 96 B | 17.05 ns / 96 B |
 | maximum of names, default comparer — control | 321.75 μs / 887,312 B | 329.05 μs / 887,472 B | 322.75 μs / 887,344 B |
-| first of a descending ordering by name — GS5's text maximum | 939.77 μs / 1,619,440 B | 956.47 μs / 1,619,888 B | 966.53 μs / 1,619,472 B |
+| first of a descending ordering by name — an application's text maximum | 939.77 μs / 1,619,440 B | 956.47 μs / 1,619,888 B | 966.53 μs / 1,619,472 B |
 | **maximum of names by an ordinal comparer** | — | 314.82 μs / 887,472 B | **314.67 μs / 887,344 B** |
 | **element with the greatest name, ordinally** | — | 459.69 μs / 945,804 B | **448.63 μs / 945,676 B** |
 | element at a fixed position of an ordering | 257.78 ns / 904 B | 255.34 ns / 904 B | 254.77 ns / 904 B |
@@ -23,7 +23,7 @@ GS5 asked for four things its formulas need: a maximum and minimum under a compa
 | ordering alone, propagated | — | 1,404.40 ns / 720 B | 1,490.49 ns / 720 B |
 | **rank over that ordering, propagated** | — | 2,374.75 ns / 816 B | **2,392.70 ns / 816 B** |
 
-The maximum by comparer is **3.07x faster and 1.83x lighter** than the ordering GS5 uses for it today, and within the time of the default comparer. The element with the greatest key costs 1.39x a plain maximum, the price of pairing each element with its key. A rank costs **653x less time and 413x less memory** to construct than counting the elements ahead of one.
+The maximum by comparer is **3.07x faster and 1.83x lighter** than the ordering the application uses for it today, and within the time of the default comparer. The element with the greatest key costs 1.39x a plain maximum, the price of pairing each element with its key. A rank costs **653x less time and 413x less memory** to construct than counting the elements ahead of one.
 
 ## A rank is cheap to build and not cheap to keep
 

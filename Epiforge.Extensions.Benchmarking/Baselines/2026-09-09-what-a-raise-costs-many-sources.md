@@ -60,7 +60,7 @@ The cliff is real regardless. A library should not carry an O(N) unwanted raise 
 
 ## Predictions scored
 
-**The guard held and the headline was missed.** These arms were built to falsify a threshold — to catch a name index quietly regressing construction on the shape GS5 has. They were not built to overturn the fan-out conclusion, and no prediction was recorded about which mechanism would win them, because the fan-out result made it feel settled. It was not settled; it was one shape.
+**The guard held and the headline was missed.** These arms were built to falsify a threshold — to catch a name index quietly regressing construction on the shape an application has. They were not built to overturn the fan-out conclusion, and no prediction was recorded about which mechanism would win them, because the fan-out result made it feel settled. It was not settled; it was one shape.
 
 That is the same error as the two wrong fan-out predictions and the sixteen-byte regression: **reasoning about one layer while another decided the result.** Here the deciding layer was node sharing, one level below dispatch, and the instrument that would have exposed it was the one built as an afterthought to guard a change that now may not happen.
 

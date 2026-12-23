@@ -111,6 +111,6 @@ So process-to-process variance is real but small in absolute terms. On the milli
 
 The benefit is live-set reduction, and no benchmark in this suite measures it. Both harnesses construct and dispose, so a lock object that dies early and one that dies late cost the same in every column they report.
 
-The consuming application decides this, not the harness. Grindstone 5's Dynamo holds long-lived observable queries as indexes — a `GroupBy` over a trait value enumeration, grouped by entity, standing for the lifetime of the session. That shape pays construction once and holds the graph indefinitely, so a per-node object that is no longer retained is a permanent reduction in resident set, while a possible three percent on construction is paid once and never again. It is also the shape whose repeated lookups hit the warm-cache path that measured −5.8%.
+The application decides this, not the harness. An application's engine holds long-lived observable queries as indexes — a `GroupBy` over an enumeration of values, grouped by entity, standing for the lifetime of the session. That shape pays construction once and holds the graph indefinitely, so a per-node object that is no longer retained is a permanent reduction in resident set, while a possible three percent on construction is paid once and never again. It is also the shape whose repeated lookups hit the warm-cache path that measured −5.8%.
 
 A workload of rapid construct-and-dispose churn would weigh this the other way. That is not the workload this library was built for.

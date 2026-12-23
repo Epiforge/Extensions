@@ -61,7 +61,7 @@ The claim recorded when the widths were added was that the six-column set would 
 
 ## What has to be retracted
 
-The width-independence of the 1.87x was relayed to the Tachyon working group as a strengthened claim, with the note that it was theirs rather than ours. It is wrong. The ratio is not independent of width; it improves with width. The retraction is owed promptly and without softening, because it was handed over as publishable.
+The width-independence of the 1.87x was relayed to an application's working group as a strengthened claim, with the note that it was theirs rather than ours. It is wrong. The ratio is not independent of width; it improves with width. The retraction is owed promptly and without softening, because it was handed over as publishable.
 
 ## What has not been measured
 

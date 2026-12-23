@@ -4,7 +4,7 @@
 
 ## The question
 
-GS5 profiled its traversal on 6.0.2 with EventPipe CPU sampling. On the benchmark thread, 38.3% of samples were self time in `Monitor.Enter_Slowpath`, 10.6% in the slow worker behind `RuntimeHelpers.GetHashCode`, and about 20% removing delegates: `MulticastDelegate.RemoveImpl`, `DeleteFromInvocationList`, and the removal inlined into `ScopedObservableCollectionQuery.Dispose`. Nothing else ran managed code. GS5 asks one shared query for a lookup once per time slice, and asked whether each wrapper's own subscription to the shared lookup was necessary.
+An application profiled its traversal on 6.0.2 with EventPipe CPU sampling. On the benchmark thread, 38.3% of samples were self time in `Monitor.Enter_Slowpath`, 10.6% in the slow worker behind `RuntimeHelpers.GetHashCode`, and about 20% removing delegates: `MulticastDelegate.RemoveImpl`, `DeleteFromInvocationList`, and the removal inlined into `ScopedObservableCollectionQuery.Dispose`. Nothing else ran managed code. The application asks one shared query for a lookup once per slice, and asked whether each wrapper's own subscription to the shared lookup was necessary.
 
 ## Locks and hash codes, measured before anything was changed
 
@@ -24,13 +24,13 @@ The locks at the hot call sites are per-query `readonly object access = new()`, 
 | lock a long-lived `Lock` | 12.23 ns | |
 | **hash a fresh object, then lock it** | **290.51 ns** | 24 B |
 
-**The reading was wrong.** A fresh object's first acquisition costs what any other acquisition costs. The one dear case is an object whose header already holds a hash code when it is first locked, and no lock target in the library is ever hashed. GS5 confirmed that Tachyon has no `lock` statement and no `Monitor` call anywhere, that its entities override `GetHashCode` with a cached value, and that its trait values hash by identity. So neither the 38% nor the 10.6% is explained by the uncontended cost of either operation. **The unmeasured guess** is that time the thread spent suspended for collections, of which the profile's allocation rate would cause many, was attributed to whichever runtime call it was in. Switching the per-query locks to `Lock` would save about half a nanosecond an acquisition and cost 16 bytes a query, and was not done.
+**The reading was wrong.** A fresh object's first acquisition costs what any other acquisition costs. The one dear case is an object whose header already holds a hash code when it is first locked, and no lock target in the library is ever hashed. The application's developers confirmed that it has no `lock` statement and no `Monitor` call anywhere, that its entities override `GetHashCode` with a cached value, and that its values hash by identity. So neither the 38% nor the 10.6% is explained by the uncontended cost of either operation. **The unmeasured guess** is that time the thread spent suspended for collections, of which the profile's allocation rate would cause many, was attributed to whichever runtime call it was in. Switching the per-query locks to `Lock` would save about half a nanosecond an acquisition and cost 16 bytes a query, and was not done.
 
 ## Disposing many wrappers over one shared query
 
 Every scoped wrapper attached handlers for `PropertyChanged` and `PropertyChanging` to its query in its constructor, and a lookup's wrapper for both `DictionaryChanged` events as well, whether or not anything ever subscribed to the wrapper. `CollectionChanged` was already attached on the first subscriber. Removing a handler from a delegate searches its invocation list from the end and copies what remains into a new array, so N wrappers over one query cost O(N²) to dispose, in time and in memory, in either order.
 
-`ScopedWrapperDisposalBenchmarks` makes N wrappers over one standing shared query and disposes them, sixteen source elements, GS5's optimizer.
+`ScopedWrapperDisposalBenchmarks` makes N wrappers over one standing shared query and disposes them, sixteen source elements, the application's optimizer.
 
 | arm | before | events attached lazily | and the lock created lazily |
 |---|---:|---:|---:|
@@ -55,7 +55,7 @@ At 4,096 lookups: **318x faster and 854x lighter**. Growth from 1,024 to 4,096 w
 - **Held.** A fresh object hashed then locked well above one only locked: 290.51 against 13.60.
 - **Held, by too little to matter.** Hashing an object carrying a sync block dearer than one whose header holds the hash: 0.99 ns against 0.80. Both are a small fraction of a fresh object's first hash.
 - **Held.** Disposal in creation order growing about 16x per 4x before the change: 15.1x.
-- **Wrong in direction, and relayed.** Reverse order was advised to GS5 as cheap; it cost the same 346.77 MB, because removal copies what remains wherever it removes from. GS5 did not act on it.
+- **Wrong in direction, and relayed.** Reverse order was advised to the application as cheap; it cost the same 346.77 MB, because removal copies what remains wherever it removes from. The application did not act on it.
 - **Loose.** Allocation before the change at N²/2 references a list: measured 1.29x that, because a shrinking invocation list keeps up to twice the capacity it needs.
 - **Beaten.** 4,096 lookups after the first change predicted at 1 to 3 ms and under 2 MB: 393.80 μs and 576 KB.
 - **Held.** The two orders within 9% after the change: 0.3%, then 1.3%.
@@ -64,4 +64,4 @@ At 4,096 lookups: **318x faster and 854x lighter**. Growth from 1,024 to 4,096 w
 
 ## What has not been measured
 
-GS5's traversal on 6.0.3. What the 38% of samples in `Monitor.Enter_Slowpath` and the 10.6% in the hash worker actually were; the uncontended costs above cannot account for them. A scalar wrapper on its own; its lock was never measured, only removed.
+The application's traversal on 6.0.3. What the 38% of samples in `Monitor.Enter_Slowpath` and the 10.6% in the hash worker actually were; the uncontended costs above cannot account for them. A scalar wrapper on its own; its lock was never measured, only removed.

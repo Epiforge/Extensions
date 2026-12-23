@@ -107,7 +107,7 @@ Moving the copy at the front of ten thousand costs the observed arms' difference
 
 ### Chains of queries
 
-`OperatorConstructionBenchmarks`, 256 standing collections, `Slice` the seven queries GS5 builds for a time slice. The columns are the overnight 6.1.0 run `BenchmarkRun-20260927-031028`, then `104049`, `131153` and this run; the ratio is this run against 6.1.0.
+`OperatorConstructionBenchmarks`, 256 standing collections, `Slice` the seven queries an application builds for a slice. The columns are the overnight 6.1.0 run `BenchmarkRun-20260927-031028`, then `104049`, `131153` and this run; the ratio is this run against 6.1.0.
 
 | arm | 6.1.0 | `104049` | `131153` | after | |
 |---|---:|---:|---:|---:|---:|

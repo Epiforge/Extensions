@@ -4,7 +4,7 @@ namespace Epiforge.Extensions.Benchmarking;
 /// Prices acquiring a monitor and taking an identity hash code, on objects fresh and long-lived, with and without a sync block, against the <see cref="Lock"/> the query caches already use
 /// </summary>
 /// <remarks>
-/// GS5's profile of 6.0.2 spent 38% of its benchmark thread in <c>Monitor.Enter_Slowpath</c> with nothing else running, largely on per-query lock objects created moments before, and 10.6% in the slow worker behind <c>RuntimeHelpers.GetHashCode</c>. These arms separate the first acquisition of a fresh object from a repeated one, an object whose header holds a hash code or a sync block from one whose header is clear, and a monitor from a <see cref="Lock"/>, so that whichever of them is dear is named by a figure rather than by an account of the runtime
+/// An application's profile of 6.0.2 spent 38% of its benchmark thread in <c>Monitor.Enter_Slowpath</c> with nothing else running, largely on per-query lock objects created moments before, and 10.6% in the slow worker behind <c>RuntimeHelpers.GetHashCode</c>. These arms separate the first acquisition of a fresh object from a repeated one, an object whose header holds a hash code or a sync block from one whose header is clear, and a monitor from a <see cref="Lock"/>, so that whichever of them is dear is named by a figure rather than by an account of the runtime
 /// </remarks>
 [MemoryDiagnoser]
 public class MonitorAcquisitionBenchmarks

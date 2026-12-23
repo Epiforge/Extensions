@@ -4,7 +4,7 @@
 
 ## The question
 
-Grindstone passes every predicate through `SubstituteMethods` before observing it, swapping its interface query methods for its own implementations, and on 7.1.8 its clock window was still computed by every element on every tick. Substitution cast what each call is made on to the type declaring the substitution, and cast every argument, identity casts included. The analyzer had no rule for a cast, so a cast of something captured looked like a part reading nothing of the argument which can change, and was shared; a call made on it whose value is disposed of then could not be held, and the whole lambda shared nothing.
+An application passes every predicate through `SubstituteMethods` before observing it, swapping its interface query methods for its own implementations, and on 7.1.8 its clock window was still computed by every element on every tick. Substitution cast what each call is made on to the type declaring the substitution, and cast every argument, identity casts included. The analyzer had no rule for a cast, so a cast of something captured looked like a part reading nothing of the argument which can change, and was shared; a call made on it whose value is disposed of then could not be held, and the whole lambda shared nothing.
 
 A cast which invokes nothing and keeps the object it casts, being identity or between reference types, is now fixed where what it casts is; a shared part is as invariant to the analyzer as what it stands for; and `SubstituteMethods` casts only what a call cannot be made on as it is, and no argument.
 

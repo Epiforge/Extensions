@@ -4,13 +4,13 @@ namespace Epiforge.Extensions.Benchmarking;
 /// Prices keeping a maximum of text current under a culture comparer, for a change which evicts the maximum and for one which leaves it alone, against the ordering and first element which does the same job
 /// </summary>
 /// <remarks>
-/// GS5 measured the maximum rescanning every element whenever the element holding it changes back, and reverted to an ordering. This reproduces that at the two sizes it measured, 256 and 4,096, and adds the change which does not touch the maximum, which it did not measure. Each arm is a pair of changes which restores what it found: the eviction arms raise the smallest element above every other and then restore it, and the untouched arms lower the second smallest further and then restore it. Every mechanism and size has a collection of its own with its query standing, and the change nobody observes is the floor to subtract
+/// An application measured the maximum rescanning every element whenever the element holding it changes back, and reverted to an ordering. This reproduces that at the two sizes it measured, 256 and 4,096, and adds the change which does not touch the maximum, which it did not measure. Each arm is a pair of changes which restores what it found: the eviction arms raise the smallest element above every other and then restore it, and the untouched arms lower the second smallest further and then restore it. Every mechanism and size has a collection of its own with its query standing, and the change nobody observes is the floor to subtract
 /// </remarks>
 [MemoryDiagnoser]
 public class ComparisonEvictionBenchmarks
 {
     /// <summary>
-    /// A key comparing text under the invariant culture, a reference type as GS5's sort key is
+    /// A key comparing text under the invariant culture, a reference type as an application's sort key is
     /// </summary>
     sealed class InvariantText(string value) :
         IComparable

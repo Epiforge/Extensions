@@ -4,7 +4,7 @@
 
 ## The question
 
-An ordering whose results emptied announced a reset, and so did one an element entered while empty. Grindstone's view alerts ignore resets, so an element arriving into an empty ordered view raised no alert. The ordering now announces an addition and a removal instead, and removing everything became `RemoveRange(0, count)` on its results.
+An ordering whose results emptied announced a reset, and so did one an element entered while empty. An application's alerts ignore resets, so an element arriving into an empty ordering raised no alert. The ordering now announces an addition and a removal instead, and removing everything became `RemoveRange(0, count)` on its results.
 
 That call removed one element at a time from the front of the backing list, shifting everything behind it each time. So did `InsertRange`, `ReplaceRange`, a `MoveRange` of more than one element and each run `RemoveAll` takes out, in an `ObservableRangeCollection<T>` announcing once per operation. An operation on n elements near the start of a collection of length m cost n shifts of up to m elements. Each now copies the range out once and shifts the rest once.
 

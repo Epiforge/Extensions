@@ -4,7 +4,7 @@
 
 ## The question
 
-GS5 snapshotted the heap with ClrMD at the point its person query over 4,096 time slices had been built, on 6.0.4: 87.3 MB and 1,154,967 objects, 22.3 KB and 282 objects a slice. `Lock` was the largest single type at 52 a slice, handler delegates the largest group at 56 a slice, and collection query objects themselves weighed 400 to 490 bytes each.
+An application snapshotted the heap with ClrMD at the point its person query over 4,096 slices had been built, on 6.0.4: 87.3 MB and 1,154,967 objects, 22.3 KB and 282 objects a slice. `Lock` was the largest single type at 52 a slice, handler delegates the largest group at 56 a slice, and collection query objects themselves weighed 400 to 490 bytes each.
 
 ## What was found in the source
 
@@ -14,7 +14,7 @@ The deferral state is now created by the first deferral and published with an in
 
 ## Before and after
 
-256 builds and disposals over standing sources, lambdas held, GS5's optimizer.
+256 builds and disposals over standing sources, lambdas held, the application's optimizer.
 
 | arm | 0 elements, before | after | 1 element, before | after |
 |---|---:|---:|---:|---:|
@@ -26,7 +26,7 @@ The deferral state is now created by the first deferral and published with an in
 | SelectMany | 166.56 μs / 702 KB | **152.64 μs / 574 KB** | 229.05 μs / 972 KB | **208.10 μs / 844 KB** |
 | Slice | 944.32 μs / 3,308 KB | **849.22 μs / 2,732 KB** | 1,812.15 μs / 4,556 KB | **1,593.04 μs / 3,980 KB** |
 
-Every collection query is 256 bytes lighter; a source query fell from 816 to 560. The select-many arm fell by twice that, because it builds a projection of its own. GS5's chain for one slice holding one trait value fell from 17.8 KB to 15.5 KB and from 7.1 μs to 6.2 μs.
+Every collection query is 256 bytes lighter; a source query fell from 816 to 560. The select-many arm fell by twice that, because it builds a projection of its own. The application's chain for one slice holding one value fell from 17.8 KB to 15.5 KB and from 7.1 μs to 6.2 μs.
 
 ## Predictions scored
 
@@ -35,4 +35,4 @@ Every collection query is 256 bytes lighter; a source query fell from 816 to 560
 
 ## What has not been measured
 
-GS5's traversal on this version. `QueryLambdaReuseBenchmarks`, the source of the README's figures on holding lambdas, was not re-run; its arms build the same queries and should fall by the same 256 bytes a query, so the README's 117 against 9,784 μs is 6.0.4's. The handler delegates, 56 a slice and 16% of GS5's graph, were left for a change of their own: a subscription that is not a delegate changes the order in which a query's children and its external subscribers hear of a change, and that order has not been worked out.
+The application's traversal on this version. `QueryLambdaReuseBenchmarks`, the source of the README's figures on holding lambdas, was not re-run; its arms build the same queries and should fall by the same 256 bytes a query, so the README's 117 against 9,784 μs is 6.0.4's. The handler delegates, 56 a slice and 16% of the application's graph, were left for a change of their own: a subscription that is not a delegate changes the order in which a query's children and its external subscribers hear of a change, and that order has not been worked out.

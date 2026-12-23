@@ -4,9 +4,9 @@
 
 ## The report
 
-GS5's `ViewTests.CoreManipulationAsync` hung about once in fifteen runs under load, stuck in `ConditionAsync` after a `Reset` raised on a thread-pool thread while the wait was being set up, with the condition true by the time it timed out. GS5 reproduced it with Extensions alone on both settings of `UseDirectSubscription`, and asked whether a change raised on another thread was meant to be supported. The readme already said evaluation happens on whatever thread raised the change, so it was: the promise had never been tested.
+An application's test hung about once in fifteen runs under load, stuck in `ConditionAsync` after a `Reset` raised on a thread-pool thread while the wait was being set up, with the condition true by the time it timed out. The application reproduced it with Extensions alone on both settings of `UseDirectSubscription`, and asked whether a change raised on another thread was meant to be supported. The readme already said evaluation happens on whatever thread raised the change, so it was: the promise had never been tested.
 
-`ConditionAsync`, like every `Observe` without an argument, builds the graph whatever `UseDirectSubscription` says, so both of GS5's rows measured the graph. The fast path failed the same way through an observation taking an argument.
+`ConditionAsync`, like every `Observe` without an argument, builds the graph whatever `UseDirectSubscription` says, so both of the application's rows measured the graph. The fast path failed the same way through an observation taking an argument.
 
 ## What was wrong
 
@@ -14,10 +14,10 @@ Each row of `ConcurrentChange` holds a read, a call or a disposal part way throu
 
 - **A change lost during construction.** A source changed after the observation subscribed to it but after its first read: the handler's evaluation on the changing thread wrote the new value and the builder's then wrote the old one over it. On the graph a handler called `Evaluate` with no guard at all, and a dependency's request was turned away by `EvaluateOnce` because the builder was evaluating, a refusal whose remark had argued it safe on the assumption that both were on one thread.
 - **A change lost during another change's evaluation**, for the same two reasons.
-- **A node evaluated before it was built.** A node subscribed to its first operand before it had built the others, and an announcement from another thread evaluated it half-built: `ArgumentException` from an indexer with no arguments yet, and `NullReferenceException` from a binary node with no delegate yet, whose null result was compared as a value type. Those are GS5's two faults.
+- **A node evaluated before it was built.** A node subscribed to its first operand before it had built the others, and an announcement from another thread evaluated it half-built: `ArgumentException` from an indexer with no arguments yet, and `NullReferenceException` from a binary node with no delegate yet, whose null result was compared as a value type. Those are the application's two faults.
 - **Releases lost.** A disposal ignores a call made while another is under way, so of two observations sharing a node released at once, one release did nothing and the node stayed cached and attached. The same defect was fixed for queries on 23 September.
 - **What an evaluation made, disposed of wrongly.** An observation disposed of while another thread evaluated it had its value disposed of twice and the one that evaluation made never.
-- **A logger's fault became the observation's.** GS5's logger threw while formatting a list another thread was changing, inside `Evaluate`'s catch.
+- **A logger's fault became the observation's.** The application's logger threw while formatting a list another thread was changing, inside `Evaluate`'s catch.
 
 One more was found by the stress run and has no row, because nothing public can hold it: the observation handed back read the node's evaluation before subscribing to it, so a change between the two was never reported to it.
 

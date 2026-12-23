@@ -65,7 +65,7 @@ public class DefaultValues
     }
 
     /// <summary>
-    /// The shape GS5's <c>Switch</c> builds when given no trailing default: nested conditionals ending in the default of the result type, observed while the conditions move into and out of it
+    /// The shape an application's <c>Switch</c> builds when given no trailing default: nested conditionals ending in the default of the result type, observed while the conditions move into and out of it
     /// </summary>
     [TestMethod]
     [DataRow(false)]

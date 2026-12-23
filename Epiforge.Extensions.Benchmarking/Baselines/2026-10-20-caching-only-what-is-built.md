@@ -4,7 +4,7 @@
 
 ## The question
 
-Grindstone hung opening a workspace. A select being built evaluates its selector while holding its source's changes, and a grouping's changes are its lookup's. A selector reaching a query another thread had cached and was still building waited for it, while that thread waited for the lookup. Expressions waited the same way on a node another thread was building, and a selector run for a change announced under the lookup's lock did too.
+An application hung while opening. A select being built evaluates its selector while holding its source's changes, and a grouping's changes are its lookup's. A selector reaching a query another thread had cached and was still building waited for it, while that thread waited for the lookup. Expressions waited the same way on a node another thread was building, and a selector run for a change announced under the lookup's lock did too.
 
 Every query and every expression node is now built outside its cache's lock and cached only once built. A thread finding nothing cached builds its own; where another thread cached one first, the one built is released and the cached one is used. So building a query costs a second acquisition of the cache's lock, and nothing waits on an expression node's initialization lock, which no longer exists.
 
@@ -23,9 +23,9 @@ Each arm observes or builds 256 and disposes them.
 
 **An observation built on the graph allocates 150 bytes less.** Each of its nodes no longer allocates the lock that serialized its building, which would account for it; allocation by type was not measured. **Observing a query already cached takes 8% less time**, since it no longer enters the query's initialization to find it already done; the first run of this round measured 8.4% on the same code. The graph arms moved 3–4% in opposite directions between runs with nothing changed beneath them (the released job's StdDev on the building arm was 46.5 μs), so neither is a difference.
 
-## Building each operator Grindstone builds for a time slice
+## Building each operator an application builds for a slice
 
-Each arm builds over 256 standing sources. `Slice` is the seven queries `TraverseTraitValues` builds.
+Each arm builds over 256 standing sources. `Slice` is the seven queries the application's traversal builds.
 
 | arm | elements | 7.1.3 | current | | per query |
 |---|---:|---:|---:|---:|---:|
@@ -54,8 +54,8 @@ The round's first version looked up a missed key three times, once before buildi
 - **Building on the graph allocates less, predicted:** held, 150 bytes an observation.
 - **Sharing a query is faster, predicted:** held, 8%.
 - **Building a query slightly slower, predicted:** held in direction; the first run's 7.4% for a projection became 0.8% once the third lookup went.
-- **Grindstone's chain within a few percent, predicted:** missed on the first run (+4.6% for `Slice` over an empty source, up to +15.8% for `Root`); after the single lookup, `Slice` is +4.0% over an empty source and −0.7% over one element, and the single operators over an empty source still +4.8% to +9.3%.
+- **The application's chain within a few percent, predicted:** missed on the first run (+4.6% for `Slice` over an empty source, up to +15.8% for `Root`); after the single lookup, `Slice` is +4.0% over an empty source and −0.7% over one element, and the single operators over an empty source still +4.8% to +9.3%.
 
 ## What has not been measured
 
-Two threads building the same query at once, where one build is released: how often that happens in Grindstone and what it costs there. The three-lookup caches' share of a build. Where a one-element query's 16 bytes went.
+Two threads building the same query at once, where one build is released: how often that happens in the application and what it costs there. The three-lookup caches' share of a build. Where a one-element query's 16 bytes went.

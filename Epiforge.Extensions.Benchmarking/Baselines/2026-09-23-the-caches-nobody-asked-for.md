@@ -4,17 +4,17 @@
 
 ## The question
 
-GS5 measured its traversal on 6.0.3 with its own `SelectMany` selectors held in fields: 496.77 ms and 252.08 MB for one person over 4,096 time slices, with collections pausing the thread for 46–57% of each call and every collection at least gen1. `GC.GetTotalMemory(true)` read around a call put 225.6 MB of the 252 in the live graph, so about 90% of what a call allocates lives as long as the query. Its gc-verbose allocation profile charged 51.4% of all sampled bytes to `ObservableCollectionQuery<TElement>`'s constructor, and 20.4% to `Lock` alone. GS5 asked what each operator costs to build over zero and one element.
+An application measured its traversal on 6.0.3 with its own `SelectMany` selectors held in fields: 496.77 ms and 252.08 MB for one person over 4,096 slices, with collections pausing the thread for 46–57% of each call and every collection at least gen1. `GC.GetTotalMemory(true)` read around a call put 225.6 MB of the 252 in the live graph, so about 90% of what a call allocates lives as long as the query. Its gc-verbose allocation profile charged 51.4% of all sampled bytes to `ObservableCollectionQuery<TElement>`'s constructor, and 20.4% to `Lock` alone. The application asked what each operator costs to build over zero and one element.
 
 ## What every query built whether or not it was asked
 
-Every collection query created 26 locks and 24 dictionaries in its constructor, one of each for every kind of child query it could share among identical observations. Every dictionary query created 12 and 10, and every scalar query one and one. A leaf query, or one with a single child, uses none or one of them, and they live as long as the query. Counting the type names in GS5's trace agreed: 3,177 `Lock` samples, the most of any type.
+Every collection query created 26 locks and 24 dictionaries in its constructor, one of each for every kind of child query it could share among identical observations. Every dictionary query created 12 and 10, and every scalar query one and one. A leaf query, or one with a single child, uses none or one of them, and they live as long as the query. Counting the type names in the application's trace agreed: 3,177 `Lock` samples, the most of any type.
 
 Each query now has one lock for all of its caches, created by the first observation that needs it and published with an interlocked compare-and-exchange, and each cache is created on first use. A query which has never had a child counts its cached queries without taking a lock. The dictionary query keeps its own change lock, which every dictionary query uses. Children of different kinds on one parent now take turns on that lock, which is held only for a lookup and a constructor; the one constructor that takes other locks, the lookup's, takes them in the order it always did.
 
 ## Before and after
 
-`OperatorConstructionBenchmarks` builds one query over each of 256 standing sources, none sharing a query with another, with lambdas held in static fields and GS5's optimizer, and disposes them all. `Root` builds the source query itself; `Slice` builds the seven queries GS5's traversal builds from a lookup's grouping.
+`OperatorConstructionBenchmarks` builds one query over each of 256 standing sources, none sharing a query with another, with lambdas held in static fields and the application's optimizer, and disposes them all. `Root` builds the source query itself; `Slice` builds the seven queries the application's traversal builds from a lookup's grouping.
 
 | arm | 0 elements, before | after | 1 element, before | after |
 |---|---:|---:|---:|---:|
@@ -26,7 +26,7 @@ Each query now has one lock for all of its caches, created by the first observat
 | SelectMany | 422.3 μs / 2.30 MB | **166.56 μs / 702 KB** | 562.1 μs / 2.56 MB | **229.05 μs / 972 KB** |
 | Slice | 5,377.2 μs / 10.35 MB | **944.32 μs / 3,308 KB** | 6,788.7 μs / 11.57 MB | **1,812.15 μs / 4,556 KB** |
 
-A source query fell from about 4.1 KB to 816 B. The arithmetic for what was removed, 26 locks of 40 bytes, 24 empty dictionaries of 80 and the fields that held them, comes to about 3.3 KB, which is what was measured. GS5's chain for one slice holding one trait value fell from 46.3 KB to 17.8 KB and from 26.5 μs to 7.1 μs: **3.7x faster and 2.6x lighter**.
+A source query fell from about 4.1 KB to 816 B. The arithmetic for what was removed, 26 locks of 40 bytes, 24 empty dictionaries of 80 and the fields that held them, comes to about 3.3 KB, which is what was measured. The application's chain for one slice holding one value fell from 46.3 KB to 17.8 KB and from 26.5 μs to 7.1 μs: **3.7x faster and 2.6x lighter**.
 
 `QueryLambdaReuseBenchmarks`, the source of the README's figures on holding lambdas, over the same 256 one-element sources:
 
@@ -64,4 +64,4 @@ The README's held-against-inline figures move from 239 against 10,471 μs to 117
 
 ## What has not been measured
 
-**The synchronization and keyed-sharing tests were never run against the code they fix**; they were written in the same round as their fixes, so that they fail without them is argued from the source, not observed. GS5's traversal on this version. What the remaining 816 bytes of a source query are. `DynamicDataComparisonBenchmarks`, whose "building a filtered view" row should move by about 3.3 KB of 973 and was not re-run.
+**The synchronization and keyed-sharing tests were never run against the code they fix**; they were written in the same round as their fixes, so that they fail without them is argued from the source, not observed. The application's traversal on this version. What the remaining 816 bytes of a source query are. `DynamicDataComparisonBenchmarks`, whose "building a filtered view" row should move by about 3.3 KB of 973 and was not re-run.

@@ -4,7 +4,7 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 /// Queries and expressions over two groupings of one lookup built from two threads at once, where a selector running while the lookup is held reaches, through a cache, what the other thread is still building
 /// </summary>
 /// <remarks>
-/// The first thread's selector runs while the lookup's changes are held, waits until the second thread has begun building over the other grouping and is blocked, then asks for what the second thread is building. This is the interleaving of the hang Grindstone captured opening a workspace on 20 October 2026
+/// The first thread's selector runs while the lookup's changes are held, waits until the second thread has begun building over the other grouping and is blocked, then asks for what the second thread is building. This is the interleaving of the hang an application captured while opening on 20 October 2026
 /// </remarks>
 [TestClass]
 public class ConstructionAcrossGroupingsOfOneLookup
