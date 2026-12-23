@@ -40,7 +40,7 @@ static class MadeValuesSeams
 /// <para>No thread waits for another: a value is put aside, and the thread which brings the count to zero disposes of it, holding no lock of the library. Where a reader still counts a thread, a note is left with it, and the thread which brings that reader's count to zero looks again; the note is taken back once nothing waits. A handler which does not return therefore keeps what its own observer let go of, and what every observer its own observer reads let go of, from being disposed of until it does.</para>
 /// <para>Every call is counted, from when it first touches the engine, whether or not anything the engine observes makes values yet, since what does may come to be observed as the call goes on.</para>
 /// <para>The counts have to come to zero together: while several threads are inside calls which touch the maker or those which read it, one always beginning before the last of the others ends, what the maker let go of waits, and nothing bounds how much of it there comes to be.</para>
-/// <para>A query which applies its changes later, on a context, is counted only until it has been given them. A consumer's own collection or object which hands on what it took of a query before is not seen to, so that a query of another observer reading it can hold a value the maker disposes of.</para>
+/// <para>A query which applies its changes later, on a context, is counted only until it has been given them, and so holds what it shows itself (see <see cref="Query.ShownValues{T}"/>). A consumer's own collection or object which hands on what it took of a query before is not seen to, so that a query of another observer reading it can hold a value the maker disposes of.</para>
 /// </remarks>
 sealed class MadeValues(ExpressionObserver? observer)
 {
@@ -130,6 +130,12 @@ sealed class MadeValues(ExpressionObserver? observer)
 
     static bool CountsAny(long state) =>
         (state & uint.MaxValue) != 0;
+
+    /// <summary>
+    /// Gets whether values let go of here are disposed of, which they are not for an expression observer other than this library's, having no policy to dispose of them by
+    /// </summary>
+    internal bool Disposes =>
+        observer is not null;
 
     /// <summary>
     /// Has the values of this disposed of only while the one specified counts no thread either, from before anything of this is yielded to a thread which that one counts

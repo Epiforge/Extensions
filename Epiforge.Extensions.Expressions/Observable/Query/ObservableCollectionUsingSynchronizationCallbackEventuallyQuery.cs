@@ -7,6 +7,10 @@ sealed class ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TEl
 {
     Action? applyHeldAction;
     /// <summary>
+    /// Whether this query has been let go of, so that it holds nothing any longer
+    /// </summary>
+    bool ended;
+    /// <summary>
     /// How many times applying a change has failed, each failure leaving what this query keeps out of step with its source; a held change carries the count its change was heard under, and is passed over where a failure came since
     /// </summary>
     int defects;
@@ -21,7 +25,7 @@ sealed class ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TEl
     /// <summary>
     /// The changes, and the copies of the source for resets, the drain took and has yet to have applied, in order, each with the count of failures it was heard under and, for a copy, whether it puts right a query out of step; applying takes them from here as it runs, so that what is held is not shared with the drain while it is applied
     /// </summary>
-    readonly ConcurrentQueue<(NotifyCollectionChangedEventArgs Change, List<TElement>? Reset, int Defects, bool Recovering)> held = new();
+    readonly ConcurrentQueue<(NotifyCollectionChangedEventArgs Change, List<TElement>? Reset, int Defects, bool Recovering, ShownValues<TElement> Shown)> held = new();
     /// <summary>
     /// Whether a thread of the pool is delivering what is pending, so that another asked to meanwhile leaves it to that one and no change is delivered out of order
     /// </summary>
@@ -46,12 +50,16 @@ sealed class ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TEl
     /// <summary>
     /// The changes of the source heard and not yet delivered, in order, each as <see cref="held"/> holds it; a plain queue, so that no interrupt of a thread which hears a change leaves the next one waiting
     /// </summary>
-    readonly ConcurrentQueue<(NotifyCollectionChangedEventArgs Change, List<TElement>? Reset, int Defects, bool Recovering)> pending = new();
+    readonly ConcurrentQueue<(NotifyCollectionChangedEventArgs Change, List<TElement>? Reset, int Defects, bool Recovering, ShownValues<TElement> Shown)> pending = new();
     bool released;
     /// <summary>
     /// The number of the last change of the source taken or read, by which a change delivered out of the order the source made it is found
     /// </summary>
     long heardNumber;
+    /// <summary>
+    /// What the library made of what this query shows and of what it is yet to show, held so that it is not disposed of before the change which takes it away is applied; replaced, as applying a change fails, before that failure is counted
+    /// </summary>
+    ShownValues<TElement>? shown;
     ObservableQuerySubscription? sourceSubscription;
     internal readonly object Context = context;
     internal readonly CollectionSynchronizationCallback SynchronizationCallback = synchronizationCallback;
@@ -79,6 +87,8 @@ sealed class ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TEl
                     elements.CollectionChanged -= ElementsCollectionChanged;
                     ((INotifyPropertyChanged)elements).PropertyChanged -= ElementsPropertyChanged;
                 }
+                Volatile.Write(ref ended, true);
+                Volatile.Read(ref shown)?.End();
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -99,6 +109,8 @@ sealed class ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TEl
         while (source.IsToBeReadAgain(sourceSubscription));
         heardNumber = source.ContentsNumber;
         OperationFault = source.OperationFault;
+        shown = new(collectionObserver.Engine.Values, this);
+        shown.Show(elements);
         elements.CollectionChanged += ElementsCollectionChanged;
         ((INotifyPropertyChanged)elements).PropertyChanged += ElementsPropertyChanged;
     }
@@ -119,7 +131,11 @@ sealed class ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TEl
             e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
         if (e.Action != NotifyCollectionChangedAction.Reset && !NamesItsIndices(e))
             e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
-        pending.Enqueue((e, e.Action is NotifyCollectionChangedAction.Reset ? source.ReadHeld() : null, heard, recovering));
+        var reset = e.Action is NotifyCollectionChangedAction.Reset ? source.ReadHeld() : null;
+        var showing = Volatile.Read(ref shown)!;
+        if (e.Action is not NotifyCollectionChangedAction.Move)
+            showing.Show((IEnumerable?)reset ?? e.NewItems);
+        pending.Enqueue((e, reset, heard, recovering, showing));
         QueueDrain();
     }
 
@@ -132,6 +148,29 @@ sealed class ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TEl
                 OperationFault = source.OperationFault;
         }
     }
+
+    /// <summary>
+    /// Goes on, as applying a change has failed, with holding what this query shows as it was left and nothing else, since the changes heard so far are passed over
+    /// </summary>
+    void ShowOnlyWhatIsShown()
+    {
+        var showing = new ShownValues<TElement>(collectionObserver.Engine.Values, this);
+        showing.Show(elements);
+        Interlocked.Exchange(ref shown, showing)!.End();
+        if (Volatile.Read(ref ended))
+            showing.End();
+    }
+
+    /// <summary>
+    /// Yields what this query shows which a change takes away
+    /// </summary>
+    List<TElement>? Leaving(NotifyCollectionChangedEventArgs e) =>
+        e.Action switch
+        {
+            NotifyCollectionChangedAction.Remove or NotifyCollectionChangedAction.Replace => [.. elements!.GetRange(e.OldStartingIndex, e.OldItems!.Count)],
+            NotifyCollectionChangedAction.Reset => [.. elements!],
+            _ => null
+        };
 
     /// <summary>
     /// Applies one change of the source to what this query keeps
@@ -169,9 +208,16 @@ sealed class ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TEl
         try
         {
             while (held.TryDequeue(out var next))
-                if (next.Defects == Volatile.Read(ref defects))
+                if (next.Defects != Volatile.Read(ref defects))
                 {
+                    if (next.Change.Action is not NotifyCollectionChangedAction.Move)
+                        next.Shown.ShowNoLonger((IEnumerable?)next.Reset ?? next.Change.NewItems);
+                }
+                else
+                {
+                    var leaving = next.Shown.HoldsAny ? Leaving(next.Change) : null;
                     Apply(next.Change, next.Reset);
+                    next.Shown.ShowNoLonger(leaving);
                     if (next.Recovering)
                     {
                         recovered = next.Defects;
@@ -182,12 +228,14 @@ sealed class ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TEl
         }
         catch (Exception ex) when (CutHearing(sourceSubscription, ex))
         {
+            ShowOnlyWhatIsShown();
             Interlocked.Increment(ref defects);
             OweCopy(source, sourceSubscription!, ex);
             return;
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
+            ShowOnlyWhatIsShown();
             Interlocked.Increment(ref defects);
             Report(ex, ObserverFaultKind.LibraryDefect);
             OperationFault = ReportOutOfStep();

@@ -54,9 +54,76 @@ static class HeldValues
         if (value is not (IDisposable or IAsyncDisposable))
             return value;
         var stripe = StripeOf(value);
+        bool isFirst;
         using (OwedInterrupts.EnterLeaf(stripe.Access))
-            ++OwedInterrupts.LeafOf((stripe, value), static counting => counting.stripe.Holdings.GetOrCreateValue(counting.value)).Held;
+        {
+            var holding = OwedInterrupts.LeafOf((stripe, value), static counting => counting.stripe.Holdings.GetOrCreateValue(counting.value));
+            isFirst = holding is { Held: 0, LetGo: 0 };
+            ++holding.Held;
+        }
+        if (isFirst && value is ValueType)
+            HeldStructures.Add(value);
         return value;
+    }
+
+    /// <summary>
+    /// Gathers each value counted which the value specified is, or which a part or field of it holds, without boxing a structure which could not itself be disposed of, counting each as held once more only where <paramref name="holds"/> is set
+    /// </summary>
+    internal static void GatherIn<T>(T value, bool holds, ref List<object>? gathered)
+    {
+        if (!typeof(T).IsValueType)
+        {
+            if (value is not null)
+                Gather(value, holds, ref gathered);
+            return;
+        }
+        var leaves = DirectRemake.LeavesOf<T>();
+        for (var i = 0; i < leaves.Length; ++i)
+            if (leaves[i](value) is { } leaf)
+                Gather(leaf, holds, ref gathered);
+    }
+
+    static void Gather(object value, bool holds, ref List<object>? gathered)
+    {
+        if (value is IDisposable or IAsyncDisposable)
+        {
+            if (value is not ValueType)
+            {
+                if (IsCounted(value, holds))
+                    (gathered ??= []).Add(value);
+            }
+            else if (HeldStructures.CopiedBy(value) is { } boxes)
+                foreach (var box in boxes)
+                    if (IsCounted(box, holds))
+                        (gathered ??= []).Add(box);
+        }
+        if (value is ValueType)
+        {
+            var leaves = DirectRemake.BoxedLeavesOf(value.GetType());
+            for (var i = 0; i < leaves.Length; ++i)
+                if (leaves[i](value) is { } leaf)
+                    Gather(leaf, holds, ref gathered);
+        }
+        else if (value is ITuple tuple)
+            for (int i = 0, ii = tuple.Length; i < ii; ++i)
+                if (tuple[i] is { } part)
+                    Gather(part, holds, ref gathered);
+    }
+
+    /// <summary>
+    /// Determines whether a value is counted, as one the library is to dispose of is until it is disposed of, counting it as held once more where it is and <paramref name="holds"/> is set
+    /// </summary>
+    static bool IsCounted(object value, bool holds)
+    {
+        var stripe = StripeOf(value);
+        using (OwedInterrupts.EnterLeaf(stripe.Access))
+        {
+            if (!stripe.Holdings.TryGetValue(value, out var holding))
+                return false;
+            if (holds)
+                ++holding.Held;
+            return true;
+        }
     }
 
     /// <summary>
@@ -91,7 +158,9 @@ static class HeldValues
             if (holding.Held > 0 || holding.LetGo > 0)
                 return false;
             OwedInterrupts.Leaf((stripe, value), static counted => counted.stripe.Holdings.Remove(counted.value));
-            return true;
         }
+        if (value is ValueType)
+            HeldStructures.Remove(value);
+        return true;
     }
 }

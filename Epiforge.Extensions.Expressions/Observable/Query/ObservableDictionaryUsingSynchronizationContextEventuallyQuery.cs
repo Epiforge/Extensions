@@ -17,8 +17,12 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
     /// Whether the source's fault could not be posted, so that the next drain applies the source's fault as it is then
     /// </summary>
     int faultPending;
-    readonly ConcurrentQueue<(NotifyDictionaryChangedEventArgs<TKey, TValue> Change, Dictionary<TKey, TValue>? Reset, int Defects, bool Recovering)> pending = new();
+    readonly ConcurrentQueue<(NotifyDictionaryChangedEventArgs<TKey, TValue> Change, Dictionary<TKey, TValue>? Reset, int Defects, bool Recovering, ShownValues<KeyValuePair<TKey, TValue>> Shown)> pending = new();
     ObservableDictionary<TKey, TValue>? dictionary;
+    /// <summary>
+    /// Whether this query has been let go of, so that it holds nothing any longer
+    /// </summary>
+    bool ended;
     /// <summary>
     /// How many times applying a change has failed, each failure leaving what this query keeps out of step with its source; a pending change carries the count its change was heard under, and is passed over where a failure came since
     /// </summary>
@@ -31,6 +35,10 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
     /// The count of failures the latest copy of the source applied to put this query right was heard under, so that the query is in step with its source, and shows its source's fault, only while this equals the count of failures
     /// </summary>
     int recovered;
+    /// <summary>
+    /// What the library made of what this query shows and of what it is yet to show, held so that it is not disposed of before the change which takes it away is applied; replaced, as applying a change fails, before that failure is counted
+    /// </summary>
+    ShownValues<KeyValuePair<TKey, TValue>>? shown;
     ObservableQuerySubscription? sourceSubscription;
     internal readonly SynchronizationContext SynchronizationContext = synchronizationContext;
 
@@ -97,6 +105,8 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
                     dictionary.DictionaryChanged -= DictionaryDictionaryChanged;
                     dictionary.PropertyChanged -= DictionaryPropertyChanged;
                 }
+                Volatile.Write(ref ended, true);
+                Volatile.Read(ref shown)?.End();
                 RemovedFromCache();
             }
             return removedFromCache;
@@ -123,6 +133,8 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
                 Apply(change, null);
         });
         OperationFault = source.OperationFault;
+        shown = new(collectionObserver.Engine.Values, this);
+        shown.Show(dictionary);
         dictionary.CollectionChanged += DictionaryCollectionChanged;
         ((INotifyDictionaryChanged)dictionary).DictionaryChanged += DictionaryDictionaryChangedBoxed;
         dictionary.DictionaryChanged += DictionaryDictionaryChanged;
@@ -140,6 +152,29 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
 #pragma warning restore IDE0028 // Simplify collection initialization
         dictionary.AddRange(source.ReadHeldPairs(sourceSubscription));
     }
+
+    /// <summary>
+    /// Goes on, as applying a change has failed, with holding what this query shows as it was left and nothing else, since the changes heard so far are passed over
+    /// </summary>
+    void ShowOnlyWhatIsShown()
+    {
+        var showing = new ShownValues<KeyValuePair<TKey, TValue>>(collectionObserver.Engine.Values, this);
+        showing.Show(dictionary);
+        Interlocked.Exchange(ref shown, showing)!.End();
+        if (Volatile.Read(ref ended))
+            showing.End();
+    }
+
+    /// <summary>
+    /// Yields what this query shows which a change takes away
+    /// </summary>
+    List<KeyValuePair<TKey, TValue>>? Leaving(NotifyDictionaryChangedEventArgs<TKey, TValue> e) =>
+        e.Action switch
+        {
+            NotifyDictionaryChangedAction.Remove or NotifyDictionaryChangedAction.Replace => [.. dictionary!.GetRange(e.OldItems.Select(oldKeyValuePair => oldKeyValuePair.Key).Where(dictionary.ContainsKey))],
+            NotifyDictionaryChangedAction.Reset => [.. dictionary!],
+            _ => null
+        };
 
     /// <summary>
     /// Applies one change of the source to what this query keeps
@@ -174,9 +209,13 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
         try
         {
             while (pending.TryDequeue(out var next))
-                if (next.Defects == Volatile.Read(ref defects))
+                if (next.Defects != Volatile.Read(ref defects))
+                    next.Shown.ShowNoLonger((IEnumerable?)next.Reset ?? next.Change.NewItems);
+                else
                 {
+                    var leaving = next.Shown.HoldsAny ? Leaving(next.Change) : null;
                     Apply(next.Change, next.Reset);
+                    next.Shown.ShowNoLonger(leaving);
                     if (next.Recovering)
                     {
                         recovered = next.Defects;
@@ -187,12 +226,14 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
         }
         catch (Exception ex) when (CutHearing(sourceSubscription, ex))
         {
+            ShowOnlyWhatIsShown();
             Interlocked.Increment(ref defects);
             OweCopy(source, sourceSubscription!, ex);
             return;
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
+            ShowOnlyWhatIsShown();
             Interlocked.Increment(ref defects);
             Report(ex, ObserverFaultKind.LibraryDefect);
             OperationFault = ReportOutOfStep();
@@ -244,7 +285,10 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
         var recovering = Interlocked.Exchange(ref defectsHeard, heard) != heard;
         if (recovering)
             e = new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Reset);
-        pending.Enqueue((e, e.Action is NotifyDictionaryChangedAction.Reset ? source.ReadHeld() : null, heard, recovering));
+        var reset = e.Action is NotifyDictionaryChangedAction.Reset ? source.ReadHeld() : null;
+        var showing = Volatile.Read(ref shown)!;
+        showing.Show((IEnumerable?)reset ?? e.NewItems);
+        pending.Enqueue((e, reset, heard, recovering, showing));
         PostDrain();
     }
 

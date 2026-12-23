@@ -454,7 +454,7 @@ class DirectObservableExpression<TArgument, TResult> :
     }
 
     /// <summary>
-    /// Takes over the retiring values the value specified is, or which a part of it holds, which a disposal waiting for them will leave to the consumer
+    /// Takes over the retiring values the value specified is, or which a part of it holds, which a disposal waiting for them will leave to the consumer, counting each as held by the consumer, so that whatever else holds it lets go of its own count alone
     /// </summary>
     static void Adopt(object value, ref List<object>? adopted)
     {
@@ -465,7 +465,10 @@ class DirectObservableExpression<TArgument, TResult> :
                     Adopt(part, ref adopted);
         }
         else if (DirectRemake.Adopt(value) is { } taken)
+        {
+            HeldValues.Hold(taken);
             (adopted ??= []).Add(taken);
+        }
     }
 
     bool IRelinquishesMade.Made(object value)

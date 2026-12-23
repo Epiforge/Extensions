@@ -57,7 +57,7 @@ sealed class DirectRemake(object? held)
     /// <summary>
     /// Reads each reference a boxed value of a structure which is not a tuple holds that could be disposed of, for a tuple's part, compiled once for each type, the value itself not among them
     /// </summary>
-    static Func<object, object?>[] BoxedLeavesOf(Type type) =>
+    internal static Func<object, object?>[] BoxedLeavesOf(Type type) =>
         boxedLeaves.GetOrAdd(type, static type =>
         {
             var boxed = Expression.Parameter(typeof(object));
@@ -290,6 +290,12 @@ sealed class DirectRemake(object? held)
     /// </summary>
     internal static bool KeepsApart<T>() =>
         HoldingOf<T>.Kind != Holding.Nothing;
+
+    /// <summary>
+    /// Yields what reads each reference a value of a structure holds that could be disposed of, and each structure in it which could be itself, the value among them, taking the value as it is rather than boxed
+    /// </summary>
+    internal static Func<T, object?>[] LeavesOf<T>() =>
+        FieldsOf<T>.Leaves;
 
     /// <summary>
     /// Determines whether an observation can hand a value of a type it made to a consumer: whether the value is itself a reference that could be disposed of, or a tuple whose parts could hold one; or a structure which could be disposed of; a value of another structure is never one an observation's held slot made, and so is never looked for
