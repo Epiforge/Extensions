@@ -12,14 +12,14 @@ sealed class UnheardLambda<TArgument, TResult>
     /// Makes a slot of each first read of the element, a member, an index or a call of the element itself, and of the element where it is read as a whole, so that what is read beyond them stays in the lambda to be heard; the arguments of an index or a call of the element are kept beside its slot, to be heard though the read is not; a read which cannot fill a slot, as one of no value or of a type which cannot be boxed, or which reads a parameter of a lambda within the lambda, leaves nothing to be heard
     /// </summary>
     sealed class Freezer(ParameterExpression parameter) :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         internal readonly List<Expression> Parts = [];
         internal readonly List<ParameterExpression> Slots = [];
         internal bool Unfreezable;
 
         sealed class OtherParameterFinder(ParameterExpression parameter) :
-            ExpressionVisitor
+            StackGuardedExpressionVisitor
         {
             internal bool Found;
 
@@ -109,7 +109,7 @@ sealed class UnheardLambda<TArgument, TResult>
     /// Takes the arguments kept beside each read of the element out of the lambda, once its branches have been pruned, leaving the read's slot where it stood, so that an observation of the lambda and of the arguments of reads its branches reach hears them
     /// </summary>
     sealed class Hoister :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         internal readonly List<Expression> Arguments = [];
 
@@ -124,7 +124,7 @@ sealed class UnheardLambda<TArgument, TResult>
     }
 
     sealed class Filler(IReadOnlyList<ParameterExpression> slots, IReadOnlyList<Expression> values) :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         protected override Expression VisitParameter(ParameterExpression node)
         {
@@ -139,7 +139,7 @@ sealed class UnheardLambda<TArgument, TResult>
     /// Keeps of each conditional, and of each logical and or or, only what the element's evaluation reaches, where what decides it reads nothing but what was filled in, so that only what the element's branches read is heard however the observer evaluates the others
     /// </summary>
     sealed class Pruner :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         static bool? Decided(Expression test)
         {
@@ -187,7 +187,7 @@ sealed class UnheardLambda<TArgument, TResult>
     }
 
     sealed class LiveFinder :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         internal bool ReadsAnything;
 

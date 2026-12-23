@@ -371,6 +371,7 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
     void Take(TChange change, EvaluationLink? line, bool isCallers, ref ExceptionDispatchInfo? thrown)
     {
         var kept = EvaluationLine.BeginTake(line);
+        using var walk = isCallers && taker.ThrowsToCaller(change) ? StackRoom.ContinueWalk() : StackRoom.RefuseNothing();
         try
         {
             taker.Take(change);

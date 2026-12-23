@@ -24,10 +24,15 @@ static class StackRoom
     [ThreadStatic]
     static nuint shortFrom;
     /// <summary>
-    /// The place of the thread's stack where the innermost walk under way began, or zero where none is, in which case nothing is refused
+    /// The place of the thread's stack where the innermost walk under way began, zero where none is, or <see cref="unrefused"/>, nothing being refused in either case
     /// </summary>
     [ThreadStatic]
     static nuint walkFrom;
+
+    /// <summary>
+    /// What <see cref="walkFrom"/> is while nothing is refused, not even what is made meanwhile, which no place of a stack is
+    /// </summary>
+    const nuint unrefused = 1;
 
     /// <summary>
     /// Begins a walk on the calling thread, which lasts until what is returned is disposed of
@@ -36,6 +41,28 @@ static class StackRoom
     {
         var outer = walkFrom;
         walkFrom = Place();
+        return new(outer);
+    }
+
+    /// <summary>
+    /// Begins a walk as <see cref="BeginWalk"/> does, unless nothing is refused, as where the consumer's selector makes a query as a change is taken
+    /// </summary>
+    internal static Walk BeginMake() =>
+        walkFrom == unrefused ? new(unrefused) : BeginWalk();
+
+    /// <summary>
+    /// Goes on with the walk under way, if any
+    /// </summary>
+    internal static Walk ContinueWalk() =>
+        new(walkFrom);
+
+    /// <summary>
+    /// Has nothing refused on the calling thread until what is returned is disposed of, which is for what the library does that has nobody to throw to, as when it takes a change of a source: what it walks then was accepted already, and refusing it would leave a query out of step with its source where going on may well succeed
+    /// </summary>
+    internal static Walk RefuseNothing()
+    {
+        var outer = walkFrom;
+        walkFrom = unrefused;
         return new(outer);
     }
 

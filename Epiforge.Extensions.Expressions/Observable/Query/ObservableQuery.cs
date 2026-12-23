@@ -2144,6 +2144,7 @@ abstract class ObservableQuery :
     /// <param name="deliver">What the dependent does with each announcement, where it is not to be told of it as it is of any other</param>
     internal void EndTakingUp(ObservableQuerySubscription subscription, Action<object>? deliver = null)
     {
+        using var unrefused = StackRoom.RefuseNothing();
         var passed = 0L;
         while (subscription.Heard is { } heard && heard.TryTake(out var eventArguments, out var number))
         {
@@ -2182,6 +2183,7 @@ abstract class ObservableQuery :
     /// </summary>
     internal void EndTakingUpWhole(ObservableQuerySubscription subscription)
     {
+        using var unrefused = StackRoom.RefuseNothing();
         while (IsToBeReadAgain(subscription))
         {
             var outer = (deliveringNumber, deliveringQuery);

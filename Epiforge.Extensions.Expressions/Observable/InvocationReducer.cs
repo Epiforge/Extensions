@@ -13,10 +13,10 @@ namespace Epiforge.Extensions.Expressions.Observable;
 /// An invocation whose arguments cannot all be substituted is bound as a let instead: a block assigns each argument, in order, to a variable which the body then reads wherever its parameter was referenced, except a constant or a parameter which the body reads, which is substituted as before. Every argument is therefore evaluated once and before the body, and the first to fault faults the invocation, which is what the graph's node does
 /// </remarks>
 sealed class InvocationReducer :
-    ExpressionVisitor
+    StackGuardedExpressionVisitor
 {
     sealed class ParameterReferenceCounter(IReadOnlyCollection<ParameterExpression> parameters) :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         int deferral;
 

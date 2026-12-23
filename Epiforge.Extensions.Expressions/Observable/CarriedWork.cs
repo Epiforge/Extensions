@@ -21,6 +21,7 @@ readonly struct CarriedWork(MadeValues values, IHousekeepingReporter reporter, A
     internal void Do()
     {
         using var reports = new ObserverReports(values);
+        using var unrefused = StackRoom.RefuseNothing();
         try
         {
             work();

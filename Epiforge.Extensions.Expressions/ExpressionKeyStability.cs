@@ -26,7 +26,7 @@ static class ExpressionKeyStability
     internal static bool IsStable(Expression expression)
     {
         var visitor = new ConstantVisitor();
-        using var walk = StackRoom.BeginWalk();
+        using var walk = StackRoom.BeginMake();
         visitor.Visit(expression);
         return visitor.Stable;
     }

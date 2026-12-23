@@ -136,7 +136,7 @@ sealed class DirectEngine
     DirectEvaluator Compile<TArgument, TResult>(LambdaExpression lambdaExpression, LambdaExpression observed, SharedSubexpression? sharing)
     {
         var analyzer = directSubscriptionAnalyzer ??= new DirectSubscriptionAnalyzer(observer!);
-        var plan = analyzer.Plan(observed.Body);
+        var plan = analyzer.PlanWithinWalk(observed.Body);
         if (!plan.IsEligible)
         {
             TraceLogger?.LogDebug(EventIds.Epiforge_Extensions_Expressions_ExpressionNotEligibleForDirectSubscription, "{Expression} is not eligible to be observed by subscribing directly to its change sources and will be observed by a graph of observable expressions instead; {IneligibleExpression} is {Ineligibility}", observed, plan.Analysis.IneligibleExpression, plan.Analysis.Ineligibility);
@@ -147,7 +147,7 @@ sealed class DirectEngine
         SharedSubexpression[] shared = [];
         if (sharing is null && SharedSubexpression.Find(analyzer, observed) is { } found)
         {
-            if (analyzer.Plan(found.Body) is { IsEligible: true } sharingPlan && CompileShared(SharedSubexpression.Group(this, found.Components, sharingPlan.Shared)) is { } compiledShared)
+            if (analyzer.PlanWithinWalk(found.Body) is { IsEligible: true } sharingPlan && CompileShared(SharedSubexpression.Group(this, found.Components, sharingPlan.Shared)) is { } compiledShared)
             {
                 observedBody = found.Body;
                 plan = sharingPlan;
@@ -246,7 +246,7 @@ sealed class DirectEngine
     }
 
     sealed class ReadFinder(Expression sought) :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         internal bool Found;
 

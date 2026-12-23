@@ -7,7 +7,7 @@ namespace Epiforge.Extensions.Expressions.Observable;
 /// An argument reached by more than one parameter reference is evaluated once per reference rather than once, so this is equivalent only for argument expressions without side effects, which is what a parameter or a read of one yields
 /// </remarks>
 sealed class LambdaInvocationRewriter :
-    ExpressionVisitor
+    StackGuardedExpressionVisitor
 {
     LambdaInvocationRewriter(IReadOnlyDictionary<ParameterExpression, Expression> substitutions) =>
         this.substitutions = substitutions;

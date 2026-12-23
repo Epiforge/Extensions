@@ -358,23 +358,31 @@ static class OwedInterrupts
     /// <summary>
     /// Begins a call of a consumer's into the library, which on a thread of the pool, where it is the outermost, first meets and reports what an earlier call on the thread left owed, and as it ends gives back what this call owes the thread, which is never set again on a thread of the pool: where the call reached its end (see <see cref="ConsumerCall.Done"/>) it is thrown out of a call which may throw, as the wait which met it would have thrown without the library, and met and reported from one which throws none; where the call ends by throwing, that exception goes on and the interrupt is met and reported, through what reported for the call as it began, since the call may have let go of it; elsewhere, inside another call, in work the library was handed, or on a thread which is not the pool's, the scope does nothing, the outer call or the thread's owner having it; where nothing reports for the call, as for the make of an observation which does not exist yet, what it does not throw stays owed, for the next call on the thread to report
     /// </summary>
+    /// <remarks>
+    /// Whichever thread it is on, only a make refuses an expression nested too deeply for the thread's stack (see <see cref="StackRoom"/>), since only there has the consumer yet to be told it is accepted
+    /// </remarks>
     static ConsumerCall Call(IHousekeepingReporter? reporter, string name, bool mayThrow)
     {
-        if (calling is not null || isHandedOff || ObserverReports.IsInside || !Thread.CurrentThread.IsThreadPoolThread)
-            return default;
-        reporter = reporter?.Lasting;
-        MeetLeftOver(reporter);
-        calling = name;
-        callingReporter = reporter;
-        callIsDone = false;
-        return new(reporter, name, mayThrow);
+        var isOutermostOnThePool = calling is null && !isHandedOff && !ObserverReports.IsInside && Thread.CurrentThread.IsThreadPoolThread;
+        if (isOutermostOnThePool)
+        {
+            reporter = reporter?.Lasting;
+            MeetLeftOver(reporter);
+            calling = name;
+            callingReporter = reporter;
+            callIsDone = false;
+        }
+        var walk = name is "a make" ? StackRoom.BeginMake() : StackRoom.RefuseNothing();
+        return isOutermostOnThePool ? new(reporter, name, mayThrow, walk) : new(null, null, false, walk);
     }
 
     /// <summary>
     /// The outermost call of a consumer's into the library on a thread of the pool, as <see cref="Call"/> describes, or nothing where the call is not one
     /// </summary>
-    internal readonly ref struct ConsumerCall(IHousekeepingReporter? reporter, string? name, bool mayThrow)
+    internal readonly ref struct ConsumerCall(IHousekeepingReporter? reporter, string? name, bool mayThrow, StackRoom.Walk walk)
     {
+        readonly StackRoom.Walk walk = walk;
+
         /// <summary>
         /// Marks the call as having reached its end
         /// </summary>
@@ -396,6 +404,7 @@ static class OwedInterrupts
 
         public void Dispose()
         {
+            walk.Dispose();
             if (name is null)
                 return;
             var throws = mayThrow && callIsDone;
@@ -419,6 +428,7 @@ static class OwedInterrupts
     /// </remarks>
     internal static bool HandedOff<TState>(TState state, Action<TState> work, bool untilDone, IHousekeepingReporter? reporter)
     {
+        using var unrefused = StackRoom.RefuseNothing();
         if (isHandedOff || ObserverReports.IsInside)
             for (var inlineCuts = 0; ; )
                 try

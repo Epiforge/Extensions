@@ -42,6 +42,7 @@ public class ExpressionObserver :
     [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Rebuilds a node the caller's expression already contains, with the same types and members, so whatever this needs the caller's own expression needed first")]
     static Expression ReplaceParameters(Dictionary<ParameterExpression, ConstantExpression> parameterTranslation, bool refusesByRefLike, Expression expression)
     {
+        StackRoom.Ensure();
         if (refusesByRefLike && expression is not null && expression.Type.IsByRefLike)
             throw new NotSupportedException($"{expression} is of the by-ref-like type {expression.Type}, whose value no observation on the graph can hold; the shortcut, which observes a lambda of one argument, can observe an expression holding one where it can subscribe directly to the expression's change sources");
         switch (expression)
@@ -229,6 +230,7 @@ public class ExpressionObserver :
 
     static void ThrowIfUnobservableNode(Expression expression)
     {
+        StackRoom.Ensure();
         switch (ObservedAs(expression))
         {
             case BinaryExpression binaryExpression:
@@ -805,6 +807,7 @@ public class ExpressionObserver :
 
     internal ObservableExpression GetObservableExpression(Expression expression, bool deferEvaluation)
     {
+        StackRoom.Ensure();
         ObservableExpression observableExpression = ObservedAs(expression) switch
         {
             BinaryExpression binaryExpression => GetObservableExpression(binaryExpression, deferEvaluation),

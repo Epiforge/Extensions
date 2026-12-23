@@ -373,7 +373,7 @@ static class SpanCallsOverArrays
     /// Replaces the calls in a lambda the graph evaluates whole rather than observing
     /// </summary>
     sealed class Replacer :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         protected override Expression VisitMethodCall(MethodCallExpression node) =>
             base.VisitMethodCall(OverArrays(node) ?? node);

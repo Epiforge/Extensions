@@ -57,7 +57,7 @@ public sealed class DirectSubscriptionAnalyzer
     /// Finds the shared subexpressions an evaluation reaches, at their first position, past only nodes which cannot throw, visiting in .NET's order of evaluation: a parameter, a constant, a field of a closure the compiler made, unchecked arithmetic other than division and remainder, comparisons of primitives, the boolean operators, and conversions which cannot fail; reading a shared subexpression can throw, as it throws what it faulted with
     /// </summary>
     sealed class ThrowFreeReach :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         ThrowFreeReach(List<MethodCallExpression> shared) =>
             this.shared = new(shared, ReferenceEqualityComparer.Instance);
@@ -128,7 +128,7 @@ public sealed class DirectSubscriptionAnalyzer
     sealed class Planner
     {
         sealed class GroupLowering(Planner planner, int group) :
-            ExpressionVisitor
+            StackGuardedExpressionVisitor
         {
             public override Expression? Visit(Expression? node)
             {
@@ -535,9 +535,11 @@ public sealed class DirectSubscriptionAnalyzer
     /// Determines whether the specified expression can be observed by subscribing directly to its change sources
     /// </summary>
     /// <param name="expression">The expression, which may be a lambda body or the parameter-replaced expression derived from one</param>
+    /// <exception cref="InsufficientExecutionStackException"><paramref name="expression"/> is nested too deeply for the stack of the calling thread</exception>
     public DirectSubscriptionAnalysis Analyze(Expression expression)
     {
         ArgumentNullException.ThrowIfNull(expression);
+        using var walk = StackRoom.BeginWalk();
         return Resolved(expression, new Planner());
     }
 
@@ -835,8 +837,10 @@ public sealed class DirectSubscriptionAnalyzer
         return DirectSubscriptionAnalysis.Eligible;
     }
 
-    DirectSubscriptionAnalysis AnalyzeNode(Expression expression, Planner? planner) =>
-        planner is not null && planner.Reached(expression) ? DirectSubscriptionAnalysis.Eligible : expression switch
+    DirectSubscriptionAnalysis AnalyzeNode(Expression expression, Planner? planner)
+    {
+        StackRoom.Ensure();
+        return planner is not null && planner.Reached(expression) ? DirectSubscriptionAnalysis.Eligible : expression switch
         {
             ConstantExpression constantExpression => AnalyzeConstant(constantExpression, planner),
             ParameterExpression parameterExpression => AnalyzeParameter(parameterExpression, planner),
@@ -862,14 +866,25 @@ public sealed class DirectSubscriptionAnalyzer
             UnaryExpression unaryExpression => AnalyzeNode(unaryExpression.Operand, planner),
             _ => new(expression, DirectSubscriptionIneligibility.UnsupportedExpressionKind)
         };
+    }
 
     /// <summary>
     /// Determines whether the specified expression can be observed by subscribing directly to its change sources and, when it can, which subscriptions that would take
     /// </summary>
     /// <param name="expression">The expression, which may be a lambda body or the parameter-replaced expression derived from one</param>
+    /// <exception cref="InsufficientExecutionStackException"><paramref name="expression"/> is nested too deeply for the stack of the calling thread</exception>
     public DirectSubscriptionPlan Plan(Expression expression)
     {
         ArgumentNullException.ThrowIfNull(expression);
+        using var walk = StackRoom.BeginWalk();
+        return PlanWithinWalk(expression);
+    }
+
+    /// <summary>
+    /// Does what <see cref="Plan"/> does as a part of the walk under way, if any, which is how the library asks it of what it is walking
+    /// </summary>
+    internal DirectSubscriptionPlan PlanWithinWalk(Expression expression)
+    {
         var planner = new Planner();
         var analysis = Resolved(expression, planner);
         return analysis.IsEligible ? new(analysis, planner.Subscriptions.ToArray(), planner.DeferredGroups.ToArray(), planner.Links.ToArray(), planner.Held.ToArray(), planner.Recaptured.ToArray(), planner.ResolveShared(expression)) : new(analysis, null, null, null, null, null, null);

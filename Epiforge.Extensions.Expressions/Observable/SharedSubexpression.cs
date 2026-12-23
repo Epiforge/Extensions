@@ -32,7 +32,7 @@ sealed class SharedSubexpression
     }
 
     sealed class Finder(DirectSubscriptionAnalyzer analyzer, Expression root) :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         internal readonly List<Component> Found = [];
 
@@ -40,14 +40,14 @@ sealed class SharedSubexpression
         /// Determines whether a subexpression reads a field through something which can change, which each observation is to pin as it first reads it and so cannot take from one which read it before
         /// </summary>
         bool KeepsAFieldReadThroughWhatCanChange(Expression node) =>
-            analyzer.Plan(node) is { IsEligible: true } plan && plan.Recaptured.Any(read => read.Member is FieldInfo && !DirectEngine.IsSettled(read));
+            analyzer.PlanWithinWalk(node) is { IsEligible: true } plan && plan.Recaptured.Any(read => read.Member is FieldInfo && !DirectEngine.IsSettled(read));
 
         Component? Share(Expression node)
         {
             for (int i = 0, ii = Found.Count; i < ii; ++i)
                 if (ExpressionEqualityComparer.Default.Equals(Found[i].Expression, node))
                     return Found[i];
-            if (analyzer.Plan(node) is not { IsEligible: true, Subscriptions.Count: > 0 })
+            if (analyzer.PlanWithinWalk(node) is not { IsEligible: true, Subscriptions.Count: > 0 })
                 return null;
             var component = new Component(node);
             Found.Add(component);
@@ -71,7 +71,7 @@ sealed class SharedSubexpression
     }
 
     sealed class UnboundReader :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         readonly HashSet<ParameterExpression> bound = [];
         bool reads;

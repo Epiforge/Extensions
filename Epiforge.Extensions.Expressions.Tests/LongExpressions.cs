@@ -24,6 +24,16 @@ public class LongExpressions
 
     static readonly SortedDictionary<string, Action> rows = new(StringComparer.Ordinal)
     {
+        ["analyzing"] = () => Refuses(Addition, static expression =>
+        {
+            Assert.IsTrue(new DirectSubscriptionAnalyzer().Analyze(expression).IsEligible);
+            return expression;
+        }),
+        ["planning"] = () => Refuses(Addition, static expression =>
+        {
+            Assert.IsTrue(new DirectSubscriptionAnalyzer().Plan(expression).IsEligible);
+            return expression;
+        }),
         ["comparing additions leaning left"] = () => Compares(first => Chain(first, static (inner, number) => Expression.Add(inner, number))),
         ["comparing additions leaning right"] = () => Compares(first => Chain(first, static (inner, number) => Expression.Add(number, inner))),
         ["comparing calls"] = () => Compares(first => Chain(first, static (inner, number) => Expression.Call(typeof(Math).GetMethod(nameof(Math.Max), [typeof(int), typeof(int)])!, inner, number))),

@@ -28,6 +28,54 @@ public class RecursionOfTheConsumers
         }
     }
 
+    /// <summary>
+    /// A level whose total is one more than that of the level below it, which it reads through an observation of a short expression, once however often it is read itself
+    /// </summary>
+    public sealed class Level(string way)
+    {
+        static readonly Dictionary<string, CollectionObserver> observers = new(StringComparer.Ordinal)
+        {
+            ["observing"] = new(new ExpressionObserver()),
+            ["observing on the graph"] = new(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false })),
+            ["observing through an arm"] = new(new ExpressionObserver()),
+            ["projecting"] = new(new ExpressionObserver()),
+            ["projecting on the graph"] = new(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false }))
+        };
+
+        Level? below;
+        int? total;
+
+        public Level Below =>
+            below ??= new(way);
+
+        public bool IsNot =>
+            false;
+
+        public int One =>
+            1;
+
+        public int Total =>
+            total ??= Read();
+
+        int Read()
+        {
+            if (!Descends())
+                return 0;
+            var collections = observers[way];
+            if (way.StartsWith("projecting", StringComparison.Ordinal))
+            {
+                using var elements = collections.ObserveReadOnlyList(new ObservableCollection<Level>([this]));
+                using var query = elements.ObserveSelect(level => level.One + level.Below.Total);
+                return query[0];
+            }
+            using var observation = way.EndsWith("arm", StringComparison.Ordinal)
+                ? collections.ExpressionObserver.Observe(level => level.IsNot ? 0 : level.One + level.Below.Total, this)
+                : collections.ExpressionObserver.Observe(level => level.One + level.Below.Total, this);
+            var (fault, result) = observation.Evaluation;
+            return fault is null ? result : throw new InvalidOperationException("the level below faulted", fault);
+        }
+    }
+
     const string rowVariable = "EPIFORGE_EXTENSIONS_EXPRESSIONS_TESTS_RECURSION_ROW";
     const string endless = "without end";
     const string starved = "a very small thread";
@@ -51,6 +99,11 @@ public class RecursionOfTheConsumers
         ["duplicating, within the walk"] = () => Within(static expression => expression.Duplicate()),
         ["looking for constants"] = () => After(static () => isStable(Short(null))),
         ["substituting methods"] = () => After(static () => Short(null).SubstituteMethods((larger, smaller))),
+        ["observing"] = () => new Level("observing").Total,
+        ["observing on the graph"] = () => new Level("observing on the graph").Total,
+        ["observing through an arm"] = () => new Level("observing through an arm").Total,
+        ["projecting"] = () => new Level("projecting").Total,
+        ["projecting on the graph"] = () => new Level("projecting on the graph").Total,
     };
 
     public static IEnumerable<object[]> Rows =>
@@ -116,7 +169,7 @@ public class RecursionOfTheConsumers
         Expression expression = Expression.Constant(1);
         for (var i = 0; i < 100_000; ++i)
             expression = Expression.Add(expression, Expression.Constant(i));
-        foreach (var walk in new Action[] { () => expression.Duplicate(), () => isStable(expression), () => expression.SubstituteMethods((larger, smaller)), () => new Visited(static () => throw new InsufficientExecutionStackException()).Duplicate() })
+        foreach (var walk in new Action[] { () => expression.Duplicate(), () => isStable(expression), () => expression.SubstituteMethods((larger, smaller)), () => new Visited(static () => throw new InsufficientExecutionStackException()).Duplicate(), () => new ExpressionObserver().Observe(Expression.Lambda<Func<int>>(expression)).Dispose() })
         {
             try
             {

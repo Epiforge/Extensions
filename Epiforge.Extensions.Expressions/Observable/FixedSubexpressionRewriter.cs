@@ -10,13 +10,13 @@
 /// A let releases every link its body or its variables follow before it assigns its arguments and restores those of its body once they are assigned, so that an argument which faults leaves them released, which is what the graph's node does when it builds no body
 /// </remarks>
 sealed class FixedSubexpressionRewriter :
-    ExpressionVisitor
+    StackGuardedExpressionVisitor
 {
     /// <summary>
     /// Counts the arms of the branches of an expression: two for a conditional, one for the right operand of a short-circuiting operator or a coalescence, and one for each handler of a try
     /// </summary>
     sealed class ArmCounter :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         internal int Count;
 
@@ -44,7 +44,7 @@ sealed class FixedSubexpressionRewriter :
     /// Takes out the marks of the arms which no slot of the record lies in, leaving what each mark wrapped as it was
     /// </summary>
     sealed class ArmMarkRemover(Dictionary<Expression, (Expression Inner, int[] Arms)> wrappers, HashSet<int> used) :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         public override Expression? Visit(Expression? node)
         {
@@ -58,7 +58,7 @@ sealed class FixedSubexpressionRewriter :
     /// Finds whether an expression reads anything nothing announces or anything shared, without which no slot of an evaluation's state lies in a branch for a mark of an arm to say anything of
     /// </summary>
     sealed class FixedReadFinder :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         bool found;
 
@@ -82,7 +82,7 @@ sealed class FixedSubexpressionRewriter :
     }
 
     sealed class Containment(IReadOnlyList<Expression> candidates) :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         internal readonly HashSet<int> Contained = [];
 
@@ -100,7 +100,7 @@ sealed class FixedSubexpressionRewriter :
     /// Finds the argument assigned to each variable of every let in an expression
     /// </summary>
     sealed class LetArguments(Dictionary<ParameterExpression, Expression> arguments) :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         public override Expression? Visit(Expression? node) =>
             node is UnaryExpression { NodeType: ExpressionType.Quote } ? node : base.Visit(node);
@@ -119,7 +119,7 @@ sealed class FixedSubexpressionRewriter :
     /// Replaces each read of a let's variable outside that let with the argument assigned to it, leaving a let it contains whole
     /// </summary>
     sealed class LetSubstitution(Dictionary<ParameterExpression, Expression> arguments) :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         readonly HashSet<ParameterExpression> bound = [];
 
@@ -792,7 +792,7 @@ sealed class FixedSubexpressionRewriter :
     }
 
     sealed class UnitPinFinder(ParameterExpression parameter) :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         internal readonly List<MemberExpression> Found = [];
 

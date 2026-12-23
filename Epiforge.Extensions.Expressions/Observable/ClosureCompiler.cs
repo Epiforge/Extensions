@@ -32,6 +32,7 @@ static class ClosureCompiler
 
     static ClosureNode? Compile(Expression? expression, Scope scope)
     {
+        StackRoom.Ensure();
         if (expression is null || CannotBeAnObject(expression.Type))
             return null;
         return expression switch
@@ -362,7 +363,7 @@ static class ClosureCompiler
     }
 
     sealed class FreeParameterFinder(LambdaExpression lambda) :
-        ExpressionVisitor
+        StackGuardedExpressionVisitor
     {
         readonly HashSet<ParameterExpression> declared = [.. lambda.Parameters];
 
