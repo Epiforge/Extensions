@@ -46,13 +46,23 @@ sealed class ObservableInvocationExpression(ExpressionObserver observer, Invocat
                     if (observableDelegateExpression.CanChange)
                         observableDelegateExpressionSubscription = observableDelegateExpression.SubscribeDependent(this);
                 }
-                if (observableDelegateExpression.Evaluation.Result is Delegate @delegate)
+                var (delegateFault, delegateResult) = observableDelegateExpression.Evaluation;
+                if (delegateResult is Delegate @delegate)
                     observableExpression = observer.GetObservableExpression(@delegate.Target is { } target ? Expression.Call(Expression.Constant(target), @delegate.Method, InvocationExpression.Arguments) : Expression.Call(@delegate.Method, InvocationExpression.Arguments), IsDeferringEvaluation);
+                else if (delegateFault is null)
+                    observableExpression = observer.GetObservableExpression(InvocationOfNoDelegate(expression.Type), IsDeferringEvaluation);
                 break;
         }
         if (observableExpression is not null && observableExpression.CanChange)
             observableExpressionSubscription = observableExpression.SubscribeDependent(this);
     }
+
+    /// <summary>
+    /// Yields a call of the Invoke method of a null delegate of the type specified with the arguments of this invocation, which evaluates them and shows the fault of one of them before that of there being no delegate, as the invocation compiled throws
+    /// </summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "The invocation this observes could only be made of a delegate type whose Invoke method was found the same way")]
+    MethodCallExpression InvocationOfNoDelegate(Type delegateType) =>
+        Expression.Call(Expression.Constant(null, delegateType), delegateType.GetMethod(nameof(Action.Invoke))!, InvocationExpression.Arguments);
 
     protected override bool DisposeCore()
     {
@@ -87,6 +97,16 @@ sealed class ObservableInvocationExpression(ExpressionObserver observer, Invocat
     {
         if (Volatile.Read(ref rebuilding) != 0 && Interlocked.Exchange(ref rebuilding, 0) is var rebuild and not 0 && !Rebuild(rebuild))
             return;
+        while (observableExpression is null && observableDelegateExpression is not null)
+        {
+            if (observableDelegateExpression.Evaluation.Fault is { } delegateFault)
+            {
+                Evaluation = (delegateFault, defaultResult);
+                observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, delegateFault, "{InvocationExpression} delegate is faulted: {Fault}", InvocationExpression, delegateFault);
+                return;
+            }
+            CreateObservableExpression();
+        }
         var (observableExpressionFault, observableExpressionResult) = observableExpression?.Evaluation ?? (null, null);
         if (observableExpressionFault is not null)
         {
