@@ -3,7 +3,8 @@
 /// <summary>
 /// Names the event a source is registered with, which is what a registration is shared by, because one object raising one event serves every subscription over it however many different properties those subscriptions name
 /// </summary>
-enum DirectSubscriptionRegistration
+enum DirectSubscriptionRegistration :
+    byte
 {
     CollectionChanged,
     DictionaryChanged,
@@ -22,7 +23,7 @@ class DirectSubscriptionAttachment
     {
         ForcesNotification = forcesNotification;
         Group = group;
-        Kind = kind;
+        this.kind = (byte)kind;
         Observation = observation;
         PropertyName = propertyName;
     }
@@ -38,12 +39,18 @@ class DirectSubscriptionAttachment
     /// </summary>
     internal readonly byte Group;
     internal volatile bool IsRemoved;
-    internal readonly DirectSubscriptionKind Kind;
+    readonly byte kind;
+    internal DirectSubscriptionKind Kind =>
+        (DirectSubscriptionKind)kind;
     internal volatile DirectSubscriptionAttachment? Next;
     /// <summary>
     /// The observation notified, which is let go of on detachment because an attachment whose handler a shared registration took over stays registered until the last subscription over its object leaves
     /// </summary>
     internal volatile DirectObservableExpression? Observation;
+    /// <summary>
+    /// Where the attachment comes among those of its source, each of which has a higher place than those attached before it, by which a change is told only to those there were as it was announced
+    /// </summary>
+    internal int Place;
     internal DirectSubscriptionAttachment? Previous;
     internal readonly string? PropertyName;
     /// <summary>
@@ -189,6 +196,10 @@ sealed class DirectSubscriptionSource
     /// </summary>
     readonly Delegate handler;
     DirectSubscriptionAttachment? lastAttachment;
+    /// <summary>
+    /// The place of the attachment attached last, whether or not it is still attached
+    /// </summary>
+    int lastPlace;
     readonly DirectSubscriptionRegistration registration;
     readonly object source;
 
@@ -236,13 +247,17 @@ sealed class DirectSubscriptionSource
     /// Tells every attachment listed ahead of the one specified that the source may have changed in every respect, as the handler a later attachment added is on at last, so that every observation which reads the refused object is evaluated once it is heard (13.3(d))
     /// </summary>
     internal void HeardAtLast(DirectSubscriptionAttachment? ahead) =>
-        NotifyAttachments(Volatile.Read(ref firstAttachment), null, false, ahead);
+        NotifyAttachments(Volatile.Read(ref lastPlace), Volatile.Read(ref firstAttachment), null, false, ahead);
 
     /// <remarks>
     /// The registry calls this only while holding its own lock, which is what makes the list safe to mutate without one of its own. The attachment learns it belongs here only once it is in the list, because the attachment whose handler this registration took over forwards to it from that moment, and a change forwarded before it was listed would not reach it
     /// </remarks>
     internal void Attach(DirectSubscriptionAttachment attachment)
     {
+        if (lastPlace == int.MaxValue)
+            PlaceAgain();
+        attachment.Place = lastPlace + 1;
+        Volatile.Write(ref lastPlace, attachment.Place);
         attachment.Previous = lastAttachment;
         if (lastAttachment is null)
             Volatile.Write(ref firstAttachment, attachment);
@@ -275,6 +290,17 @@ sealed class DirectSubscriptionSource
     }
 
     /// <summary>
+    /// Gives the attachments their places from the first again, once there is no higher place to give
+    /// </summary>
+    void PlaceAgain()
+    {
+        var place = 0;
+        for (var attachment = firstAttachment; attachment is not null; attachment = attachment.Next)
+            attachment.Place = ++place;
+        Volatile.Write(ref lastPlace, place);
+    }
+
+    /// <summary>
     /// Adds the handler to the source, which did not take it before
     /// </summary>
     internal void Register()
@@ -301,14 +327,14 @@ sealed class DirectSubscriptionSource
     }
 
     /// <summary>
-    /// Notifies every attachment from the one specified on which wants a change reported under the specified name, or every one where no name is specified, within one propagation; what notifying one throws keeps none of the others from being notified, and the first exception, before anything the end of the propagation throws, is thrown once every one has been
+    /// Notifies every attachment from the one specified to the last place specified, those attached since evaluating with what they read as they attach, which wants a change reported under the specified name, or every one where no name is specified, within one propagation; what notifying one throws keeps none of the others from being notified, and the first exception, before anything the end of the propagation throws, is thrown once every one has been
     /// </summary>
-    static void NotifyAttachments(DirectSubscriptionAttachment? current, string? reportedName, bool byName, DirectSubscriptionAttachment? ahead = null)
+    static void NotifyAttachments(int last, DirectSubscriptionAttachment? current, string? reportedName, bool byName, DirectSubscriptionAttachment? ahead = null)
     {
         using var call = OwedInterrupts.ThrowFree(current?.Observation, "a change of a source");
         var propagation = new PropagationScope(null);
         ExceptionDispatchInfo? thrown = null;
-        while (current is not null && !ReferenceEquals(current, ahead))
+        while (current is not null && current.Place <= last && !ReferenceEquals(current, ahead))
         {
             var following = current.Next;
             if (!byName || current.Wants(reportedName))
@@ -343,10 +369,10 @@ sealed class DirectSubscriptionSource
     }
 
     internal void SourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
-        NotifyAttachments(Volatile.Read(ref firstAttachment), null, false);
+        NotifyAttachments(Volatile.Read(ref lastPlace), Volatile.Read(ref firstAttachment), null, false);
 
     internal void SourceDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e) =>
-        NotifyAttachments(Volatile.Read(ref firstAttachment), null, false);
+        NotifyAttachments(Volatile.Read(ref lastPlace), Volatile.Read(ref firstAttachment), null, false);
 
     /// <remarks>
     /// The list is walked to the first attachment which wants the name before a propagation is entered, so that a change to a property nobody named begins no propagation, which is what a handler registered per property did by returning
@@ -354,11 +380,12 @@ sealed class DirectSubscriptionSource
     internal void SourcePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         var reportedName = e.PropertyName;
+        var last = Volatile.Read(ref lastPlace);
         var current = Volatile.Read(ref firstAttachment);
         while (current is not null && (current.IsRemoved || !current.Wants(reportedName)))
             current = current.Next;
         if (current is not null)
-            NotifyAttachments(current, reportedName, true);
+            NotifyAttachments(last, current, reportedName, true);
     }
 }
 

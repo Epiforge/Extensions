@@ -14,6 +14,12 @@ static class MadeInstance
         ReferenceEquals(x, y) || x is not null && y is not null && IsStructure(x) && x.GetType() == y.GetType() && Of(x.GetType()).HoldSame(x, y);
 
     /// <summary>
+    /// Determines whether two structures are of one type and each field of one holds the very reference, or the same value, the other's does, whatever their own equality says
+    /// </summary>
+    internal static bool IsCopy(object x, object y) =>
+        x.GetType() == y.GetType() && Of(x.GetType()).HoldSame(x, y);
+
+    /// <summary>
     /// Determines whether what an expression calls could hand back a structure which could be disposed of and which it was given: whether what it yields and any of its operands could each be one
     /// </summary>
     internal static bool CouldHandBack(Expression expression) =>

@@ -1029,14 +1029,14 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
 
     protected override void Evaluate()
     {
-        if (IdentityFaulted)
-            return;
         var moved = false;
         var owed = false;
         var repeats = 0;
         var interrupted = default(EvaluatingFor.Frame);
         while (true)
         {
+            if (IdentityFaulted)
+                return;
             try
             {
                 owed = false;
@@ -1080,14 +1080,14 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
     /// </summary>
     private protected void EvaluateComparing()
     {
-        if (IdentityFaulted)
-            return;
         var moved = false;
         var owed = false;
         var repeats = 0;
         var interrupted = default(EvaluatingFor.Frame);
         while (true)
         {
+            if (IdentityFaulted)
+                return;
             try
             {
                 owed = false;
@@ -1190,7 +1190,7 @@ class LinkingDirectObservableExpression<TArgument, TResult> :
         {
             var current = state[linkOffset + i];
             var attached = state[attachedLinkOffset + i];
-            if (ReferenceEquals(current, attached) || ReferenceEquals(current, Unresolved) || !ReferenceEquals(Interlocked.CompareExchange(ref state[attachedLinkOffset + i], current, attached), attached))
+            if (ReferenceEquals(current, attached) || ReferenceEquals(current, Unresolved) || current is ValueType && attached is ValueType && IsSameLink(current, attached, ref moved) || !ReferenceEquals(Interlocked.CompareExchange(ref state[attachedLinkOffset + i], current, attached), attached))
                 continue;
             var sites = evaluator.Sites!;
             var linkSites = evaluator.LinkSites;
@@ -1204,6 +1204,24 @@ class LinkingDirectObservableExpression<TArgument, TResult> :
             }
         }
         return moved;
+    }
+
+    /// <summary>
+    /// Determines whether a value of a value type is the link attached to, boxed afresh, which it is while it equals it and each of its fields holds the same, since an equality may leave out the very field its event is reached by; what its equality throws is held as the observation's fault, the link being left as it is and yet told of as moved, so that the evaluation under way does not put a value in place of the fault
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    bool IsSameLink(object current, object attached, ref bool moved)
+    {
+        try
+        {
+            return DirectSubscriptionRegistry.IdentityEquals(current, attached) && MadeInstance.IsCopy(current, attached);
+        }
+        catch (SourceIdentityException identityThrew)
+        {
+            HoldIdentityFault(identityThrew.InnerException!);
+            moved = true;
+            return true;
+        }
     }
 
     private protected override void MarkLinksUnreached() =>
