@@ -129,11 +129,11 @@ static class TurnWaits
     }
 
     /// <summary>
-    /// Determines whether what waits for the object specified may be waiting for the calling thread: one with its lock, one the context specified is current on, or one with a context which last did the library's work for the object, or may be the first to, unless it is the thread pool's, whose threads serve every context
+    /// Determines whether what waits for the object specified may be waiting for the calling thread: one with its lock, one doing work of the library the context specified was given to run, one the context specified is current on, or one with a context which last did the library's work for the object, or may be the first to, unless it is the thread pool's, whose threads serve every context
     /// </summary>
     static bool MayBeCallingThread(object synchronizer, bool isLock)
     {
-        if (Monitor.IsEntered(synchronizer))
+        if (Monitor.IsEntered(synchronizer) || synchronizer is SynchronizationContext context && ContextWork.IsWithin(context))
             return true;
         if (isLock || SynchronizationContext.Current is not { } current)
             return false;

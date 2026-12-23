@@ -1244,7 +1244,7 @@ abstract class ObservableQuery :
     /// </summary>
     private protected T ReadOnContext<T>(SynchronizationContext synchronizationContext, Func<T> read)
     {
-        if (HoldsOwnChanges || synchronizationContext == SynchronizationContext.Current)
+        if (HoldsOwnChanges || ContextWork.IsOn(synchronizationContext))
             return read();
         return SendToContext(synchronizationContext, read);
     }
@@ -1255,6 +1255,7 @@ abstract class ObservableQuery :
         using var waiting = TurnWaits.BeginOutside(synchronizationContext);
         return synchronizationContext.Send(() =>
         {
+            using var work = ContextWork.Begin(synchronizationContext);
             if (Thread.CurrentThread == reader)
             {
                 TurnWaits.ArrivesWhereSent(synchronizationContext);
@@ -1272,7 +1273,7 @@ abstract class ObservableQuery :
     /// </summary>
     private protected void ReadOnContext(SynchronizationContext synchronizationContext, Action read)
     {
-        if (HoldsOwnChanges || synchronizationContext == SynchronizationContext.Current)
+        if (HoldsOwnChanges || ContextWork.IsOn(synchronizationContext))
             read();
         else
             SendToContext(synchronizationContext, read);
@@ -1284,6 +1285,7 @@ abstract class ObservableQuery :
         using var waiting = TurnWaits.BeginOutside(synchronizationContext);
         synchronizationContext.Send(() =>
         {
+            using var work = ContextWork.Begin(synchronizationContext);
             if (Thread.CurrentThread == reader)
             {
                 TurnWaits.ArrivesWhereSent(synchronizationContext);
@@ -1306,6 +1308,15 @@ abstract class ObservableQuery :
     {
         if (!OwedInterrupts.HandedOff(work, static work => work(), true, this))
             Report(new InvalidOperationException(HandedOffGivenUp), ObserverFaultKind.LibraryDefect);
+    }
+
+    /// <summary>
+    /// Does work of this query's which the specified context was given to run, as <see cref="HandedOff(Action)"/> does
+    /// </summary>
+    private protected void HandedOff(SynchronizationContext synchronizationContext, Action work)
+    {
+        using var contextWork = ContextWork.Begin(synchronizationContext);
+        HandedOff(work);
     }
 
     /// <summary>

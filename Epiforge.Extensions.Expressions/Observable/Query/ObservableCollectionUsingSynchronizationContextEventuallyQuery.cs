@@ -235,7 +235,7 @@ sealed class ObservableCollectionUsingSynchronizationContextEventuallyQuery<TEle
     {
         try
         {
-            SynchronizationContext.Post(drainCallback ??= _ => HandedOff(drainAction ??= Drain), null);
+            SynchronizationContext.Post(drainCallback ??= _ => HandedOff(SynchronizationContext, drainAction ??= Drain), null);
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
@@ -268,7 +268,7 @@ sealed class ObservableCollectionUsingSynchronizationContextEventuallyQuery<TEle
             return;
         try
         {
-            SynchronizationContext.Post(applyOperationFaultCallback ??= _ => HandedOff(applyOperationFaultAction ??= () =>
+            SynchronizationContext.Post(applyOperationFaultCallback ??= _ => HandedOff(SynchronizationContext, applyOperationFaultAction ??= () =>
             {
                 using var changeHold = HoldOwnChanges();
                 if (recovered == Volatile.Read(ref defects))

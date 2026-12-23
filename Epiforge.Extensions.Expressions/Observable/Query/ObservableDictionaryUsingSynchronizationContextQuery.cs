@@ -208,7 +208,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
     /// Yields the one delegate this query sends to the context for applying its pending changes there, as work of the library's own on a thread it was handed
     /// </summary>
     Action ApplyPendingChangesHandedOffAction =>
-        applyPendingChangesHandedOffAction ??= () => HandedOff(ApplyPendingChangesAction);
+        applyPendingChangesHandedOffAction ??= () => HandedOff(SynchronizationContext, ApplyPendingChangesAction);
 
     /// <summary>
     /// Yields the one delegate this query defers for sending its pending changes to the context to be applied, since a lambda capturing the query converts to a new delegate each time it is reached, which is once for every change of the source
@@ -224,7 +224,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
         try
         {
             using var waiting = TurnWaits.BeginOutside(SynchronizationContext);
-            SynchronizationContext.Send(ApplyPendingChangesHandedOffAction);
+            ContextWork.Send(SynchronizationContext, ApplyPendingChangesHandedOffAction);
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
@@ -269,7 +269,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
                 try
                 {
                     using var waiting = TurnWaits.BeginOutside(SynchronizationContext);
-                    SynchronizationContext.Send(() => HandedOff(applyOperationFault));
+                    ContextWork.Send(SynchronizationContext, () => HandedOff(SynchronizationContext, applyOperationFault));
                 }
                 catch (Exception ex) when (ex is not ThreadAbortException)
                 {
