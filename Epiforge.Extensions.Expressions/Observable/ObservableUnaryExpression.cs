@@ -92,22 +92,12 @@ sealed class ObservableUnaryExpression(ExpressionObserver observer, UnaryExpress
 
     protected override void OnInitialization()
     {
-        try
-        {
-            operand = observer.GetObservableExpression(UnaryExpression.Operand, IsDeferringEvaluation);
-            if (operand.CanChange)
-                operandSubscription = operand.SubscribeDependent(this);
-            method = UnaryExpression.Method;
-            @delegate = implementations.GetOrAdd(new(UnaryExpression.NodeType, UnaryExpression.Operand.Type, UnaryExpression.Type, UnaryExpression.Method), ImplementationsValueFactory);
-            EvaluateIfNotDeferred();
-        }
-        catch (Exception ex)
-        {
-            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
-            DisposeValueIfNecessaryAndPossible();
-            ReleaseOperand(operand, operandSubscription, ref thrown);
-            thrown?.Throw();
-        }
+        operand = observer.GetObservableExpression(UnaryExpression.Operand, IsDeferringEvaluation);
+        if (operand.CanChange)
+            operandSubscription = operand.SubscribeDependent(this);
+        method = UnaryExpression.Method;
+        @delegate = implementations.GetOrAdd(new(UnaryExpression.NodeType, UnaryExpression.Operand.Type, UnaryExpression.Type, UnaryExpression.Method), ImplementationsValueFactory);
+        EvaluateIfNotDeferred();
     }
 
     void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency) =>

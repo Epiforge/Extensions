@@ -73,20 +73,11 @@ sealed class ObservableTypeBinaryExpression(ExpressionObserver observer, TypeBin
 
     protected override void OnInitialization()
     {
-        try
-        {
-            expression = observer.GetObservableExpression(TypeBinaryExpression.Expression, IsDeferringEvaluation);
-            if (expression.CanChange)
-                expressionSubscription = expression.SubscribeDependent(this);
-            typeOperand = TypeBinaryExpression.TypeOperand;
-            @delegate = delegates.GetOrAdd(typeOperand, CreateDelegate);
-            EvaluateIfNotDeferred();
-        }
-        catch (Exception ex)
-        {
-            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
-            ReleaseOperand(expression, expressionSubscription, ref thrown);
-            thrown?.Throw();
-        }
+        expression = observer.GetObservableExpression(TypeBinaryExpression.Expression, IsDeferringEvaluation);
+        if (expression.CanChange)
+            expressionSubscription = expression.SubscribeDependent(this);
+        typeOperand = TypeBinaryExpression.TypeOperand;
+        @delegate = delegates.GetOrAdd(typeOperand, CreateDelegate);
+        EvaluateIfNotDeferred();
     }
 }

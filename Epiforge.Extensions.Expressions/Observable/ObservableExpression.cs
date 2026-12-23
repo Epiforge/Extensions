@@ -417,6 +417,25 @@ abstract class ObservableExpression :
     }
 
     /// <summary>
+    /// Lets go of building as <see cref="Abandon"/> does where what building threw is on its way out, which nothing thrown here may take the place of: what taking a value threw meanwhile, and what letting go throws, is reported
+    /// </summary>
+    void AbandonKeepingWhatThrew()
+    {
+        ExceptionDispatchInfo? kept = null;
+        TakeKept(ref kept);
+        if (kept is not null)
+            ReportOrLog(kept.SourceException);
+        try
+        {
+            Abandon();
+        }
+        catch (Exception ex) when (ex is not ThreadAbortException)
+        {
+            ReportOrLog(ex);
+        }
+    }
+
+    /// <summary>
     /// Evaluates for the node itself rather than for something announcing to it, which while the node is being built on this thread means evaluating now
     /// </summary>
     void EvaluateAsOwner()
@@ -593,14 +612,23 @@ abstract class ObservableExpression :
     }
 
     /// <summary>
-    /// Keeps an exception in the place specified where none is kept there, and otherwise reports it as <see cref="ReportsHousekeeping(Exception)"/> does, so that past the first one kept to be thrown, none is lost where anything takes reports (R2-4)
+    /// Reports an exception as <see cref="ReportsHousekeeping(Exception)"/> does, and writes it to the observer's logger where nothing takes the report, or where only the consumer's observation being built could, which may never come to be
+    /// </summary>
+    void ReportOrLog(Exception exception)
+    {
+        if (!ReportsHousekeeping(exception) || BuildingFor.Current is ConsumerBuildReports)
+            observer.TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, exception, "{Expression} threw while something else it or its building threw was on its way out", this);
+    }
+
+    /// <summary>
+    /// Keeps an exception in the place specified where none is kept there, and otherwise reports it as <see cref="ReportsHousekeeping(Exception)"/> does, so that past the first one kept to be thrown, none is lost where anything takes reports (R2-4), nor without a trace in the observer's log where nothing does
     /// </summary>
     private protected void Keep(ref ExceptionDispatchInfo? thrown, Exception exception)
     {
         if (thrown is null)
             thrown = ExceptionDispatchInfo.Capture(exception);
         else
-            ReportsHousekeeping(exception);
+            ReportOrLog(exception);
     }
 
     /// <summary>
@@ -611,7 +639,7 @@ abstract class ObservableExpression :
         if (thrown is null)
             thrown = captured;
         else
-            ReportsHousekeeping(captured.SourceException);
+            ReportOrLog(captured.SourceException);
     }
 
     /// <summary>
@@ -729,16 +757,16 @@ abstract class ObservableExpression :
         using var reports = new ObserverReports(observer.Engine.Values);
         var owner = Environment.CurrentManagedThreadId << ownerShift;
         Volatile.Write(ref evaluating, owner | initializing);
+        var isBuilt = false;
         try
         {
             OnInitialization();
+            isBuilt = true;
         }
-        catch
+        finally
         {
-            ExceptionDispatchInfo? discarded = null;
-            TakeKept(ref discarded);
-            Abandon();
-            throw;
+            if (!isBuilt)
+                AbandonKeepingWhatThrew();
         }
         ExceptionDispatchInfo? thrown = null;
         TakeKept(ref thrown);
@@ -954,6 +982,21 @@ abstract class ObservableExpression :
         }
         using (ObservedLock.Enter(access, this, LockKind.Access))
             Dispose();
+    }
+
+    /// <summary>
+    /// Releases the one observation of a node whose building threw, tearing down what it built, while what building threw is on its way out, which nothing thrown here may take the place of: it is reported, and written to the observer's logger where nothing would tell of it
+    /// </summary>
+    internal void ReleaseUnbuilt()
+    {
+        try
+        {
+            Release();
+        }
+        catch (Exception ex) when (ex is not ThreadAbortException)
+        {
+            ReportOrLog(ex);
+        }
     }
 
     internal void UnsubscribeDependent(ObservableExpressionSubscription subscription)

@@ -104,36 +104,25 @@ class ObservableBinaryExpression(ExpressionObserver observer, BinaryExpression b
 
     protected override void OnInitialization()
     {
-        try
+        var binaryExpression = BinaryExpression;
+        left = observer.GetObservableExpression(binaryExpression.Left, IsDeferringEvaluation);
+        if (left.CanChange)
+            leftSubscription = left.SubscribeDependent(this);
+        switch (Expression.NodeType)
         {
-            var binaryExpression = BinaryExpression;
-            left = observer.GetObservableExpression(binaryExpression.Left, IsDeferringEvaluation);
-            if (left.CanChange)
-                leftSubscription = left.SubscribeDependent(this);
-            switch (Expression.NodeType)
-            {
-                case ExpressionType.Coalesce:
-                case ExpressionType.AndAlso or ExpressionType.OrElse when Expression.Type == typeof(bool):
-                    right = observer.GetObservableExpression(binaryExpression.Right, true);
-                    break;
-                default:
-                    right = observer.GetObservableExpression(binaryExpression.Right, IsDeferringEvaluation);
-                    @delegate = implementations.GetOrAdd(new ImplementationsKey(binaryExpression.NodeType, binaryExpression.Left.Type, binaryExpression.Right.Type, binaryExpression.Type, binaryExpression.IsLiftedToNull, binaryExpression.Method), ImplementationsValueFactory);
-                    break;
-            }
-            if (right.CanChange)
-                rightSubscription = right.SubscribeDependent(this);
-            if (Expression.NodeType is not ExpressionType.Coalesce)
-                EvaluateIfNotDeferred();
+            case ExpressionType.Coalesce:
+            case ExpressionType.AndAlso or ExpressionType.OrElse when Expression.Type == typeof(bool):
+                right = observer.GetObservableExpression(binaryExpression.Right, true);
+                break;
+            default:
+                right = observer.GetObservableExpression(binaryExpression.Right, IsDeferringEvaluation);
+                @delegate = implementations.GetOrAdd(new ImplementationsKey(binaryExpression.NodeType, binaryExpression.Left.Type, binaryExpression.Right.Type, binaryExpression.Type, binaryExpression.IsLiftedToNull, binaryExpression.Method), ImplementationsValueFactory);
+                break;
         }
-        catch (Exception ex)
-        {
-            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
-            DisposeValueIfNecessaryAndPossible();
-            ReleaseOperand(left, leftSubscription, ref thrown);
-            ReleaseOperand(right, rightSubscription, ref thrown);
-            thrown?.Throw();
-        }
+        if (right.CanChange)
+            rightSubscription = right.SubscribeDependent(this);
+        if (Expression.NodeType is not ExpressionType.Coalesce)
+            EvaluateIfNotDeferred();
     }
 
     void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency) =>

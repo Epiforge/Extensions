@@ -35,8 +35,7 @@ sealed class ObservableConstantExpression(ExpressionObserver observer, ConstantE
     {
         var value = ConstantExpression.Value;
         Evaluation = (null, value);
-        valueNotifies = observer.ConstantExpressionsListenForDictionaryChanged && value is INotifyDictionaryChanged || observer.ConstantExpressionsListenForCollectionChanged && value is INotifyCollectionChanged;
-        if (!valueNotifies)
+        if (!(observer.ConstantExpressionsListenForDictionaryChanged && value is INotifyDictionaryChanged || observer.ConstantExpressionsListenForCollectionChanged && value is INotifyCollectionChanged))
             return;
         try
         {
@@ -46,11 +45,7 @@ sealed class ObservableConstantExpression(ExpressionObserver observer, ConstantE
         {
             observer.Owed.Owe(this, HearAgain);
         }
-        catch
-        {
-            valueNotifies = false;
-            throw;
-        }
+        valueNotifies = true;
         if (observer.IsThreadSafe)
             Interlocked.MemoryBarrier();
     }

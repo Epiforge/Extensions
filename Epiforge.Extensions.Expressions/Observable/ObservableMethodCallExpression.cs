@@ -83,40 +83,28 @@ sealed class ObservableMethodCallExpression(ExpressionObserver observer, MethodC
 
     protected override void OnInitialization()
     {
-        var argumentsList = new List<ObservableExpression>();
-        try
+        method = MethodCallExpression.Method;
+        methodInvoker = method.GetFastInvoker();
+        if (MethodCallExpression.Object is { } methodCallExpressionObject)
         {
-            method = MethodCallExpression.Method;
-            methodInvoker = method.GetFastInvoker();
-            if (MethodCallExpression.Object is { } methodCallExpressionObject)
-            {
-                @object = observer.GetObservableExpression(methodCallExpressionObject, IsDeferringEvaluation);
-                if (@object.CanChange)
-                    objectSubscription = @object.SubscribeDependent(this);
-            }
-            var methodCallExpressionArguments = MethodCallExpression.Arguments;
-            ObservableExpressionSubscription?[] subscriptions = methodCallExpressionArguments.Count == 0 ? [] : new ObservableExpressionSubscription?[methodCallExpressionArguments.Count];
-            argumentSubscriptions = subscriptions;
-            for (int i = 0, ii = methodCallExpressionArguments.Count; i < ii; ++i)
-            {
-                var methodCallExpressionArgument = methodCallExpressionArguments[i];
-                var argument = observer.GetObservableExpression(methodCallExpressionArgument, IsDeferringEvaluation);
-                if (argument.CanChange)
-                    subscriptions[i] = argument.SubscribeDependent(this);
-                argumentsList.Add(argument);
-            }
-            arguments = argumentsList.AsReadOnly();
-            EvaluateIfNotDeferred();
+            @object = observer.GetObservableExpression(methodCallExpressionObject, IsDeferringEvaluation);
+            if (@object.CanChange)
+                objectSubscription = @object.SubscribeDependent(this);
         }
-        catch (Exception ex)
+        var methodCallExpressionArguments = MethodCallExpression.Arguments;
+        ObservableExpressionSubscription?[] subscriptions = methodCallExpressionArguments.Count == 0 ? [] : new ObservableExpressionSubscription?[methodCallExpressionArguments.Count];
+        argumentSubscriptions = subscriptions;
+        var argumentsList = new List<ObservableExpression>(methodCallExpressionArguments.Count);
+        arguments = argumentsList.AsReadOnly();
+        for (int i = 0, ii = methodCallExpressionArguments.Count; i < ii; ++i)
         {
-            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
-            DisposeValueIfNecessaryAndPossible();
-            ReleaseOperand(@object, objectSubscription, ref thrown);
-            for (int i = 0, ii = argumentsList.Count; i < ii; ++i)
-                ReleaseOperand(argumentsList[i], argumentSubscriptions?[i], ref thrown);
-            thrown?.Throw();
+            var methodCallExpressionArgument = methodCallExpressionArguments[i];
+            var argument = observer.GetObservableExpression(methodCallExpressionArgument, IsDeferringEvaluation);
+            argumentsList.Add(argument);
+            if (argument.CanChange)
+                subscriptions[i] = argument.SubscribeDependent(this);
         }
+        EvaluateIfNotDeferred();
     }
 
     void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency) =>

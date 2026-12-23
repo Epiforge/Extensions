@@ -82,33 +82,22 @@ sealed class ObservableNewExpression(ExpressionObserver observer, NewExpression 
 
     protected override void OnInitialization()
     {
-        var argumentsList = new List<ObservableExpression>();
-        try
+        constructor = NewExpression.Constructor;
+        constructorInvoker = constructor?.GetFastInvoker();
+        var newExpressionArguments = NewExpression.Arguments;
+        ObservableExpressionSubscription?[] subscriptions = newExpressionArguments.Count == 0 ? [] : new ObservableExpressionSubscription?[newExpressionArguments.Count];
+        argumentSubscriptions = subscriptions;
+        var argumentsList = new List<ObservableExpression>(newExpressionArguments.Count);
+        arguments = argumentsList.AsReadOnly();
+        for (int i = 0, ii = newExpressionArguments.Count; i < ii; ++i)
         {
-            constructor = NewExpression.Constructor;
-            constructorInvoker = constructor?.GetFastInvoker();
-            var newExpressionArguments = NewExpression.Arguments;
-            ObservableExpressionSubscription?[] subscriptions = newExpressionArguments.Count == 0 ? [] : new ObservableExpressionSubscription?[newExpressionArguments.Count];
-            argumentSubscriptions = subscriptions;
-            for (int i = 0, ii = newExpressionArguments.Count; i < ii; ++i)
-            {
-                var newExpressionArgument = newExpressionArguments[i];
-                var argument = observer.GetObservableExpression(newExpressionArgument, IsDeferringEvaluation);
-                if (argument.CanChange)
-                    subscriptions[i] = argument.SubscribeDependent(this);
-                argumentsList.Add(argument);
-            }
-            arguments = argumentsList.AsReadOnly();
-            constructorParameterTypes = new(arguments.Select(arguments => arguments.Expression.Type));
-            EvaluateIfNotDeferred();
+            var newExpressionArgument = newExpressionArguments[i];
+            var argument = observer.GetObservableExpression(newExpressionArgument, IsDeferringEvaluation);
+            argumentsList.Add(argument);
+            if (argument.CanChange)
+                subscriptions[i] = argument.SubscribeDependent(this);
         }
-        catch (Exception ex)
-        {
-            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
-            DisposeValueIfNecessaryAndPossible();
-            for (int i = 0, ii = argumentsList.Count; i < ii; ++i)
-                ReleaseOperand(argumentsList[i], argumentSubscriptions?[i], ref thrown);
-            thrown?.Throw();
-        }
+        constructorParameterTypes = new(arguments.Select(arguments => arguments.Expression.Type));
+        EvaluateIfNotDeferred();
     }
 }

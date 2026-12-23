@@ -121,29 +121,20 @@ sealed class ObservableMemberInitExpression(ExpressionObserver observer, MemberI
     protected override void OnInitialization()
     {
         ThrowIfUnobservable(MemberInitExpression);
-        var memberAssignments = new List<(ObservableExpression Expression, MemberInfo Member, ObservableExpressionSubscription? Subscription)>();
-        try
+        newObservableExpression = (ObservableNewExpression)observer.GetObservableExpression(MemberInitExpression.NewExpression, IsDeferringEvaluation);
+        if (newObservableExpression.CanChange)
+            newObservableExpressionSubscription = newObservableExpression.SubscribeDependent(this);
+        var bindings = MemberInitExpression.Bindings;
+        var memberAssignments = new (ObservableExpression Expression, MemberInfo Member, ObservableExpressionSubscription? Subscription)[bindings.Count];
+        this.memberAssignments = memberAssignments;
+        for (int i = 0, ii = bindings.Count; i < ii; ++i)
         {
-            newObservableExpression = (ObservableNewExpression)observer.GetObservableExpression(MemberInitExpression.NewExpression, IsDeferringEvaluation);
-            if (newObservableExpression.CanChange)
-                newObservableExpressionSubscription = newObservableExpression.SubscribeDependent(this);
-            var bindings = MemberInitExpression.Bindings;
-            for (int i = 0, ii = bindings.Count; i < ii; ++i)
-            {
-                var memberAssignmentBinding = (MemberAssignment)bindings[i];
-                var memberAssignmentObservableExpression = observer.GetObservableExpression(memberAssignmentBinding.Expression, IsDeferringEvaluation);
-                memberAssignments.Add((memberAssignmentObservableExpression, memberAssignmentBinding.Member, memberAssignmentObservableExpression.CanChange ? memberAssignmentObservableExpression.SubscribeDependent(this) : null));
-            }
-            this.memberAssignments = memberAssignments.ToArray();
-            EvaluateIfNotDeferred();
+            var memberAssignmentBinding = (MemberAssignment)bindings[i];
+            var memberAssignmentObservableExpression = observer.GetObservableExpression(memberAssignmentBinding.Expression, IsDeferringEvaluation);
+            memberAssignments[i] = (memberAssignmentObservableExpression, memberAssignmentBinding.Member, null);
+            if (memberAssignmentObservableExpression.CanChange)
+                memberAssignments[i].Subscription = memberAssignmentObservableExpression.SubscribeDependent(this);
         }
-        catch (Exception ex)
-        {
-            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
-            ReleaseOperand(newObservableExpression, newObservableExpressionSubscription, ref thrown);
-            for (int i = 0, ii = memberAssignments.Count; i < ii; ++i)
-                ReleaseOperand(memberAssignments[i].Expression, memberAssignments[i].Subscription, ref thrown);
-            thrown?.Throw();
-        }
+        EvaluateIfNotDeferred();
     }
 }

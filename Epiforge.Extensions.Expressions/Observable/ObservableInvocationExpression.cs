@@ -148,36 +148,24 @@ sealed class ObservableInvocationExpression(ExpressionObserver observer, Invocat
     protected override void OnInitialization()
     {
         ThrowIfUnobservable(InvocationExpression);
-        var observableArgumentsList = new List<ObservableExpression>();
-        try
+        if (InvocationExpression.Expression is LambdaExpression)
         {
-            if (InvocationExpression.Expression is LambdaExpression)
+            var invocationExpressionArguments = InvocationExpression.Arguments;
+            ObservableExpressionSubscription?[] subscriptions = invocationExpressionArguments.Count == 0 ? [] : new ObservableExpressionSubscription?[invocationExpressionArguments.Count];
+            observableArgumentSubscriptions = subscriptions;
+            var observableArgumentsList = new List<ObservableExpression>(invocationExpressionArguments.Count);
+            observableArguments = observableArgumentsList;
+            for (int i = 0, ii = invocationExpressionArguments.Count; i < ii; ++i)
             {
-                var invocationExpressionArguments = InvocationExpression.Arguments;
-                ObservableExpressionSubscription?[] subscriptions = invocationExpressionArguments.Count == 0 ? [] : new ObservableExpressionSubscription?[invocationExpressionArguments.Count];
-                observableArgumentSubscriptions = subscriptions;
-                for (int i = 0, ii = invocationExpressionArguments.Count; i < ii; ++i)
-                {
-                    var invocationExpressionArgument = invocationExpressionArguments[i];
-                    observableArgumentsList.Add(observer.GetObservableExpression(invocationExpressionArgument, IsDeferringEvaluation));
-                }
-                observableArguments = [..observableArgumentsList];
-                for (int i = 0, ii = observableArgumentsList.Count; i < ii; ++i)
-                    if (observableArgumentsList[i] is { CanChange: true } observableArgument)
-                        subscriptions[i] = observableArgument.SubscribeDependent(this);
+                var invocationExpressionArgument = invocationExpressionArguments[i];
+                observableArgumentsList.Add(observer.GetObservableExpression(invocationExpressionArgument, IsDeferringEvaluation));
             }
-            if (observableArguments is not { } faultCheckedArguments || FirstFault(faultCheckedArguments) is null)
-                CreateObservableExpression();
-            EvaluateIfNotDeferred();
-        }
-        catch (Exception ex)
-        {
-            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
-            ReleaseOperand(observableExpression, observableExpressionSubscription, ref thrown);
-            ReleaseOperand(observableDelegateExpression, observableDelegateExpressionSubscription, ref thrown);
             for (int i = 0, ii = observableArgumentsList.Count; i < ii; ++i)
-                ReleaseOperand(observableArgumentsList[i], observableArgumentSubscriptions?[i], ref thrown);
-            thrown?.Throw();
+                if (observableArgumentsList[i] is { CanChange: true } observableArgument)
+                    subscriptions[i] = observableArgument.SubscribeDependent(this);
         }
+        if (observableArguments is not { } faultCheckedArguments || FirstFault(faultCheckedArguments) is null)
+            CreateObservableExpression();
+        EvaluateIfNotDeferred();
     }
 }

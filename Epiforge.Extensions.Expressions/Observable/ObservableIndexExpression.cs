@@ -4,7 +4,7 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
     ObservableExpression(observer, indexExpression, deferEvaluation),
     IObservableExpressionDependent
 {
-    EquatableList<ObservableExpression>? arguments;
+    ReadOnlyCollection<ObservableExpression>? arguments;
     ObservableExpressionSubscription?[]? argumentSubscriptions;
     /// <summary>
     /// The name by which .NET announces that an indexer changed, which is the indexer's own name followed by empty brackets and not the name alone
@@ -186,40 +186,27 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
 
     protected override void OnInitialization()
     {
-        var argumentsList = new List<ObservableExpression>();
-        try
+        indexer = IndexExpression.Indexer;
+        getMethod = indexer!.GetMethod;
+        getMethodInvoker = getMethod?.GetFastInvoker();
+        conventionalIndexerName = indexer.Name + "[]";
+        @object = observer.GetObservableExpression(IndexExpression.Object!, IsDeferringEvaluation);
+        if (@object.CanChange)
+            objectSubscription = @object.SubscribeDependent(this);
+        var indexedExpressionArguments = IndexExpression.Arguments;
+        var subscriptions = new ObservableExpressionSubscription?[indexedExpressionArguments.Count];
+        argumentSubscriptions = subscriptions;
+        var argumentsList = new List<ObservableExpression>(indexedExpressionArguments.Count);
+        arguments = argumentsList.AsReadOnly();
+        for (var i = 0; i < indexedExpressionArguments.Count; ++i)
         {
-            indexer = IndexExpression.Indexer;
-            getMethod = indexer!.GetMethod;
-            getMethodInvoker = getMethod?.GetFastInvoker();
-            conventionalIndexerName = indexer.Name + "[]";
-            @object = observer.GetObservableExpression(IndexExpression.Object!, IsDeferringEvaluation);
-            if (@object.CanChange)
-                objectSubscription = @object.SubscribeDependent(this);
-            var indexedExpressionArguments = IndexExpression.Arguments;
-            var subscriptions = new ObservableExpressionSubscription?[indexedExpressionArguments.Count];
-            argumentSubscriptions = subscriptions;
-            for (var i = 0; i < indexedExpressionArguments.Count; ++i)
-            {
-                var indexExpressionArgument = indexedExpressionArguments[i];
-                var argument = observer.GetObservableExpression(indexExpressionArgument, IsDeferringEvaluation);
-                if (argument.CanChange)
-                    subscriptions[i] = argument.SubscribeDependent(this);
-                argumentsList.Add(argument);
-            }
-            arguments = new EquatableList<ObservableExpression>(argumentsList);
-            EvaluateIfNotDeferred();
+            var indexExpressionArgument = indexedExpressionArguments[i];
+            var argument = observer.GetObservableExpression(indexExpressionArgument, IsDeferringEvaluation);
+            argumentsList.Add(argument);
+            if (argument.CanChange)
+                subscriptions[i] = argument.SubscribeDependent(this);
         }
-        catch (Exception ex)
-        {
-            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
-            DisposeValueIfNecessaryAndPossible();
-            UnsubscribeFromObjectValueNotifications();
-            ReleaseOperand(@object, objectSubscription, ref thrown);
-            for (int i = 0, ii = argumentsList.Count; i < ii; ++i)
-                ReleaseOperand(argumentsList[i], argumentSubscriptions?[i], ref thrown);
-            thrown?.Throw();
-        }
+        EvaluateIfNotDeferred();
     }
 
     void SubscribeToObjectValueNotifications()

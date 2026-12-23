@@ -833,14 +833,16 @@ public class ExpressionObserver :
     static void Build(ObservableExpression observableExpression)
     {
         observableExpression.Observations = 1;
+        var isBuilt = false;
         try
         {
             observableExpression.Initialize();
+            isBuilt = true;
         }
-        catch
+        finally
         {
-            observableExpression.Release();
-            throw;
+            if (!isBuilt)
+                observableExpression.ReleaseUnbuilt();
         }
     }
 

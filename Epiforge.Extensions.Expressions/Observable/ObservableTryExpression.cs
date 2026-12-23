@@ -78,28 +78,20 @@ sealed class ObservableTryExpression(ExpressionObserver observer, TryExpression 
 
     protected override void OnInitialization()
     {
-        try
-        {
-            var tryExpression = TryExpression;
-            body = observer.GetObservableExpression(tryExpression.Body, IsDeferringEvaluation);
-            var catchBlocks = tryExpression.Handlers;
-            handlers = new ObservableExpression?[catchBlocks.Count];
-            handlerSubscriptions = new ObservableExpressionSubscription?[catchBlocks.Count];
-            for (int i = 0, ii = catchBlocks.Count; i < ii; ++i)
-                if (!ExpressionObserver.IsRethrow(catchBlocks[i].Body))
-                    handlers[i] = observer.GetObservableExpression(catchBlocks[i].Body, true);
-            if (body.CanChange)
-                bodySubscription = body.SubscribeDependent(this);
-            for (int i = 0, ii = handlers.Length; i < ii; ++i)
-                if (handlers[i] is { CanChange: true } handler)
-                    handlerSubscriptions[i] = handler.SubscribeDependent(this);
-            EvaluateIfNotDeferred();
-        }
-        catch (Exception ex)
-        {
-            DisposeOperands();
-            ExceptionDispatchInfo.Capture(ex).Throw();
-        }
+        var tryExpression = TryExpression;
+        body = observer.GetObservableExpression(tryExpression.Body, IsDeferringEvaluation);
+        var catchBlocks = tryExpression.Handlers;
+        handlers = new ObservableExpression?[catchBlocks.Count];
+        handlerSubscriptions = new ObservableExpressionSubscription?[catchBlocks.Count];
+        for (int i = 0, ii = catchBlocks.Count; i < ii; ++i)
+            if (!ExpressionObserver.IsRethrow(catchBlocks[i].Body))
+                handlers[i] = observer.GetObservableExpression(catchBlocks[i].Body, true);
+        if (body.CanChange)
+            bodySubscription = body.SubscribeDependent(this);
+        for (int i = 0, ii = handlers.Length; i < ii; ++i)
+            if (handlers[i] is { CanChange: true } handler)
+                handlerSubscriptions[i] = handler.SubscribeDependent(this);
+        EvaluateIfNotDeferred();
     }
 
     void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency) =>

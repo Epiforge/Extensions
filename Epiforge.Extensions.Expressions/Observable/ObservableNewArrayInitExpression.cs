@@ -58,30 +58,20 @@ sealed class ObservableNewArrayInitExpression(ExpressionObserver observer, NewAr
 
     protected override void OnInitialization()
     {
-        var initializersList = new List<ObservableExpression>();
-        try
+        elementType = NewArrayExpression.Type.GetElementType();
+        var newArrayExpressionInitializers = NewArrayExpression.Expressions;
+        var subscriptions = new ObservableExpressionSubscription?[newArrayExpressionInitializers.Count];
+        initializerSubscriptions = subscriptions;
+        var initializersList = new List<ObservableExpression>(newArrayExpressionInitializers.Count);
+        initializers = initializersList.AsReadOnly();
+        for (int i = 0, ii = newArrayExpressionInitializers.Count; i < ii; ++i)
         {
-            elementType = NewArrayExpression.Type.GetElementType();
-            var newArrayExpressionInitializers = NewArrayExpression.Expressions;
-            var subscriptions = new ObservableExpressionSubscription?[newArrayExpressionInitializers.Count];
-            initializerSubscriptions = subscriptions;
-            for (int i = 0, ii = newArrayExpressionInitializers.Count; i < ii; ++i)
-            {
-                var newArrayExpressionInitializer = newArrayExpressionInitializers[i];
-                var initializer = observer.GetObservableExpression(newArrayExpressionInitializer, IsDeferringEvaluation);
-                if (initializer.CanChange)
-                    subscriptions[i] = initializer.SubscribeDependent(this);
-                initializersList.Add(initializer);
-            }
-            initializers = initializersList.AsReadOnly();
-            EvaluateIfNotDeferred();
+            var newArrayExpressionInitializer = newArrayExpressionInitializers[i];
+            var initializer = observer.GetObservableExpression(newArrayExpressionInitializer, IsDeferringEvaluation);
+            initializersList.Add(initializer);
+            if (initializer.CanChange)
+                subscriptions[i] = initializer.SubscribeDependent(this);
         }
-        catch (Exception ex)
-        {
-            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
-            for (int i = 0, ii = initializersList.Count; i < ii; ++i)
-                ReleaseOperand(initializersList[i], initializerSubscriptions?[i], ref thrown);
-            thrown?.Throw();
-        }   
+        EvaluateIfNotDeferred();
     }
 }

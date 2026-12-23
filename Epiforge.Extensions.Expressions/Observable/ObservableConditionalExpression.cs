@@ -63,28 +63,17 @@ sealed class ObservableConditionalExpression(ExpressionObserver observer, Condit
 
     protected override void OnInitialization()
     {
-        try
-        {
-            var conditionalExpression = ConditionalExpression;
-            test = observer.GetObservableExpression(conditionalExpression.Test, IsDeferringEvaluation);
-            ifTrue = observer.GetObservableExpression(conditionalExpression.IfTrue, true);
-            ifFalse = observer.GetObservableExpression(conditionalExpression.IfFalse, true);
-            if (test.CanChange)
-                testSubscription = test.SubscribeDependent(this);
-            if (ifTrue.CanChange)
-                ifTrueSubscription = ifTrue.SubscribeDependent(this);
-            if (ifFalse.CanChange)
-                ifFalseSubscription = ifFalse.SubscribeDependent(this);
-            EvaluateIfNotDeferred();
-        }
-        catch (Exception ex)
-        {
-            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
-            ReleaseOperand(test, testSubscription, ref thrown);
-            ReleaseOperand(ifTrue, ifTrueSubscription, ref thrown);
-            ReleaseOperand(ifFalse, ifFalseSubscription, ref thrown);
-            thrown?.Throw();
-        }
+        var conditionalExpression = ConditionalExpression;
+        test = observer.GetObservableExpression(conditionalExpression.Test, IsDeferringEvaluation);
+        ifTrue = observer.GetObservableExpression(conditionalExpression.IfTrue, true);
+        ifFalse = observer.GetObservableExpression(conditionalExpression.IfFalse, true);
+        if (test.CanChange)
+            testSubscription = test.SubscribeDependent(this);
+        if (ifTrue.CanChange)
+            ifTrueSubscription = ifTrue.SubscribeDependent(this);
+        if (ifFalse.CanChange)
+            ifFalseSubscription = ifFalse.SubscribeDependent(this);
+        EvaluateIfNotDeferred();
     }
 
     void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency) =>

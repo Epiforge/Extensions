@@ -132,41 +132,27 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
     /// </summary>
     protected override void OnInitialization()
     {
-        try
+        if (MemberExpression.Expression is { } memberExpressionExpression)
         {
-            if (MemberExpression.Expression is { } memberExpressionExpression)
-            {
-                observableExpression = observer.GetObservableExpression(memberExpressionExpression, IsDeferringEvaluation);
-                if (observableExpression.CanChange)
-                    observableExpressionSubscription = observableExpression.SubscribeDependent(this);
-            }
-            member = MemberExpression.Member;
-            switch (member)
-            {
-                case FieldInfo field:
-                    this.field = field;
-                    isFieldOfCompilerGeneratedType = MemberExpression.Expression?.Type.Name.StartsWith('<') ?? false;
-                    break;
-                case PropertyInfo property:
-                    doNotListenForPropertyChanges = observer.IsIgnoredPropertyChangeNotification(property);
-                    getMethod = property.GetMethod;
-                    getMethodInvoker = getMethod?.GetFastInvoker();
-                    isFieldOfCompilerGeneratedType = false;
-                    break;
-            }
-            EvaluateIfNotDeferred();
+            observableExpression = observer.GetObservableExpression(memberExpressionExpression, IsDeferringEvaluation);
+            if (observableExpression.CanChange)
+                observableExpressionSubscription = observableExpression.SubscribeDependent(this);
         }
-        catch (Exception ex)
+        member = MemberExpression.Member;
+        switch (member)
         {
-            ExceptionDispatchInfo? thrown = ExceptionDispatchInfo.Capture(ex);
-            DisposeValueIfNecessaryAndPossible();
-            if (getMethod is not null)
-                UnsubscribeFromExpressionValueNotifications();
-            else if (field is not null)
-                UnsubscribeFromValueNotifications();
-            ReleaseOperand(observableExpression, observableExpressionSubscription, ref thrown);
-            thrown?.Throw();
+            case FieldInfo field:
+                this.field = field;
+                isFieldOfCompilerGeneratedType = MemberExpression.Expression?.Type.Name.StartsWith('<') ?? false;
+                break;
+            case PropertyInfo property:
+                doNotListenForPropertyChanges = observer.IsIgnoredPropertyChangeNotification(property);
+                getMethod = property.GetMethod;
+                getMethodInvoker = getMethod?.GetFastInvoker();
+                isFieldOfCompilerGeneratedType = false;
+                break;
         }
+        EvaluateIfNotDeferred();
     }
 
     void SubscribeToExpressionValueNotifications()
