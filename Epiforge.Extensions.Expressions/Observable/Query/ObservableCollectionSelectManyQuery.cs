@@ -4,14 +4,23 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
     ObservableCollectionQuery<TResult>(collectionObserver),
     IObservableQueryDependent
 {
+    /// <summary>
+    /// Tells whether two elements are the very same one, or equal values where they are not references
+    /// </summary>
+    static readonly IEqualityComparer<TResult> sameElement = typeof(TResult).IsValueType ? EqualityComparer<TResult>.Default : (IEqualityComparer<TResult>)(object)ReferenceEqualityComparer.Instance;
+
     readonly object access = new();
     /// <summary>
     /// What this query was told each sequence which announces its changes holds, and how far into those changes that is
     /// </summary>
     /// <summary>
-    /// What is kept of each sequence which announces its changes, and whether a change was not made to it since the sequence could not be read again, so that the sequence is to be read for the next
+    /// What is kept of each sequence which announces its changes, whether a change was not made to it since the sequence could not be read again, so that the sequence is to be read for the next, and whether no change has been made to it since the sequence was read, so that the next may be one it holds already
     /// </summary>
-    Dictionary<IEnumerable<TResult>, (List<TResult> Elements, TakenUpSequence TakenUp, bool IsBehind)>? copies;
+    Dictionary<IEnumerable<TResult>, (List<TResult> Elements, TakenUpSequence TakenUp, bool IsBehind, bool IsAsRead)>? copies;
+    /// <summary>
+    /// How many changes this query has begun to take, by which one is told to have been taken while the sequence announcing another was being read
+    /// </summary>
+    long changesTaken;
     int count;
     /// <summary>
     /// Where each enumerable a projection yielded sits, made with the first of them, since a query built over a source with nothing in it often never has one
@@ -101,9 +110,27 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
         {
             if (enumerableNodes is null || !enumerableNodes.TryGetValue(enumerable, out var nodes) || copies is null || !copies.TryGetValue(enumerable, out var copy) || !copy.TakenUp.Place(ref e))
                 return;
-            enumerationSnapshot = null;
+            var taken = ++changesTaken;
             if (copy.IsBehind || e.Action is not NotifyCollectionChangedAction.Reset && !ChangeDescription.IsPrecise(e, copy.Elements.Count))
                 e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
+            if (copy.IsAsRead && !copy.TakenUp.IsOfQuery && e.Action is not NotifyCollectionChangedAction.Reset)
+            {
+                copy.IsAsRead = false;
+                copies[enumerable] = copy;
+                var isHeld = IsHeldAlready(copy.Elements, enumerable, e);
+                if (changesTaken != taken)
+                {
+                    FollowInnerChange(enumerable, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset), ref thrown);
+                    return;
+                }
+                if (isHeld)
+                {
+                    copy.IsAsRead = true;
+                    copies[enumerable] = copy;
+                    return;
+                }
+            }
+            enumerationSnapshot = null;
             try
             {
                 copy.Elements = FollowInnerChange(copy.Elements, ref copy.TakenUp, e, enumerable);
@@ -124,6 +151,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                 }
             }
             copy.IsBehind = false;
+            copy.IsAsRead = e.Action is NotifyCollectionChangedAction.Reset;
             copies[enumerable] = copy;
             var newWeight = copy.Elements.Count;
             if (e.Action is NotifyCollectionChangedAction.Reset || nodes.Count > 1)
@@ -214,6 +242,52 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
         return ref Unsafe.NullRef<NodeSet<IEnumerable<TResult>?>>();
     }
 
+    /// <summary>
+    /// Determines whether a copy no change has been made to since its sequence was read holds the change the sequence is announcing, having been read once the sequence had made the change and before this query was told of it, as one is which is read when something else which hears the sequence changes what this query flattens
+    /// </summary>
+    /// <remarks>
+    /// A copy which does not hold the change differs from the sequence unless the change leaves the sequence as it was, which is found first, from the copy alone, and is not one the copy holds, so that it is made and announced as any other; where the sequence cannot be read as it announces, the change is taken as one the copy does not hold
+    /// </remarks>
+    static bool IsHeldAlready(List<TResult> copy, IEnumerable<TResult> enumerable, NotifyCollectionChangedEventArgs e)
+    {
+        try
+        {
+            return !LeavesAsItWas(copy, e) && enumerable.SequenceEqual(copy, sameElement);
+        }
+        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
+        {
+            return false;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Determines whether a change which says precisely what it did would leave a copy as it is
+    /// </summary>
+    static bool LeavesAsItWas(List<TResult> copy, NotifyCollectionChangedEventArgs e)
+    {
+        switch (e.Action)
+        {
+            case NotifyCollectionChangedAction.Add:
+                return e.NewItems!.Count == 0;
+            case NotifyCollectionChangedAction.Remove:
+                return e.OldItems!.Count == 0;
+            case NotifyCollectionChangedAction.Replace:
+                return e.OldItems!.Cast<TResult>().SequenceEqual(e.NewItems!.Cast<TResult>(), sameElement);
+            default:
+                var moved = e.OldItems!.Count;
+                var first = Math.Min(e.OldStartingIndex, e.NewStartingIndex);
+                var affected = Math.Abs(e.OldStartingIndex - e.NewStartingIndex) + moved;
+                for (var i = 0; i < affected; ++i)
+                    if (!sameElement.Equals(copy[first + i], copy[first + (i + moved) % affected]))
+                        return false;
+                return true;
+        }
+    }
+
     void ObserveProjectionWithAccess(int index, IEnumerable<TResult>? enumerable)
     {
         if (enumerable is null)
@@ -250,7 +324,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                 OwedInterrupts.Leaf((collectionChangedNotifier, this), static hearing => hearing.collectionChangedNotifier.CollectionChanged -= hearing.Item2.CollectionChangedNotifierCollectionChanged);
                 throw;
             }
-            (copies ??= []).Add(enumerable, (copy, takenUp, false));
+            (copies ??= []).Add(enumerable, (copy, takenUp, false, true));
             (enumerableNodes ??= []).Add(enumerable, new(positions.Insert(index, enumerable, copy.Count)));
         }
         else
@@ -389,6 +463,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
+            ++changesTaken;
             enumerationSnapshot = null;
             NotifyCollectionChangedEventArgs? eventArgs = null;
             switch (e.Action)
