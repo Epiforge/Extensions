@@ -115,6 +115,7 @@ sealed class ObservableCollectionUsingSynchronizationCallbackQuery<TElement>(Col
     /// </summary>
     void ApplyPendingChanges()
     {
+        TurnWaits.Reached(Context);
         using var changeHold = HoldOwnChanges();
         try
         {
@@ -168,6 +169,7 @@ sealed class ObservableCollectionUsingSynchronizationCallbackQuery<TElement>(Col
             return;
         try
         {
+            using var waiting = TurnWaits.BeginOutside(Context);
             SynchronizationCallback(this, Context, ApplyPendingChangesAction, true);
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
@@ -203,8 +205,10 @@ sealed class ObservableCollectionUsingSynchronizationCallbackQuery<TElement>(Col
                 }
                 try
                 {
+                    using var waiting = TurnWaits.BeginOutside(Context);
                     SynchronizationCallback(this, Context, () => HandedOff(() =>
                     {
+                        TurnWaits.Reached(Context);
                         using var changeHold = HoldOwnChanges();
                         if (recovered == Volatile.Read(ref defects))
                             OperationFault = source.OperationFault;

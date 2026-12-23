@@ -261,6 +261,17 @@ static class LockWaits
 
     static void WaitInside(object waited, ILockOwner? owner, LockKind kind, bool waitsPastInterrupts)
     {
+        if (kind is LockKind.SyncRoot)
+        {
+            using var waiting = Query.TurnWaits.BeginOutside(waited, true);
+            WaitListed(waited, owner, kind, waitsPastInterrupts);
+        }
+        else
+            WaitListed(waited, owner, kind, waitsPastInterrupts);
+    }
+
+    static void WaitListed(object waited, ILockOwner? owner, LockKind kind, bool waitsPastInterrupts)
+    {
         if (TryEnter(waited, publishAfter, waitsPastInterrupts))
             return;
         var waiter = TakeWaiter();

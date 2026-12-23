@@ -1252,10 +1252,14 @@ abstract class ObservableQuery :
     T SendToContext<T>(SynchronizationContext synchronizationContext, Func<T> read)
     {
         var reader = Thread.CurrentThread;
+        using var waiting = TurnWaits.BeginOutside(synchronizationContext);
         return synchronizationContext.Send(() =>
         {
             if (Thread.CurrentThread == reader)
+            {
+                TurnWaits.ArrivesWhereSent(synchronizationContext);
                 return read();
+            }
             var reading = new StrongBox<(Func<T> Read, T Value)>((read, default!));
             if (!OwedInterrupts.HandedOff(reading, static reading => reading.Value.Value = reading.Value.Read(), true, this))
                 throw new InvalidOperationException(HandedOffGivenUp);
@@ -1277,10 +1281,14 @@ abstract class ObservableQuery :
     void SendToContext(SynchronizationContext synchronizationContext, Action read)
     {
         var reader = Thread.CurrentThread;
+        using var waiting = TurnWaits.BeginOutside(synchronizationContext);
         synchronizationContext.Send(() =>
         {
             if (Thread.CurrentThread == reader)
+            {
+                TurnWaits.ArrivesWhereSent(synchronizationContext);
                 read();
+            }
             else if (!OwedInterrupts.HandedOff(read, static read => read(), true, this))
                 throw new InvalidOperationException(HandedOffGivenUp);
         });

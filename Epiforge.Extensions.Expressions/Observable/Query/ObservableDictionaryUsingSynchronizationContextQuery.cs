@@ -165,6 +165,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
     /// </summary>
     void ApplyPendingChanges()
     {
+        TurnWaits.Reached(SynchronizationContext);
         using var changeHold = HoldOwnChanges();
         try
         {
@@ -222,6 +223,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
     {
         try
         {
+            using var waiting = TurnWaits.BeginOutside(SynchronizationContext);
             SynchronizationContext.Send(ApplyPendingChangesHandedOffAction);
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
@@ -254,6 +256,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
             return;
         void applyOperationFault()
         {
+            TurnWaits.Reached(SynchronizationContext);
             using var changeHold = HoldOwnChanges();
             if (recovered == Volatile.Read(ref defects))
                 OperationFault = source.OperationFault;
@@ -265,6 +268,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
             {
                 try
                 {
+                    using var waiting = TurnWaits.BeginOutside(SynchronizationContext);
                     SynchronizationContext.Send(() => HandedOff(applyOperationFault));
                 }
                 catch (Exception ex) when (ex is not ThreadAbortException)

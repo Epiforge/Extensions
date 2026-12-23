@@ -69,9 +69,10 @@ static class QueryTurnSeams
 /// </summary>
 /// <remarks>
 /// <para>The word is zero while nobody has the turn, and otherwise one more than the number of changes handed since the thread which has it last looked at the inbox. A thread hands a change by adding it to the inbox and counting it, both under the inbox's lock, so that a thread which counts the first change after the holder let go has the turn itself and takes its own change from the inbox, and the holder frees the turn in the same look, under that lock, in which it finds the inbox empty.</para>
-/// <para>The first change another thread hands since the turn was last free is handed as ever: its thread returns at once. A later one is waited for: its thread stays until the change has been taken, or the turn has been given to it, or <see cref="QueryTurnSeams.Bound"/> has run out, in which case it leaves the change where it is, to be taken in its order. Between two takes, a thread with the turn which has no change of its own queued gives the turn to the thread of the first change waited for, which takes what is ahead of its change and then its change on its own thread, so that a thread with the turn begins no take of another thread's work while that thread is waiting for it. A thread which left at the bound having seen nothing taken out of the inbox all the while says so, and a change handed before the thread with the turn next looks is not waited for, so that a take which holds the turn costs a thread which hands to it one bound, and not one for each change.</para>
+/// <para>The first change another thread hands since the turn was last free is handed as ever: its thread returns at once. A later one is waited for: its thread stays until the change has been taken, or the turn has been given to it, or <see cref="QueryTurnSeams.Bound"/> has run out, in which case it leaves the change where it is, to be taken in its order. Between two takes, a thread with the turn which has no change of its own queued gives the turn to the thread of the first change waited for, which takes what is ahead of its change and then its change on its own thread, so that a thread with the turn begins no take of another thread's work while that thread is waiting for it. A thread which left at the bound having seen nothing taken out of the inbox all the while says so, and a change handed before the thread with the turn next looks is not waited for, so that a take which holds the turn costs a thread which hands to it one bound, and not one for each change. A thread which the one with the turn may itself be waiting for, as it waits for a synchronization context, a lock or a callback of a consumer's, leaves its change at once, whether it has begun to wait or not (see <see cref="TurnWaits"/>).</para>
 /// </remarks>
-sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues values)
+sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues values) :
+    HeldTurn
 {
     /// <summary>
     /// A change in the inbox, and what is to become of it: free, nobody waiting for it; waited for by the thread which handed it; left by that thread at the bound; given, the turn having been given to that thread with it; taken; or the own change of the thread which has the turn
@@ -111,7 +112,6 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
     /// Whether a change has been handed since the turn was last free, so that the next is waited for; only touched under the inbox's lock
     /// </summary>
     bool handed;
-    int holder;
     Queue<Entry>? inbox;
 #if IS_NET_9_0_OR_GREATER
     readonly Lock inboxAccess = new();
@@ -206,9 +206,10 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
             return;
         ExceptionDispatchInfo? waitThrew = null;
         var interrupted = false;
+        var isNeeded = false;
         try
         {
-            Wait(entry);
+            isNeeded = Wait(entry);
         }
         catch (ThreadInterruptedException ex)
         {
@@ -225,7 +226,7 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
                     entry.Mark = left;
                     if (entry.InInbox)
                         --waiting;
-                    if (waitThrew is null && !interrupted && takenOut == seen)
+                    if (waitThrew is null && !interrupted && !isNeeded && takenOut == seen)
                         gaveUp = true;
                 }
         if (Volatile.Read(ref entry.Mark) == given)
@@ -418,26 +419,49 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
     }
 
     /// <summary>
-    /// Waits, running nothing else on the calling thread, a thread whose apartment would run other work inside a blocking wait spinning instead, until the specified change is no longer waited for or the bound has run out
+    /// Waits, running nothing else on the calling thread, a thread whose apartment would run other work inside a blocking wait spinning instead, until the specified change is no longer waited for or the bound has run out, yielding <c>false</c>, or until the thread with the turn may be waiting for the calling thread, yielding <c>true</c>
     /// </summary>
-    static void Wait(Entry entry)
+    bool Wait(Entry entry)
     {
+        using var noted = TurnWaits.BeginTurn(this, entry);
+        var begun = TurnWaits.Begun;
+        if (TurnWaits.MayNeedCallingThread(this))
+            return true;
         QueryTurnSeams.BeganToWait?.Invoke();
         var deadline = Environment.TickCount64 + (long)QueryTurnSeams.Bound.TotalMilliseconds;
         if (OperatingSystem.IsWindows() && Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
         {
             var spinner = new SpinWait();
             while (Volatile.Read(ref entry.Mark) == waitedFor && Environment.TickCount64 < deadline)
+            {
+                if (MayNowNeedCallingThread(ref begun))
+                    return true;
                 spinner.SpinOnce(-1);
-            return;
+            }
+            return false;
         }
         using (OwedInterrupts.EnterLeaf(entry))
             while (Volatile.Read(ref entry.Mark) == waitedFor)
             {
+                if (MayNowNeedCallingThread(ref begun))
+                    return true;
                 var remaining = deadline - Environment.TickCount64;
                 if (remaining <= 0)
-                    return;
+                    return false;
                 Monitor.Wait(entry, (int)remaining);
             }
+        return false;
+    }
+
+    /// <summary>
+    /// Determines whether the thread with the turn may be waiting for the calling thread, looking only where a wait has begun since the count specified
+    /// </summary>
+    bool MayNowNeedCallingThread(ref int begun)
+    {
+        var now = TurnWaits.Begun;
+        if (now == begun)
+            return false;
+        begun = now;
+        return TurnWaits.MayNeedCallingThread(this);
     }
 }
