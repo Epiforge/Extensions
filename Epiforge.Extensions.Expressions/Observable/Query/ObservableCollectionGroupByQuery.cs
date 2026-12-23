@@ -191,7 +191,9 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<TElement, TKey> observation || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
-        using (ObservedLock.Enter(access, this, LockKind.Access))
+        if (!TryEnterToTake(access, observation, out var entered))
+            return;
+        using (entered)
         {
             if (released)
                 return;
@@ -200,9 +202,11 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
         }
     }
 
-    void ObserveSourceWithAccess()
+    private protected override ObservableQuerySubscription? EvaluatedSource =>
+        sourceSubscription;
+
+    void ObserveHeldWithAccess(HeldElements<TElement> held)
     {
-        var held = source.BeginRead(sourceSubscription);
         heardNumber = held.Number;
         foreach (var element in held)
             keys.Add(element);
@@ -211,17 +215,18 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
     protected override void OnInitialization()
     {
         groupings.CollectionChanged += GroupingsCollectionChanged;
-        using var changeHold = HoldChangesOf(source);
+        using var building = BuildWithoutHolding();
+        Queue<object>? observationsHeard;
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
-            sourceSubscription = source.SubscribeDependent(this, true);
+            Exception? sourceFault;
             var elementsByKey = new NullableKeyDictionary<TKey, List<TElement>>(KeyEqualityComparer);
             var keysInOrder = new List<TKey>();
             elementsByKeyBeingRebuilt = elementsByKey;
             keysInOrderBeingRebuilt = keysInOrder;
             try
             {
-                ObserveSourceWithAccess();
+                ObserveHeldWithAccess(source.TakeUp(this, ref sourceSubscription, out sourceFault));
             }
             finally
             {
@@ -231,9 +236,11 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
             foreach (var key in keysInOrder)
                 AddElements(key, elementsByKey[key]);
             TakeKeyFaultWithAccess();
-            InheritOperationFault(source.OperationFault);
+            InheritOperationFault(sourceFault);
+            observationsHeard = sourceSubscription.Heard?.StopHearingObservations();
         }
-        source.EndTakingUp(sourceSubscription);
+        TakeObservationsHeard(observationsHeard, observation => KeyEvaluationChanged(observation, ObservableExpression.EvaluationPropertyChangedEventArgs));
+        source.HoldToEndTakingUp(sourceSubscription);
     }
 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
@@ -342,7 +349,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
         elementsByKeyBeingRebuilt = elementsByKey;
         try
         {
-            ObserveSourceWithAccess();
+            ObserveHeldWithAccess(source.BeginRead(sourceSubscription));
         }
         finally
         {

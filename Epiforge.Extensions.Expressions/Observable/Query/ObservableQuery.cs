@@ -492,6 +492,11 @@ abstract class ObservableQuery :
     }
 
     /// <summary>
+    /// How many times a query which can only be evaluated whole evaluates what it first read without holding what it is built over, before it holds that to evaluate it once more, so that a source which never rests keeps no build from ending
+    /// </summary>
+    private protected const int EvaluationsBeforeHolding = 3;
+
+    /// <summary>
     /// Gets whether what this query reads shows a change it has yet to hear of, which is so only of a query which keeps no contents of its own but reads those of the one query it is built over, from when that one changes until this one has heard
     /// </summary>
     internal virtual bool IsBehindWhatItReads =>

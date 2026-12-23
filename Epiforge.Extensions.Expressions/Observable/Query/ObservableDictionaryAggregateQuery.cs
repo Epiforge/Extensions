@@ -29,15 +29,18 @@ sealed class ObservableDictionaryAggregateQuery<TKey, TValue, TAccumulate, TResu
     TAccumulate AggregateFunc(TAccumulate a, KeyValuePair<TKey, TValue> kv) =>
         Func(a, kv.Key, kv.Value);
 
-    void Evaluate()
+    void Evaluate() =>
+        Evaluate(observableDictionaryQuery, observableDictionaryQuery.OperationFault);
+
+    void Evaluate(IEnumerable<KeyValuePair<TKey, TValue>> pairs, Exception? sourceFault)
     {
-        if (observableDictionaryQuery.OperationFault is { } fault)
+        if (sourceFault is { } fault)
             Evaluation = (fault, default!);
         else
         {
             try
             {
-                Evaluation = (null, Enumerable.Aggregate(observableDictionaryQuery, SeedFactory(), AggregateFunc, ResultSelector));
+                Evaluation = (null, Enumerable.Aggregate(pairs, SeedFactory(), AggregateFunc, ResultSelector));
             }
             catch (Exception ex) when (OwedInterrupts.IsFault(ex))
             {
@@ -66,10 +69,52 @@ sealed class ObservableDictionaryAggregateQuery<TKey, TValue, TAccumulate, TResu
 
     protected override void OnInitialization()
     {
-        using var changeHold = HoldChangesOf(observableDictionaryQuery);
-        observableDictionaryQuerySubscription = observableDictionaryQuery.SubscribeDictionaryDependent(this, true);
-        Evaluate();
-        observableDictionaryQuery.EndTakingUpWhole(observableDictionaryQuerySubscription);
+        using var building = BuildWithoutHolding();
+        List<KeyValuePair<TKey, TValue>> pairs;
+        Exception? fault;
+        using (HoldChangesOf(observableDictionaryQuery))
+        {
+            observableDictionaryQuerySubscription = observableDictionaryQuery.SubscribeDictionaryDependent(this, true, true);
+            pairs = Read(out fault);
+        }
+        for (var round = 1; ; ++round)
+        {
+            Evaluate(pairs, fault);
+            using (HoldChangesOf(observableDictionaryQuery))
+            {
+                if (!observableDictionaryQuery.IsToBeReadAgain(observableDictionaryQuerySubscription))
+                    return;
+                if (round == EvaluationsBeforeHolding)
+                {
+                    Evaluate();
+                    observableDictionaryQuery.EndTakingUpWhole(observableDictionaryQuerySubscription);
+                    return;
+                }
+                pairs = Read(out fault);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Copies what the source holds, with the source held, for it to be evaluated without holding it, yielding what the evaluation is to fault with where the source is faulted or throws as it is read
+    /// </summary>
+    List<KeyValuePair<TKey, TValue>> Read(out Exception? fault)
+    {
+        var pairs = new List<KeyValuePair<TKey, TValue>>();
+        fault = observableDictionaryQuery.OperationFault;
+        if (fault is null)
+        {
+            try
+            {
+                foreach (var pair in observableDictionaryQuery)
+                    pairs.Add(pair);
+            }
+            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+            {
+                fault = ex;
+            }
+        }
+        return pairs;
     }
 
     public override string ToString() =>

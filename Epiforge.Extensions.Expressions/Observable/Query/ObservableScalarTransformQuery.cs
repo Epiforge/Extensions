@@ -36,9 +36,12 @@ sealed class ObservableScalarTransformQuery<TResult, TTransform>(CollectionObser
         return true;
     }
 
-    void Evaluate()
+    void Evaluate() =>
+        Evaluate(sourceQuery.Evaluation);
+
+    void Evaluate((Exception? Fault, TResult Result) source)
     {
-        var (sourceFault, sourceResult) = sourceQuery.Evaluation;
+        var (sourceFault, sourceResult) = source;
         if (sourceFault is not null)
             Evaluation = (sourceFault, default!);
         else
@@ -57,10 +60,29 @@ sealed class ObservableScalarTransformQuery<TResult, TTransform>(CollectionObser
     protected override void OnInitialization()
     {
         transformDelegate = collectionObserver.Engine.CompiledTransform(Transform, CompileTransform);
-        using var changeHold = HoldChangesOf(sourceQuery);
-        sourceQuerySubscription = sourceQuery.SubscribeDependent(this, true);
-        Evaluate();
-        sourceQuery.EndTakingUpWhole(sourceQuerySubscription);
+        using var building = BuildWithoutHolding();
+        (Exception? Fault, TResult Result) source;
+        using (HoldChangesOf(sourceQuery))
+        {
+            sourceQuerySubscription = sourceQuery.SubscribeDependent(this, true, true);
+            source = sourceQuery.Evaluation;
+        }
+        for (var round = 1; ; ++round)
+        {
+            Evaluate(source);
+            using (HoldChangesOf(sourceQuery))
+            {
+                if (!sourceQuery.IsToBeReadAgain(sourceQuerySubscription))
+                    return;
+                if (round == EvaluationsBeforeHolding)
+                {
+                    Evaluate();
+                    sourceQuery.EndTakingUpWhole(sourceQuerySubscription);
+                    return;
+                }
+                source = sourceQuery.Evaluation;
+            }
+        }
     }
 
     void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)

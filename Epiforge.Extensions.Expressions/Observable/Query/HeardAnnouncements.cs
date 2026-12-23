@@ -152,18 +152,25 @@ sealed class HeardAnnouncements(ObservableQuery source, bool hearsEveryThread = 
     }
 
     /// <summary>
-    /// Takes everything there is at once, for the dependent to read the query again instead, yielding whether there was anything
+    /// Takes everything there is at once, for the dependent to read the query again instead, yielding whether there was anything, or, where there was not, has nothing another thread announces be kept from then on, as <see cref="TryTake"/> does
     /// </summary>
     internal bool TryTakeAll()
     {
+        var isOwn = false;
         using (OwedInterrupts.EnterLeaf(this))
         {
             if (announcements.Count == 0)
+            {
+                hearsOthers = false;
                 return false;
+            }
+            foreach (var announcement in announcements)
+                isOwn |= announcement.IsOwn;
             announcements.Clear();
         }
         HasChanges = false;
-        ++generation;
+        if (isOwn)
+            ++generation;
         return true;
     }
 }

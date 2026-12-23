@@ -148,14 +148,18 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
         }
     }
 
+    private protected override ObservableQuerySubscription? EvaluatedSource =>
+        sourceSubscription;
+
     protected override void OnInitialization()
     {
-        using var changeHold = HoldChangesOf(source);
+        using var building = BuildWithoutHolding();
+        Queue<object>? observationsHeard;
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
-            sourceSubscription = source.SubscribeDictionaryDependent(this, true);
+            var pairs = source.TakeUpPairs(this, ref sourceSubscription, out var sourceFault);
             var faultList = new FaultList();
-            foreach (var keyValuePair in source.ReadHeldPairs(sourceSubscription))
+            foreach (var keyValuePair in pairs)
             {
                 var observableExpression = ObserveForThis(Predicate, keyValuePair);
                 observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
@@ -166,11 +170,13 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
                 observableExpressions.Add(keyValuePair.Key, (observableExpression, fault, isIncluded));
             }
             OperationFault = faultList.Fault;
-            InheritOperationFault(source.OperationFault);
+            InheritOperationFault(sourceFault);
             result.PropertyChanging += ResultPropertyChanging;
             result.PropertyChanged += ResultPropertyChanged;
+            observationsHeard = sourceSubscription.Heard?.StopHearingObservations();
         }
-        source.EndTakingUp(sourceSubscription);
+        TakeObservationsHeard(observationsHeard, observation => ObservableExpressionPropertyChanged(observation, ObservableExpression.EvaluationPropertyChangedEventArgs));
+        source.HoldToEndTakingUp(sourceSubscription);
     }
 
     void AddToResultWithAccess(TKey key, TValue value)
@@ -236,7 +242,9 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<KeyValuePair<TKey, TValue>, bool> observableExpression || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
-        using (ObservedLock.Enter(access, this, LockKind.Access))
+        if (!TryEnterToTake(access, observableExpression, out var entered))
+            return;
+        using (entered)
         {
             if (released)
                 return;

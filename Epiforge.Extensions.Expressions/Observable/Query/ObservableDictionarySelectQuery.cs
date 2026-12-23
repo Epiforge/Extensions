@@ -175,7 +175,9 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<KeyValuePair<TSourceKey, TSourceValue>, KeyValuePair<TKey, TValue>> observableExpression || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
-        using (ObservedLock.Enter(access, this, LockKind.Access))
+        if (!TryEnterToTake(access, observableExpression, out var entered))
+            return;
+        using (entered)
         {
             if (released)
                 return;
@@ -258,17 +260,22 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
         }
     }
 
+    private protected override ObservableQuerySubscription? EvaluatedSource =>
+        sourceSubscription;
+
     protected override void OnInitialization()
     {
-        using var changeHold = HoldChangesOf(source);
+        using var building = BuildWithoutHolding();
+        Queue<object>? observationsHeard;
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
-            sourceSubscription = source.SubscribeDictionaryDependent(this, true);
-            foreach (var sourceKeyValuePair in source.ReadHeldPairs(sourceSubscription))
+            foreach (var sourceKeyValuePair in source.TakeUpPairs(this, ref sourceSubscription, out _))
                 ObserveSourceKeyValuePairWithAccess(sourceKeyValuePair, result);
             SetOperationFault();
+            observationsHeard = sourceSubscription.Heard?.StopHearingObservations();
         }
-        source.EndTakingUp(sourceSubscription);
+        TakeObservationsHeard(observationsHeard, observation => ObservableExpressionPropertyChanged(observation, ObservableExpression.EvaluationPropertyChangedEventArgs));
+        source.HoldToEndTakingUp(sourceSubscription);
     }
 
     void DiscardSnapshots()

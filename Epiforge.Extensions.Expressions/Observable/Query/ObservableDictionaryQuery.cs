@@ -798,9 +798,9 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         OweLettingGo(() => UnsubscribeDictionaryDependent(subscription));
 
     /// <summary>
-    /// Subscribes a query derived from this one to its changes, described as changes of a dictionary, which it will receive before any handler subscribed to this query's events; while it is subscribed this query describes its changes so whether or not anything else listens for them; one which takes this query up is told nothing until it has (see <see cref="ObservableQuery.EndTakingUp"/>)
+    /// Subscribes a query derived from this one to its changes, described as changes of a dictionary, which it will receive before any handler subscribed to this query's events; while it is subscribed this query describes its changes so whether or not anything else listens for them; one which takes this query up is told nothing until it has (see <see cref="ObservableQuery.EndTakingUp"/>), and, where it is to evaluate what it read without holding this query, what every thread has this query announce is kept until then
     /// </summary>
-    internal ObservableQuerySubscription SubscribeDictionaryDependent(IObservableQueryDependent dependent, bool takesUp = false)
+    internal ObservableQuerySubscription SubscribeDictionaryDependent(IObservableQueryDependent dependent, bool takesUp = false, bool hearsEveryThread = false)
     {
         using (ObservedLock.Enter(changeAccess, this, LockKind.Subscription))
         {
@@ -808,7 +808,18 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
                 OnChangeObservationBegan(ObservableDictionaryChangeObservation.Dictionary);
             Volatile.Write(ref dictionaryDependents, dictionaryDependents + 1);
         }
-        return SubscribeDependent(dependent, takesUp);
+        return SubscribeDependent(dependent, takesUp, hearsEveryThread);
+    }
+
+    /// <summary>
+    /// Takes this query up for a dependent which is to evaluate what it reads without holding this query: subscribes it and copies the pairs this query holds, and its fault, with this query held for just that, so that they are of one moment; what this query announces from then on, on whichever thread, is kept for the dependent until <see cref="ObservableQuery.HoldToEndTakingUp"/>
+    /// </summary>
+    internal List<KeyValuePair<TKey, TValue>> TakeUpPairs(IObservableQueryDependent dependent, [NotNull] ref ObservableQuerySubscription? subscription, out Exception? operationFault)
+    {
+        using var changeHold = HoldChangesOf(this);
+        subscription = SubscribeDictionaryDependent(dependent, true, true);
+        operationFault = OperationFault;
+        return ReadHeldPairs(subscription);
     }
 
     public abstract bool TryGetValue(TKey key, out TValue value);
