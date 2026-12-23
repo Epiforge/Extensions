@@ -870,7 +870,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     /// Evaluates the lambda for a unit which has arrived, with the owning query's lock held, yielding the default of its type where it throws
     /// </summary>
     /// <remarks>
-    /// Nothing the lambda reads is read before the first unit arrives, as nothing is where an observation of each is built. The values it reads which nothing announces a change to are resolved again for each arrival, as they are for each observation: where they are no longer what the states were made with, the unit is observed apart, unless nothing shares the states, which are then made again with the values as they are. Where the element announces a change of a member the lambda reads during the evaluation, the evaluation is made again before its result is yielded, as one for a change is, so that no result read across the change is held; where that goes on for <see cref="ObservableExpression.UnsettledEvaluationLimit"/> evaluations in a row, the unit is held as never having settled
+    /// Nothing the lambda reads is read before the first unit arrives, as nothing is where an observation of each is built. The values it reads which nothing announces a change to are resolved again for each arrival, as they are for each observation: where they are no longer what the states were made with, the unit is observed apart, unless nothing shares the states, which are then made again with the values as they are. Where the element announces a change of a member the lambda reads during the evaluation, the evaluation is made again before its result is yielded, as one for a change is, so that no result read across the change is held; where it announces one during each of <see cref="ObservableExpression.UnsettledEvaluationLimit"/> evaluations in a row, the unit is held as never having settled
     /// </remarks>
     internal TResult EvaluateArriving(TElement element, object unit, out Exception? fault) =>
         EvaluateArriving(element, unit, ref Unsafe.NullRef<long>(), out fault);
@@ -908,17 +908,22 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             {
                 EvaluationLine.Unnote(noted);
             }
+            var moves = 0;
             if (!reachedBeyond && evaluator.LinkCount != 0)
-                subscribed |= SettleArriving(unit, scratch, ref result, ref fault);
+                subscribed |= Settle(unit, scratch, ref result, ref fault) && ++moves <= evaluator.LinkCount;
             var rounds = 1;
             while ((subscribed || arrivingChanged) && !OwedInterrupts.IsInterrupt(fault))
             {
-                arrivingChanged = false;
-                if (++rounds > ObservableExpression.UnsettledEvaluationLimit)
+                if (arrivingChanged)
                 {
-                    fault = NeverSettled(element);
-                    result = default!;
-                    break;
+                    arrivingChanged = false;
+                    moves = 0;
+                    if (++rounds > ObservableExpression.UnsettledEvaluationLimit)
+                    {
+                        fault = NeverSettled(element);
+                        result = default!;
+                        break;
+                    }
                 }
                 var renoted = EvaluationLine.Note(this, unit, 1);
                 try
@@ -930,7 +935,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
                     EvaluationLine.Unnote(renoted);
                 }
                 if (!reachedBeyond && evaluator.LinkCount != 0)
-                    subscribed |= SettleArriving(unit, scratch, ref result, ref fault);
+                    subscribed |= Settle(unit, scratch, ref result, ref fault) && ++moves <= evaluator.LinkCount;
             }
         }
         finally
@@ -1806,19 +1811,15 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     {
         if (change.Apart is { } observed)
             return Announced(observed, out fault);
-        var result = EvaluateUnit(element, taking.EvaluatingUnit!, false, taking, out fault, out var reachedBeyond, out var subscribed);
+        TResult result;
+        bool reachedBeyond;
+        bool subscribed;
+        var moves = 0;
+        do
+            result = EvaluateUnit(element, taking.EvaluatingUnit!, false, taking, out fault, out reachedBeyond, out subscribed);
+        while (evaluator.LinkCount != 0 && !reachedBeyond && Settle(taking.EvaluatingUnit!, scratch, ref result, ref fault) && !taking.AskedByItself && ++moves <= evaluator.LinkCount && !OwedInterrupts.IsInterrupt(fault) && Volatile.Read(ref released) == 0);
         if (subscribed)
             taking.Requested = true;
-        if (evaluator.LinkCount != 0 && !reachedBeyond)
-        {
-            if (Settle(taking.EvaluatingUnit!, scratch, out var again) is { } linkFault)
-            {
-                fault = linkFault;
-                result = default!;
-            }
-            else if (again)
-                taking.AskedByItself = true;
-        }
         if (!reachedBeyond)
         {
             if (recordsReached)
@@ -2304,9 +2305,12 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         Enter(sharedChanged, null, 0);
 
     /// <summary>
-    /// Settles what an arrival's evaluation read through its links, yielding whether the unit is to be evaluated again, the fault of comparing a link standing for the evaluation's where comparing it threw
+    /// Settles what an evaluation read through its links, yielding whether the unit is to be evaluated again, the fault of comparing a link standing for the evaluation's where comparing it threw
     /// </summary>
-    bool SettleArriving(object unit, object?[] state, ref TResult result, ref Exception? fault)
+    /// <remarks>
+    /// Links which move are followed by evaluating again as many times in a row as the lambda has links, and the result is then taken as it is. What led to a link which moved is listened to before the next evaluation, so a further move is either heard, and taken as a change of its own, or of a link behind that one, of which there are no more than that; a link which moves for longer leads to something made afresh at each read, which nothing could settle, and the unit is left following what was read last
+    /// </remarks>
+    bool Settle(object unit, object?[] state, ref TResult result, ref Exception? fault)
     {
         if (Settle(unit, state, out var again) is not { } linkFault)
             return again;
@@ -2319,7 +2323,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         1L << link % 63;
 
     /// <summary>
-    /// Compares what an evaluation just resolved through each link with what the unit is registered with, in the turn, before its result is taken: a link the same as before costs nothing more; one that moved has the unit leave the readers of what it led to and join those of what it leads to now, the first reader of something being where the listener begins to listen to it, after which the unit is to be evaluated again, since a change made between the read and the listening was heard by no one; a link the evaluation did not resolve is followed no longer. A link of a value type is the same while its new value equals the one followed, which is asked of the value's own equality, whose throw is the unit's fault, the link staying as it was
+    /// Compares what an evaluation just resolved through each link with what the unit is registered with, in the turn, before its result is taken: a link the same as before costs nothing more; one that moved has the unit leave the readers of what it led to and join those of what it leads to now, the first reader of something being where the listener begins to listen to it, after which the unit is to be evaluated again, since a change made between the read and the listening was heard by no one; a link the evaluation did not resolve is followed no longer. A link of a value type is the same while its new value equals the one followed and each of its fields holds the same, since an equality may leave out the very field its event is reached by; the value's own equality is asked first, whose throw is the unit's fault, the link staying as it was
     /// </summary>
     Exception? Settle(object unit, object?[] state, out bool again)
     {
@@ -2345,7 +2349,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
                     bool equal;
                     try
                     {
-                        equal = was.Source.Equals(now);
+                        equal = was.Source.Equals(now) && MadeInstance.IsCopy(was.Source, now);
                     }
                     catch (Exception ex) when (ex is not ThreadAbortException)
                     {
@@ -2943,8 +2947,8 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     /// </summary>
     internal Exception NeverSettled(TElement element)
     {
-        var fault = new InvalidOperationException($"{element} announced a change to a member it read during every evaluation, so its evaluation never settled");
-        engine.TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_EvaluationNeverSettled, fault, "{Element} is held as faulted by {Lambda} because it announced a change to a member it read during each of {Evaluations} evaluations in a row on the thread evaluating it, so its evaluation never settled", element, lambda, ObservableExpression.UnsettledEvaluationLimit);
+        var fault = new InvalidOperationException($"{element} or something read through it announced a change to a member read during every evaluation, so its evaluation never settled");
+        engine.TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_EvaluationNeverSettled, fault, "{Element} is held as faulted by {Lambda} because it or something read through it announced a change to a member read during each of {Evaluations} evaluations in a row on the thread evaluating it, so its evaluation never settled", element, lambda, ObservableExpression.UnsettledEvaluationLimit);
         return fault;
     }
 

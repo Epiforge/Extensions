@@ -225,13 +225,13 @@ public class Following
     }
 
     /// <summary>
-    /// A unit whose link leads somewhere new at every evaluation is held as faulted once its evaluations pass the limit, rather than being evaluated without end
+    /// A unit whose link leads somewhere new at every evaluation is not held as faulted, holding what one of its evaluations read, rather than being evaluated without end
     /// </summary>
     [TestMethod]
     [Timeout(60000)]
     [DataRow("where")]
     [DataRow("select")]
-    public void AUnitWhoseLinkMovesAtEveryEvaluationIsHeldAsFaulted(string kind)
+    public void AUnitWhoseLinkMovesAtEveryEvaluationIsNotHeldAsFaulted(string kind)
     {
         var restless = new Restless("r");
         var elements = new ObservableRangeCollection<Restless>([restless]);
@@ -240,7 +240,8 @@ public class Following
         Exception? fault() =>
             query is IObservableCollectionQuery<Restless> filtered ? filtered.OperationFault : ((IObservableCollectionQuery<int>)query).OperationFault;
         restless.Nudge();
-        Assert.IsTrue(Faults(fault()).Any(f => ReferenceEquals(f.Element, restless)), $"the unit whose link moves at every evaluation is not held as faulted; the fault is {fault()?.ToString() ?? "none"}");
+        Assert.IsFalse(Faults(fault()).Any(f => ReferenceEquals(f.Element, restless)), $"the unit whose link moves at every evaluation is held as faulted; the fault is {fault()?.ToString() ?? "none"}");
+        Assert.IsTrue(query is IObservableCollectionQuery<int> projected ? projected[0] > 0 && projected[0] < restless.Team.Rank : ((IObservableCollectionQuery<Restless>)query).Contains(restless), "the query does not hold what an evaluation of the unit read");
     }
 
     static IEnumerable<EvaluationFaultException> Faults(Exception? fault) =>
