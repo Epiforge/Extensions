@@ -280,7 +280,7 @@ static class OracleDriver
             };
             var equality = model.ResultEquality<TItem>();
             Func<TItem, bool>? isDisposed = typeof(TItem) == typeof(OracleLease) ? item => item is OracleLease { IsDisposed: true } : null;
-            var oracle = new QueryOracle<TItem>(new OracleQuerySubject<TItem>(query), unitOf, equality, isDisposed, () => world.ReadAfterDisposal, plan.Operator == OracleOperator.OrderBy ? model.KeyOrder : null, ids, plan.Operator == OracleOperator.Select || observesElementsDirectly && plan.Operator == OracleOperator.Where) { TakesSilentEqualReplacements = plan.Operator == OracleOperator.Select };
+            var oracle = new QueryOracle<TItem>(new OracleQuerySubject<TItem>(query), unitOf, equality, isDisposed, () => world.ReadAfterDisposal, plan.Operator == OracleOperator.OrderBy ? model.KeyOrder : null, ids, plan.Operator == OracleOperator.Select || plan.Operator == OracleOperator.Where && (observesElementsDirectly || plan.Sibling is not null)) { TakesSilentEqualReplacements = plan.Operator == OracleOperator.Select, CountsRecoveryResets = plan.Operator == OracleOperator.Where && !observesElementsDirectly };
             OracleState<TItem> Now() =>
                 model.State<TItem>(source.ToList(), [.. ids]);
             var takingSourceChange = false;

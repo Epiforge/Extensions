@@ -66,6 +66,10 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
     /// </summary>
     Dictionary<IObservableExpression<TElement, TResult>, (Projection Projection, NodeSet<Projection> Nodes, Exception? Fault)>? observableExpressionStates;
     /// <summary>
+    /// The number of the last change of contents of the source this query has heard, by which it tells a change reaching it ahead of one the source made before, as one a handler of that one makes does, from the next
+    /// </summary>
+    long heardNumber;
+    /// <summary>
     /// Whether this query is taking a change of its source, during which a change the source announces, as where a getter read for an arriving element changes the source, waits until this one has been taken
     /// </summary>
     bool followingSourceChange;
@@ -566,6 +570,7 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
 
     void ObserveHeldWithAccess(HeldElements<TElement> held, List<(Projection Item, int Weight)> observed, ref FaultList? faultList)
     {
+        heardNumber = held.Number;
         foreach (var element in held)
         {
             if (ObserveElementForPlacementWithAccess(element, observed) is { } fault)
@@ -710,8 +715,11 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
     }
 
     [SuppressMessage("Maintainability", "CA1502: Avoid excessive complexity", Justification = @"Splitting this up into more methods is ¯\_(ツ)_/¯")]
-    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e) =>
-        SourceCollectionChanged(e);
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
+    {
+        if (PlaceSourceChange(source, DeliveringNumber, ref heardNumber, ref e))
+            SourceCollectionChanged(e);
+    }
 
     void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {

@@ -55,6 +55,10 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     UnheardLambda<TElement, bool>? unheardLambda;
     int enumerationSnapshotPatches;
     bool enumerationSnapshotShared;
+    /// <summary>
+    /// The number of the last change of contents of the source this query has heard, by which it tells a change reaching it ahead of one the source made before, as one a handler of that one makes does, from the next
+    /// </summary>
+    long heardNumber;
     int liveEnumerations;
     readonly PrefixWeightedSequence<IObservableExpression<TElement, bool>> memberships = new();
     PropertyChangedEventHandler? observableExpressionPropertyChangedHandler;
@@ -603,6 +607,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
 
     void ObserveHeldWithAccess(HeldElements<TElement> held, Observed observed, ref FaultList? faultList, ref int runningCount)
     {
+        heardNumber = held.Number;
         foreach (var element in held)
         {
             ObserveElementWithAccess(element, observed, ref faultList, ref runningCount);
@@ -756,8 +761,11 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     }
 
     [SuppressMessage("Maintainability", "CA1502: Avoid excessive complexity", Justification = @"Splitting this up into more methods is ¯\_(ツ)_/¯")]
-    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e) =>
-        SourceCollectionChanged(e);
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
+    {
+        if (PlaceSourceChange(source, DeliveringNumber, ref heardNumber, ref e))
+            SourceCollectionChanged(e);
+    }
 
     void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {

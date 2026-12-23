@@ -22,6 +22,10 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
     /// </summary>
     Dictionary<IEnumerable<TResult>, NodeSet<IEnumerable<TResult>?>>? enumerableNodes;
     List<TResult>? enumerationSnapshot;
+    /// <summary>
+    /// The number of the last change of contents of the projection this query has heard, by which it tells a change reaching it ahead of one the projection made before, as one a handler of that one makes does, from the next
+    /// </summary>
+    long heardNumber;
     readonly PrefixWeightedSequence<IEnumerable<TResult>?> positions = new();
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     IObservableCollectionQuery<IEnumerable<TResult>>? select;
@@ -334,7 +338,9 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
     /// </summary>
     void ObserveSelectWithAccess()
     {
-        foreach (var enumerable in ((ScopedObservableCollectionQuery<IEnumerable<TResult>>)select!).query.BeginRead(selectSubscription))
+        var held = ((ScopedObservableCollectionQuery<IEnumerable<TResult>>)select!).query.BeginRead(selectSubscription);
+        heardNumber = held.Number;
+        foreach (var enumerable in held)
             ObserveProjectionWithAccess(positions.Count, enumerable);
     }
 
@@ -387,8 +393,11 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
     }
 
     [SuppressMessage("Maintainability", "CA1502: Avoid excessive complexity", Justification = @"Splitting this up into more methods is ¯\_(ツ)_/¯")]
-    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e) =>
-        SelectCollectionChanged(e);
+    void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
+    {
+        if (PlaceSourceChange(Unscoped(select!), DeliveringNumber, ref heardNumber, ref e))
+            SelectCollectionChanged(e);
+    }
 
     void IObservableQueryDependent.OnDependencyPropertyChanged(ObservableQuerySubscription subscription, PropertyChangedEventArgs e)
     {

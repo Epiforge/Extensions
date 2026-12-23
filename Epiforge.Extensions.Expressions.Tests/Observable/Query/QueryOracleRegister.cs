@@ -428,7 +428,7 @@ public class QueryOracleRegister
         AssertGreen(ValueEqualElementReplaced(), true);
 
     /// <summary>
-    /// Two filters over one source, where a handler of the first inserts as the first announces an insertion: the second hears the nested insertion before the one that provoked it and places both against what it holds, so it rests in an order the source never had, and every announcement it made replays to that order, so only its state at rest against the source shows it; S2's row r3-102; removed by S2
+    /// Two filters over one source, where a handler of the first inserts as the first announces an insertion: the second hears the nested insertion before the one that provoked it, so it announces a reset, having read the source whole, and ignores the one it hears after; S2's row r3-102, where each was placed against what the second held, in an order the source never had
     /// </summary>
     static OraclePlan InsertionNestedInASibling(bool unguarded) =>
         Plan(OracleOperator.Where, OracleShape.Plain, scene => Over(x => x.Rank >= 0),
@@ -452,16 +452,16 @@ public class QueryOracleRegister
     }
 
     [TestMethod]
-    public void AnInsertionNestedInASiblingIsPlacedOutOfOrderOverAGuardedSourceByTheOrdinarySubject() =>
-        AssertRed(InsertionNestedInASibling(false), false, "rest: state");
+    public void AnInsertionNestedInASiblingIsRecoveredFromWithAResetOverAGuardedSourceByTheOrdinarySubject() =>
+        AssertGreen(InsertionNestedInASibling(false), false);
 
     [TestMethod]
     public void AnInsertionNestedInASiblingIsPlacedOutOfOrderOverAGuardedSourceByTheDirectSubject() =>
         AssertGreen(InsertionNestedInASibling(false), true);
 
     [TestMethod]
-    public void AnInsertionNestedInASiblingIsPlacedOutOfOrderOverAnUnguardedSourceByTheOrdinarySubject() =>
-        AssertRed(InsertionNestedInASibling(true), false, "rest: state");
+    public void AnInsertionNestedInASiblingIsRecoveredFromWithAResetOverAnUnguardedSourceByTheOrdinarySubject() =>
+        AssertGreen(InsertionNestedInASibling(true), false);
 
     [TestMethod]
     public void AnInsertionNestedInASiblingIsPlacedOutOfOrderOverAnUnguardedSourceByTheDirectSubject() =>

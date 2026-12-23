@@ -317,6 +317,21 @@ public class QueryOracleLyingSubjects
     }
 
     [TestMethod]
+    public void AResetInAStepWithNoReentrantChangeFromASubjectWhichRecoversWithOneIsNotAllowed()
+    {
+        var subject = new Subject<Thing>();
+        subject.Items.Add(a);
+        var oracle = new QueryOracle<Thing>(subject, thing => thing, recoversWithReset: true);
+        oracle.BeginStep(new(), Filter([a]));
+        oracle.Record(Filter([a, b]));
+        subject.Items.Add(b);
+        subject.Notice(nameof(subject.Count));
+        subject.Raise(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        oracle.EndStep();
+        AssertFailed(oracle, "announcement: reset");
+    }
+
+    [TestMethod]
     public void AResetInAReentrantStepFromASubjectWhichDoesNotRecoverWithOneIsNotAllowed()
     {
         var subject = new Subject<Thing>();

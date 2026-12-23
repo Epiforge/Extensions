@@ -95,6 +95,7 @@ sealed class QueryOracle<T>
     readonly bool recoversWithReset;
     readonly Dictionary<object, int> reached = new(UnitComparer.Instance);
     bool replaceTaken;
+    int reentrantSourceChanges;
     int resets;
     int stepNumber;
     readonly List<OracleState<T>> states = [];
@@ -123,6 +124,11 @@ sealed class QueryOracle<T>
     public int KeptTies { get; private set; }
 
     /// <summary>
+    /// Whether a subject which recovers with a Reset is allowed, in a step where a consumer's code changed the source while the query was taking a source change, one Reset for each such change and no more
+    /// </summary>
+    public bool CountsRecoveryResets { get; init; }
+
+    /// <summary>
     /// Whether a step whose source replaced an element, in which the subject announced nothing at the replaced index and holds as many items as at the step's start, gives that index the arriving element's occurrence, as an announced replacement does; a projection, whose indices are its source's, announces nothing where the new result is equal to the one it publishes (Daniel, 13 Dec)
     /// </summary>
     public bool TakesSilentEqualReplacements { get; init; }
@@ -142,6 +148,7 @@ sealed class QueryOracle<T>
         reached.Clear();
         joined.Clear();
         resets = 0;
+        reentrantSourceChanges = 0;
         arrivingTaken = 0;
         replaceTaken = false;
         countNotices = 0;
@@ -154,8 +161,11 @@ sealed class QueryOracle<T>
     /// <summary>
     /// Notes that a consumer's code changed the source while the query was taking a source change, which allows a projection's recovery Reset
     /// </summary>
-    public void NoteReentrantSourceChange() =>
+    public void NoteReentrantSourceChange()
+    {
+        ++reentrantSourceChanges;
         step = step with { ReentrantSourceChange = true };
+    }
 
     /// <summary>
     /// Notes that a consumer's code reset the source in the step, which a query answers with a Reset as it does one the step itself made
@@ -378,7 +388,7 @@ sealed class QueryOracle<T>
                 break;
             case NotifyCollectionChangedAction.Reset:
                 ++resets;
-                if (resets > step.SourceResets + step.IndexlessSourceChanges && !(step.ReentrantSourceChange && recoversWithReset))
+                if (resets > step.SourceResets + step.IndexlessSourceChanges && !(step.ReentrantSourceChange && recoversWithReset && (!CountsRecoveryResets || resets <= step.SourceResets + step.IndexlessSourceChanges + Math.Max(1, reentrantSourceChanges))))
                     Fail("announcement: reset", $"a Reset in a step whose source raised {step.SourceResets}");
                 mirror.Clear();
                 mirror.AddRange(subject);
