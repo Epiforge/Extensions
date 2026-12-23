@@ -172,6 +172,12 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     /// </summary>
     HashSet<object>? unheard;
 
+    internal override object? ElementBehind(TResult held, int? index)
+    {
+        using (ObservedLock.Enter(access, this, LockKind.Access))
+            return ProjectedPositions.Behind(positions, held, index, static projection => projection.CommittedResult) is { } behind ? behind.Element : held;
+    }
+
     public override TResult this[int index]
     {
         get

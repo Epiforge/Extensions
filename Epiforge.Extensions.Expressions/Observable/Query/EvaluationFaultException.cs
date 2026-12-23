@@ -13,7 +13,7 @@ public sealed class EvaluationFaultException :
     /// <param name="element">The element for which the exception during evaluation occurred</param>
     /// <param name="innerException">The exception that occurred</param>
     public EvaluationFaultException(object? element, Exception innerException) :
-        base($"Encountered exception while evaluating element: {element}", innerException) =>
+        base(Describe(element), innerException) =>
         Element = element;
 
     /// <summary>
@@ -25,6 +25,21 @@ public sealed class EvaluationFaultException :
 
     [NonSerialized]
     object? occurrence;
+
+    /// <summary>
+    /// Describes the fault by the element's text, or by its type where making the text throws, so that an element can be faulted whatever its own code does
+    /// </summary>
+    static string Describe(object? element)
+    {
+        try
+        {
+            return $"Encountered exception while evaluating element: {element}";
+        }
+        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        {
+            return $"Encountered exception while evaluating element: {element!.GetType()}, the text of which could not be made";
+        }
+    }
 
     /// <summary>
     /// Gets or sets the object the query owns which names the occurrence whose evaluation faulted, where the query named one; it is set anew as the query hands the occurrence to another object

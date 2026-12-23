@@ -105,7 +105,16 @@ static class EvaluationAnnouncement
             return true;
         var (announcedFault, announcedResult) = node.Decode(announcedState);
         var (currentFault, currentResult) = node.Decode(currentState);
-        return !FaultEquals(announcedFault, currentFault) || DirectRemake.IsRetiring(announcedResult, currentResult) || !announcer.ResultEquals(announcedResult, currentResult);
+        if (!FaultEquals(announcedFault, currentFault) || DirectRemake.IsRetiring(announcedResult, currentResult))
+            return true;
+        try
+        {
+            return !announcer.ResultEquals(announcedResult, currentResult);
+        }
+        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        {
+            return true;
+        }
     }
 
     /// <summary>

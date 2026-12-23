@@ -105,6 +105,12 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
     internal readonly Expression<Func<TElement, TResult>> Selector = selector;
     ObservableQuerySubscription? sourceSubscription;
 
+    internal override object? ElementBehind(TResult held, int? index)
+    {
+        using (ObservedLock.Enter(access, this, LockKind.Access))
+            return ProjectedPositions.Behind(positions, held, index, static projection => projection.CommittedResult) is { } behind ? behind.ObservableExpression.Argument : held;
+    }
+
     public override TResult this[int index]
     {
         get

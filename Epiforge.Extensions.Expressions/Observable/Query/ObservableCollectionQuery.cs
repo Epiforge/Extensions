@@ -310,6 +310,12 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     private protected virtual int CountAtInitialization =>
         CurrentCount;
 
+    /// <summary>
+    /// Yields the element of the source a projection made something this query holds of, for a fault to name, sought about the index it was read or announced at, or everywhere where that is not known; or what is held, where it is itself the element or is not found
+    /// </summary>
+    internal virtual object? ElementBehind(TElement held, int? index) =>
+        held;
+
     internal virtual bool HasEnumerationPenalty =>
         false;
 
@@ -1589,7 +1595,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TElement> ObserveMax() =>
-        ObserveComparison(1, Comparer<TElement>.Default);
+        ObserveComparison(1, DefaultComparison<TElement>.Comparer);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TElement> ObserveMax(IComparer<TElement> comparer) =>
@@ -1597,7 +1603,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TResult> ObserveMax<TResult>(Expression<Func<TElement, TResult>> selector) =>
-        ObserveComparison(selector, 1, Comparer<TResult>.Default);
+        ObserveComparison(selector, 1, DefaultComparison<TResult>.Comparer);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TResult> ObserveMax<TResult>(Expression<Func<TElement, TResult>> selector, IComparer<TResult> comparer) =>
@@ -1605,7 +1611,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TElement> ObserveMaxBy<TKey>(Expression<Func<TElement, TKey>> keySelector) =>
-        ObserveComparisonBy(keySelector, 1, Comparer<TKey>.Default);
+        ObserveComparisonBy(keySelector, 1, DefaultComparison<TKey>.Comparer);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TElement> ObserveMaxBy<TKey>(Expression<Func<TElement, TKey>> keySelector, IComparer<TKey> comparer) =>
@@ -1613,7 +1619,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TElement> ObserveMin() =>
-        ObserveComparison(-1, Comparer<TElement>.Default);
+        ObserveComparison(-1, DefaultComparison<TElement>.Comparer);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TElement> ObserveMin(IComparer<TElement> comparer) =>
@@ -1621,7 +1627,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TResult> ObserveMin<TResult>(Expression<Func<TElement, TResult>> selector) =>
-        ObserveComparison(selector, -1, Comparer<TResult>.Default);
+        ObserveComparison(selector, -1, DefaultComparison<TResult>.Comparer);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TResult> ObserveMin<TResult>(Expression<Func<TElement, TResult>> selector, IComparer<TResult> comparer) =>
@@ -1629,7 +1635,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TElement> ObserveMinBy<TKey>(Expression<Func<TElement, TKey>> keySelector) =>
-        ObserveComparisonBy(keySelector, -1, Comparer<TKey>.Default);
+        ObserveComparisonBy(keySelector, -1, DefaultComparison<TKey>.Comparer);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TElement> ObserveMinBy<TKey>(Expression<Func<TElement, TKey>> keySelector, IComparer<TKey> comparer) =>

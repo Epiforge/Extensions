@@ -1284,10 +1284,11 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TResult> ObserveMax<TResult>(Expression<Func<TKey, TValue, TResult>> selector)
     {
+        var comparer = DefaultComparison<TResult>.Comparer;
         var toCollectionQuery = ObserveToCollection(selector);
         try
         {
-            var maxQuery = toCollectionQuery.ObserveMax();
+            var maxQuery = toCollectionQuery.ObserveMax(comparer);
             maxQuery.Disposed += (_, _) => toCollectionQuery.Dispose();
             return maxQuery;
         }
@@ -1305,10 +1306,11 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TResult> ObserveMin<TResult>(Expression<Func<TKey, TValue, TResult>> selector)
     {
+        var comparer = DefaultComparison<TResult>.Comparer;
         var toCollectionQuery = ObserveToCollection(selector);
         try
         {
-            var minQuery = toCollectionQuery.ObserveMin();
+            var minQuery = toCollectionQuery.ObserveMin(comparer);
             minQuery.Disposed += (_, _) => toCollectionQuery.Dispose();
             return minQuery;
         }

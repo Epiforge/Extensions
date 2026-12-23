@@ -229,6 +229,7 @@ public interface IObservableDictionaryQuery<TKey, TValue> :
     /// Continuously returns the maximum value in the dictionary
     /// </summary>
     /// <returns>The maximum value in the dictionary</returns>
+    /// <exception cref="ArgumentException"><typeparamref name="TValue"/>, or the type a nullable <typeparamref name="TValue"/> holds, is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TValue> ObserveMax();
 
@@ -238,6 +239,7 @@ public interface IObservableDictionaryQuery<TKey, TValue> :
     /// <typeparam name="TResult">The type of the maximum value</typeparam>
     /// <param name="selector">A transform function to apply to each key/value pair</param>
     /// <returns>The maximum value in the dictionary</returns>
+    /// <exception cref="ArgumentException"><typeparamref name="TResult"/>, or the type a nullable <typeparamref name="TResult"/> holds, is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TResult> ObserveMax<TResult>(Expression<Func<TKey, TValue, TResult>> selector);
 
@@ -245,6 +247,7 @@ public interface IObservableDictionaryQuery<TKey, TValue> :
     /// Continuously returns the minimum value in the dictionary
     /// </summary>
     /// <returns>The minimum value in the dictionary</returns>
+    /// <exception cref="ArgumentException"><typeparamref name="TValue"/>, or the type a nullable <typeparamref name="TValue"/> holds, is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TValue> ObserveMin();
 
@@ -254,6 +257,7 @@ public interface IObservableDictionaryQuery<TKey, TValue> :
     /// <typeparam name="TResult">The type of the minimum value</typeparam>
     /// <param name="selector">A transform function to apply to each key/value pair</param>
     /// <returns>The minimum value in the dictionary</returns>
+    /// <exception cref="ArgumentException"><typeparamref name="TResult"/>, or the type a nullable <typeparamref name="TResult"/> holds, is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TResult> ObserveMin<TResult>(Expression<Func<TKey, TValue, TResult>> selector);
 
