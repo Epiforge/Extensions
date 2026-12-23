@@ -262,6 +262,7 @@ public interface IObservableDictionaryQuery<TKey, TValue> :
     /// </summary>
     /// <returns>The maximum value in the dictionary</returns>
     /// <exception cref="ArgumentException"><typeparamref name="TValue"/>, or the type a nullable <typeparamref name="TValue"/> holds, is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
+    /// <remarks>Null values are passed over unless there are no others, where the maximum is null</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TValue> ObserveMax();
 
@@ -272,6 +273,7 @@ public interface IObservableDictionaryQuery<TKey, TValue> :
     /// <param name="selector">A transform function to apply to each key/value pair</param>
     /// <returns>The maximum value in the dictionary</returns>
     /// <exception cref="ArgumentException"><typeparamref name="TResult"/>, or the type a nullable <typeparamref name="TResult"/> holds, is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
+    /// <remarks>Null values are passed over unless there are no others, where the maximum is null</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TResult> ObserveMax<TResult>(Expression<Func<TKey, TValue, TResult>> selector);
 

@@ -243,7 +243,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// </summary>
     /// <returns>The maximum value in the collection</returns>
     /// <exception cref="ArgumentException"><typeparamref name="TElement"/>, or the type a nullable <typeparamref name="TElement"/> holds, is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
-    /// <remarks>Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <remarks>Null values are passed over, unless there are no others, where the maximum is null. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TElement> ObserveMax();
 
@@ -252,7 +252,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// </summary>
     /// <param name="comparer">An <see cref="IComparer{T}"/> to compare values</param>
     /// <returns>The maximum value in the collection</returns>
-    /// <remarks>Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <remarks>Null values are passed over, and never given to the comparer, unless there are no others, where the maximum is null. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TElement> ObserveMax(IComparer<TElement> comparer);
 
@@ -263,7 +263,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// <param name="selector">A transform function to apply to each element</param>
     /// <returns>The maximum value in the collection</returns>
     /// <exception cref="ArgumentException"><typeparamref name="TResult"/>, or the type a nullable <typeparamref name="TResult"/> holds, is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
-    /// <remarks>Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <remarks>Null values are passed over, unless there are no others, where the maximum is null. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TResult> ObserveMax<TResult>(Expression<Func<TElement, TResult>> selector);
 
@@ -274,7 +274,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// <param name="selector">A transform function to apply to each element</param>
     /// <param name="comparer">An <see cref="IComparer{T}"/> to compare values</param>
     /// <returns>The maximum value in the collection</returns>
-    /// <remarks>The comparer is given only the values the selector produced, and a value is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <remarks>Null values are passed over, and never given to the comparer, unless there are no others, where the maximum is null. The comparer is given only the values the selector produced, and a value is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TResult> ObserveMax<TResult>(Expression<Func<TElement, TResult>> selector, IComparer<TResult> comparer);
 
@@ -285,7 +285,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// <param name="keySelector">A function to extract the key for each element</param>
     /// <returns>The element with the maximum key</returns>
     /// <exception cref="ArgumentException"><typeparamref name="TKey"/>, or the type a nullable <typeparamref name="TKey"/> holds, is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
-    /// <remarks>Where more than one element has the maximum key, which of them is returned is not specified; a caller which needs one in particular supplies a comparer which breaks the tie. The comparer is given only the keys the selector produced, and a key is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <remarks>An element whose key is null is passed over, unless every key is null, where the first element is returned. Where more than one element has the maximum key and it is not null, which of them is returned is not specified; a caller which needs one in particular supplies a comparer which breaks the tie. The comparer is given only the keys the selector produced, and a key is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TElement> ObserveMaxBy<TKey>(Expression<Func<TElement, TKey>> keySelector);
 
@@ -296,7 +296,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// <param name="keySelector">A function to extract the key for each element</param>
     /// <param name="comparer">An <see cref="IComparer{T}"/> to compare keys</param>
     /// <returns>The element with the maximum key</returns>
-    /// <remarks>Where more than one element has the maximum key, which of them is returned is not specified; a caller which needs one in particular supplies a comparer which breaks the tie. The comparer is given only the keys the selector produced, and a key is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <remarks>An element whose key is null is passed over, its key never given to the comparer, unless every key is null, where the first element is returned. Where more than one element has the maximum key and it is not null, which of them is returned is not specified; a caller which needs one in particular supplies a comparer which breaks the tie. The comparer is given only the keys the selector produced, and a key is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TElement> ObserveMaxBy<TKey>(Expression<Func<TElement, TKey>> keySelector, IComparer<TKey> comparer);
 

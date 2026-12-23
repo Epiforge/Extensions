@@ -8,7 +8,7 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 /// The set merges values the comparer cannot tell apart even when they are not equal, as two elements with one key are when the values are elements paired with keys. An entry therefore reports one of them and keeps the others, and promotes one of the others when the one it reports leaves, so that the query never reports a value the collection no longer holds.
 /// Where a value of the result type could be disposed of, equal values which are other instances are kept apart as well, and when the instance an entry reports leaves while equal ones stay, one of those is reported instead, so that the query never reports an instance the collection no longer holds, which may have been disposed of as it left. A tuple a part of which could be disposed of is kept apart in the same way, by the instances of those parts.
 /// A value whose comparison or equality throws as it is taken is kept out of the set, and the query faults with it until it leaves or the source is read whole again, since nothing tells of a value which has come to compare without throwing; as another leaves or is moved while the query faults, the source is read whole again, since that may be what a value kept out could not be compared with; where one throws as it leaves, what it threw is reported and the source is read whole again, which needs nothing of the value
-/// Where the least is sought, null values, and values paired with null keys, are kept in one entry after every other and are never given to the comparer, so that they are passed over, as LINQ passes over them, while the collection holds any other; where every key is null, the first of the values is the one shown
+/// Null values, and values paired with null keys, are kept in one entry at the end of the set away from the one sought and are never given to the comparer, so that they are passed over, as LINQ passes over them, while the collection holds any other; where every key is null, the first of the values is the one shown
 /// </remarks>
 sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver collectionObserver, ObservableCollectionQuery<TResult> observableCollectionQuery, int soughtComparison, IComparer<TResult> comparer) :
     ObservableScalarQuery<TResult>(collectionObserver),
@@ -164,9 +164,9 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
     }
 
     /// <summary>
-    /// Compares what the set keeps by its values, keeping what the consumer's comparison throws rather than throwing it through the set, which balances itself on the way to where a value belongs and would be left in pieces; from then until what was thrown is taken it yields one answer, so that the set ends what it is doing with nothing added or removed; null values are placed after every other, and never given to the consumer's comparison, where it is told to place them so
+    /// Compares what the set keeps by its values, keeping what the consumer's comparison throws rather than throwing it through the set, which balances itself on the way to where a value belongs and would be left in pieces; from then until what was thrown is taken it yields one answer, so that the set ends what it is doing with nothing added or removed; null values are placed after every other where the least is sought and before every other where the greatest is, and never given to the consumer's comparison
     /// </summary>
-    sealed class OccurrencesComparer(IComparer<TResult> comparer, bool placesNullsLast) :
+    sealed class OccurrencesComparer(IComparer<TResult> comparer, int soughtComparison) :
         IComparer<Occurrences>
     {
         Exception? thrown;
@@ -180,12 +180,12 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
         {
             if (thrown is not null)
                 return OnceThrown;
-            if (default(TResult) is null && placesNullsLast)
+            if (default(TResult) is null)
             {
                 if (x!.Value is null)
-                    return y!.Value is null ? 0 : 1;
+                    return y!.Value is null ? 0 : -soughtComparison;
                 if (y!.Value is null)
-                    return -1;
+                    return soughtComparison;
             }
             try
             {
@@ -227,7 +227,7 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
     long heardNumber;
     ObservableQuerySubscription? observableCollectionQuerySubscription;
     SortedSet<Occurrences>? occurrences;
-    readonly OccurrencesComparer occurrencesComparer = new(comparer, soughtComparison < 0);
+    readonly OccurrencesComparer occurrencesComparer = new(comparer, soughtComparison);
     readonly Occurrences probe = new(default!);
     static readonly bool keepsInstancesApart = OwedInterrupts.Once(static () => DirectRemake.KeepsApart<TResult>());
 
