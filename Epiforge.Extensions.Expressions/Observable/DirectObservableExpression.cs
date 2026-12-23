@@ -274,14 +274,14 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
     }
 
     /// <summary>
-    /// The bits of the held slots changes of contents asked to be made again which no evaluation has marked yet, set by the thread told of the change before it asks for an evaluation and taken by the thread evaluating as it begins, so that whichever evaluates after the change marks them
+    /// Notes the bits of the held slots a change of contents asks to be made again, for the evaluation asked for after it to mark
     /// </summary>
-    private protected long pendingRemakes;
+    private protected abstract void NoteRemakes(long remakeBits);
 
     internal void OnSourceChanged(bool forcesNotification, int group, long remakeBits)
     {
         if (remakeBits != 0)
-            Interlocked.Or(ref pendingRemakes, remakeBits);
+            NoteRemakes(remakeBits);
         if (group != 0 && !Heeds(group))
         {
             ReleaseUnread();
@@ -327,7 +327,6 @@ class DirectObservableExpression<TArgument, TResult> :
     /// </summary>
     object? announcedState = EvaluationAnnouncement.Unread;
     private protected readonly TArgument argument;
-    IReadOnlyList<object?>? arguments;
     readonly bool comparesBeforeBoxing;
     /// <summary>
     /// Is set as disposal begins, so that the observation reports itself disposed and announces nothing from that moment, as the wrapper it is no longer consumed through did
@@ -359,10 +358,11 @@ class DirectObservableExpression<TArgument, TResult> :
     {
         get
         {
-            if (arguments is { } made)
-                return made;
-            Interlocked.CompareExchange(ref arguments, [argument], null);
-            return arguments!;
+            var made = MakeRarely();
+            if (Volatile.Read(ref made.Arguments) is { } arguments)
+                return arguments;
+            Interlocked.CompareExchange(ref made.Arguments, [argument], null);
+            return made.Arguments!;
         }
     }
 
@@ -561,12 +561,17 @@ class DirectObservableExpression<TArgument, TResult> :
         Volatile.Write(ref notificationPending, false);
 
     /// <summary>
-    /// What few observations need: the handlers of <see cref="INotifyDisposing.Disposing"/> and <see cref="INotifyDisposed.Disposed"/>, and what a source threw as a site was attached to it; made the first time one is needed, with what the observation was built for, so that an observation needing none of them costs one reference
+    /// What few observations need: the handlers of <see cref="INotifyDisposing.Disposing"/> and <see cref="INotifyDisposed.Disposed"/>, the arguments made for whatever asked for them, the held slots to be made again, and what a source threw as a site was attached to it; made the first time one is needed, with what the observation was built for, so that an observation needing none of them costs one reference
     /// </summary>
     sealed class Rarely
     {
+        internal IReadOnlyList<object?>? Arguments;
         internal EventHandler[]? Disposed;
         internal EventHandler[]? Disposing;
+        /// <summary>
+        /// The bits of the held slots changes of contents asked to be made again which no evaluation has marked yet, set by the thread told of the change before it asks for an evaluation and taken by the thread evaluating as it begins, so that whichever evaluates after the change marks them
+        /// </summary>
+        internal long PendingRemakes;
         internal IHousekeepingReporter? Reporter { get; init; }
         /// <summary>
         /// What a source of a value type threw as a site was attached to it, its hash code or its equality, which the observation holds as its fault for as long as it lives rather than evaluating; kept here, since only an observation whose source threw needs it
@@ -713,9 +718,12 @@ class DirectObservableExpression<TArgument, TResult> :
     /// </summary>
     private protected void MarkRemakes()
     {
-        if (Volatile.Read(ref pendingRemakes) != 0)
-            DirectRemake.Mark(state, evaluator.RemakeSlots, Interlocked.Exchange(ref pendingRemakes, 0));
+        if (evaluator.WaitingSlot >= 0 && NeededRarely is { } made && Volatile.Read(ref made.PendingRemakes) != 0)
+            DirectRemake.Mark(state, evaluator.RemakeSlots, Interlocked.Exchange(ref made.PendingRemakes, 0));
     }
+
+    private protected override void NoteRemakes(long remakeBits) =>
+        Interlocked.Or(ref MakeRarely().PendingRemakes, remakeBits);
 
     private protected override void DisposeWaiting()
     {

@@ -16,11 +16,10 @@ enum DirectSubscriptionRegistration
 /// <remarks>
 /// Most objects a query observes are observed by one subscription, for which a shared registration is an object and a hop that serve nobody. The first subscription over an object and event therefore registers its own handler, and a second creates the shared registration without registering again: it takes over the first one's handler, which forwards to it from then on, so the object sees one handler added however many subscriptions come and go
 /// </remarks>
-sealed class DirectSubscriptionAttachment
+class DirectSubscriptionAttachment
 {
-    internal DirectSubscriptionAttachment(DirectObservableExpression observation, DirectSubscriptionKind kind, string? propertyName, bool forcesNotification, byte group, long remakeBits)
+    internal DirectSubscriptionAttachment(DirectObservableExpression observation, DirectSubscriptionKind kind, string? propertyName, bool forcesNotification, byte group)
     {
-        RemakeBits = remakeBits;
         ForcesNotification = forcesNotification;
         Group = group;
         Kind = kind;
@@ -30,9 +29,10 @@ sealed class DirectSubscriptionAttachment
 
     internal readonly bool ForcesNotification;
     /// <summary>
-    /// The bits of the held slots of the observation a notification makes again, which are those of the site the attachment was made for
+    /// The bits of the held slots of the observation a notification makes again, which are none unless the attachment is a <see cref="RemakingDirectSubscriptionAttachment"/>
     /// </summary>
-    internal readonly long RemakeBits;
+    internal virtual long RemakeBits =>
+        0;
     /// <summary>
     /// The operand not always evaluated which the member this attachment names is read within, numbered from one, or zero where it is read outside every such operand
     /// </summary>
@@ -152,6 +152,18 @@ sealed class DirectSubscriptionAttachment
     /// </summary>
     bool IsConventionalIndexerName(string? reportedName) =>
         PropertyName is { } propertyName && reportedName is { } reported && reported.Length == propertyName.Length + 2 && reported[^2] == '[' && reported[^1] == ']' && string.CompareOrdinal(reported, 0, propertyName, 0, propertyName.Length) == 0;
+}
+
+/// <summary>
+/// An attachment to contents a held slot of the observation is made from, a notification of which makes that slot again, kept apart from the others so that an attachment which makes nothing again holds nothing for it
+/// </summary>
+sealed class RemakingDirectSubscriptionAttachment(DirectObservableExpression observation, DirectSubscriptionKind kind, string? propertyName, bool forcesNotification, byte group, long remakeBits) :
+    DirectSubscriptionAttachment(observation, kind, propertyName, forcesNotification, group)
+{
+    /// <summary>
+    /// The bits of the held slots of the observation a notification makes again, which are those of the site the attachment was made for
+    /// </summary>
+    internal override long RemakeBits { get; } = remakeBits;
 }
 
 /// <summary>
@@ -643,7 +655,7 @@ sealed class DirectSubscriptionRegistry
     internal DirectSubscriptionAttachment AttachRemaking(object source, DirectSubscriptionKind kind, string? propertyName, DirectObservableExpression observation, bool forcesNotification, byte group, long remakeBits)
     {
         Owed.TryAgain();
-        var attachment = new DirectSubscriptionAttachment(observation, kind, propertyName, forcesNotification, group, remakeBits);
+        var attachment = remakeBits == 0 ? new DirectSubscriptionAttachment(observation, kind, propertyName, forcesNotification, group) : new RemakingDirectSubscriptionAttachment(observation, kind, propertyName, forcesNotification, group, remakeBits);
         DirectSubscriptionSource? heardAtLast = null;
         using (ObservedLock.Enter(registrationsAccess, null, LockKind.Registry))
         {
