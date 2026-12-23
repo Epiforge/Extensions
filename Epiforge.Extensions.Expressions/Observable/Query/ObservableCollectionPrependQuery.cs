@@ -27,6 +27,9 @@ sealed class ObservableCollectionPrependQuery<TElement>(CollectionObserver colle
     private protected override int CurrentCount =>
         Volatile.Read(ref sequencePosition.Count) + 1;
 
+    private protected override bool AreOperandsAtRest =>
+        sequence.IsAtRest;
+
     private protected override bool HasShownMore =>
         sequencePosition.HasShownMore;
 
@@ -35,6 +38,9 @@ sealed class ObservableCollectionPrependQuery<TElement>(CollectionObserver colle
 
     internal override int ShownCount =>
         IsBehindWhatItReads ? sequence.ShownCount + 1 : CurrentCount;
+
+    private protected override long OperandChanges =>
+        sequence.ChangesRead;
 
     protected override bool Dispose(bool disposing)
     {

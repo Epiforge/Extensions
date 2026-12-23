@@ -34,6 +34,22 @@ abstract class ObservableCollectionReadThroughQuery<TElement>(CollectionObserver
     /// </summary>
     private protected abstract bool HasShownMore { get; }
 
+    /// <summary>
+    /// Gets whether no other thread is changing anything this query reads through (see <see cref="ObservableQuery.IsAtRest"/>)
+    /// </summary>
+    private protected abstract bool AreOperandsAtRest { get; }
+
+    /// <summary>
+    /// Gets how many changes of contents what this query reads through has made (see <see cref="ObservableQuery.ChangesRead"/>)
+    /// </summary>
+    private protected abstract long OperandChanges { get; }
+
+    internal sealed override long ChangesRead =>
+        base.ChangesRead + OperandChanges;
+
+    internal sealed override bool IsAtRest =>
+        base.IsAtRest && AreOperandsAtRest;
+
     /// <remarks>
     /// Whoever reads this query while it is behind what it reads has been shown more, though it read no element, since how many there are decided which those were
     /// </remarks>

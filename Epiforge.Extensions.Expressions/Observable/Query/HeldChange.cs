@@ -8,7 +8,7 @@ static class HeldChange
     /// <summary>
     /// Tells whether two elements are the very same one, or equal values where they are not references, boxed or not
     /// </summary>
-    sealed class SameElement<TElement> :
+    internal sealed class SameElement<TElement> :
         IEqualityComparer<TElement>
     {
         internal static readonly SameElement<TElement> Instance = new();

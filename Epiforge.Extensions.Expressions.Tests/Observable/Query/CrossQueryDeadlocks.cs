@@ -311,12 +311,12 @@ public class CrossQueryDeadlocks
     }
 
     /// <summary>
-    /// A thread building a concatenation holds the first filter's change lock and waits for the second's, while the other, in the second filter's handler, sets an element the first follows; interrupting the builder lets go of both locks of its hold, so the other thread finishes with no further interruption
+    /// A thread builds a concatenation of two filters while another, in a handler of the second's changes, sets an element the first follows; the build never waits for one filter while holding the other, so both threads end with no deadlock reported and neither interrupted
     /// </summary>
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public void ABuildHoldingTwoChangeLocksAgainstAHandlerIsReportedAndLetsGoOfBothWhenInterrupted(bool observesElementsDirectly)
+    public void ABuildOverTwoQueriesBesideAHandlerOfOneEndsWithNothingReported(bool observesElementsDirectly)
     {
         var log = new DeadlockLog();
         var observer = CreateObserver(log, observesElementsDirectly);
@@ -337,31 +337,18 @@ public class CrossQueryDeadlocks
             Thread.Sleep(300);
             e1.Rank = 1;
         };
-        if (observesElementsDirectly)
-        {
-            var disposed = false;
-            AssertLive(RunMembers(log, false, 1, () => source2.Add(new Item("n")), () =>
-            {
-                meeting.SignalAndWait();
-                using (q1.ObserveConcat(q2))
-                {
-                }
-                disposed = true;
-            }));
-            Assert.IsTrue(disposed, "member 1's concatenation was not built and disposed of");
-            AssertHolds(q1, "e1");
-            AssertHolds(q2, "n");
-            return;
-        }
-        var run = RunMembers(log, true, 1, () => source2.Add(new Item("n")), () =>
+        var disposed = false;
+        AssertLive(RunMembers(log, false, 1, () => source2.Add(new Item("n")), () =>
         {
             meeting.SignalAndWait();
-            using var concatenation = q1.ObserveConcat(q2);
-        });
-        AssertReported(run, Named(source1), Named(source2), "member 0", "member 1");
-        Assert.AreEqual(1, run.Interrupts);
-        Assert.IsNull(run.Thrown[0]);
-        Assert.IsInstanceOfType<ThreadInterruptedException>(run.Thrown[1]);
+            using (q1.ObserveConcat(q2))
+            {
+            }
+            disposed = true;
+        }));
+        Assert.IsTrue(disposed, "member 1's concatenation was not built and disposed of");
+        AssertHolds(q1, "e1");
+        AssertHolds(q2, "n");
     }
 
     /// <summary>

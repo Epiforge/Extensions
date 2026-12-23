@@ -10,7 +10,12 @@ struct TakenUpSequence(IEnumerable sequence)
 {
     readonly ICollection? counted = sequence is IObservableQuery ? null : sequence as ICollection;
     long heard;
-    readonly ObservableQuery? query = (sequence as IObservableQueryHandle)?.Query;
+    /// <summary>
+    /// How many times what a query holds is read where each read is cut short by a change another thread is making
+    /// </summary>
+    const int maximumReads = 16;
+
+    readonly ObservableQuery? query = (sequence as IObservableQueryHandle)?.Query ?? sequence as ObservableQuery;
     long read;
 
     /// <summary>
@@ -24,6 +29,12 @@ struct TakenUpSequence(IEnumerable sequence)
     /// </summary>
     internal readonly bool IsOfQuery =>
         query is not null;
+
+    /// <summary>
+    /// Gets whether what was last read may hold the next change the sequence announces
+    /// </summary>
+    internal readonly bool MayHoldNext =>
+        read > heard;
 
     /// <summary>
     /// Copies what the sequence holds, with room for more where it says how many elements it has, which a query of this library is not asked, since that may have it enumerate a sequence of the consumer's or wait for a synchronization context
@@ -91,16 +102,36 @@ struct TakenUpSequence(IEnumerable sequence)
     /// <summary>
     /// Reads what the sequence holds
     /// </summary>
+    /// <remarks>
+    /// A query of this library is read without waiting for a thread which is changing it, since whatever the reader holds that thread may want: a read such a change cuts short is begun again, and what is read while one is under way is taken as what may hold it already
+    /// </remarks>
     internal List<TElement> Read<TElement>(IEnumerable<TElement> sequence)
     {
-        var before = query?.ContentsNumber ?? 0;
-        var elements = CopyOf(sequence);
-        ObservableQuerySeams.Read?.Invoke(sequence);
         if (query is null)
+        {
+            var copy = CopyOf(sequence);
+            ObservableQuerySeams.Read?.Invoke(sequence);
+            return copy;
+        }
+        for (var reads = 1; ; ++reads)
+        {
+            var before = query.ContentsNumber;
+            var changes = query.ChangesRead;
+            List<TElement> elements;
+            try
+            {
+                elements = CopyOf(sequence);
+            }
+            catch (Exception ex) when (reads < maximumReads && OwedInterrupts.IsFault(ex) && (!query.IsAtRest || query.ChangesRead != changes))
+            {
+                continue;
+            }
+            ObservableQuerySeams.Read?.Invoke(sequence);
+            var isAtRest = query.IsAtRest;
+            var (after, hasShownMore) = query.ReadPosition();
+            heard = before;
+            read = hasShownMore || !isAtRest ? after + 1 : after;
             return elements;
-        var (after, hasShownMore) = query.ReadPosition();
-        heard = before;
-        read = hasShownMore ? after + 1 : after;
-        return elements;
+        }
     }
 }

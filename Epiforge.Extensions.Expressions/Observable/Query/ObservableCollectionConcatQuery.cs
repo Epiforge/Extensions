@@ -38,11 +38,17 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
     private protected override int CurrentCount =>
         Volatile.Read(ref count);
 
+    private protected override bool AreOperandsAtRest =>
+        first.IsAtRest && SecondQuery.IsAtRest;
+
     private protected override bool HasShownMore =>
         firstPosition.HasShownMore || secondPosition.HasShownMore;
 
     internal override bool IsBehindWhatItReads =>
         IsBehind(first, ref firstPosition) || IsBehind(SecondQuery, ref secondPosition);
+
+    private protected override long OperandChanges =>
+        first.ChangesRead + SecondQuery.ChangesRead;
 
     /// <summary>
     /// Gets what this query reads of its second operand, which is its observation of that operand where the operand is not a query of this library
@@ -120,24 +126,18 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
     {
         if (Second is not ObservableCollectionQuery<TElement>)
             observedSecond = collectionObserver.GetObservableCollectionQuery(Second);
-        using var changeHold = HoldChangesOf(first, SecondQuery);
-        using (ObservedLock.Enter(access, this, LockKind.Access))
-        {
-            firstSubscription = first.SubscribeDependent(this, true);
-            secondSubscription = SecondQuery.SubscribeDependent(this, true);
-            Begin(first, ref firstPosition);
-            Begin(SecondQuery, ref secondPosition);
-            count = firstPosition.Count + secondPosition.Count;
-            if (observedSecond is not null)
-                Second.PropertyChanged += SecondPropertyChanged;
-        }
-        first.EndTakingUpWhole(firstSubscription);
-        SecondQuery.EndTakingUpWhole(secondSubscription);
-        if (observedSecond is null)
+        using var building = BuildWithoutHolding();
+        TakeUp(first, ref firstSubscription, ref firstPosition);
+        TakeUp(SecondQuery, ref secondSubscription, ref secondPosition);
+        count = firstPosition.Count + secondPosition.Count;
+        if (observedSecond is not null)
+            Second.PropertyChanged += SecondPropertyChanged;
+        using (HoldChangesOf(first))
+            first.EndTakingUpWhole(firstSubscription);
+        using (HoldChangesOf(SecondQuery))
+            SecondQuery.EndTakingUpWhole(secondSubscription);
+        using (HoldOwnChanges())
             SetOperationFault();
-        else
-            using (HoldOwnChanges())
-                SetOperationFault();
     }
 
     void SecondPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -155,6 +155,16 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
         faultList.Check(first);
         faultList.Check(Second);
         OperationFault = faultList.Fault;
+    }
+
+    /// <summary>
+    /// Takes up one operand with it alone held, what it announces from then on being kept, so that the thread building this query never waits for one operand while it holds the other
+    /// </summary>
+    void TakeUp(ObservableCollectionQuery<TElement> operand, [NotNull] ref ObservableQuerySubscription? subscription, ref OperandPosition position)
+    {
+        using var changeHold = HoldChangesOf(operand);
+        subscription = operand.SubscribeDependent(this, true, true);
+        Begin(operand, ref position);
     }
 
     internal override bool TryReadRange(int start, int end, List<TElement> elements)

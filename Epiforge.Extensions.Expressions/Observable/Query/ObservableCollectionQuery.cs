@@ -855,7 +855,18 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         try
         {
             ObservableQuerySeams.Raising?.Invoke(this, "event");
-            CollectionChanged?.Invoke(this, e);
+            if (CollectionChanged is { } collectionChanged)
+            {
+                var outer = BeginDelivering(number);
+                try
+                {
+                    collectionChanged(this, e);
+                }
+                finally
+                {
+                    EndDelivering(outer);
+                }
+            }
         }
         catch (Exception ex)
         {

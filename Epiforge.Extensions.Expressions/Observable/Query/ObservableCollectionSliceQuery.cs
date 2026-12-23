@@ -50,6 +50,9 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
     internal override bool HasEnumerationPenalty =>
         source.HasEnumerationPenalty;
 
+    private protected override bool AreOperandsAtRest =>
+        source.IsAtRest;
+
     private protected override bool HasShownMore =>
         sourcePosition.HasShownMore;
 
@@ -58,6 +61,9 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
 
     internal override int ShownCount =>
         ShownWindow().count;
+
+    private protected override long OperandChanges =>
+        source.ChangesRead;
 
     protected override bool Dispose(bool disposing)
     {

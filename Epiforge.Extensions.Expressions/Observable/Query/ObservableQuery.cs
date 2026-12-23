@@ -497,6 +497,52 @@ abstract class ObservableQuery :
     private protected const int EvaluationsBeforeHolding = 3;
 
     /// <summary>
+    /// Gets how many changes of contents this query and everything it reads through have made, so that two reads of it which differ tell that something changed between them
+    /// </summary>
+    internal virtual long ChangesRead =>
+        ContentsNumber;
+
+    /// <summary>
+    /// Gets whether no other thread is part way through changing this query or anything it reads through, found without waiting for one which is
+    /// </summary>
+    /// <remarks>
+    /// Whatever a change did which could be read before it was numbered has been numbered by the time the change lock is let go of, so that one who reads this query and then finds it at rest, with the number it had before, has read no part of a change it is yet to hear of
+    /// </remarks>
+    internal virtual bool IsAtRest
+    {
+        get
+        {
+            if (ChangeLockHolder is { } holder && !ReferenceEquals(holder, this))
+                return holder.IsAtRest;
+            if (Interlocked.CompareExchange(ref changeAccess, null, null) is not { } access || HoldsOwnChanges)
+                return true;
+#if IS_NET_9_0_OR_GREATER
+            if (!access.TryEnter())
+                return false;
+            access.Exit();
+#else
+            if (!Monitor.TryEnter(access))
+                return false;
+            Monitor.Exit(access);
+#endif
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Begins to deliver a change of contents of this query on the calling thread through an event of its own, yielding what is to be given back to <see cref="EndDelivering"/>
+    /// </summary>
+    private protected (long, ObservableQuery?) BeginDelivering(long number)
+    {
+        var outer = (deliveringNumber, deliveringQuery);
+        (deliveringNumber, deliveringQuery) = (number, this);
+        return outer;
+    }
+
+    private protected static void EndDelivering((long, ObservableQuery?) outer) =>
+        (deliveringNumber, deliveringQuery) = outer;
+
+    /// <summary>
     /// Gets whether what this query reads shows a change it has yet to hear of, which is so only of a query which keeps no contents of its own but reads those of the one query it is built over, from when that one changes until this one has heard
     /// </summary>
     internal virtual bool IsBehindWhatItReads =>

@@ -107,9 +107,28 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
     {
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
-            if (enumerableNodes is null || !enumerableNodes.TryGetValue(enumerable, out var nodes) || copies is null || !copies.TryGetValue(enumerable, out var copy) || !copy.TakenUp.Place(ref e))
+            if (enumerableNodes is null || !enumerableNodes.TryGetValue(enumerable, out var nodes) || copies is null || !copies.TryGetValue(enumerable, out var copy))
+                return;
+            var announced = e;
+            var mayBeHeld = copy.TakenUp.MayHoldNext && !copy.IsBehind;
+            if (!copy.TakenUp.Place(ref e))
                 return;
             var taken = ++changesTaken;
+            if (mayBeHeld && TryReadAgain(ref copy.TakenUp, enumerable) is { } afresh)
+            {
+                if (changesTaken != taken)
+                {
+                    FollowInnerChange(enumerable, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset), ref thrown);
+                    return;
+                }
+                if (AreSame(afresh, copy.Elements))
+                {
+                    copies[enumerable] = copy;
+                    return;
+                }
+                if (LeavesAs(copy.Elements, announced, afresh))
+                    e = announced;
+            }
             if (copy.IsBehind || e.Action is not NotifyCollectionChangedAction.Reset && !ChangeDescription.IsPrecise(e, copy.Elements.Count))
                 e = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
             if (copy.IsAsRead && !copy.TakenUp.IsOfQuery && e.Action is not NotifyCollectionChangedAction.Reset)
@@ -214,6 +233,35 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                 return copy;
             default:
                 return takenUp.Read(enumerable);
+        }
+    }
+
+    static bool AreSame(List<TResult> copy, List<TResult> elements) =>
+        copy.Count == elements.Count && copy.SequenceEqual(elements, HeldChange.SameElement<TResult>.Instance);
+
+    /// <summary>
+    /// Determines whether a change says precisely what it did and makes of a copy the elements specified
+    /// </summary>
+    static bool LeavesAs(List<TResult> copy, NotifyCollectionChangedEventArgs e, List<TResult> elements)
+    {
+        if (e.Action is NotifyCollectionChangedAction.Reset || !ChangeDescription.IsPrecise(e, copy.Count))
+            return false;
+        var takenUp = default(TakenUpSequence);
+        return AreSame(FollowInnerChange([.. copy], ref takenUp, e, elements), elements);
+    }
+
+    /// <summary>
+    /// Reads a query of this library again, yielding nothing where that throws, so that it is then read as any other sequence is for a reset
+    /// </summary>
+    static List<TResult>? TryReadAgain(ref TakenUpSequence takenUp, IEnumerable<TResult> enumerable)
+    {
+        try
+        {
+            return takenUp.Read(enumerable);
+        }
+        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        {
+            return null;
         }
     }
 
