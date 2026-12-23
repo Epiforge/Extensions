@@ -247,7 +247,7 @@ abstract class ObservableExpression :
     /// Determines whether a structure yielded again holds the very same as the one the node holds and may be that one, which a method keeps and hands out again, rather than another, as a constructed one always is; disposing of it would dispose of what the node holds
     /// </summary>
     bool IsPerhapsHandedOutAgain(object? current, object made) =>
-        made is ValueType && MadeInstance.IsSame(current, made) && GetShouldValueBeDisposed() && Expression is not (NewExpression or MemberInitExpression);
+        made is ValueType && MadeInstance.IsSame(current, made) && IsToBeDisposed(made) && Expression is not (NewExpression or MemberInitExpression);
 
     /// <summary>
     /// Determines whether a value which can be disposed of takes the place of the default of its type, which nothing made, so that the node holds it however the two compare
@@ -260,7 +260,7 @@ abstract class ObservableExpression :
     /// </summary>
     void DisposeIfNecessaryAndPossible(object? value)
     {
-        if (value is not (IDisposable or IAsyncDisposable) || ReferenceEquals(value, defaultResult) || !GetShouldValueBeDisposed())
+        if (value is not (IDisposable or IAsyncDisposable) || ReferenceEquals(value, defaultResult) || !IsToBeDisposed(value))
             return;
         observer.Engine.Values.LetGoOf(value, LastingReporter);
     }
@@ -270,7 +270,7 @@ abstract class ObservableExpression :
     /// </summary>
     void HoldIfDisposed(object? value)
     {
-        if (value is IDisposable or IAsyncDisposable && GetShouldValueBeDisposed())
+        if (value is IDisposable or IAsyncDisposable && IsToBeDisposed(value))
             HeldValues.Hold(value);
     }
 
@@ -754,6 +754,12 @@ abstract class ObservableExpression :
 
     protected virtual bool GetShouldValueBeDisposed() =>
         false;
+
+    /// <summary>
+    /// Determines whether this node is to dispose of the very value specified, which can be disposed of and which it holds, held or sets aside: every value it yields or none, unless it passes some on which something else made
+    /// </summary>
+    private protected virtual bool IsToBeDisposed(object value) =>
+        GetShouldValueBeDisposed();
 
     /// <summary>
     /// Builds the node while holding its evaluation, so that an announcement reaching it before it is built asks for an evaluation once it is rather than evaluating what is not yet there

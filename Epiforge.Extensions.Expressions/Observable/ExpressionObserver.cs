@@ -868,6 +868,7 @@ public class ExpressionObserver :
         }
         var built = binaryExpression.NodeType switch
         {
+            ExpressionType.AndAlso or ExpressionType.OrElse when binaryExpression.Method is not null => new ObservableConditionalLogicalExpression(this, binaryExpression, deferEvaluation),
             ExpressionType.AndAlso => new ObservableAndAlsoExpression(this, binaryExpression, deferEvaluation),
             ExpressionType.Coalesce => new ObservableCoalesceExpression(this, binaryExpression, deferEvaluation),
             ExpressionType.OrElse => new ObservableOrElseExpression(this, binaryExpression, deferEvaluation),

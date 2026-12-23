@@ -28,7 +28,7 @@ class ObservableBinaryExpression(ExpressionObserver observer, BinaryExpression b
         return lambda.Compile();
     }
 
-    readonly bool couldHandBack = MadeInstance.CouldHandBack(binaryExpression);
+    private protected readonly bool couldHandBack = MadeInstance.CouldHandBack(binaryExpression);
     BinaryOperationDelegate? @delegate;
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     protected ObservableExpression? left;
@@ -118,7 +118,7 @@ class ObservableBinaryExpression(ExpressionObserver observer, BinaryExpression b
         {
             case ExpressionType.Coalesce:
                 break;
-            case ExpressionType.AndAlso or ExpressionType.OrElse when Expression.Type == typeof(bool):
+            case ExpressionType.AndAlso or ExpressionType.OrElse when Expression.Type == typeof(bool) || binaryExpression.Method is not null:
                 EvaluateAsBuilt();
                 ThrowIfUntakenAndUnobservable(right, binaryExpression.Right);
                 break;
