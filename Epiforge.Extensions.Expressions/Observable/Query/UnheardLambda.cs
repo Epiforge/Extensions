@@ -93,9 +93,16 @@ sealed class UnheardLambda<TArgument, TResult>
                 }
                 kept[i + 1] = Boxed(Visit(arguments[i]));
             }
-            return Expression.Convert(Expression.Call(keptBesideMethod, Expression.NewArrayInit(typeof(object), kept)), node.Type);
+            return Expression.Convert(Expression.Call(keptBesideMethod, ArrayOfObjects(kept)), node.Type);
         }
     }
+
+    /// <summary>
+    /// Makes an array of objects, whose type is known where this is compiled
+    /// </summary>
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The array is of object, whose array type every program already has")]
+    static NewArrayExpression ArrayOfObjects(Expression[] objects) =>
+        Expression.NewArrayInit(typeof(object), objects);
 
     /// <summary>
     /// Stands, in the lambda before it is observed, for the slot of a read of the element whose arguments are kept beside it, the first of what it is given; never called, as <see cref="Hoister"/> takes it out
@@ -257,7 +264,7 @@ sealed class UnheardLambda<TArgument, TResult>
         heard[0] = boxed;
         for (var i = 0; i < hoister.Arguments.Count; ++i)
             heard[i + 1] = hoister.Arguments[i].Type == typeof(object) ? hoister.Arguments[i] : Expression.Convert(hoister.Arguments[i], typeof(object));
-        return Expression.Lambda<Func<object?>>(Expression.NewArrayInit(typeof(object), heard));
+        return Expression.Lambda<Func<object?>>(ArrayOfObjects(heard));
     }
 
     internal static UnheardLambda<TArgument, TResult> Of(Expression<Func<TArgument, TResult>> lambda)

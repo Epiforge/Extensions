@@ -1766,7 +1766,7 @@ static class EqualResult
     }
 
     static FieldInfo[] FieldsLookedInto(Type type) =>
-        type.IsPrimitive || type.IsEnum || type.IsByRefLike ? [] : fieldsLookedInto.GetOrAdd(type, static type => [.. type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Where(field => IsLookedInto(field.FieldType))]);
+        type.IsPrimitive || type.IsEnum || type.IsByRefLike ? [] : fieldsLookedInto.GetOrAdd(type, static type => [.. StructureFields.Of(type).Where(field => IsLookedInto(field.FieldType))]);
 
     internal static bool Announces(object? value) =>
         value is INotifyCollectionChanged or INotifyDictionaryChanged or INotifyPropertyChanged;

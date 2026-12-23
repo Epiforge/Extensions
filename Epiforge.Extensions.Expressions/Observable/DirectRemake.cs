@@ -78,14 +78,14 @@ sealed class DirectRemake(object? held)
         if (Nullable.GetUnderlyingType(type) is not null)
         {
             var inner = new List<Expression>();
-            CollectLeaves(Expression.Call(instance, type.GetMethod(nameof(Nullable<int>.GetValueOrDefault), Type.EmptyTypes)!), inner, withItself);
+            CollectLeaves(MadeInstance.ValueOf(instance), inner, withItself);
             foreach (var leaf in inner)
-                leaves.Add(Expression.Condition(Expression.Property(instance, nameof(Nullable<int>.HasValue)), leaf, Expression.Constant(null, typeof(object))));
+                leaves.Add(Expression.Condition(MadeInstance.HasValueOf(instance), leaf, Expression.Constant(null, typeof(object))));
             return;
         }
         if (withItself && ExpressionObserverOptions.IsDisposable(type))
             leaves.Add(Expression.Convert(instance, typeof(object)));
-        foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+        foreach (var field in StructureFields.Of(type))
         {
             var fieldType = field.FieldType;
             if (fieldType.IsPointer || fieldType.IsByRef || fieldType.IsByRefLike)
@@ -105,7 +105,7 @@ sealed class DirectRemake(object? held)
     /// </summary>
     static bool FieldsHold(Type type)
     {
-        foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+        foreach (var field in StructureFields.Of(type))
         {
             var fieldType = field.FieldType;
             if (fieldType.IsPointer || fieldType.IsByRef || fieldType.IsByRefLike)
@@ -483,8 +483,24 @@ sealed class DirectRemake(object? held)
     static bool IsRetiringItself(object value)
     {
         var hashCode = MadeInstance.HashCodeOf(value);
+        if (StructureFields.AnyMayBeUnseen)
+            return FindRetiringOutsideLock(value, hashCode) is not null;
         using (OwedInterrupts.EnterLeaf(retiringAccess))
             return retiring.Find(value, hashCode) is not null;
+    }
+
+    /// <summary>
+    /// Yields the instance retiring which is the same as the value specified, or nothing where none is, holding no lock while the equality of a structure is asked
+    /// </summary>
+    static object? FindRetiringOutsideLock(object value, int hashCode)
+    {
+        object[] alike;
+        using (OwedInterrupts.EnterLeaf(retiringAccess))
+            alike = retiring.Alike(value, hashCode);
+        for (var i = 0; i < alike.Length; ++i)
+            if (MadeInstance.IsSame(alike[i], value))
+                return alike[i];
+        return null;
     }
 
     /// <summary>
@@ -539,15 +555,20 @@ sealed class DirectRemake(object? held)
         if (Volatile.Read(ref retiringCount) == 0)
             return null;
         var hashCode = MadeInstance.HashCodeOf(value);
-        using (OwedInterrupts.EnterLeaf(retiringAccess))
+        while (true)
         {
-            if (retiring.Find(value, hashCode) is not { } found)
-                return null;
-            retiring.Remove(found, hashCode);
-            Interlocked.Decrement(ref retiringCount);
-            if (adopted.Add(found))
-                Interlocked.Increment(ref adoptedCount);
-            return found;
+            var foundOutsideLock = StructureFields.AnyMayBeUnseen ? FindRetiringOutsideLock(value, hashCode) : null;
+            using (OwedInterrupts.EnterLeaf(retiringAccess))
+            {
+                if ((StructureFields.AnyMayBeUnseen ? foundOutsideLock : retiring.Find(value, hashCode)) is not { } found)
+                    return null;
+                if (!retiring.Remove(found, hashCode))
+                    continue;
+                Interlocked.Decrement(ref retiringCount);
+                if (adopted.Add(found))
+                    Interlocked.Increment(ref adoptedCount);
+                return found;
+            }
         }
     }
 

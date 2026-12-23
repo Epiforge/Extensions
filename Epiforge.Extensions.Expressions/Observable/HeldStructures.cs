@@ -54,6 +54,20 @@ static class HeldStructures
     /// </summary>
     internal static List<object>? CopiedBy(object structure)
     {
+        var found = Alike(structure);
+        if (found is null || !StructureFields.AnyMayBeUnseen)
+            return found;
+        for (var i = found.Count - 1; i >= 0; --i)
+            if (!MadeInstance.IsSame(found[i], structure))
+                found.RemoveAt(i);
+        return found.Count == 0 ? null : found;
+    }
+
+    /// <summary>
+    /// Yields every box listed which the structure specified is a copy of, or which could be one where the equality of the structure has to be asked, which is to be done holding no lock
+    /// </summary>
+    static List<object>? Alike(object structure)
+    {
         var hashCode = MadeInstance.HashCodeOf(structure);
         using (OwedInterrupts.EnterLeaf(access))
             return OwedInterrupts.LeafOf((structure, hashCode), static finding =>
@@ -61,7 +75,7 @@ static class HeldStructures
                 List<object>? found = null;
                 if (boxes.TryGetValue(finding.hashCode, out var alike))
                     foreach (var each in alike)
-                        if (each.TryGetTarget(out var box) && MadeInstance.IsSame(box, finding.structure))
+                        if (each.TryGetTarget(out var box) && (StructureFields.AnyMayBeUnseen || MadeInstance.IsSame(box, finding.structure)))
                             (found ??= []).Add(box);
                 return found;
             });

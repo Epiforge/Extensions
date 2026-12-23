@@ -8,7 +8,7 @@ static class MadeInstance
     static readonly ConcurrentDictionary<Type, (Func<object, object, bool> HoldSame, Func<object, int> HashCode)> structures = new();
 
     /// <summary>
-    /// Determines whether two values are the very same instance, or copies of one structure which could be disposed of: structures of one type each field of which holds the very reference, or the same value, the other's does, whatever their own equality says
+    /// Determines whether two values are the very same instance, or copies of one structure which could be disposed of: structures of one type each field of which holds the very reference, or the same value, the other's does, whatever their own equality says, unless the runtime may leave fields of theirs unseen, where that equality has to find them equal too
     /// </summary>
     internal static bool IsSame(object? x, object? y) =>
         ReferenceEquals(x, y) || x is not null && y is not null && IsStructure(x) && x.GetType() == y.GetType() && Of(x.GetType()).HoldSame(x, y);
@@ -82,6 +82,28 @@ static class MadeInstance
         return (Expression.Lambda<Func<object, object, bool>>(HoldSame(Expression.Convert(x, type), Expression.Convert(y, type)), x, y).Compile(), Expression.Lambda<Func<object, int>>(HashCodeOf(Expression.Convert(x, type)), x).Compile());
     }
 
+    /// <summary>
+    /// Yields the method by which a primitive type compares a value of it with another, each named where trimming sees it and so keeps it
+    /// </summary>
+    static MethodInfo EqualsOf(Type primitive) =>
+        Type.GetTypeCode(primitive) switch
+        {
+            TypeCode.Boolean => typeof(bool).GetMethod(nameof(Equals), [typeof(bool)])!,
+            TypeCode.Byte => typeof(byte).GetMethod(nameof(Equals), [typeof(byte)])!,
+            TypeCode.Char => typeof(char).GetMethod(nameof(Equals), [typeof(char)])!,
+            TypeCode.Double => typeof(double).GetMethod(nameof(Equals), [typeof(double)])!,
+            TypeCode.Int16 => typeof(short).GetMethod(nameof(Equals), [typeof(short)])!,
+            TypeCode.Int32 => typeof(int).GetMethod(nameof(Equals), [typeof(int)])!,
+            TypeCode.Int64 => typeof(long).GetMethod(nameof(Equals), [typeof(long)])!,
+            TypeCode.SByte => typeof(sbyte).GetMethod(nameof(Equals), [typeof(sbyte)])!,
+            TypeCode.Single => typeof(float).GetMethod(nameof(Equals), [typeof(float)])!,
+            TypeCode.UInt16 => typeof(ushort).GetMethod(nameof(Equals), [typeof(ushort)])!,
+            TypeCode.UInt32 => typeof(uint).GetMethod(nameof(Equals), [typeof(uint)])!,
+            TypeCode.UInt64 => typeof(ulong).GetMethod(nameof(Equals), [typeof(ulong)])!,
+            _ when primitive == typeof(nint) => typeof(nint).GetMethod(nameof(Equals), [typeof(nint)])!,
+            _ => typeof(nuint).GetMethod(nameof(Equals), [typeof(nuint)])!
+        };
+
     static Expression HoldSame(Expression x, Expression y)
     {
         var type = x.Type;
@@ -90,40 +112,64 @@ static class MadeInstance
         if (type.IsEnum)
             return HoldSame(Expression.Convert(x, type.GetEnumUnderlyingType()), Expression.Convert(y, type.GetEnumUnderlyingType()));
         if (type.IsPrimitive)
-            return Expression.Call(x, type.GetMethod(nameof(Equals), [type])!, y);
+            return Expression.Call(x, EqualsOf(type), y);
         if (Nullable.GetUnderlyingType(type) is not null)
             return Expression.AndAlso(Expression.Equal(HasValueOf(x), HasValueOf(y)), HoldSame(ValueOf(x), ValueOf(y)));
         Expression same = Expression.Constant(true);
         foreach (var field in FieldsOf(type))
-            same = Expression.AndAlso(same, IsPointer(field.FieldType) ? Expression.Call(typeof(object), nameof(Equals), null, PointerIn(x, field), PointerIn(y, field)) : HoldSame(Expression.Field(x, field), Expression.Field(y, field)));
-        return same;
+            same = Expression.AndAlso(same, IsPointer(field.FieldType) ? Expression.Call(typeof(object).GetMethod(nameof(Equals), [typeof(object), typeof(object)])!, PointerIn(x, field), PointerIn(y, field)) : HoldSame(Expression.Field(x, field), Expression.Field(y, field)));
+        return StructureFields.MayBeUnseen(type) ? Expression.AndAlso(same, Expression.Call(typeof(MadeInstance).GetMethod(nameof(AreEqual), BindingFlags.NonPublic | BindingFlags.Static)!, Expression.Convert(x, typeof(object)), Expression.Convert(y, typeof(object)))) : same;
+    }
+
+    /// <summary>
+    /// Determines whether two structures some of whose fields may be unseen are equal by their own equality, taking them for two where it throws, and asking once more past an interrupt, which is owed
+    /// </summary>
+    static bool AreEqual(object x, object y)
+    {
+        for (var asked = 0; asked < 2; ++asked)
+            try
+            {
+                return x.Equals(y);
+            }
+            catch (Exception ex) when (ex is not ThreadAbortException)
+            {
+                if (!OwedInterrupts.Owe(ex))
+                    return false;
+            }
+        return false;
     }
 
     static Expression HashCodeOf(Expression value)
     {
         var type = value.Type;
         if (!type.IsValueType)
-            return Expression.Call(typeof(RuntimeHelpers), nameof(RuntimeHelpers.GetHashCode), null, Expression.Convert(value, typeof(object)));
+            return Expression.Call(typeof(RuntimeHelpers).GetMethod(nameof(RuntimeHelpers.GetHashCode), [typeof(object)])!, Expression.Convert(value, typeof(object)));
         if (type.IsEnum)
             return HashCodeOf(Expression.Convert(value, type.GetEnumUnderlyingType()));
         if (type.IsPrimitive)
-            return Expression.Call(value, type.GetMethod(nameof(GetHashCode), Type.EmptyTypes)!);
+            return Expression.Call(value, typeof(object).GetMethod(nameof(GetHashCode), Type.EmptyTypes)!);
         if (Nullable.GetUnderlyingType(type) is not null)
             return HashCodeOf(ValueOf(value));
         Expression hashCode = Expression.Constant(17);
         foreach (var field in FieldsOf(type))
-            hashCode = Expression.Add(Expression.Multiply(hashCode, Expression.Constant(31)), IsPointer(field.FieldType) ? Expression.Call(PointerIn(value, field), nameof(GetHashCode), null) : HashCodeOf(Expression.Field(value, field)));
+            hashCode = Expression.Add(Expression.Multiply(hashCode, Expression.Constant(31)), IsPointer(field.FieldType) ? Expression.Call(PointerIn(value, field), typeof(object).GetMethod(nameof(GetHashCode), Type.EmptyTypes)!) : HashCodeOf(Expression.Field(value, field)));
         return hashCode;
     }
 
-    static MemberExpression HasValueOf(Expression nullable) =>
-        Expression.Property(nullable, nameof(Nullable<int>.HasValue));
+    /// <summary>
+    /// Reads whether a nullable value has one
+    /// </summary>
+    internal static MemberExpression HasValueOf(Expression nullable) =>
+        Expression.Property(nullable, (PropertyInfo)nullable.Type.GetMemberWithSameMetadataDefinitionAs(typeof(Nullable<>).GetProperty(nameof(Nullable<int>.HasValue))!));
 
-    static MethodCallExpression ValueOf(Expression nullable) =>
-        Expression.Call(nullable, nullable.Type.GetMethod(nameof(Nullable<int>.GetValueOrDefault), Type.EmptyTypes)!);
+    /// <summary>
+    /// Reads the value of a nullable one, or the default of its type where it has none
+    /// </summary>
+    internal static MethodCallExpression ValueOf(Expression nullable) =>
+        Expression.Call(nullable, (MethodInfo)nullable.Type.GetMemberWithSameMetadataDefinitionAs(typeof(Nullable<>).GetMethod(nameof(Nullable<int>.GetValueOrDefault), Type.EmptyTypes)!));
 
     static IEnumerable<FieldInfo> FieldsOf(Type type) =>
-        type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Where(field => !field.FieldType.IsByRef && !field.FieldType.IsByRefLike);
+        StructureFields.Of(type).Where(field => !field.FieldType.IsByRef && !field.FieldType.IsByRefLike);
 
     /// <summary>
     /// Determines whether a type is that of a pointer, which an expression can neither compare nor hash, to a function or to anything else
@@ -139,7 +185,7 @@ static class MadeInstance
     /// Reads a pointer a structure holds as an object which is equal to another made of the same pointer
     /// </summary>
     static MethodCallExpression PointerIn(Expression instance, FieldInfo field) =>
-        Expression.Call(Expression.Constant(field), nameof(FieldInfo.GetValue), null, Expression.Convert(instance, typeof(object)));
+        Expression.Call(Expression.Constant(field), typeof(FieldInfo).GetMethod(nameof(FieldInfo.GetValue), [typeof(object)])!, Expression.Convert(instance, typeof(object)));
 }
 
 /// <summary>
@@ -182,6 +228,12 @@ sealed class MadeInstances
                     return alike[i];
         return null;
     }
+
+    /// <summary>
+    /// Yields the instances kept among which is any that is the same as the value specified, for telling them apart outside the lock held by the user of this
+    /// </summary>
+    internal object[] Alike(object value, int hashCode) =>
+        instances.Contains(value) ? [value] : structures.TryGetValue(hashCode, out var alike) ? [.. alike] : [];
 
     /// <summary>
     /// Removes the very instance specified, wherever it was filed, since a structure can be changed through a reference to its box, yielding whether it was there
