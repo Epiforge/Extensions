@@ -16,7 +16,7 @@ sealed class DuplicateExpressionVisitor :
         Expression.MakeBinary(node.NodeType, Visit(node.Left), Visit(node.Right), node.IsLiftedToNull, node.Method, node.Conversion);
 
     protected override Expression VisitBlock(BlockExpression node) =>
-        Expression.Block(node.Type, node.Variables, Visit(node.Expressions));
+        Expression.Block(ExpressionDiagramGenerator.TypeOf(node), node.Variables, Visit(node.Expressions));
 
     protected override CatchBlock VisitCatchBlock(CatchBlock node) =>
         Expression.MakeCatchBlock(node.Test, node.Variable, Visit(node.Body), Visit(node.Filter));

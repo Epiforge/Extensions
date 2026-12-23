@@ -37,6 +37,15 @@ public class LongExpressions
         ["comparing switches"] = () => Compares(first => Chain(first, static (inner, number) => Expression.Switch(number, inner, Expression.SwitchCase(Expression.Constant(1), Expression.Constant(2))))),
         ["duplicating"] = () => Refuses(Addition, static expression => expression.Duplicate()),
         ["duplicating member initializers"] = () => Refuses(Initialization, static expression => expression.Duplicate()),
+        ["comparing blocks within blocks " + small] = () => ComparesWhatWasMadeElsewhere(static (inner, number) => Expression.Block(number, inner)),
+        ["comparing conditionals within the first branch " + small] = () => ComparesWhatWasMadeElsewhere(static (inner, number) => Expression.Condition(Expression.Constant(true), inner, number)),
+        ["comparing converted coalescences within coalescences " + small] = () => ComparesWhatWasMadeElsewhere(static (inner, number) =>
+        {
+            var parameter = Expression.Parameter(typeof(int));
+            return Expression.Coalesce(Expression.Constant(null, typeof(int?)), inner, Expression.Lambda<Func<int, int>>(parameter, parameter));
+        }),
+        ["duplicating blocks within blocks"] = () => Refuses(Blocks, static expression => expression.Duplicate()),
+        ["substituting methods in blocks within blocks"] = () => Refuses(Blocks, SubstituteMinimumForMaximum),
         ["hashing operands shared at every level"] = () =>
         {
             static Expression make()
@@ -74,6 +83,9 @@ public class LongExpressions
     static Expression Addition(int first, int length) =>
         Chain(first, static (inner, number) => Expression.Add(inner, number), length);
 
+    static Expression Blocks(int first, int length) =>
+        MadeElsewhere(() => Chain(first, static (inner, number) => Expression.Block(inner), length));
+
     static Expression Chain(int first, Func<Expression, Expression, Expression> lengthen, int length = depth)
     {
         Expression expression = Expression.Constant(first);
@@ -88,6 +100,14 @@ public class LongExpressions
         Assert.AreEqual(comparer.GetHashCode(one), comparer.GetHashCode(make(1)), "two trees made alike hash differently");
         Assert.IsTrue(comparer.Equals(one, make(1)), "two trees made alike are unequal");
         Assert.IsFalse(comparer.Equals(one, make(2)), "two trees which differ in their innermost part are equal");
+    }
+
+    static void ComparesWhatWasMadeElsewhere(Func<Expression, Expression, Expression> lengthen)
+    {
+        var made = MadeElsewhere(() => new[] { 1, 1, 2 }.Select(first => Chain(first, lengthen, 3_000)).ToArray());
+        Assert.AreEqual(comparer.GetHashCode(made[0]), comparer.GetHashCode(made[1]), "two trees made alike hash differently");
+        Assert.IsTrue(comparer.Equals(made[0], made[1]), "two trees made alike are unequal");
+        Assert.IsFalse(comparer.Equals(made[0], made[2]), "two trees which differ in their innermost part are equal");
     }
 
     static Expression Initialization(int first, int length = depth)
@@ -110,6 +130,18 @@ public class LongExpressions
             return;
         }
         Assert.Fail("a tree too long for the stack was not refused");
+    }
+
+    /// <remarks>
+    /// The runtime asks how what is nested is typed as it makes what nests it, going down as far as that is nested, so such expressions are made on a thread with stack enough
+    /// </remarks>
+    static T MadeElsewhere<T>(Func<T> make)
+    {
+        var made = default(T);
+        var maker = new Thread(() => made = make(), 64 * 1_024 * 1_024);
+        maker.Start();
+        maker.Join();
+        return made!;
     }
 
     static Expression SubstituteMinimumForMaximum(Expression expression) =>
@@ -146,6 +178,21 @@ public class LongExpressions
             }
             Environment.Exit(0);
         }, name.Contains(starved) ? 128 * 1_024 : name.Contains(small) ? 256 * 1_024 : 1_024 * 1_024).Start();
+    }
+
+    [TestMethod]
+    public void TheTypeABlockOrAConditionalIsGivenIsCompared()
+    {
+        static Expression block(Type type) =>
+            Expression.Block(Expression.Block(type, [Expression.Parameter(typeof(int), "number")], Expression.Constant("")));
+        static Expression conditional(Type type) =>
+            Expression.Condition(Expression.Constant(true), Expression.Condition(Expression.Constant(true), Expression.Constant(""), Expression.Constant(""), type), Expression.Default(type));
+        foreach (var make in new[] { block, conditional })
+        {
+            Assert.IsTrue(comparer.Equals(make(typeof(object)), make(typeof(object))), "two trees of one type are unequal");
+            Assert.AreEqual(comparer.GetHashCode(make(typeof(object))), comparer.GetHashCode(make(typeof(object))));
+            Assert.IsFalse(comparer.Equals(make(typeof(object)), make(typeof(IComparable))), "two trees given different types are equal");
+        }
     }
 
     [TestMethod]

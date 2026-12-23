@@ -105,7 +105,7 @@ public sealed class ExpressionEqualityComparer :
         var hashCode = new System.HashCode();
         hashCode.Add(node.CanReduce);
         hashCode.Add(node.NodeType);
-        hashCode.Add(node.Type);
+        hashCode.Add(ExpressionDiagramGenerator.TypeOf(node));
         switch (node)
         {
             case BinaryExpression binary:

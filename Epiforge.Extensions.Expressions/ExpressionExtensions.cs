@@ -13,6 +13,7 @@ public static class ExpressionExtensions
     public static Expression Duplicate(this Expression expression)
     {
         ArgumentNullException.ThrowIfNull(expression);
+        using var walk = StackRoom.BeginWalk();
         return new DuplicateExpressionVisitor().Visit(expression);
     }
 
@@ -72,6 +73,7 @@ public static class ExpressionExtensions
             return expression;
         if (substitutions.Any(s => !new Type[] { s.replace.ReturnType }.Concat(s.replace.GetParameters().Select(p => p.ParameterType)).SequenceEqual(new Type[] { s.substitution.ReturnType }.Concat(s.substitution.GetParameters().Select(p => p.ParameterType)))))
             throw new ArgumentException("One or more substitutions do not have matching signatures", nameof(substitutions));
+        using var walk = StackRoom.BeginWalk();
         return SubstituteMethodsImplementation(expression, substitutions);
     }
 
@@ -116,7 +118,7 @@ public static class ExpressionExtensions
                 BlockExpression blockExpression =>
                     Expression.Block
                     (
-                        blockExpression.Type,
+                        ExpressionDiagramGenerator.TypeOf(blockExpression),
                         blockExpression.Variables.Select(e => (ParameterExpression)SubstituteMethodsImplementation(e, substitutions)),
                         blockExpression.Expressions.Select(e => SubstituteMethodsImplementation(e, substitutions))
                     ),

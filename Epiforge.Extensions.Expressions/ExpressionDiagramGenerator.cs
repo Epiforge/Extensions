@@ -129,6 +129,34 @@ static class ExpressionDiagramGenerator
         return boxes;
     }
 
+    /// <summary>
+    /// The classes of the runtime's whose nodes were each given the type of something else than what is nested in them, which they keep
+    /// </summary>
+    static readonly Type typedBlock = Observable.OwedInterrupts.Once(static () => Expression.Block(typeof(object), [Expression.Parameter(typeof(int))], Expression.Constant("")).GetType());
+    static readonly Type typedConditional = Observable.OwedInterrupts.Once(static () => Expression.Condition(Expression.Constant(true), Expression.Constant(""), Expression.Constant(""), typeof(object)).GetType());
+
+    /// <summary>
+    /// Gets the type of a node, going down the blocks, the conditionals and the converted coalescences which are of the type of what is nested in them one after another, where the runtime's own property would go down them by recursion, however little of the thread's stack is left
+    /// </summary>
+    internal static Type TypeOf(Expression node)
+    {
+        while (true)
+            switch (node)
+            {
+                case BinaryExpression { NodeType: ExpressionType.Coalesce, Conversion: not null } coalescence:
+                    node = coalescence.Right;
+                    break;
+                case BlockExpression block when block.GetType() != typedBlock:
+                    node = block.Result;
+                    break;
+                case ConditionalExpression conditional when conditional.GetType() != typedConditional:
+                    node = conditional.IfTrue;
+                    break;
+                default:
+                    return node.Type;
+            }
+    }
+
     static object Box(bool value) =>
         value ? boxedTrue : boxedFalse;
 
@@ -254,7 +282,7 @@ static class ExpressionDiagramGenerator
     {
         diagram.Add(Box(node.CanReduce));
         diagram.Add(Box(node.NodeType));
-        diagram.Add(node.Type);
+        diagram.Add(TypeOf(node));
         switch (node)
         {
             case BinaryExpression binary:
