@@ -96,6 +96,11 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     /// Whether a result can hold anything that could be disposed of, so that a projection publishes an instance of another's only where it is the very instance or the observer did not make it
     /// </summary>
     static readonly bool keepsResultsApart = OwedInterrupts.Once(static () => DirectRemake.KeepsApart<TResult>());
+
+    /// <summary>
+    /// Whether a result can be or hold what an equal result does not stand for, so that results of a type which cannot are never looked at for it
+    /// </summary>
+    static readonly bool looksIntoResults = OwedInterrupts.Once(static () => EqualResult.IsLookedInto(typeof(TResult)));
     /// <summary>
     /// No change, taken only so that what an interrupt of a thread left is evaluated again, as it is before any change is taken
     /// </summary>
@@ -419,14 +424,14 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         oldFault is null ? newFault is null : newFault is not null && oldFault.GetType() == newFault.GetType() && oldFault.Message == newFault.Message;
 
     /// <summary>
-    /// Determines whether a result is the one an occurrence has already, asked with no lock held; where comparing them throws it is taken not to be and what was thrown is yielded, to become the fault of the unit whose result was compared, except an interrupt of the thread, which is owed and leaves the result taken as another; a result committed which a held slot made again has let go of is never equal to another instance, so that the query never publishes a value once it is disposed of
+    /// Determines whether a result is the one an occurrence has already, asked with no lock held; where comparing them throws it is taken not to be and what was thrown is yielded, to become the fault of the unit whose result was compared, except an interrupt of the thread, which is owed and leaves the result taken as another; a result committed which a held slot made again has let go of is never equal to another instance, so that the query never publishes a value once it is disposed of, and one which compares equal is only where it stands for the other (see <see cref="EqualResult.StandsFor"/>) or the unit specified, which is nothing where the one having it is leaving, keeps it for as long as it is published
     /// </summary>
-    bool IsCommittedResult(TResult committedResult, TResult newResult, out ExceptionDispatchInfo? comparingThrew)
+    bool IsCommittedResult(object? unit, TResult committedResult, TResult newResult, out ExceptionDispatchInfo? comparingThrew)
     {
         comparingThrew = null;
         try
         {
-            return !DirectRemake.IsRetiring(committedResult, newResult) && resultComparer.Equals(committedResult, newResult);
+            return !DirectRemake.IsRetiring(committedResult, newResult) && resultComparer.Equals(committedResult, newResult) && (!looksIntoResults || EqualResult.StandsFor(committedResult, newResult) || IsKeptByUnit(unit, committedResult, newResult));
         }
         catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
         {
@@ -438,6 +443,12 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
             return false;
         }
     }
+
+    /// <summary>
+    /// Determines whether a result committed is itself an object the unit specified made, which the unit disposes of only once the query publishes it no longer, so that it can stay in place of an equal one unless either announces its own changes; one which only holds such an object is not, since the unit lets go of the object whatever holds it
+    /// </summary>
+    bool IsKeptByUnit(object? unit, TResult committedResult, TResult newResult) =>
+        unit is not null && committedResult is not ValueType and (IDisposable or IAsyncDisposable) && !EqualResult.Announces(committedResult) && !EqualResult.Announces(newResult) && listener.Made(unit, committedResult);
 
     /// <summary>
     /// Lets go of what the query keeps of a projection which has left the positions: a projection of an element kept as a unit is taken out of the unit, whose word moves to the next of its projections where it was this one's, and the unit is let go of and its element stopped listening to once no projection of it is left; what letting go throws is kept
@@ -1259,7 +1270,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         {
             var arriving = projectedOne ?? projected![i].Item;
             ExceptionDispatchInfo? comparingThrew = null;
-            if ((!keepsResultsApart || DirectRemake.IsSameInstance(node.Item.CommittedResult, arriving.CommittedResult) || !MadeByItsUnit(node.Item)) && IsCommittedResult(node.Item.CommittedResult, arriving.CommittedResult, out comparingThrew))
+            if ((!keepsResultsApart || DirectRemake.IsSameInstance(node.Item.CommittedResult, arriving.CommittedResult) || !MadeByItsUnit(node.Item)) && IsCommittedResult(null, node.Item.CommittedResult, arriving.CommittedResult, out comparingThrew))
             {
                 (equalAt ??= new bool[count])[i] = true;
                 arriving.CommittedResult = node.Item.CommittedResult;
@@ -1530,7 +1541,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
             if (first + rounds > ObservableExpression.UnsettledEvaluationLimit)
             {
                 var unsettled = listener.NeverSettled(element);
-                var unchanged = IsCommittedResult(projection.CommittedResult, default!, out var comparingUnsettledThrew);
+                var unchanged = IsCommittedResult(unit, projection.CommittedResult, default!, out var comparingUnsettledThrew);
                 Commit(projection, default!, unsettled, unchanged, comparingUnsettledThrew);
                 return;
             }
@@ -1595,7 +1606,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
             var noted = EvaluationLine.Note(listener, unit, first + rounds);
             try
             {
-                equal = IsCommittedResult(projection.CommittedResult, result, out comparingThrew);
+                equal = IsCommittedResult(unit, projection.CommittedResult, result, out comparingThrew);
             }
             finally
             {
@@ -1643,7 +1654,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
             (owedUnits ??= new()).OweInterrupted(unit);
             return;
         }
-        var equal = IsCommittedResult(projection.CommittedResult, result, out var comparingThrew);
+        var equal = IsCommittedResult(unit, projection.CommittedResult, result, out var comparingThrew);
         Commit(projection, result, fault, equal, comparingThrew);
     }
 
@@ -1703,4 +1714,63 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         enumerationSnapshotPatches = 0;
         return enumerationSnapshot;
     }
+}
+
+/// <summary>
+/// Determines whether a result a query holds can stay in place of an equal one it is given
+/// </summary>
+static class EqualResult
+{
+    static readonly ConcurrentDictionary<Type, FieldInfo[]> fieldsLookedInto = new();
+
+    /// <summary>
+    /// Determines whether a result held stands for an equal one given, which it does unless either, or a part of either which a tuple or a structure holds, followed through theirs, can be disposed of or announces its own changes, and the two are not the very same instance: the one held could be disposed of with what it was made for, and only the one given goes on changing as the source does; what an object of any other class holds is not looked into
+    /// </summary>
+    internal static bool StandsFor(object? held, object? given)
+    {
+        if (ReferenceEquals(held, given))
+            return true;
+        if (IsWatched(held) || IsWatched(given))
+            return MadeInstance.IsSame(held, given);
+        if (held is ITuple heldTuple && given is ITuple givenTuple)
+        {
+            if (heldTuple.Length != givenTuple.Length)
+                return false;
+            for (var i = 0; i < heldTuple.Length; ++i)
+                if (!StandsFor(heldTuple[i], givenTuple[i]))
+                    return false;
+            return true;
+        }
+        if (held is not ValueType || given is not ValueType)
+            return true;
+        var fields = FieldsLookedInto(held.GetType());
+        if (held.GetType() != given.GetType())
+            return fields.Length == 0 && FieldsLookedInto(given.GetType()).Length == 0;
+        for (var i = 0; i < fields.Length; ++i)
+            if (!StandsFor(fields[i].GetValue(held), fields[i].GetValue(given)))
+                return false;
+        return true;
+    }
+
+    /// <summary>
+    /// Determines whether a value of a type can be, or hold as a part which is looked into, one which can be disposed of or announces its own changes
+    /// </summary>
+    internal static bool IsLookedInto(Type type)
+    {
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        if (typeof(IDisposable).IsAssignableFrom(type) || typeof(IAsyncDisposable).IsAssignableFrom(type) || typeof(INotifyCollectionChanged).IsAssignableFrom(type) || typeof(INotifyDictionaryChanged).IsAssignableFrom(type) || typeof(INotifyPropertyChanged).IsAssignableFrom(type))
+            return true;
+        if (!type.IsValueType)
+            return !type.IsPointer && !type.IsByRef && (!type.IsSealed || typeof(ITuple).IsAssignableFrom(type));
+        return FieldsLookedInto(type).Length != 0;
+    }
+
+    static FieldInfo[] FieldsLookedInto(Type type) =>
+        type.IsPrimitive || type.IsEnum || type.IsByRefLike ? [] : fieldsLookedInto.GetOrAdd(type, static type => [.. type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Where(field => IsLookedInto(field.FieldType))]);
+
+    internal static bool Announces(object? value) =>
+        value is INotifyCollectionChanged or INotifyDictionaryChanged or INotifyPropertyChanged;
+
+    static bool IsWatched(object? value) =>
+        value is IDisposable or IAsyncDisposable || Announces(value);
 }
