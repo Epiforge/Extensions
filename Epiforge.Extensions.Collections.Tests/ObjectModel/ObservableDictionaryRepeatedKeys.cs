@@ -117,6 +117,65 @@ public class ObservableDictionaryRepeatedKeys
         Assert.AreEqual(1, announcements.Count(announcement => announcement is "dictionary Replace"));
     }
 
+    /// <summary>
+    /// A sequence is read once, so that what is added is what was found fit to add, whatever it would yield if read again
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, 2)]
+    [DataRow(false, 3)]
+    [DataRow(false, 4)]
+    [DataRow(true, 2)]
+    [DataRow(true, 3)]
+    [DataRow(true, 4)]
+    public void ReplaceRangeAddsWhatItFoundFitToAdd(bool isSorted, int repeatingRead)
+    {
+        var dictionary = Create(isSorted, StringComparer.OrdinalIgnoreCase);
+        dictionary.AddRange(Pairs("x y"));
+        var announcements = new List<string>();
+        ((INotifyDictionaryChanged<string, int>)dictionary).DictionaryChanged += (_, e) => announcements.Add($"{Show(e.OldItems)} to {Show(e.NewItems)}");
+        var reads = 0;
+        IEnumerable<KeyValuePair<string, int>> shifting()
+        {
+            ++reads;
+            yield return new("a", reads);
+            yield return new(reads == repeatingRead ? "A" : "b", reads);
+        }
+        dictionary.ReplaceRange(["x"], shifting());
+        Assert.AreEqual("a=1 b=1 y=101", Show(dictionary.OrderBy(pair => pair.Key, StringComparer.Ordinal)));
+        Assert.AreEqual("x=100 to a=1 b=1", announcements.Single());
+        Assert.AreEqual(1, reads);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ReplaceRangeAddsWhatASequenceReadingTheDictionaryYieldedAtFirst(bool isSorted)
+    {
+        var dictionary = Create(isSorted, StringComparer.OrdinalIgnoreCase);
+        dictionary.AddRange(Pairs("x y"));
+        dictionary.ReplaceRange(["x"], dictionary.Where(pair => pair.Key is "x").Select(pair => new KeyValuePair<string, int>("a", pair.Value)));
+        Assert.AreEqual("a=100 y=101", Show(dictionary.OrderBy(pair => pair.Key, StringComparer.Ordinal)));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ReplaceRangeOfValuesReplacesWhatItFoundHeld(bool isSorted)
+    {
+        var dictionary = Create(isSorted, StringComparer.OrdinalIgnoreCase);
+        dictionary.AddRange(Pairs("x y"));
+        var announcements = new List<string>();
+        ((INotifyDictionaryChanged<string, int>)dictionary).DictionaryChanged += (_, e) => announcements.Add($"{Show(e.OldItems)} to {Show(e.NewItems)}");
+        var reads = 0;
+        IEnumerable<KeyValuePair<string, int>> shifting()
+        {
+            yield return new(++reads is 1 ? "x" : "a", reads);
+        }
+        dictionary.ReplaceRange(shifting());
+        Assert.AreEqual("x=1 y=101", Show(dictionary));
+        Assert.AreEqual("x=100 to x=1", announcements.Single());
+    }
+
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]

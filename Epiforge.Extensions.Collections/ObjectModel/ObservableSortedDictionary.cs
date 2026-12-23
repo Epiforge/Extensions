@@ -581,14 +581,15 @@ public class ObservableSortedDictionary<TKey, TValue> :
     public virtual void ReplaceRange(IEnumerable<KeyValuePair<TKey, TValue>> keyValuePairs)
     {
         ArgumentNullException.ThrowIfNull(keyValuePairs);
-        if (keyValuePairs.Any(kvp => !gsd.ContainsKey(kvp.Key)))
+        var replacements = keyValuePairs.ToArray();
+        if (replacements.Any(kvp => !gsd.ContainsKey(kvp.Key)))
             throw new ArgumentException("One of the keys was not found in the dictionary", nameof(keyValuePairs));
-        var oldItems = GetRange(keyValuePairs.Select(kv => kv.Key));
-        foreach (var keyValuePair in keyValuePairs)
+        var oldItems = GetRange(replacements.Select(kv => kv.Key));
+        foreach (var keyValuePair in replacements)
             gsd[keyValuePair.Key] = keyValuePair.Value;
         NotifyIndexerChanged();
         if (IsChangeObserved)
-            OnChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Replace, keyValuePairs, oldItems));
+            OnChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Replace, replacements, oldItems));
     }
 
     /// <summary>
@@ -602,12 +603,13 @@ public class ObservableSortedDictionary<TKey, TValue> :
     {
         ArgumentNullException.ThrowIfNull(newKeyValuePairs);
         var removingKeys = new SortedSet<TKey>(removeKeys, gsd.Comparer);
-        ThrowIfAnyKeyCannotBeAdded(newKeyValuePairs, removingKeys, "One of the new keys was null or already found in the dictionary", nameof(newKeyValuePairs));
+        var addingKeyValuePairs = newKeyValuePairs.ToArray();
+        ThrowIfAnyKeyCannotBeAdded(addingKeyValuePairs, removingKeys, "One of the new keys was null or already found in the dictionary", nameof(newKeyValuePairs));
         var removingKeyValuePairs = new List<KeyValuePair<TKey, TValue>>();
         foreach (var key in removingKeys)
             if (gsd.TryGetValue(key, out var value))
                 removingKeyValuePairs.Add(new KeyValuePair<TKey, TValue>(key, value));
-        var countChanging = removingKeyValuePairs.Count != newKeyValuePairs.Count();
+        var countChanging = removingKeyValuePairs.Count != addingKeyValuePairs.Length;
         if (countChanging)
             NotifyCountChanging();
         var removedKeys = new List<TKey>();
@@ -616,13 +618,13 @@ public class ObservableSortedDictionary<TKey, TValue> :
             gsd.Remove(removingKeyValuePair.Key);
             removedKeys.Add(removingKeyValuePair.Key);
         }
-        foreach (var keyValuePair in newKeyValuePairs)
+        foreach (var keyValuePair in addingKeyValuePairs)
             gsd.Add(keyValuePair.Key, keyValuePair.Value);
         if (countChanging)
             NotifyCountChanged();
         NotifyIndexerChanged();
         if (IsChangeObserved)
-            OnChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Replace, newKeyValuePairs, removingKeyValuePairs));
+            OnChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Replace, addingKeyValuePairs, removingKeyValuePairs));
         return [..removedKeys];
     }
 

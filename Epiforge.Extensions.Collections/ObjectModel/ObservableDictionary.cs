@@ -663,14 +663,15 @@ public class ObservableDictionary<TKey, TValue> :
     public virtual void ReplaceRange(IEnumerable<KeyValuePair<TKey, TValue>> keyValuePairs)
     {
         ArgumentNullException.ThrowIfNull(keyValuePairs);
-        if (keyValuePairs.Any(kvp => !gd.ContainsKey(kvp.Key)))
+        var replacements = keyValuePairs.ToArray();
+        if (replacements.Any(kvp => !gd.ContainsKey(kvp.Key)))
             throw new ArgumentException("One of the keys was not found in the dictionary", nameof(keyValuePairs));
-        var oldItems = GetRange(keyValuePairs.Select(kv => kv.Key));
-        foreach (var keyValuePair in keyValuePairs)
+        var oldItems = GetRange(replacements.Select(kv => kv.Key));
+        foreach (var keyValuePair in replacements)
             gd[keyValuePair.Key] = keyValuePair.Value;
         NotifyIndexerChanged();
         if (IsChangeObserved)
-            OnChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Replace, keyValuePairs, oldItems));
+            OnChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Replace, replacements, oldItems));
     }
 
     /// <summary>
@@ -685,12 +686,13 @@ public class ObservableDictionary<TKey, TValue> :
         ArgumentNullException.ThrowIfNull(removeKeys);
         ArgumentNullException.ThrowIfNull(newKeyValuePairs);
         var removingKeys = new HashSet<TKey>(removeKeys, gd.Comparer);
-        ThrowIfAnyKeyCannotBeAdded(newKeyValuePairs, removingKeys, "One of the new keys was null or already found in the dictionary", nameof(newKeyValuePairs));
+        var addingKeyValuePairs = newKeyValuePairs.ToArray();
+        ThrowIfAnyKeyCannotBeAdded(addingKeyValuePairs, removingKeys, "One of the new keys was null or already found in the dictionary", nameof(newKeyValuePairs));
         var removingKeyValuePairs = new List<KeyValuePair<TKey, TValue>>();
         foreach (var key in removingKeys)
             if (gd.TryGetValue(key, out var value))
                 removingKeyValuePairs.Add(new KeyValuePair<TKey, TValue>(key, value));
-        var countChanging = removingKeyValuePairs.Count != newKeyValuePairs.Count();
+        var countChanging = removingKeyValuePairs.Count != addingKeyValuePairs.Length;
         if (countChanging)
             NotifyCountChanging();
         var removedKeys = new List<TKey>();
@@ -699,13 +701,13 @@ public class ObservableDictionary<TKey, TValue> :
             gd.Remove(removingKeyValuePair.Key);
             removedKeys.Add(removingKeyValuePair.Key);
         }
-        foreach (var keyValuePair in newKeyValuePairs)
+        foreach (var keyValuePair in addingKeyValuePairs)
             gd.Add(keyValuePair.Key, keyValuePair.Value);
         if (countChanging)
             NotifyCountChanged();
         NotifyIndexerChanged();
         if (IsChangeObserved)
-            OnChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Replace, newKeyValuePairs, removingKeyValuePairs));
+            OnChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Replace, addingKeyValuePairs, removingKeyValuePairs));
         return [..removedKeys];
     }
 
