@@ -64,7 +64,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
     }
 
     static readonly bool keepsKeysApart = OwedInterrupts.Once(static () => DirectRemake.KeepsApart<TKey>());
-    static readonly IEqualityComparer<TElement> elementComparer = typeof(TElement).IsValueType ? EqualityComparer<TElement>.Default : (IEqualityComparer<TElement>)(object)ReferenceEqualityComparer.Instance;
+    static readonly IEqualityComparer<TElement> elementComparer = ElementIdentity<TElement>.Comparer;
     static readonly PairedLambdas<Expression<Func<TElement, TValue>>, Expression<Func<TElement, TKey>>, Expression<Func<TElement, Claim>>> pairSelectors = new(static (valueSelector, keySelector) =>
     {
         var elementParameter = Expression.Parameter(typeof(TElement));

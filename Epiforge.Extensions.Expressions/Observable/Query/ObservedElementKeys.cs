@@ -4,7 +4,7 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 /// Observes the key of each distinct element of a source, once however many times the element occurs, and tells its owner as occurrences take and give up keys, leaving an element out while its key faults
 /// </summary>
 /// <remarks>
-/// A grouping or a lookup reads only which key each element has, where a projection pairing every occurrence with its key keeps its results in source order, allocates a pair for every evaluation and raises a replacement for every occurrence of an element whose key changes. A reference type is told apart by identity, as that projection's observations were, so that an element equal to another but distinct from it keeps a key of its own. Every member is called with the owner's lock held, and a key is subscribed to before it is read and read only once its element is recorded, so that a change made on another thread in between waits on that lock and then finds itself already taken up rather than going unheard
+/// A grouping or a lookup reads only which key each element has, where a projection pairing every occurrence with its key keeps its results in source order, allocates a pair for every evaluation and raises a replacement for every occurrence of an element whose key changes. A reference type is told apart by identity, as that projection's observations were, so that an element equal to another but distinct from it keeps a key of its own, and so is a value type which holds another instance of what could be disposed of (see <see cref="ElementIdentity{TElement}"/>). Every member is called with the owner's lock held, and a key is subscribed to before it is read and read only once its element is recorded, so that a change made on another thread in between waits on that lock and then finds itself already taken up rather than going unheard
 /// </remarks>
 sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, TKey>.IOwner owner, CollectionObserver collectionObserver, Expression<Func<TElement, TKey>> keySelector, IEqualityComparer<TKey> keyComparer, bool nullKeysFault)
 {
@@ -46,7 +46,7 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
         internal int Occurrences;
     }
 
-    static readonly IEqualityComparer<TElement> elementComparer = typeof(TElement).IsValueType ? EqualityComparer<TElement>.Default : (IEqualityComparer<TElement>)(object)ReferenceEqualityComparer.Instance;
+    static readonly IEqualityComparer<TElement> elementComparer = ElementIdentity<TElement>.Comparer;
     static readonly Exception nullKey = OwedInterrupts.Once(static () => ExceptionHelper.KeyNull);
     static readonly bool keepsKeysApart = OwedInterrupts.Once(static () => DirectRemake.KeepsApart<TKey>());
 
@@ -247,7 +247,7 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     /// </summary>
     internal void Remove(TElement element, ref ExceptionDispatchInfo? thrown)
     {
-        if (!entries.TryGetValue(element, out var entry))
+        if (!entries.TryGetValue(element, out var entry) && !TryGetEqual(ref element, out entry))
             return;
         --Occurrences;
         if (entry.Fault is null)
@@ -261,6 +261,23 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
             faults.RemoveOccurrence(entry);
             faultsChanged = true;
         }
+    }
+
+    /// <summary>
+    /// Finds the entry of an element equal to one a change names which none was kept for, as a source of the consumer's can name an element by an equal one, and puts the element it was kept for in its place
+    /// </summary>
+    bool TryGetEqual(ref TElement element, [NotNullWhen(true)] out Entry? entry)
+    {
+        if (ElementIdentity<TElement>.TellsEqualElementsApart)
+            foreach (var (kept, keptEntry) in entries)
+                if (EqualityComparer<TElement>.Default.Equals(kept, element))
+                {
+                    element = kept;
+                    entry = keptEntry;
+                    return true;
+                }
+        entry = null;
+        return false;
     }
 
     /// <summary>

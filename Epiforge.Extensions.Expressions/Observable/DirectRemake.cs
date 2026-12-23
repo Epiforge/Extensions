@@ -333,6 +333,46 @@ sealed class DirectRemake(object? held)
         };
 
     /// <summary>
+    /// Determines whether two values of a structure hold the very same instances of what can be disposed of, as far as parts of tuples and fields of structures are followed, whatever else they hold, reading them without boxing either value; what an object of any other class holds is not looked into
+    /// </summary>
+    internal static bool HoldsSameDisposables<T>(T x, T y)
+    {
+        var leaves = FieldsOf<T>.Leaves;
+        for (var i = 0; i < leaves.Length; ++i)
+            if (!HoldsSameDisposables(leaves[i](x), leaves[i](y)))
+                return false;
+        return true;
+    }
+
+    static bool HoldsSameDisposables(object? x, object? y)
+    {
+        if (ReferenceEquals(x, y))
+            return true;
+        if (x is null || y is null)
+            return false;
+        if (x is IDisposable or IAsyncDisposable || y is IDisposable or IAsyncDisposable)
+            return MadeInstance.IsSame(x, y);
+        if (x is ITuple || y is ITuple)
+        {
+            if (x is not ITuple tuple || y is not ITuple other || tuple.Length != other.Length)
+                return false;
+            for (var i = 0; i < tuple.Length; ++i)
+                if (!HoldsSameDisposables(tuple[i], other[i]))
+                    return false;
+            return true;
+        }
+        if (x is not ValueType && y is not ValueType)
+            return true;
+        if (x.GetType() != y.GetType())
+            return false;
+        var leaves = BoxedLeavesOf(x.GetType());
+        for (var i = 0; i < leaves.Length; ++i)
+            if (!HoldsSameDisposables(leaves[i](x), leaves[i](y)))
+                return false;
+        return true;
+    }
+
+    /// <summary>
     /// Determines whether the references two values of a structure hold that could be disposed of are the very instances, reading them without boxing either value
     /// </summary>
     static bool FieldsSame<T>(T x, T y)

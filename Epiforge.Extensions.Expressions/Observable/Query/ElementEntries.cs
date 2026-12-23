@@ -95,6 +95,24 @@ sealed class ElementEntries<TElement, TEntry>(IEqualityComparer<TElement> elemen
             byHash.Remove(held.Hash);
     }
 
+    /// <summary>
+    /// Finds the entry of an element a change names as leaving or a consumer asks about, or, where equal elements are told apart by what they hold and none kept holds the same, the entry of an equal one, since either can name an element by an equal one
+    /// </summary>
+    internal bool TryGetNamed(TElement element, [NotNullWhen(true)] out TEntry? entry)
+    {
+        if (TryGetValue(element, out entry))
+            return true;
+        if (!ElementIdentity<TElement>.TellsEqualElementsApart || !byHash!.TryGetValue(element is null ? 0 : elementIdentity.GetHashCode(element), out var held))
+            return false;
+        foreach (var candidate in held as List<TEntry> ?? [(TEntry)held])
+            if (EqualityComparer<TElement>.Default.Equals(filed![candidate].Element, element))
+            {
+                entry = candidate;
+                return true;
+            }
+        return false;
+    }
+
     internal bool TryGetValue(TElement element, [NotNullWhen(true)] out TEntry? entry)
     {
         if (byReference is { } referenced)

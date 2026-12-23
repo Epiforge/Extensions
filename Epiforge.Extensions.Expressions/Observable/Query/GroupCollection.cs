@@ -4,7 +4,7 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 /// Holds the elements of one group of a grouping or a lookup, and removes an element leaving the group by finding the very instance that left, since an equal element beside it is a different element which stayed
 /// </summary>
 /// <remarks>
-/// For a reference type the instance is found by comparing references, which reads none of the elements it passes; a value type has no instance to find, so its first equal element is removed. An element occurring only once is sought from both ends at once, since an element joins a group at its end, so that one which moved lately sits near the end and one which has been there longest near the front, and either is found in as many steps as it is from the nearer end
+/// For a reference type the instance is found by comparing references, which reads none of the elements it passes; a value type has no instance to find, so its first equal element is removed, and where it can hold what could be disposed of, the first which holds the same instances of it (see <see cref="ElementIdentity{TElement}"/>). An element occurring only once is sought from both ends at once, since an element joins a group at its end, so that one which moved lately sits near the end and one which has been there longest near the front, and either is found in as many steps as it is from the nearer end
 /// </remarks>
 sealed class GroupCollection<T> :
     ObservableRangeCollection<T>
@@ -19,7 +19,7 @@ sealed class GroupCollection<T> :
     }
 
     static bool IsInstance(T element, T item) =>
-        typeof(T).IsValueType ? EqualityComparer<T>.Default.Equals(element, item) : ReferenceEquals(element, item);
+        typeof(T).IsValueType ? ElementIdentity<T>.TellsEqualElementsApart ? ElementIdentity<T>.Comparer.Equals(element, item) : EqualityComparer<T>.Default.Equals(element, item) : ReferenceEquals(element, item);
 
     internal void RemoveInstance(T item, bool isOnlyOccurrence)
     {
@@ -42,9 +42,9 @@ sealed class GroupCollection<T> :
                     }
                 }
             }
-            else if (!typeof(T).IsValueType)
+            else if (!typeof(T).IsValueType || ElementIdentity<T>.TellsEqualElementsApart)
                 for (var i = 0; i < elements.Length; ++i)
-                    if (ReferenceEquals(elements[i], item))
+                    if (IsInstance(elements[i], item))
                     {
                         RemoveAt(i);
                         return;

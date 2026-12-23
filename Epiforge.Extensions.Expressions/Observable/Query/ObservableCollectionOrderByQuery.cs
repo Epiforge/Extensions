@@ -20,7 +20,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     /// <summary>
     /// Tells elements apart as the ordering keeps them, each object by itself where elements are references, so that two equal objects are held and followed apart as LINQ orders them, and by value where they are not
     /// </summary>
-    static readonly IEqualityComparer<TElement> elementIdentity = typeof(TElement).IsValueType ? EqualityComparer<TElement>.Default : (IEqualityComparer<TElement>)(object)ReferenceEqualityComparer.Instance;
+    static readonly IEqualityComparer<TElement> elementIdentity = ElementIdentity<TElement>.Comparer;
 
     public ObservableCollectionOrderByQuery(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> source, IReadOnlyList<(Expression<Func<TElement, IComparable>> keySelectorExpression, bool isDescending)> selectorsAndDirections) :
         base(collectionObserver)
@@ -1127,7 +1127,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         {
             if (OperationFault is { } fault)
                 return (fault, default, false);
-            if (!entries.TryGetValue(element, out entry!) || entry.Node is null)
+            if (!entries.TryGetNamed(element, out entry!) || entry.Node is null)
                 return (ExceptionHelper.SequenceContainsNoMatchingElement, default, true);
             own = entry.Node;
             index = positions.IndexOf(own);
@@ -2023,7 +2023,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             }
             sourceOrder = null;
         }
-        return entries.TryGetValue((TElement)oldItems[0]!, out var found) ? found : null;
+        return entries.TryGetNamed((TElement)oldItems[0]!, out var found) ? found : null;
     }
 
     /// <summary>
@@ -2043,7 +2043,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             sourceOrder = null;
         }
         for (var i = 0; i < leaving.Length; ++i)
-            leaving[i] = entries.TryGetValue((TElement)oldItems[i]!, out var entry) ? entry : null;
+            leaving[i] = entries.TryGetNamed((TElement)oldItems[i]!, out var entry) ? entry : null;
         return leaving;
     }
 
