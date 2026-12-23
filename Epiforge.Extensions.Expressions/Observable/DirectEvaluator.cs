@@ -40,6 +40,7 @@ class DirectEvaluator
         FixedSubexpressions = [];
         LambdaExpression = null!;
         LinkSites = [];
+        LinkSitesLeft = [];
         PartReleases = [];
         PinReleases = [];
         Releases = [];
@@ -78,6 +79,7 @@ class DirectEvaluator
                 deferredSites.Add(i);
         DeferredSites = [.. deferredSites];
         LinkSites = [.. linkSites];
+        LinkSitesLeft = [.. Enumerable.Range(0, LinkSites.Length).Where(s => IsLeftBehind(sites, sites[LinkSites[s]]))];
         Releases = releases;
         settler = settlerFactory;
         Shared = shared;
@@ -182,6 +184,10 @@ class DirectEvaluator
     /// </summary>
     internal readonly int LinkOffset;
     internal readonly int[] LinkSites;
+    /// <summary>
+    /// Those of <see cref="LinkSites"/>, by their places in it, whose links read through something a site outside their own operand is attached to, so that what they follow can be replaced by a change which is heeded though the operand is not entered
+    /// </summary>
+    internal readonly int[] LinkSitesLeft;
     internal readonly Expression[] FixedSubexpressions;
     internal readonly LambdaExpression LambdaExpression;
     /// <summary>
@@ -235,6 +241,57 @@ class DirectEvaluator
         for (var i = 1; i < record.Length; ++i)
             record[i] = DirectObservableExpression.Unresolved;
         return record;
+    }
+
+    /// <summary>
+    /// Determines whether what the link of a site reads through is announced to a site outside the operand the site lies in, which stands for the ones within it naming the same event of the same source, or cannot be told from the link, as where it reads a let's variable
+    /// </summary>
+    static bool IsLeftBehind(DirectSubscriptionSite[] sites, DirectSubscriptionSite following)
+    {
+        if (following.DeferredGroup == 0)
+            return false;
+        for (var i = 0; i < sites.Length; ++i)
+            if (sites[i].DeferredGroup != following.DeferredGroup && new ReadsThrough(sites[i]).IsIn(following.Source!))
+                return true;
+        return false;
+    }
+
+    /// <summary>
+    /// Finds whether an expression reads from the source of a site what the site is told of
+    /// </summary>
+    sealed class ReadsThrough(DirectSubscriptionSite site) :
+        ExpressionVisitor
+    {
+        bool found;
+
+        internal bool IsIn(Expression expression)
+        {
+            Visit(expression);
+            return found;
+        }
+
+        bool IsSource(Expression? expression) =>
+            ExpressionEqualityComparer.Default.Equals(expression, site.Source);
+
+        public override Expression? Visit(Expression? node)
+        {
+            if (found || node is null)
+                return node;
+            if (IsSource(node) || node is ParameterExpression variable && InvocationReducer.IsLetVariable(variable))
+            {
+                found = true;
+                return node;
+            }
+            return base.Visit(node);
+        }
+
+        protected override Expression VisitMember(MemberExpression node)
+        {
+            if (!IsSource(node.Expression))
+                return base.VisitMember(node);
+            found = node.Member.Name == site.PropertyName;
+            return node;
+        }
     }
 
     /// <summary>

@@ -1225,6 +1225,35 @@ class LinkingDirectObservableExpression<TArgument, TResult> :
         }
     }
 
+    protected override void Evaluate()
+    {
+        base.Evaluate();
+        LetGoOfLeft();
+    }
+
+    /// <summary>
+    /// Lets go of whatever the observation is attached to within an operand the evaluation just made did not enter, where the change it was made for may have replaced it, which a change heeded outside that operand does without the observation being told of another it does not heed; what cannot have been replaced so stays attached, so that an operand entered again finds it there. What an accessor throws as it is let go of is reported, so that the change goes on
+    /// </summary>
+    private protected void LetGoOfLeft()
+    {
+        var left = evaluator.LinkSitesLeft;
+        for (var i = 0; i < left.Length; ++i)
+        {
+            var site = evaluator.Sites![evaluator.LinkSites[left[i]]];
+            if (state[evaluator.AttachedLinkOffset + site.Link] is not null && !Heeds(site.DeferredGroup))
+            {
+                try
+                {
+                    BetweenEvaluations();
+                }
+                catch (Exception ex) when (ex is not ThreadAbortException && ReportsHousekeeping(ex))
+                {
+                }
+                return;
+            }
+        }
+    }
+
     private protected override void ReleaseUnread() =>
         TryDoBetweenEvaluations();
 

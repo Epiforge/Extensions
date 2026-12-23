@@ -1892,6 +1892,8 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             ElementListenerSeams.Evaluated?.Invoke(element);
             subscribed = hasOperandTargets && ListenToReachedOperandTargets(state);
             reachedBeyond = canReachBeyond && ReachedBeyond(state);
+            if (reachedBeyond)
+                Array.Fill(state, DirectObservableExpression.Unresolved, evaluator.LinkOffset, evaluator.LinkCount);
         }
         finally
         {
@@ -2328,6 +2330,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         for (var link = 0; link < links; ++link)
         {
             var now = state[evaluator.LinkOffset + link];
+            state[evaluator.LinkOffset + link] = DirectObservableExpression.Unresolved;
             if (ReferenceEquals(now, DirectObservableExpression.Unresolved))
                 now = null;
             var was = run?[link];

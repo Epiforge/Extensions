@@ -65,8 +65,11 @@ sealed class ComparingLinkingDirectObservableExpression<TArgument, TResult> :
     {
     }
 
-    protected override void Evaluate() =>
+    protected override void Evaluate()
+    {
         EvaluateComparing();
+        LetGoOfLeft();
+    }
 
     bool IEvaluationAnnouncer.ResultEquals(object? x, object? y) =>
         ComparedResultEquals(x, y);
