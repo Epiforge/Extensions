@@ -969,6 +969,15 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
         false;
 
     /// <summary>
+    /// Moves the subscriptions of every link the evaluation just made found changed, yielding whether the evaluation is to be made again, which it is where it was to be already
+    /// </summary>
+    /// <remarks>
+    /// Links which move, and nothing else, have the evaluation made again as many times as the lambda has links, and its result is then taken as it is. What led to a link which moved is listened to before the next evaluation, so a further move is either heard, and asks for an evaluation of its own, or is of a link behind that one, of which there are no more than that; a link still moving by then, as one which leads to something made afresh at each read does, is followed to what was read last, and a change made there between that read and the listening is missed until the next change. Where comparing or following a link threw, the evaluation is told of as to be made again so that its result does not take the place of the fault held, and so is not made; one released meanwhile is not evaluated again for its links
+    /// </remarks>
+    bool FollowsAnotherLink(bool again, ref int moves) =>
+        AttachChangedLinks() && !again ? moves++ < evaluator.LinkCount && Volatile.Read(ref released) == 0 || IdentityFaulted : again;
+
+    /// <summary>
     /// Marks every link as one the evaluation about to begin has not reached, of which an observation with no link has none
     /// </summary>
     private protected virtual void MarkLinksUnreached()
@@ -1032,7 +1041,7 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
 
     protected override void Evaluate()
     {
-        var moved = false;
+        var moves = 0;
         var owed = false;
         var repeats = 0;
         var interrupted = default(EvaluatingFor.Frame);
@@ -1050,9 +1059,7 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
                 var value = evaluator.Evaluate(argument, state);
                 EvaluatingFor.End(state, interrupted);
                 SettleUnreachedLinks();
-                var again = AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared();
-                if (!moved && AttachChangedLinks())
-                    again = moved = true;
+                var again = FollowsAnotherLink(AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared(), ref moves);
                 if (again)
                     continue;
                 if (!IsCurrentResult(value))
@@ -1066,9 +1073,7 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
                 EvaluatingFor.End(state, interrupted);
                 if (!isInterrupt)
                     SettleUnreachedLinks();
-                var again = AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared();
-                if (!moved && AttachChangedLinks())
-                    again = moved = true;
+                var again = FollowsAnotherLink(AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared(), ref moves);
                 if (again && !isInterrupt)
                     continue;
                 Evaluation = (ex, defaultResult);
@@ -1083,7 +1088,7 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
     /// </summary>
     private protected void EvaluateComparing()
     {
-        var moved = false;
+        var moves = 0;
         var owed = false;
         var repeats = 0;
         var interrupted = default(EvaluatingFor.Frame);
@@ -1101,9 +1106,7 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
                 var value = evaluator.Evaluate(argument, state);
                 EvaluatingFor.End(state, interrupted);
                 SettleUnreachedLinks();
-                var again = AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared();
-                if (!moved && AttachChangedLinks())
-                    again = moved = true;
+                var again = FollowsAnotherLink(AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared(), ref moves);
                 if (again)
                     continue;
                 TakeCompared(value, evaluator.ResultComparer!);
@@ -1116,9 +1119,7 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
                 EvaluatingFor.End(state, interrupted);
                 if (!isInterrupt)
                     SettleUnreachedLinks();
-                var again = AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared();
-                if (!moved && AttachChangedLinks())
-                    again = moved = true;
+                var again = FollowsAnotherLink(AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared(), ref moves);
                 if (again && !isInterrupt)
                     continue;
                 Evaluation = (ex, defaultResult);
