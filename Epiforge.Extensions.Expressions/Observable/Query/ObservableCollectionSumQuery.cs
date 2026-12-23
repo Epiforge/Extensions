@@ -22,6 +22,20 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
 
     internal readonly Expression<Func<TElement, TResult>> Selector = selector;
 
+    /// <summary>
+    /// Gets whether the elements are of a nullable value type, in which case those which are null are passed over, a total of nothing being zero as it is shown and null as it is added up
+    /// </summary>
+    internal static bool IsNullable
+    {
+        get
+        {
+            if (typeof(TResult).IsValueType)
+                if (default(TResult) is null)
+                    return true;
+            return false;
+        }
+    }
+
     protected override bool Dispose(bool disposing)
     {
         if (disposing)
@@ -49,7 +63,7 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
         {
             if (select!.OperationFault is { } selectFault)
                 Evaluation = (selectFault, default!);
-            else if (TryTotal(select, add!, out var total, out var fault))
+            else if (TryTotal(select, add!, out var total, out _, out var fault))
                 Evaluation = (null, total);
             else
                 Evaluation = (OwnFault(fault), default!);
@@ -78,7 +92,8 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
             case NotifyCollectionChangedAction.Remove:
             case NotifyCollectionChangedAction.Replace:
                 var (fault, total) = Evaluation;
-                if (fault is null && TryChange(ref total, e, add!, subtract!))
+                var values = 0;
+                if (fault is null && TryChange(ref total, ref values, e, add!, subtract!))
                     Evaluation = (null, total);
                 else
                     Evaluate();
@@ -115,34 +130,70 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
             return Half.IsFinite((Half)(object)total!);
         if (typeof(TResult) == typeof(System.Numerics.Complex))
             return System.Numerics.Complex.IsFinite((System.Numerics.Complex)(object)total!);
+        if (typeof(TResult) == typeof(double?))
+            return double.IsFinite(Unsafe.As<TResult, double?>(ref total).GetValueOrDefault());
+        if (typeof(TResult) == typeof(float?))
+            return float.IsFinite(Unsafe.As<TResult, float?>(ref total).GetValueOrDefault());
+        if (typeof(TResult) == typeof(Half?))
+            return Half.IsFinite(Unsafe.As<TResult, Half?>(ref total).GetValueOrDefault());
+        if (typeof(TResult) == typeof(System.Numerics.Complex?))
+            return System.Numerics.Complex.IsFinite(Unsafe.As<TResult, System.Numerics.Complex?>(ref total).GetValueOrDefault());
         return true;
     }
 
     /// <summary>
-    /// Totals the elements an announcement carries, starting from the default as <see cref="Enumerable.Aggregate{TSource, TAccumulate}(IEnumerable{TSource}, TAccumulate, Func{TAccumulate, TSource, TAccumulate})"/> did, without the cast sequence and its enumerator
+    /// Takes an element into a total, counting it where it could have been null and is not
     /// </summary>
-    internal static TResult Total(IList? items, Func<TResult, TResult, TResult> add)
+    static TResult Join(TResult total, TResult element, Func<TResult, TResult, TResult> add, ref int values)
     {
+        if (IsNullable && element is not null)
+            ++values;
+        return Join(total, element, add);
+    }
+
+    /// <summary>
+    /// Adds an element, or a total of some, to a total
+    /// </summary>
+    static TResult Join(TResult total, TResult element, Func<TResult, TResult, TResult> add)
+    {
+        if (IsNullable)
+        {
+            if (element is null)
+                return total;
+            if (total is null)
+                return element;
+        }
+        return add(total, element);
+    }
+
+    /// <summary>
+    /// Totals the elements an announcement carries, starting from the default as <see cref="Enumerable.Aggregate{TSource, TAccumulate}(IEnumerable{TSource}, TAccumulate, Func{TAccumulate, TSource, TAccumulate})"/> did, without the cast sequence and its enumerator, and counts those which are not null where they may be
+    /// </summary>
+    static TResult Total(IList? items, Func<TResult, TResult, TResult> add, out int values)
+    {
+        values = 0;
         var total = default(TResult)!;
         if (items is not null)
             for (int i = 0, ii = items.Count; i < ii; ++i)
-                total = add(total, (TResult)items[i]!);
+                total = Join(total, (TResult)items[i]!, add, ref values);
         return total;
     }
 
     /// <summary>
-    /// Takes an announced change into a total, yielding <c>false</c>, with the total as it was, where that is or becomes other than finite, or the arithmetic throws, as it may on the way to a total which is within the range, so that the total is to be read whole
+    /// Takes an announced change into a total, and into the number of values in it where it may hold nulls, yielding <c>false</c>, with both as they were, where the total is or becomes other than finite, or the arithmetic throws, as it may on the way to a total which is within the range, so that the total is to be read whole
     /// </summary>
-    internal static bool TryChange(ref TResult total, NotifyCollectionChangedEventArgs e, Func<TResult, TResult, TResult> add, Func<TResult, TResult, TResult> subtract)
+    internal static bool TryChange(ref TResult total, ref int values, NotifyCollectionChangedEventArgs e, Func<TResult, TResult, TResult> add, Func<TResult, TResult, TResult> subtract)
     {
         if (!IsFinite(total))
             return false;
         try
         {
-            var changed = add(subtract(total, Total(e.OldItems, add)), Total(e.NewItems, add));
+            var left = Total(e.OldItems, add, out var valuesLeft);
+            var changed = Join(IsNullable && left is null ? total : subtract(total, left), Total(e.NewItems, add, out var valuesArrived), add);
             if (!IsFinite(changed))
                 return false;
             total = changed;
+            values += valuesArrived - valuesLeft;
             return true;
         }
         catch (Exception ex) when (OwedInterrupts.IsFault(ex))
@@ -152,13 +203,17 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
     }
 
     /// <summary>
-    /// Totals everything a query holds, yielding <c>false</c>, with what was thrown, where it cannot be totaled
+    /// Totals everything a query holds, with the number of values among it where it may hold nulls, yielding <c>false</c>, with what was thrown, where it cannot be totaled
     /// </summary>
-    internal static bool TryTotal(IObservableCollectionQuery<TResult> query, Func<TResult, TResult, TResult> add, out TResult total, [NotNullWhen(false)] out Exception? fault)
+    internal static bool TryTotal(IObservableCollectionQuery<TResult> query, Func<TResult, TResult, TResult> add, out TResult total, out int values, [NotNullWhen(false)] out Exception? fault)
     {
+        values = 0;
         try
         {
-            total = query.Aggregate(default(TResult)!, add);
+            var joined = default(TResult)!;
+            foreach (var element in (IEnumerable<TResult>)query)
+                joined = Join(joined, element, add, ref values);
+            total = IsNullable && joined is null ? (TResult)Nullable.GetUnderlyingType(typeof(TResult))!.FastDefault()! : joined;
             fault = null;
             return true;
         }

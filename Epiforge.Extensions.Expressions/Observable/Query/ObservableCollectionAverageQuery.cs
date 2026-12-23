@@ -23,6 +23,10 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
     IObservableCollectionQuery<TResult>? select;
     ObservableQuerySubscription? selectSubscription;
     TResult sum = default!;
+    /// <summary>
+    /// The number of elements in the sum which are not null, kept only where they may be, since nulls are not averaged
+    /// </summary>
+    int values;
     Func<TResult, TResult, TResult>? subtract;
 
     internal readonly Expression<Func<TElement, TResult>> Selector = selector;
@@ -68,7 +72,7 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
         var average = default(TResult)!;
         if (fault is null)
         {
-            var count = ((ObservableCollectionQuery<TResult>)Unscoped(select)).HeldCount;
+            var count = ObservableCollectionSumQuery<TElement, TResult>.IsNullable ? values : ((ObservableCollectionQuery<TResult>)Unscoped(select)).HeldCount;
             if (count > 0)
                 try
                 {
@@ -78,7 +82,7 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
                 {
                     fault = ex;
                 }
-            else
+            else if (!ObservableCollectionSumQuery<TElement, TResult>.IsNullable)
                 fault = ExceptionHelper.SequenceContainsNoElements;
         }
         Evaluation = (fault is null ? null : OwnFault(fault), average);
@@ -103,13 +107,33 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
             return (TResult)(object)(uint)count;
         if (typeof(TResult) == typeof(ulong))
             return (TResult)(object)(ulong)count;
-        return (TResult)Convert.ChangeType(count, typeof(TResult));
+        if (typeof(TResult) == typeof(int?))
+            return AsResult<int?>(count);
+        if (typeof(TResult) == typeof(long?))
+            return AsResult<long?>(count);
+        if (typeof(TResult) == typeof(double?))
+            return AsResult<double?>(count);
+        if (typeof(TResult) == typeof(float?))
+            return AsResult<float?>(count);
+        if (typeof(TResult) == typeof(decimal?))
+            return AsResult<decimal?>(count);
+        if (typeof(TResult) == typeof(uint?))
+            return AsResult<uint?>((uint)count);
+        if (typeof(TResult) == typeof(ulong?))
+            return AsResult<ulong?>((ulong)count);
+        return (TResult)Convert.ChangeType(count, Nullable.GetUnderlyingType(typeof(TResult)) ?? typeof(TResult));
     }
+
+    /// <summary>
+    /// Yields a value as the type of the average, which is the same type, without a box
+    /// </summary>
+    static TResult AsResult<TValue>(TValue value) =>
+        Unsafe.As<TValue, TResult>(ref value);
 
     void Recompute()
     {
         heardNumber = Unscoped(select!).ContentsNumber;
-        isWithoutSum = !ObservableCollectionSumQuery<TElement, TResult>.TryTotal(select!, add!, out sum, out var fault);
+        isWithoutSum = !ObservableCollectionSumQuery<TElement, TResult>.TryTotal(select!, add!, out sum, out values, out var fault);
         Publish(fault);
     }
 
@@ -125,7 +149,7 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
                 case NotifyCollectionChangedAction.Add:
                 case NotifyCollectionChangedAction.Remove:
                 case NotifyCollectionChangedAction.Replace:
-                    if (!isWithoutSum && ObservableCollectionSumQuery<TElement, TResult>.TryChange(ref sum, e, add!, subtract!))
+                    if (!isWithoutSum && ObservableCollectionSumQuery<TElement, TResult>.TryChange(ref sum, ref values, e, add!, subtract!))
                         Publish();
                     else
                         Recompute();
