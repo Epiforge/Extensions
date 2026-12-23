@@ -188,6 +188,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
         switch (e.Action)
         {
             case NotifyCollectionChangedAction.Add when e.NewItems is { } newItems && e.NewStartingIndex >= 0 && e.NewStartingIndex <= copy.Count:
+                CopyCapacity.Reserve(copy, newItems.Count);
                 ListEdits.InsertAll(copy, e.NewStartingIndex, newItems);
                 return copy;
             case NotifyCollectionChangedAction.Remove when e.OldItems is { } oldItems && e.OldStartingIndex >= 0 && e.OldStartingIndex + oldItems.Count <= copy.Count:
@@ -200,6 +201,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                 else
                 {
                     copy.RemoveRange(e.OldStartingIndex, replacedItems.Count);
+                    CopyCapacity.Reserve(copy, replacementItems.Count);
                     ListEdits.InsertAll(copy, e.OldStartingIndex, replacementItems);
                 }
                 return copy;
