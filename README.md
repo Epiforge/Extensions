@@ -423,6 +423,8 @@ Which is also how to decide whether you want one. If you compute a result once a
 #### What a Query Announces
 A query announces each change as a collection or dictionary which changes in place does, and you can read it while it does. `Count` is announced as changing while it still reads what it was and as changed once it reads what the change leaves, before the notification describing the change, and not at all when a change leaves it as it was. When one change of a source takes several notifications to describe, each is delivered while the query is as that notification leaves it, so a handler reading the query finds what the notifications so far describe rather than what the whole change will leave. Where no notification could be true wherever it applies, as when a flattening holds a changed inner sequence in more than one place or a move crosses the edge of a slice, the change is announced as a reset. Otherwise `ObserveSkip`, `ObserveTake` and `ObserveSlice` announce only what entered or left them, and nothing for a change outside them.
 
+Where an element's property gets a new object equal to the one it had, a query may go on showing the old one. Don't dispose of the old object while a query can show it, or leave `Equals` as reference equality for types you dispose of.
+
 #### When a Query Faults
 The observable expressions a query builds are not yours to see, so their faults reach you through the query instead: every Observable Query has an `OperationFault` property.
 Subscribe to its `PropertyChanging` and `PropertyChanged` events to be told when one of its observable expressions, or the query as a whole, runs into a problem.
