@@ -99,6 +99,10 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
     List<TElement> results = [];
     bool resultsLent;
     ObservableQuerySubscription? sourceSubscription;
+    /// <summary>
+    /// How far <see cref="heardNumber"/> is kept behind while handlers hear of an element of a change others of which are left to take, so that every change they make to the source is found out of order
+    /// </summary>
+    int withheld;
 
     public override TElement this[int index]
     {
@@ -272,6 +276,21 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
     }
 
     /// <summary>
+    /// Raises what taking one element of a change announced; while others of the change are left to take, every change a handler makes to the source is taken as a reset, which reads the source as it stands, those others and all
+    /// </summary>
+    /// <returns><c>true</c> if what is left of the change is still to be taken; otherwise, <c>false</c></returns>
+    bool RaiseElementTaken(bool isLast)
+    {
+        withheld = isLast ? 0 : 1;
+        var number = heardNumber -= withheld;
+        RaiseNotificationsDeferredSoFar();
+        var isLeft = heardNumber == number;
+        heardNumber += withheld;
+        withheld = 0;
+        return isLeft;
+    }
+
+    /// <summary>
     /// Readies the results to be changed, replacing them with a copy where they have been lent to an enumeration which is still under way, so that it goes on reading them as they were
     /// </summary>
     void PrepareResultsForChangeWithAccess()
@@ -322,7 +341,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
         ForgetOccurrencesWithAccess();
         var current = new List<TElement>();
         var held = source.BeginRead(sourceSubscription);
-        heardNumber = held.Number;
+        heardNumber = held.Number - withheld;
         foreach (var element in held)
             current.Add(element);
         var elements = new List<Reading>();
@@ -564,7 +583,8 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
                         return;
                     }
                 }
-                RaiseNotificationsDeferredSoFar();
+                if (!RaiseElementTaken(i == ii - 1 && e.NewItems is not { Count: > 0 }))
+                    return;
             }
         if (e.NewItems is { } newItems)
             for (int i = 0, ii = newItems.Count; i < ii; ++i)
@@ -580,7 +600,8 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
                     else
                         ShowFaultsWithAccess();
                 }
-                RaiseNotificationsDeferredSoFar();
+                if (!RaiseElementTaken(i == ii - 1))
+                    return;
             }
     }
 
