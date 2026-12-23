@@ -62,6 +62,12 @@ sealed class SharedSubexpression
                 return base.Visit(node);
             return KeepsAFieldReadThroughWhatCanChange(node) ? base.Visit(node) : Share(node) is { } component ? component.Placeholder : node;
         }
+
+        /// <summary>
+        /// Looks within a construction with an initializer without sharing the construction itself, whose value the initializer goes on to change
+        /// </summary>
+        protected override Expression VisitMemberInit(MemberInitExpression node) =>
+            node.Update((NewExpression)VisitNew(node.NewExpression), Visit(node.Bindings, VisitMemberBinding));
     }
 
     sealed class UnboundReader :

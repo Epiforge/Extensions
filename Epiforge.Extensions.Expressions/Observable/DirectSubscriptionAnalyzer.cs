@@ -105,6 +105,26 @@ public sealed class DirectSubscriptionAnalyzer
         }
     }
 
+    /// <summary>
+    /// Finds whether an expression reads one equal to another
+    /// </summary>
+    sealed class ReadFinder(Expression sought) :
+        ExpressionVisitor
+    {
+        bool found;
+
+        internal static bool Finds(Expression expression, Expression sought)
+        {
+            var finder = new ReadFinder(sought);
+            finder.Visit(expression);
+            return finder.found;
+        }
+
+        [return: NotNullIfNotNull(nameof(node))]
+        public override Expression? Visit(Expression? node) =>
+            (found |= node is not null && ExpressionEqualityComparer.Default.Equals(node, sought)) ? node : base.Visit(node);
+    }
+
     sealed class Planner
     {
         sealed class GroupLowering(Planner planner, int group) :
@@ -149,6 +169,12 @@ public sealed class DirectSubscriptionAnalyzer
                     return;
             Held.Add((expression, disposed));
         }
+
+        /// <summary>
+        /// Yields a construction to be held and left to the consumer to dispose of which reads something whose contents the observation is told of changes to, which the graph makes again for such a change and holding would not, only a value the observation disposes of being made again
+        /// </summary>
+        internal Expression? ConstructionMadeAgain() =>
+            Held.Find(held => !held.Disposed && held.Expression is NewExpression or MemberInitExpression && Subscriptions.Exists(subscription => subscription.Kind is DirectSubscriptionKind.CollectionChanged or DirectSubscriptionKind.DictionaryChanged or DirectSubscriptionKind.DictionaryOrCollectionChanged && subscription.Source is { } source && ReadFinder.Finds(held.Expression, source))).Expression;
 
         /// <summary>
         /// Records a read the observation is to hold for as long as what it is read through stays the same object and to read again when that moves, sameness being expression equality as it is for a held subexpression
@@ -408,9 +434,18 @@ public sealed class DirectSubscriptionAnalyzer
             MemberExpression { Member: PropertyInfo property } memberExpression when isIgnoredPropertyChangeNotification(property) => memberExpression.Expression is not { } target || IsInvariant(target),
             MemberExpression { Member: PropertyInfo, Expression: { } target } when CannotNotify(target.Type) => IsInvariant(target),
             NewExpression newExpression => AreInvariant(newExpression.Arguments),
+            MemberInitExpression memberInitExpression => AreInvariant(memberInitExpression.NewExpression.Arguments) && AreAssignmentsInvariant(memberInitExpression.Bindings),
             UnaryExpression unaryExpression when unaryExpression.Method is null && unaryExpression.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked => IsInvariant(unaryExpression.Operand),
             _ => false
         };
+
+    bool AreAssignmentsInvariant(ReadOnlyCollection<MemberBinding> bindings)
+    {
+        for (int i = 0, ii = bindings.Count; i < ii; ++i)
+            if (bindings[i] is not MemberAssignment memberAssignment || !IsInvariant(memberAssignment.Expression))
+                return false;
+        return true;
+    }
 
     bool AreInvariant(ReadOnlyCollection<Expression> expressions)
     {
@@ -466,21 +501,22 @@ public sealed class DirectSubscriptionAnalyzer
     /// </summary>
     /// <param name="options">The options which decide which change sources are subscribed to</param>
     public DirectSubscriptionAnalyzer(ExpressionObserverOptions options) :
-        this(Validated(options).ConstantExpressionsListenForCollectionChanged, options.ConstantExpressionsListenForDictionaryChanged, options.MemberExpressionsListenToGeneratedTypesFieldValuesForCollectionChanged, options.MemberExpressionsListenToGeneratedTypesFieldValuesForDictionaryChanged, options.IsIgnoredPropertyChangeNotification, options.IsMethodReturnValueDisposed, options.IsPropertyValueDisposed)
+        this(Validated(options).ConstantExpressionsListenForCollectionChanged, options.ConstantExpressionsListenForDictionaryChanged, options.MemberExpressionsListenToGeneratedTypesFieldValuesForCollectionChanged, options.MemberExpressionsListenToGeneratedTypesFieldValuesForDictionaryChanged, options.IsConstructedTypeDisposed, options.IsIgnoredPropertyChangeNotification, options.IsMethodReturnValueDisposed, options.IsPropertyValueDisposed)
     {
     }
 
     internal DirectSubscriptionAnalyzer(ExpressionObserver observer) :
-        this(observer.ConstantExpressionsListenForCollectionChanged, observer.ConstantExpressionsListenForDictionaryChanged, observer.MemberExpressionsListenToGeneratedTypesFieldValuesForCollectionChanged, observer.MemberExpressionsListenToGeneratedTypesFieldValuesForDictionaryChanged, observer.IsIgnoredPropertyChangeNotification, observer.IsMethodReturnValueDisposed, observer.IsPropertyValueDisposed)
+        this(observer.ConstantExpressionsListenForCollectionChanged, observer.ConstantExpressionsListenForDictionaryChanged, observer.MemberExpressionsListenToGeneratedTypesFieldValuesForCollectionChanged, observer.MemberExpressionsListenToGeneratedTypesFieldValuesForDictionaryChanged, observer.IsConstructedTypeDisposed, observer.IsIgnoredPropertyChangeNotification, observer.IsMethodReturnValueDisposed, observer.IsPropertyValueDisposed)
     {
     }
 
-    DirectSubscriptionAnalyzer(bool constantsListenForCollectionChanged, bool constantsListenForDictionaryChanged, bool generatedTypeFieldsListenForCollectionChanged, bool generatedTypeFieldsListenForDictionaryChanged, Func<PropertyInfo, bool> isIgnoredPropertyChangeNotification, Func<MethodInfo, bool> isMethodReturnValueDisposed, Func<PropertyInfo, bool> isPropertyValueDisposed)
+    DirectSubscriptionAnalyzer(bool constantsListenForCollectionChanged, bool constantsListenForDictionaryChanged, bool generatedTypeFieldsListenForCollectionChanged, bool generatedTypeFieldsListenForDictionaryChanged, Func<Type, Type[], bool> isConstructedTypeDisposed, Func<PropertyInfo, bool> isIgnoredPropertyChangeNotification, Func<MethodInfo, bool> isMethodReturnValueDisposed, Func<PropertyInfo, bool> isPropertyValueDisposed)
     {
         this.constantsListenForCollectionChanged = constantsListenForCollectionChanged;
         this.constantsListenForDictionaryChanged = constantsListenForDictionaryChanged;
         this.generatedTypeFieldsListenForCollectionChanged = generatedTypeFieldsListenForCollectionChanged;
         this.generatedTypeFieldsListenForDictionaryChanged = generatedTypeFieldsListenForDictionaryChanged;
+        this.isConstructedTypeDisposed = isConstructedTypeDisposed;
         this.isIgnoredPropertyChangeNotification = isIgnoredPropertyChangeNotification;
         this.isMethodReturnValueDisposed = isMethodReturnValueDisposed;
         this.isPropertyValueDisposed = isPropertyValueDisposed;
@@ -490,6 +526,7 @@ public sealed class DirectSubscriptionAnalyzer
     readonly bool constantsListenForDictionaryChanged;
     readonly bool generatedTypeFieldsListenForCollectionChanged;
     readonly bool generatedTypeFieldsListenForDictionaryChanged;
+    readonly Func<Type, Type[], bool> isConstructedTypeDisposed;
     readonly Func<PropertyInfo, bool> isIgnoredPropertyChangeNotification;
     readonly Func<MethodInfo, bool> isMethodReturnValueDisposed;
     readonly Func<PropertyInfo, bool> isPropertyValueDisposed;
@@ -642,11 +679,14 @@ public sealed class DirectSubscriptionAnalyzer
     /// <remarks>
     /// The limits here are the expression graph's limits, deliberately: <c>ObservableMemberInitExpression</c> supports assignment bindings over a reference type and throws for anything else, so admitting more here would make a shape which works one way and throws the other. Where the graph grows, this grows with it
     /// </remarks>
+    /// <remarks>
+    /// The construction and its assignments make one value, decided by the arguments and by what is assigned alike, so that where its type is disposable it is admitted, and then held, on the terms <see cref="AnalyzeNew"/> has for a construction alone, asked of all of them together; the construction within it is never held apart from it
+    /// </remarks>
     DirectSubscriptionAnalysis AnalyzeMemberInit(MemberInitExpression memberInitExpression, Planner? planner)
     {
         if (memberInitExpression.Type.IsValueType)
             return new(memberInitExpression, DirectSubscriptionIneligibility.UnsupportedExpressionKind);
-        var newAnalysis = AnalyzeNew(memberInitExpression.NewExpression, planner);
+        var newAnalysis = AnalyzeConstruction(memberInitExpression, memberInitExpression.NewExpression, planner);
         if (!newAnalysis.IsEligible)
             return newAnalysis;
         var bindings = memberInitExpression.Bindings;
@@ -702,13 +742,22 @@ public sealed class DirectSubscriptionAnalyzer
     /// <remarks>
     /// Where the type is disposable the construction is admitted if it is invariant, and is then held: constructed when an evaluation first reaches it, kept for the life of the observation and disposed once with it, which is how many times the graph constructs and disposes it. A construction over an argument which can change stays refused, because there the graph constructs a new value when that argument moves and disposes the one it replaced, and a slot filled once would hold the first value forever
     /// </remarks>
-    DirectSubscriptionAnalysis AnalyzeNew(NewExpression newExpression, Planner? planner)
+    /// <remarks>
+    /// What the options say is not to be disposed of is held on the same terms, and is left to the consumer as the graph leaves it
+    /// </remarks>
+    DirectSubscriptionAnalysis AnalyzeNew(NewExpression newExpression, Planner? planner) =>
+        AnalyzeConstruction(newExpression, newExpression, planner);
+
+    /// <summary>
+    /// Analyzes a construction for the expression whose value it makes, which is the construction itself or what assigns members of what it constructs
+    /// </summary>
+    DirectSubscriptionAnalysis AnalyzeConstruction(Expression making, NewExpression newExpression, Planner? planner)
     {
         if (ExpressionObserverOptions.IsDisposable(newExpression.Type))
         {
-            if (!IsInvariant(newExpression))
-                return new(newExpression, DirectSubscriptionIneligibility.ValueRequiresDisposal);
-            planner?.AddHeld(newExpression, true);
+            if (!IsInvariant(making))
+                return new(making, DirectSubscriptionIneligibility.ValueRequiresDisposal);
+            planner?.AddHeld(making, isConstructedTypeDisposed(newExpression.Type, [.. newExpression.Arguments.Select(argument => argument.Type)]));
         }
         for (int i = 0, ii = newExpression.Arguments.Count; i < ii; ++i)
         {
@@ -831,6 +880,8 @@ public sealed class DirectSubscriptionAnalyzer
         var analysis = AnalyzeNode(expression, planner);
         if (!analysis.IsEligible)
             return analysis;
+        if (planner.ConstructionMadeAgain() is { } madeAgain)
+            return new(madeAgain, DirectSubscriptionIneligibility.ValueRequiresDisposal);
         planner.Resolve();
         return planner.DeferredGroups.Count > 64 ? new(expression, DirectSubscriptionIneligibility.DeferredBranch) : analysis;
     }

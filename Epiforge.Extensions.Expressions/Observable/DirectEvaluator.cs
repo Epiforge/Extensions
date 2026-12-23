@@ -69,6 +69,7 @@ class DirectEvaluator
             if (held[i].Disposed)
                 disposedHeldSlots.Add(i + 1);
         DisposedHeldSlots = [.. disposedHeldSlots];
+        constructedSlots = [.. Enumerable.Range(0, held.Count).Where(i => !held[i].Disposed && held[i].Expression is NewExpression or MemberInitExpression).Select(static i => i + 1)];
         LinkCount = linkCount;
         var deferredSites = new List<int>();
         var linkSites = new List<int>();
@@ -163,12 +164,23 @@ class DirectEvaluator
     /// <summary>
     /// The slots of the record which hold reads of members whose changes are ignored, which a unit of an element listener reads again at each evaluation and so keeps nothing in between them, and which a single observation keeps
     /// </summary>
-    internal int[] IgnoredSlots { get; init; } = [];
+    /// <remarks>
+    /// A slot holding an object the lambda constructed, which is left to the consumer to dispose of, holds no read of a member, and so is kept
+    /// </remarks>
+    internal int[] IgnoredSlots
+    {
+        get;
+        init => field = Array.FindAll(value, slot => Array.IndexOf(constructedSlots, slot) < 0);
+    } = [];
 
     /// <summary>
     /// Whether a record keeps a field which can be assigned, read through something which can change, which an observation of its own a unit came to have would read again
     /// </summary>
     internal bool KeepsFieldsOfItsTargets { get; init; }
+    /// <summary>
+    /// The held slots holding objects the lambda constructs which are left to the consumer to dispose of
+    /// </summary>
+    readonly int[] constructedSlots = [];
     internal readonly int[] DisposedHeldSlots;
     /// <summary>
     /// Whether the lambda is a shared subexpression, whose one observation notifies every observation reading it rather than announcing to a consumer

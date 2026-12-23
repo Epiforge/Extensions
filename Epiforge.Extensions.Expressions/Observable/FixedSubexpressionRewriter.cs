@@ -146,6 +146,7 @@ sealed class FixedSubexpressionRewriter :
     static readonly MethodInfo slotFaultOfMethod = OwedInterrupts.Once(static () => typeof(DirectSlotFault).GetMethod(nameof(DirectSlotFault.Of), BindingFlags.NonPublic | BindingFlags.Static)!);
     static readonly MethodInfo handedBackMethod = OwedInterrupts.Once(static () => typeof(MadeInstance).GetMethod(nameof(MadeInstance.HandedBack), BindingFlags.NonPublic | BindingFlags.Static, [typeof(object), typeof(object)])!);
     static readonly MethodInfo holdMethod = OwedInterrupts.Once(static () => typeof(HeldValues).GetMethod(nameof(HeldValues.Hold), BindingFlags.NonPublic | BindingFlags.Static)!);
+    static readonly MethodInfo faultLeavingMethod = OwedInterrupts.Once(static () => typeof(DirectRemake).GetMethod(nameof(DirectRemake.FaultLeaving), BindingFlags.NonPublic | BindingFlags.Static)!);
     static readonly MethodInfo judgeDisposedMethod = OwedInterrupts.Once(static () => typeof(DirectRemake).GetMethod(nameof(DirectRemake.JudgeDisposed), BindingFlags.NonPublic | BindingFlags.Static)!);
     static readonly MethodInfo judgeMethod = OwedInterrupts.Once(static () => typeof(DirectRemake).GetMethod(nameof(DirectRemake.Judge), BindingFlags.NonPublic | BindingFlags.Static)!);
     static readonly MethodInfo makeFaultedMethod = OwedInterrupts.Once(static () => typeof(DirectRemake).GetMethod(nameof(DirectRemake.Faulted), BindingFlags.NonPublic | BindingFlags.Static)!);
@@ -325,6 +326,26 @@ sealed class FixedSubexpressionRewriter :
     }
 
     /// <summary>
+    /// Yields a construction with an initializer which evaluates every value it assigns once it has constructed the object and before it assigns any, as the graph does, keeping the object in the variable specified meanwhile, so that where a value throws the object can be kept to be disposed of
+    /// </summary>
+    static BlockExpression KeptUntilAssigned(MemberInitExpression node, ParameterExpression unassigned)
+    {
+        var constructed = Expression.Variable(node.Type);
+        var variables = new List<ParameterExpression> { constructed };
+        var statements = new List<Expression> { Expression.Assign(constructed, node.NewExpression), Expression.Assign(unassigned, constructed) };
+        var assignments = new List<Expression>();
+        foreach (var binding in node.Bindings)
+        {
+            var assigned = ((MemberAssignment)binding).Expression;
+            var value = Expression.Variable(assigned.Type);
+            variables.Add(value);
+            statements.Add(Expression.Assign(value, assigned));
+            assignments.Add(Expression.Assign(Expression.MakeMemberAccess(constructed, binding.Member), value));
+        }
+        return Expression.Block(node.Type, variables, [.. statements, Expression.Assign(unassigned, Expression.Constant(null, typeof(object))), .. assignments, constructed]);
+    }
+
+    /// <summary>
     /// Yields the value of a subexpression the graph produces once and then holds, resolving it into a slot the first time an evaluation reads it and reading that slot on every evaluation after; a slot the contents of something it was made from make again, once marked, is made again where an evaluation next reaches it and judged against the value it holds by <see cref="DirectRemake.Judge"/>
     /// </summary>
     /// <remarks>
@@ -337,6 +358,10 @@ sealed class FixedSubexpressionRewriter :
         var index = Expression.Constant(slot + 1);
         var fault = Expression.Parameter(typeof(Exception), "fault");
         var isDisposed = heldSubexpressions[slot].Disposed;
+        var unassigned = isDisposed && resolved is MemberInitExpression ? Expression.Variable(typeof(object), "unassigned") : null;
+        if (unassigned is not null)
+            resolved = KeptUntilAssigned((MemberInitExpression)resolved, unassigned);
+        Expression left = unassigned is null ? Expression.Constant(null, typeof(object)) : unassigned;
         var making = isDisposed ? HandingBack(resolved) : Expression.Convert(resolved, typeof(object));
         if (Array.IndexOf(remakeSlots, slot + 1) >= 0)
         {
@@ -345,13 +370,13 @@ sealed class FixedSubexpressionRewriter :
             var remaking = Expression.Block
             (
                 typeof(object),
-                Expression.Assign(made, Expression.TryCatch(making, Expression.Catch(fault, Expression.Block(typeof(object), Expression.Call(makeFaultedMethod, held, index, was, fault, Expression.Constant(waitingSlot)), Expression.Rethrow(typeof(object)))))),
+                Expression.Assign(made, Expression.TryCatch(making, Expression.Catch(fault, Expression.Block(typeof(object), Expression.Call(makeFaultedMethod, held, index, was, fault, left, Expression.Constant(waitingSlot)), Expression.Rethrow(typeof(object)))))),
                 Expression.Call(isDisposed ? judgeDisposedMethod : judgeMethod, held, index, was, made, Expression.Constant(FastEqualityComparer.Get(type)), Expression.Constant(waitingSlot))
             );
             return Expression.Convert(Expression.Call(unwrapMethod, Expression.Block
             (
                 typeof(object),
-                [was, made],
+                unassigned is null ? [was, made] : [was, made, unassigned],
                 Expression.Assign(was, Expression.ArrayIndex(held, index)),
                 Expression.Condition(Expression.OrElse(Expression.ReferenceEqual(was, unresolved), Expression.TypeIs(was, typeof(DirectRemake))), remaking, was, typeof(object))
             )), type);
@@ -359,9 +384,9 @@ sealed class FixedSubexpressionRewriter :
         var resolving = Expression.TryCatch
         (
             Expression.Assign(Expression.ArrayAccess(held, index), isDisposed ? Expression.Call(holdMethod, making) : making),
-            Expression.Catch(fault, Expression.Block(typeof(object), Expression.Assign(Expression.ArrayAccess(held, index), Expression.Call(slotFaultOfMethod, fault)), Expression.Rethrow(typeof(object))))
+            Expression.Catch(fault, Expression.Block(typeof(object), Expression.Assign(Expression.ArrayAccess(held, index), unassigned is null ? Expression.Call(slotFaultOfMethod, fault) : Expression.Call(faultLeavingMethod, fault, left)), Expression.Rethrow(typeof(object))))
         );
-        return Expression.Convert(Expression.Call(unwrapMethod, Expression.Condition(Expression.ReferenceEqual(Expression.ArrayIndex(held, index), unresolved), resolving, Expression.ArrayIndex(held, index), typeof(object))), type);
+        return Expression.Convert(Expression.Call(unwrapMethod, Expression.Condition(Expression.ReferenceEqual(Expression.ArrayIndex(held, index), unresolved), unassigned is null ? resolving : Expression.Block(typeof(object), [unassigned], resolving), Expression.ArrayIndex(held, index), typeof(object))), type);
     }
 
     /// <summary>
@@ -850,6 +875,12 @@ sealed class FixedSubexpressionRewriter :
         var copy = Expression.Variable(instance.Type);
         return Expression.Block(memberExpression.Type, [copy], Expression.Assign(copy, instance), memberExpression.Update(copy));
     }
+
+    /// <summary>
+    /// Rewrites a construction with an initializer, whose own construction is part of it rather than a value the evaluation reads, and so is never read from a slot, even where the lambda holds one equal to it
+    /// </summary>
+    protected override Expression VisitMemberInit(MemberInitExpression node) =>
+        node.Update((NewExpression)VisitNew(node.NewExpression), Visit(node.Bindings, VisitMemberBinding));
 
     protected override Expression VisitTry(TryExpression node)
     {

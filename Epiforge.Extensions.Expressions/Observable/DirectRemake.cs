@@ -11,6 +11,10 @@ sealed class DirectRemake(object? held)
 #else
     static readonly object retiringAccess = new();
 #endif
+    /// <summary>
+    /// For each fault a slot holds which a value an initializer was to assign threw, the object constructed for it, which nothing else holds
+    /// </summary>
+    static readonly ConditionalWeakTable<object, object> leftByFaults = new();
     static int retiringCount;
     /// <summary>
     /// Values which were retiring that a consumer took over, so that the disposal waiting for each leaves it to the consumer
@@ -150,10 +154,27 @@ sealed class DirectRemake(object? held)
     internal readonly object? Held = held;
 
     /// <summary>
-    /// Yields the value a held slot holds, without its mark where it has one
+    /// Yields the value a held slot holds, without its mark where it has one, or the object a fault it holds left constructed
     /// </summary>
-    internal static object? HeldIn(object? slot) =>
-        slot is DirectRemake remake ? remake.Held : slot;
+    internal static object? HeldIn(object? slot)
+    {
+        var held = slot is DirectRemake remake ? remake.Held : slot;
+        return held is DirectSlotFault && leftByFaults.TryGetValue(held, out var left) ? left : held;
+    }
+
+    /// <summary>
+    /// Yields what a slot whose resolution threw is to hold, keeping with the fault the object specified, which was constructed before a value its initializer was to assign threw, so that it is disposed of with whatever the slot holds
+    /// </summary>
+    internal static object FaultLeaving(Exception fault, object? left)
+    {
+        var slotFault = DirectSlotFault.Of(fault);
+        if (left is not null && slotFault is DirectSlotFault)
+        {
+            HeldValues.Hold(left);
+            OwedInterrupts.Leaf((slotFault, left), static leaving => leftByFaults.Add(leaving.slotFault, leaving.left));
+        }
+        return slotFault;
+    }
 
     /// <summary>
     /// Yields the bit standing for a held slot made again for a change of contents, by its place among such slots
@@ -186,6 +207,7 @@ sealed class DirectRemake(object? held)
         }
         if (held is DirectSlotFault)
         {
+            Wait(record, waitingSlot, HeldIn(held), false);
             record[slot] = made;
             return made;
         }
@@ -229,17 +251,21 @@ sealed class DirectRemake(object? held)
     /// <summary>
     /// Keeps the fault a make of a slot threw in the slot, leaving the value a marked slot held to be disposed of; a make which was interrupted leaves the slot marked, holding what it held, or unresolved
     /// </summary>
-    internal static void Faulted(object?[] record, int slot, object? was, Exception fault, int waitingSlot)
+    internal static void Faulted(object?[] record, int slot, object? was, Exception fault, object? left, int waitingSlot)
     {
         if (was is not DirectRemake)
         {
-            record[slot] = DirectSlotFault.Of(fault);
+            record[slot] = FaultLeaving(fault, left);
             return;
         }
         if (fault is ThreadInterruptedException)
+        {
+            Wait(record, waitingSlot, left, false);
             return;
-        Wait(record, waitingSlot, ((DirectRemake)record[slot]!).Held, true);
-        record[slot] = new DirectSlotFault(fault);
+        }
+        var held = ((DirectRemake)record[slot]!).Held;
+        Wait(record, waitingSlot, HeldIn(held), held is not DirectSlotFault);
+        record[slot] = FaultLeaving(fault, left);
     }
 
     /// <summary>
