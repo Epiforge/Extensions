@@ -96,9 +96,9 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
             }
             else if (field is not null)
             {
-                var previousValue = Evaluation.Result;
+                var (previousFault, previousValue) = Evaluation;
                 var value = field.GetValue(observableExpressionResult);
-                if (!ReferenceEquals(previousValue, value))
+                if (previousFault is not null || !ReferenceEquals(previousValue, value))
                 {
                     UnsubscribeFromValueNotifications();
                     Evaluation = (null, value);
