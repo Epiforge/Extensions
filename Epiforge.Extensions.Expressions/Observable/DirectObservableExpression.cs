@@ -1320,12 +1320,39 @@ class LinkingDirectObservableExpression<TArgument, TResult> :
         for (int i = 0, links = evaluator.LinkCount; i < links; ++i)
             if (ReferenceEquals(state[linkOffset + i], Unresolved))
             {
-                ((Func<TArgument, object?[], object?>)evaluator.Settler)(argument, state);
+                if (IsAnyToSettle(i))
+                    ((Func<TArgument, object?[], object?>)evaluator.Settler)(argument, state);
                 for (var j = i; j < links; ++j)
                     if (ReferenceEquals(state[linkOffset + j], Unresolved))
                         state[linkOffset + j] = Volatile.Read(ref state[evaluator.AttachedLinkOffset + j]);
                 return;
             }
+    }
+
+    /// <summary>
+    /// Determines whether the settler would settle any of the links the evaluation just made did not reach, the specified one being the first of them, as it settles only one it is asked to settle in an operand the evaluation entered, so that a lambda whose evaluations leave behind only links of operands they did not enter never compiles it
+    /// </summary>
+    bool IsAnyToSettle(int first)
+    {
+        for (int i = first, links = evaluator.LinkCount; i < links; ++i)
+            if (ReferenceEquals(state[evaluator.LinkOffset + i], Unresolved) && IsReached(i))
+                return true;
+        return false;
+    }
+
+    /// <summary>
+    /// Determines whether the evaluation just made entered the operand the specified link is settled in
+    /// </summary>
+    bool IsReached(int link)
+    {
+        var linkSites = evaluator.LinkSites;
+        for (var s = 0; s < linkSites.Length; ++s)
+        {
+            var site = evaluator.Sites![linkSites[s]];
+            if (site.Link == link)
+                return site.DeferredGroup == 0 || state[evaluator.ReachedOffset + site.DeferredGroup - 1] is not null;
+        }
+        return false;
     }
 
     private protected override void TearDown()

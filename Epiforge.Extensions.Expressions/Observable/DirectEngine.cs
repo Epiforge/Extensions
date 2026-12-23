@@ -184,8 +184,8 @@ sealed class DirectEngine
             for (var i = 0; i < sites.Length; ++i)
                 if (sites[i].Link is var link && link >= 0 && linkGroups[link] < 0)
                     linkGroups[link] = sites[i].DeferredGroup;
-            var settle = rewriter.Settle(observedBody, linkGroups);
-            settlerFactory = () => CompileEvaluation<TArgument, object?>(settle, parameter, state);
+            var settling = rewriter.Settling(observedBody, linkGroups);
+            settlerFactory = () => CompileEvaluation<TArgument, object?>(settling(), parameter, state);
         }
         var ownValueCount = fixedSubexpressions.Count;
         for (var i = 0; i < shared.Length; ++i)

@@ -176,6 +176,29 @@ sealed class FixedSubexpressionRewriter :
         held = heldSubexpressions.Count + recaptured.Count + unitPins.Count == 0 ? state : Expression.Convert(Expression.ArrayIndex(state, Expression.Constant(DirectEvaluator.RecordSlot)), typeof(object[]));
     }
 
+    /// <summary>
+    /// Instantiates a rewriter which settles the links of a body another has rewritten, beside any other doing so, finding each read nothing announces in the slot that one gave it, and knowing nothing of the arms of its branches
+    /// </summary>
+    FixedSubexpressionRewriter(FixedSubexpressionRewriter rewritten)
+    {
+        deferredGroups = rewritten.deferredGroups;
+        fixedSubexpressions = [.. rewritten.fixedSubexpressions];
+        held = rewritten.held;
+        heldSubexpressions = rewritten.heldSubexpressions;
+        linkOffset = rewritten.linkOffset;
+        linkTargets = rewritten.linkTargets;
+        OwnEqualReads = rewritten.OwnEqualReads;
+        reachedOffset = rewritten.reachedOffset;
+        recaptured = rewritten.recaptured;
+        remakeSlots = rewritten.remakeSlots;
+        settling = true;
+        shared = rewritten.shared;
+        state = rewritten.state;
+        unitPins = rewritten.unitPins;
+        valueOffset = rewritten.valueOffset;
+        waitingSlot = rewritten.waitingSlot;
+    }
+
     readonly int armCount;
     readonly int armOffset;
     /// <summary>
@@ -493,13 +516,22 @@ sealed class FixedSubexpressionRewriter :
     /// </summary>
     /// <remarks>
     /// A link an evaluation did not reach holds <see cref="DirectObservableExpression.Unresolved"/>. A target which reads a let's variable reads the argument assigned to it instead, which is what the graph builds the let's body over. A target which faults leaves its link unresolved, for the observation to put back what it is attached to, since the graph's node keeps the subscription it had when what it reads through faults
+    /// It is built when it is asked for, since few lambdas need it, by a rewriter of its own each time, so that threads can ask at once, and what is kept until then is a copy of this one without what it noted of the arms of branches. Where the lambda has a let it is built here instead, because an argument read in place of its variable can be a read nothing announces which the evaluation does not make by itself, whose slot has to be known before the state is laid out; without one every link is a part of the body this has rewritten already, whose reads all have their slots
     /// </remarks>
-    internal Expression Settle(Expression body, int[] linkGroups)
+    internal Func<Expression> Settling(Expression body, int[] linkGroups)
     {
+        var arguments = new Dictionary<ParameterExpression, Expression>();
+        new LetArguments(arguments).Visit(body);
+        if (arguments.Count == 0)
+        {
+            var rewritten = new FixedSubexpressionRewriter(this);
+            return () => new FixedSubexpressionRewriter(rewritten).SettleLinks(arguments, linkGroups);
+        }
         settling = true;
         try
         {
-            return SettleLinks(body, linkGroups);
+            var settle = SettleLinks(arguments, linkGroups);
+            return () => settle;
         }
         finally
         {
@@ -507,10 +539,8 @@ sealed class FixedSubexpressionRewriter :
         }
     }
 
-    Expression SettleLinks(Expression body, int[] linkGroups)
+    Expression SettleLinks(Dictionary<ParameterExpression, Expression> arguments, int[] linkGroups)
     {
-        var arguments = new Dictionary<ParameterExpression, Expression>();
-        new LetArguments(arguments).Visit(body);
         var substitution = new LetSubstitution(arguments);
         var settling = new List<Expression>();
         for (var i = linkTargets.Count - 1; i >= 0; --i)

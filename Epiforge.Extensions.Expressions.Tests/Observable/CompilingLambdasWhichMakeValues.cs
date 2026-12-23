@@ -81,5 +81,13 @@ public class CompilingLambdasWhichMakeValues
         var allowed = RuntimeFeature.IsDynamicCodeSupported ? 32_000 : 24_000;
         Assert.IsTrue(allocated <= allowed, $"a first observation allocated {allocated} B, which is more than the {allowed} B it may");
     }
+
+    [TestMethod]
+    public void ObservingAMadeValueReachedAtOnceAllocatesNothingForSettlingWhatItReads()
+    {
+        var allocated = AllocatedByAFirstObservation(maker => subject => maker.Make(subject).Value);
+        var allowed = RuntimeFeature.IsDynamicCodeSupported ? 25_500 : 16_500;
+        Assert.IsTrue(allocated <= allowed, $"a first observation allocated {allocated} B, which is more than the {allowed} B it may");
+    }
 #endif
 }
