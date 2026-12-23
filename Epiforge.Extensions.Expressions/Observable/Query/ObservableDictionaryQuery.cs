@@ -1128,7 +1128,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirst(IComparer<TKey> comparer) =>
-        ObserveKeyed(comparer, false);
+        ObserveKeyed(comparer, false, false);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirst(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer)
@@ -1157,7 +1157,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault(IComparer<TKey> comparer) =>
-        ObserveKeyed(comparer, true);
+        ObserveKeyed(comparer, true, false);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer)
@@ -1177,7 +1177,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     }
 
     [return: DisposeWhenDiscarded]
-    IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveKeyed(IComparer<TKey>? keyComparer, bool notFoundIsDefault)
+    IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveKeyed(IComparer<TKey>? keyComparer, bool notFoundIsDefault, bool isLastOfTied)
     {
         ObservableDictionaryKeyedQuery<TKey, TValue> keyedQuery;
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
@@ -1189,7 +1189,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
                 return keyedQuery.AsScoped();
             }
         }
-        var built = new ObservableDictionaryKeyedQuery<TKey, TValue>(collectionObserver, this, keyComparer, notFoundIsDefault);
+        var built = new ObservableDictionaryKeyedQuery<TKey, TValue>(collectionObserver, this, keyComparer, notFoundIsDefault, isLastOfTied);
         built.Observations = 1;
         built.Initialize();
         using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
@@ -1218,7 +1218,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLast(IComparer<TKey> comparer) =>
-        ObserveKeyed(ReversedComparers.For(comparer), false);
+        ObserveKeyed(ReversedComparers.For(comparer), false, true);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLast(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer)
@@ -1247,7 +1247,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault(IComparer<TKey> comparer) =>
-        ObserveKeyed(ReversedComparers.For(comparer), true);
+        ObserveKeyed(ReversedComparers.For(comparer), true, true);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer)
@@ -1357,7 +1357,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveSingle() =>
-        ObserveKeyed(null, false);
+        ObserveKeyed(null, false, false);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveSingle(Expression<Func<TKey, TValue, bool>> predicate)
@@ -1378,7 +1378,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveSingleOrDefault() =>
-        ObserveKeyed(null, true);
+        ObserveKeyed(null, true, false);
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveSingleOrDefault(Expression<Func<TKey, TValue, bool>> predicate)
