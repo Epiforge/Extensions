@@ -630,4 +630,101 @@ public class SpanCallsOverArrays
     [TestMethod]
     public void ASpanMadeAnotherWayIsRefusedByTheGraph() =>
         Assert.ThrowsExactly<NotSupportedException>(() => new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false }).Observe(Placed("a span of another kind"), new Holder<int>()).Dispose());
+
+    /// <summary>
+    /// A transform of a scalar query, which is compiled rather than observed, evaluates such a call over an array it captures and over the scalar itself, null or not
+    /// </summary>
+    [TestMethod]
+    public void ATransformOfAScalarIsEvaluatedByACall()
+    {
+        var observer = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions()));
+        var numbered = new ObservableRangeCollection<int>(new[] { 7 });
+        using var numberedQuery = observer.ObserveReadOnlyList(numbered);
+        using var count = numberedQuery.ObserveCount();
+        var counted = Expression.Parameter(typeof(int), "counted");
+        using var overCaptured = count.ObserveTransform(Expression.Lambda<Func<int, bool>>(ContainsOf(Expression.Constant(new[] { 2 }), counted), counted));
+        Assert.AreEqual((null, false), overCaptured.Evaluation);
+        numbered.Add(7);
+        Assert.AreEqual((null, true), overCaptured.Evaluation);
+        var arrays = new ObservableRangeCollection<int[]?>(new int[]?[] { [1] });
+        using var arraysQuery = observer.ObserveReadOnlyList(arrays);
+        using var first = arraysQuery.ObserveFirst();
+        var array = Expression.Parameter(typeof(int[]), "array");
+        using var overScalar = first.ObserveTransform(Expression.Lambda<Func<int[]?, bool>>(ContainsOf(array, Expression.Constant(2)), array));
+        Assert.AreEqual((null, false), overScalar.Evaluation);
+        arrays[0] = [1, 2];
+        Assert.AreEqual((null, true), overScalar.Evaluation);
+        arrays[0] = null;
+        Assert.AreEqual((null, false), overScalar.Evaluation);
+    }
+
+    /// <summary>
+    /// A value which counts the visits made to it
+    /// </summary>
+    sealed class Visited :
+        Expression
+    {
+        internal int Visits;
+
+        public override ExpressionType NodeType =>
+            ExpressionType.Extension;
+
+        public override Type Type =>
+            typeof(int);
+
+        protected override Expression VisitChildren(ExpressionVisitor visitor)
+        {
+            ++Visits;
+            return this;
+        }
+    }
+
+    /// <summary>
+    /// The conversion of a coalescence is looked through for such calls once, however many observations are made of the lambda holding it, each of which is given the same conversion
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AConversionIsLookedThroughOnce(bool holdsACall)
+    {
+        var visited = new Visited();
+        var converted = Expression.Parameter(typeof(int[]), "converted");
+        var conversion = Expression.Lambda<Func<int[], bool>>(Expression.AndAlso(Expression.Equal(visited, Expression.Constant(2)), holdsACall ? ContainsOf(converted, Expression.Constant(2)) : Expression.Constant(true)), converted);
+        var lambda = Expression.Lambda<Func<Holder<int>, bool>>(Expression.Coalesce(ElementsArray, Expression.Constant(false), conversion), element);
+        LambdaExpression Replaced() =>
+            ((BinaryExpression)replaceParameters.Invoke(null, [lambda, new object?[] { new Holder<int>() }])!).Conversion!;
+        var first = Replaced();
+        Assert.AreSame(first, Replaced());
+        Assert.AreEqual(1, visited.Visits);
+        Assert.AreEqual((0, holdsACall ? 1 : 0), Count(first.Body));
+    }
+
+    /// <summary>
+    /// Putting a call in place of one which has been replaced before allocates the call and its arguments, and nothing to find its method again
+    /// </summary>
+    [TestMethod]
+    public void TheMethodOfACallIsFoundOnce()
+    {
+        var overArrays = (Func<MethodCallExpression, MethodCallExpression?>)typeof(ExpressionObserver).Assembly.GetType("Epiforge.Extensions.Expressions.Observable.SpanCallsOverArrays")!.GetMethod("OverArrays", BindingFlags.NonPublic | BindingFlags.Static)!.CreateDelegate(typeof(Func<MethodCallExpression, MethodCallExpression?>));
+        var call = (MethodCallExpression)ContainsTwo;
+        var method = overArrays(call)!.Method;
+        MethodCallExpression Made()
+        {
+            var arguments = new Expression[2];
+            arguments[0] = ElementsArray;
+            arguments[1] = call.Arguments[1];
+            return Expression.Call(method, arguments);
+        }
+        static long AllocatedBy(Func<Expression?> make)
+        {
+            make();
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 100; ++i)
+                make();
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+        var made = AllocatedBy(Made);
+        var replaced = AllocatedBy(() => overArrays(call));
+        Assert.IsTrue(replaced <= made, $"{replaced} bytes were allocated putting 100 calls in place, more than the {made} of making them");
+    }
 }

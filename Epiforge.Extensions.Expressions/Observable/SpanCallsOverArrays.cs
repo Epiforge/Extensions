@@ -382,6 +382,16 @@ static class SpanCallsOverArrays
             node.NodeType is ExpressionType.Quote ? node : base.VisitUnary(node);
     }
 
+    /// <summary>
+    /// The method put in place of each called, or <c>null</c> where the call is to be left as it is, weakly, so that types an app can unload are not kept by the methods given them
+    /// </summary>
+    static readonly ConditionalWeakTable<MethodInfo, MethodInfo?> closedBySpanMethod = [];
+
+    /// <summary>
+    /// Each conversion of a coalescence as it is with its calls replaced, weakly, so that what the conversion captured is let go of as the consumer lets go of the conversion
+    /// </summary>
+    static readonly ConditionalWeakTable<LambdaExpression, LambdaExpression> conversions = [];
+
     static readonly ConcurrentDictionary<MethodInfo, MethodInfo?> overArraysBySpanMethod = new();
 
     /// <summary>
@@ -430,6 +440,9 @@ static class SpanCallsOverArrays
             return null;
         }
     }
+
+    static MethodInfo? FindClosed(MethodInfo spanMethod) =>
+        overArraysBySpanMethod.GetOrAdd(spanMethod.IsGenericMethod ? spanMethod.GetGenericMethodDefinition() : spanMethod, FindOverArrays) is { } overArrays ? Closed(overArrays, spanMethod) : null;
 
     static bool Corresponds(Type ofSpans, Type ofArrays)
     {
@@ -514,10 +527,16 @@ static class SpanCallsOverArrays
         methodCallExpression.Method.DeclaringType == typeof(MemoryExtensions) ? OfMemoryExtensions(methodCallExpression) : null;
 
     /// <summary>
-    /// Replaces the calls in a lambda the graph evaluates whole, such as the conversion of a coalescence, yielding the same lambda where it has none
+    /// Replaces the calls in a lambda which is evaluated whole rather than observed, such as the transform of a scalar query, yielding the same lambda where it has none
     /// </summary>
-    internal static LambdaExpression? In(LambdaExpression? lambdaExpression) =>
-        (LambdaExpression?)new Replacer().Visit(lambdaExpression);
+    internal static LambdaExpression In(LambdaExpression lambdaExpression) =>
+        (LambdaExpression)new Replacer().Visit(lambdaExpression);
+
+    /// <summary>
+    /// Replaces the calls in the conversion of a coalescence, yielding the same lambda where it has none, and looking through each conversion once, so that every observation of the coalescence shares the conversion it is given and what is compiled of it
+    /// </summary>
+    internal static LambdaExpression InConversion(LambdaExpression conversion) =>
+        conversions.GetValue(conversion, In);
 
     static MethodCallExpression? OfMemoryExtensions(MethodCallExpression methodCallExpression)
     {
@@ -536,9 +555,6 @@ static class SpanCallsOverArrays
         }
         if (!convertsArray)
             return null;
-        var method = methodCallExpression.Method;
-        if (overArraysBySpanMethod.GetOrAdd(method.IsGenericMethod ? method.GetGenericMethodDefinition() : method, FindOverArrays) is not { } overArrays)
-            return null;
-        return Closed(overArrays, method) is { } closed ? Expression.Call(closed, arguments) : null;
+        return closedBySpanMethod.GetValue(methodCallExpression.Method, FindClosed) is { } closed ? Expression.Call(closed, arguments) : null;
     }
 }

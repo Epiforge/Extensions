@@ -49,7 +49,7 @@ public class ExpressionObserver :
             case BinaryExpression binaryExpression:
                 var left = ReplaceParameters(parameterTranslation, refusesByRefLike, binaryExpression.Left);
                 var right = ReplaceParameters(parameterTranslation, refusesByRefLike, binaryExpression.Right);
-                var conversion = binaryExpression.Conversion is { } binaryExpressionConversion ? SpanCallsOverArrays.In(binaryExpressionConversion) : null;
+                var conversion = binaryExpression.Conversion is { } binaryExpressionConversion ? SpanCallsOverArrays.InConversion(binaryExpressionConversion) : null;
                 return ReferenceEquals(left, binaryExpression.Left) && ReferenceEquals(right, binaryExpression.Right) && ReferenceEquals(conversion, binaryExpression.Conversion) ? binaryExpression : Expression.MakeBinary(binaryExpression.NodeType, left, right, binaryExpression.IsLiftedToNull, binaryExpression.Method, conversion);
             case ConditionalExpression conditionalExpression:
                 var test = ReplaceParameters(parameterTranslation, refusesByRefLike, conditionalExpression.Test);

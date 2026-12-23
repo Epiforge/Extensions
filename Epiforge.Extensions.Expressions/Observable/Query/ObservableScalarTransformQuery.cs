@@ -7,8 +7,12 @@ sealed class ObservableScalarTransformQuery<TResult, TTransform>(CollectionObser
     static Func<TResult, TTransform> CompileTransform(Expression<Func<TResult, TTransform>> transform)
     {
 #if IS_NET_8_0_OR_GREATER
-        if (!RuntimeFeature.IsDynamicCodeSupported && ClosureCompiler.TryCompile(transform) is { } closures)
-            return value => (TTransform)closures.Invoke(value)!;
+        if (!RuntimeFeature.IsDynamicCodeSupported)
+        {
+            transform = (Expression<Func<TResult, TTransform>>)SpanCallsOverArrays.In(transform);
+            if (ClosureCompiler.TryCompile(transform) is { } closures)
+                return value => (TTransform)closures.Invoke(value)!;
+        }
 #endif
         return transform.Compile();
     }
