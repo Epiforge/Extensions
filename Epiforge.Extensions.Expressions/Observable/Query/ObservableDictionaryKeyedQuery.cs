@@ -1,12 +1,25 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
+/// <summary>
+/// Continuously finds the pair of a dictionary which comes first in the order of the keys, or its only pair where no comparer orders them
+/// </summary>
+/// <remarks>
+/// Where comparing keys throws, the query faults with the first key it could not place and keeps no order, reading the dictionary whole again at each change until all the keys can be compared, pairs whose keys tie being then in the order the dictionary holds them; what a key throws as it leaves which none of those staying does is reported
+/// </remarks>
 sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver collectionObserver, ObservableDictionaryQuery<TKey, TValue> observableDictionaryQuery, IComparer<TKey>? keyComparer, bool notFoundIsDefault, bool isLastOfTied) :
     ObservableDictionaryScalarQuery<TKey, TValue, KeyValuePair<TKey, TValue>>(collectionObserver, observableDictionaryQuery),
     IObservableQueryDependent
     where TKey : notnull
 {
     ObservableQuerySubscription? observableDictionaryQuerySubscription;
+    /// <summary>
+    /// The pairs in the order of their keys, where a comparer orders them and they can be compared
+    /// </summary>
     KeyOrderedPairs<TKey, TValue>? orderedPairs;
+    /// <summary>
+    /// The fault of the first key which could not be compared with those before it, where one could not
+    /// </summary>
+    EvaluationFaultException? orderingFault;
 
     internal readonly IComparer<TKey>? KeyComparer = keyComparer;
     internal readonly bool NotFoundIsDefault = notFoundIsDefault;
@@ -31,8 +44,10 @@ sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver col
         var faultList = new FaultList();
         faultList.Check(observableDictionaryQuery);
         KeyValuePair<TKey, TValue> result = default;
-        var count = orderedPairs is null ? observableDictionaryQuery.HeldCount : 0;
-        if (orderedPairs is { IsEmpty: false })
+        var count = orderedPairs is null && orderingFault is null ? observableDictionaryQuery.HeldCount : 0;
+        if (orderingFault is not null)
+            faultList.Add(orderingFault);
+        else if (orderedPairs is { IsEmpty: false })
             result = orderedPairs.Leading;
         else if (count == 0)
         {
@@ -43,7 +58,15 @@ sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver col
             result = observableDictionaryQuery.First();
         else
             faultList.Add(OwnFault(ExceptionHelper.SequenceContainsMoreThanOneElement));
-        Evaluation = (faultList.Fault, result);
+        try
+        {
+            Evaluation = (faultList.Fault, result);
+        }
+        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        {
+            Evaluation = (ex, default);
+            Evaluation = (faultList.Fault, result);
+        }
     }
 
     /// <summary>
@@ -78,17 +101,33 @@ sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver col
     void ObservableDictionaryQueryDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         using var changeHold = HoldOwnChanges();
-        if (e.Action is NotifyDictionaryChangedAction.Reset)
+        if (e.Action is NotifyDictionaryChangedAction.Reset || orderingFault is not null)
         {
             OrderHeldPairs();
             Evaluate();
         }
         else if (orderedPairs is not null)
         {
-            var wasEmpty = orderedPairs.IsEmpty;
-            var previousLeadingKey = orderedPairs.Leading.Key;
-            FollowChange(orderedPairs, e);
-            if (wasEmpty || orderedPairs.IsEmpty ? wasEmpty != orderedPairs.IsEmpty : IsLeadingChanged(previousLeadingKey, orderedPairs.Leading.Key, e))
+            var noted = HousekeepingFaults.Noted;
+            bool isChanged;
+            try
+            {
+                var wasEmpty = orderedPairs.IsEmpty;
+                var previousLeadingKey = orderedPairs.Leading.Key;
+                FollowChange(orderedPairs, e);
+                isChanged = wasEmpty || orderedPairs.IsEmpty ? wasEmpty != orderedPairs.IsEmpty : IsLeadingChanged(previousLeadingKey, orderedPairs.Leading.Key, e);
+            }
+            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+            {
+                OrderHeldPairs();
+                if (orderingFault is null)
+                {
+                    HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted);
+                    Report(ex, ObserverFaultKind.LibraryDefect);
+                }
+                isChanged = true;
+            }
+            if (isChanged)
                 Evaluate();
         }
         else
@@ -121,9 +160,18 @@ sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver col
         if (KeyComparer is not { } keyComparer)
             return;
         var pairs = new KeyOrderedPairs<TKey, TValue>(keyComparer, observableDictionaryQuery.KeyComparer, isLastOfTied);
+        EvaluationFaultException? fault = null;
         foreach (var (key, value) in observableDictionaryQuery.ReadHeldPairs(observableDictionaryQuerySubscription))
-            pairs.Add(key, value);
-        orderedPairs = pairs;
+            try
+            {
+                pairs.Add(key, value);
+            }
+            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+            {
+                fault = new(key, ex);
+                break;
+            }
+        (orderedPairs, orderingFault) = (fault is null ? pairs : null, fault);
     }
 
     public override string ToString() =>
