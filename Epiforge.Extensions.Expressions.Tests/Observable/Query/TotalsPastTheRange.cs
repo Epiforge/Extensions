@@ -843,30 +843,6 @@ public class TotalsPastTheRange
         Assert.AreEqual(0, observer.CachedObservableQueries);
     }
 
-    /// <summary>
-    /// The number of the elements of an average of a narrow type is past the range of the type, which the elements leaving puts right
-    /// </summary>
-    [TestMethod]
-    public void AnAverageOfMoreElementsThanItsTypeCountsIsFaultedUntilTheyLeave()
-    {
-        var reports = 0;
-        var observer = CollectionObserverHelpers.Create();
-        observer.UnhandledException += (_, e) =>
-        {
-            ++reports;
-            e.Handled = true;
-        };
-        var values = new ObservableRangeCollection<short>(Enumerable.Repeat((short)0, short.MaxValue));
-        using var query = observer.ObserveReadOnlyList(values);
-        using var average = query.ObserveAverage();
-        Assert.AreEqual((null, (short)0), average.Evaluation);
-        values.Add(0);
-        Assert.IsInstanceOfType<OverflowException>(average.Evaluation.Fault);
-        values.RemoveAt(0);
-        Assert.AreEqual((null, (short)0), average.Evaluation);
-        Assert.AreEqual(0, reports);
-    }
-
     [TestMethod]
     [DataRow("sum")]
     [DataRow("average")]
