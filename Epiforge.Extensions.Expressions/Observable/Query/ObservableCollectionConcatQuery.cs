@@ -84,6 +84,12 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
         return enumerator;
     }
 
+    private protected override void NoteAllShown()
+    {
+        NoteShown(first, ref firstPosition);
+        NoteShown(SecondQuery, ref secondPosition);
+    }
+
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         var number = DeliveringNumber;

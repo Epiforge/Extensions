@@ -71,6 +71,13 @@ abstract class ObservableCollectionReadThroughQuery<TElement>(CollectionObserver
     }
 
     /// <summary>
+    /// Notes that whoever hears a reset of this query has been shown everything it reads, which is to be called before the reset is raised and after, since one who finds the count to be zero reads nothing else and what it reads may change as the reset is heard
+    /// </summary>
+    private protected virtual void NoteAllShown()
+    {
+    }
+
+    /// <summary>
     /// Takes up an operand as this query is built, when the thread building it holds the changes of the operand back
     /// </summary>
     private protected static void Begin(ObservableCollectionQuery<TElement> operand, ref OperandPosition position)
@@ -115,6 +122,24 @@ abstract class ObservableCollectionReadThroughQuery<TElement>(CollectionObserver
             NotifyCollectionChangedAction.Remove => e.OldItems is { } oldItems && e.OldStartingIndex + oldItems.Count <= operandCount,
             _ => e.OldItems is { } replacedItems && e.NewItems is not null && e.OldStartingIndex + replacedItems.Count <= operandCount
         };
+
+    private protected sealed override void RaiseNotification(object eventArguments)
+    {
+        if (eventArguments is not NotifyCollectionChangedEventArgs { Action: NotifyCollectionChangedAction.Reset })
+        {
+            base.RaiseNotification(eventArguments);
+            return;
+        }
+        NoteAllShown();
+        try
+        {
+            base.RaiseNotification(eventArguments);
+        }
+        finally
+        {
+            NoteAllShown();
+        }
+    }
 
     internal abstract override bool TryReadRange(int start, int end, List<TElement> elements);
 

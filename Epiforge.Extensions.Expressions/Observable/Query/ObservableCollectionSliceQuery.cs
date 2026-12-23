@@ -170,6 +170,9 @@ sealed class ObservableCollectionSliceQuery<TElement>(CollectionObserver collect
         (steps ??= []).Add(step);
     }
 
+    private protected override void NoteAllShown() =>
+        NoteShown(source, ref sourcePosition);
+
     protected override void OnInitialization()
     {
         using var changeHold = HoldChangesOf(source);
