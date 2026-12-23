@@ -3,6 +3,12 @@ namespace Epiforge.Extensions.Expressions.Observable;
 sealed class ObservableConstantExpression(ExpressionObserver observer, ConstantExpression constantExpression, bool deferEvaluation) :
     ObservableExpression(observer, constantExpression, deferEvaluation)
 {
+    /// <summary>
+    /// Determines whether an observer listens to the contents of a constant's value
+    /// </summary>
+    internal static bool IsListenedTo(ExpressionObserver observer, object? value) =>
+        observer.ConstantExpressionsListenForDictionaryChanged && value is INotifyDictionaryChanged || observer.ConstantExpressionsListenForCollectionChanged && value is INotifyCollectionChanged;
+
     bool valueNotifies;
 
     internal readonly ConstantExpression ConstantExpression = constantExpression;
@@ -35,7 +41,7 @@ sealed class ObservableConstantExpression(ExpressionObserver observer, ConstantE
     {
         var value = ConstantExpression.Value;
         Evaluation = (null, value);
-        if (!(observer.ConstantExpressionsListenForDictionaryChanged && value is INotifyDictionaryChanged || observer.ConstantExpressionsListenForCollectionChanged && value is INotifyCollectionChanged))
+        if (!IsListenedTo(observer, value))
             return;
         try
         {

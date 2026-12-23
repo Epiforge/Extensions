@@ -220,79 +220,85 @@ public class ExpressionObserver :
     /// <summary>
     /// Throws what building an observation of a lambda throws where the observer refuses a part of it, whatever its arguments, so that a query can refuse a lambda as it is built rather than for each element: the lambda's parameters are replaced by placeholders as a build replaces them by arguments, and then each node is classified as a build classifies it, reaching what a build reaches, which is the operands each observation builds, both branches of a conditional, the body of every catch block but a rethrow, and the body of an invoked lambda over placeholders of its own, but not what a quote holds, which is observed as a constant
     /// </summary>
-    internal static void ThrowIfUnobservable(LambdaExpression lambdaExpression)
+    internal static void ThrowIfUnobservable(LambdaExpression lambdaExpression, ObservableExpressionWithArms? holdingConstants = null)
     {
         var placeholders = new Dictionary<ParameterExpression, ConstantExpression>();
         foreach (var parameter in lambdaExpression.Parameters)
             placeholders.Add(parameter, InvocationReducer.Constant(Expression.Default(parameter.Type)));
-        ThrowIfUnobservableNode(ReplaceParameters(placeholders, false, lambdaExpression.Body));
+        ThrowIfUnobservableNode(ReplaceParameters(placeholders, false, lambdaExpression.Body), holdingConstants);
     }
 
-    static void ThrowIfUnobservableNode(Expression expression)
+    /// <summary>
+    /// Throws what building an observation of a node throws where the observer refuses a part of it, as <see cref="ThrowIfUnobservable(LambdaExpression, ObservableExpressionWithArms?)"/> does of a lambda, and has the node specified, if any, hold each constant reached which the observer listens to
+    /// </summary>
+    internal static void ThrowIfUnobservableNode(Expression expression, ObservableExpressionWithArms? holdingConstants)
     {
         StackRoom.Ensure();
         switch (ObservedAs(expression))
         {
             case BinaryExpression binaryExpression:
-                ThrowIfUnobservableNode(binaryExpression.Left);
-                ThrowIfUnobservableNode(binaryExpression.Right);
+                ThrowIfUnobservableNode(binaryExpression.Left, holdingConstants);
+                ThrowIfUnobservableNode(binaryExpression.Right, holdingConstants);
                 break;
             case ConditionalExpression conditionalExpression:
-                ThrowIfUnobservableNode(conditionalExpression.Test);
-                ThrowIfUnobservableNode(conditionalExpression.IfTrue);
-                ThrowIfUnobservableNode(conditionalExpression.IfFalse);
+                ThrowIfUnobservableNode(conditionalExpression.Test, holdingConstants);
+                ThrowIfUnobservableNode(conditionalExpression.IfTrue, holdingConstants);
+                ThrowIfUnobservableNode(conditionalExpression.IfFalse, holdingConstants);
+                break;
+            case ConstantExpression constantExpression:
+                holdingConstants?.HoldIfListenedTo(constantExpression);
                 break;
             case IndexExpression indexExpression:
-                ThrowIfUnobservableNode(indexExpression.Object!);
-                ThrowIfUnobservableNodes(indexExpression.Arguments);
+                ThrowIfUnobservableNode(indexExpression.Object!, holdingConstants);
+                ThrowIfUnobservableNodes(indexExpression.Arguments, holdingConstants);
                 break;
             case InvocationExpression invocationExpression:
                 ObservableInvocationExpression.ThrowIfUnobservable(invocationExpression);
                 if (invocationExpression.Expression is LambdaExpression invoked)
-                    ThrowIfUnobservable(invoked);
+                    ThrowIfUnobservable(invoked, holdingConstants);
                 else
-                    ThrowIfUnobservableNode(invocationExpression.Expression);
-                ThrowIfUnobservableNodes(invocationExpression.Arguments);
+                    ThrowIfUnobservableNode(invocationExpression.Expression, holdingConstants);
+                ThrowIfUnobservableNodes(invocationExpression.Arguments, holdingConstants);
                 break;
             case MemberExpression { Expression: { } memberExpressionExpression }:
-                ThrowIfUnobservableNode(memberExpressionExpression);
+                ThrowIfUnobservableNode(memberExpressionExpression, holdingConstants);
                 break;
             case MemberInitExpression memberInitExpression:
                 ObservableMemberInitExpression.ThrowIfUnobservable(memberInitExpression);
-                ThrowIfUnobservableNode(memberInitExpression.NewExpression);
+                ThrowIfUnobservableNode(memberInitExpression.NewExpression, holdingConstants);
                 foreach (var binding in memberInitExpression.Bindings)
-                    ThrowIfUnobservableNode(((MemberAssignment)binding).Expression);
+                    ThrowIfUnobservableNode(((MemberAssignment)binding).Expression, holdingConstants);
                 break;
             case MethodCallExpression methodCallExpression:
                 if (methodCallExpression.Object is { } methodCallExpressionObject)
-                    ThrowIfUnobservableNode(methodCallExpressionObject);
-                ThrowIfUnobservableNodes(methodCallExpression.Arguments);
+                    ThrowIfUnobservableNode(methodCallExpressionObject, holdingConstants);
+                ThrowIfUnobservableNodes(methodCallExpression.Arguments, holdingConstants);
                 break;
             case NewArrayExpression newArrayExpression:
-                ThrowIfUnobservableNodes(newArrayExpression.Expressions);
+                ThrowIfUnobservableNodes(newArrayExpression.Expressions, holdingConstants);
                 break;
             case NewExpression newExpression:
-                ThrowIfUnobservableNodes(newExpression.Arguments);
+                ThrowIfUnobservableNodes(newExpression.Arguments, holdingConstants);
                 break;
             case TryExpression tryExpression:
-                ThrowIfUnobservableNode(tryExpression.Body);
+                ThrowIfUnobservableNode(tryExpression.Body, holdingConstants);
                 foreach (var catchBlock in tryExpression.Handlers)
                     if (!IsRethrow(catchBlock.Body))
-                        ThrowIfUnobservableNode(catchBlock.Body);
+                        ThrowIfUnobservableNode(catchBlock.Body, holdingConstants);
                 break;
             case TypeBinaryExpression typeBinaryExpression:
-                ThrowIfUnobservableNode(typeBinaryExpression.Expression);
+                ThrowIfUnobservableNode(typeBinaryExpression.Expression, holdingConstants);
                 break;
             case UnaryExpression { Operand: { } operand }:
-                ThrowIfUnobservableNode(operand);
+                ThrowIfUnobservableNode(operand, holdingConstants);
                 break;
         }
     }
 
-    static void ThrowIfUnobservableNodes(IReadOnlyList<Expression> expressions)
+    static void ThrowIfUnobservableNodes(IReadOnlyList<Expression> expressions, ObservableExpressionWithArms? holdingConstants)
     {
         for (int i = 0, ii = expressions.Count; i < ii; ++i)
-            ThrowIfUnobservableNode(expressions[i]);
+            ThrowIfUnobservableNode(expressions[i], holdingConstants);
     }
 
     /// <summary>

@@ -1,8 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Observable;
 
 sealed class ObservableTryExpression(ExpressionObserver observer, TryExpression tryExpression, bool deferEvaluation) :
-    ObservableExpression(observer, tryExpression, deferEvaluation),
-    IObservableExpressionDependent
+    ObservableExpressionWithArms(observer, tryExpression, deferEvaluation)
 {
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     ObservableExpression? body;
@@ -19,6 +18,7 @@ sealed class ObservableTryExpression(ExpressionObserver observer, TryExpression 
         if (handlers is not null)
             for (int i = 0, ii = handlers.Length; i < ii; ++i)
                 ReleaseOperand(handlers[i], handlerSubscriptions?[i], ref thrown);
+        ReleaseArmConstants(ref thrown);
         thrown?.Throw();
     }
 
@@ -64,13 +64,11 @@ sealed class ObservableTryExpression(ExpressionObserver observer, TryExpression 
         for (int i = 0, ii = catchBlocks.Count; i < ii; ++i)
             if (catchBlocks[i].Test.IsAssignableFrom(faultType))
             {
-                if (handlers![i] is { } handler)
-                {
-                    Evaluation = handler.Evaluation;
-                    observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{TryExpression} body faulted and was handled: {Fault}", TryExpression, bodyFault);
-                    return;
-                }
-                break;
+                if (handlers![i] is null && ExpressionObserver.IsRethrow(catchBlocks[i].Body))
+                    break;
+                Evaluation = handlers[i] is { } handler ? handler.Evaluation : TakeArm(catchBlocks[i].Body, ref handlers[i], ref handlerSubscriptions![i]);
+                observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{TryExpression} body faulted and was handled: {Fault}", TryExpression, bodyFault);
+                return;
             }
         Evaluation = (bodyFault, defaultResult);
         observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, bodyFault, "{TryExpression} body faulted: {Fault}", TryExpression, bodyFault);
@@ -83,17 +81,11 @@ sealed class ObservableTryExpression(ExpressionObserver observer, TryExpression 
         var catchBlocks = tryExpression.Handlers;
         handlers = new ObservableExpression?[catchBlocks.Count];
         handlerSubscriptions = new ObservableExpressionSubscription?[catchBlocks.Count];
-        for (int i = 0, ii = catchBlocks.Count; i < ii; ++i)
-            if (!ExpressionObserver.IsRethrow(catchBlocks[i].Body))
-                handlers[i] = observer.GetObservableExpression(catchBlocks[i].Body, true);
         if (body.CanChange)
             bodySubscription = body.SubscribeDependent(this);
+        EvaluateAsBuilt();
         for (int i = 0, ii = handlers.Length; i < ii; ++i)
-            if (handlers[i] is { CanChange: true } handler)
-                handlerSubscriptions[i] = handler.SubscribeDependent(this);
-        EvaluateIfNotDeferred();
+            if (!ExpressionObserver.IsRethrow(catchBlocks[i].Body))
+                ThrowIfUntakenAndUnobservable(handlers[i], catchBlocks[i].Body);
     }
-
-    void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency) =>
-        EvaluateOnce();
 }

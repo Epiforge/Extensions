@@ -1,8 +1,7 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable;
 
 class ObservableBinaryExpression(ExpressionObserver observer, BinaryExpression binaryExpression, bool deferEvaluation) :
-    ObservableExpression(observer, binaryExpression, deferEvaluation),
-    IObservableExpressionDependent
+    ObservableExpressionWithArms(observer, binaryExpression, deferEvaluation)
 {
     #region Delegates
 
@@ -60,6 +59,7 @@ class ObservableBinaryExpression(ExpressionObserver observer, BinaryExpression b
         DisposeValueIfNecessaryAndPossible(ref thrown);
         ReleaseOperand(left, leftSubscription, ref thrown);
         ReleaseOperand(right, rightSubscription, ref thrown);
+        ReleaseArmConstants(ref thrown);
         RemovedFromCache();
         thrown?.Throw();
     }
@@ -99,6 +99,12 @@ class ObservableBinaryExpression(ExpressionObserver observer, BinaryExpression b
         }
     }
 
+    /// <summary>
+    /// Yields the evaluation of the right operand where it is an arm, taking it where this is the first evaluation to reach it
+    /// </summary>
+    private protected (Exception? Fault, object? Result) EvaluationOfRightArm() =>
+        right is { } taken ? taken.Evaluation : TakeArm(BinaryExpression.Right, ref right, ref rightSubscription);
+
     protected override bool GetShouldValueBeDisposed() =>
         BinaryExpression.Method is { } method && observer.IsMethodReturnValueDisposed(method);
 
@@ -111,20 +117,18 @@ class ObservableBinaryExpression(ExpressionObserver observer, BinaryExpression b
         switch (Expression.NodeType)
         {
             case ExpressionType.Coalesce:
+                break;
             case ExpressionType.AndAlso or ExpressionType.OrElse when Expression.Type == typeof(bool):
-                right = observer.GetObservableExpression(binaryExpression.Right, true);
+                EvaluateAsBuilt();
+                ThrowIfUntakenAndUnobservable(right, binaryExpression.Right);
                 break;
             default:
                 right = observer.GetObservableExpression(binaryExpression.Right, IsDeferringEvaluation);
                 @delegate = implementations.GetOrAdd(new ImplementationsKey(binaryExpression.NodeType, binaryExpression.Left.Type, binaryExpression.Right.Type, binaryExpression.Type, binaryExpression.IsLiftedToNull, binaryExpression.Method), ImplementationsValueFactory);
+                if (right.CanChange)
+                    rightSubscription = right.SubscribeDependent(this);
+                EvaluateIfNotDeferred();
                 break;
         }
-        if (right.CanChange)
-            rightSubscription = right.SubscribeDependent(this);
-        if (Expression.NodeType is not ExpressionType.Coalesce)
-            EvaluateIfNotDeferred();
     }
-
-    void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency) =>
-        EvaluateOnce();
 }

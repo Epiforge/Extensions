@@ -18,7 +18,7 @@ sealed class ObservableAndAlsoExpression(ExpressionObserver observer, BinaryExpr
         }
         else
         {
-            var (rightFault, rightResult) = right?.Evaluation ?? (null, null);
+            var (rightFault, rightResult) = EvaluationOfRightArm();
             if (rightFault is not null)
             {
                 Evaluation = (rightFault, defaultResult);

@@ -29,6 +29,7 @@ sealed class ObservableCoalesceExpression(ExpressionObserver observer, BinaryExp
 
     protected override void Evaluate()
     {
+        var isTakingRightArm = false;
         try
         {
             var (leftFault, leftResult) = left?.Evaluation ?? (null, null);
@@ -47,7 +48,9 @@ sealed class ObservableCoalesceExpression(ExpressionObserver observer, BinaryExp
                 }
                 else
                 {
-                    var (rightFault, rightResult) = right?.Evaluation ?? (null, null);
+                    isTakingRightArm = right is null;
+                    var (rightFault, rightResult) = EvaluationOfRightArm();
+                    isTakingRightArm = false;
                     if (rightFault is not null)
                     {
                         Evaluation = (rightFault, defaultResult);
@@ -61,7 +64,7 @@ sealed class ObservableCoalesceExpression(ExpressionObserver observer, BinaryExp
                 }
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!isTakingRightArm)
         {
             Evaluation = (ex, defaultResult);
             observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, ex, "{BinaryExpression} faulted: {Fault}", BinaryExpression, ex);
@@ -73,6 +76,7 @@ sealed class ObservableCoalesceExpression(ExpressionObserver observer, BinaryExp
         base.OnInitialization();
         if (BinaryExpression.Conversion is { } conversion)
             conversionDelegate = conversionDelegates.GetValue(conversion, ConversionDelegatesFactory);
-        EvaluateIfNotDeferred();
+        EvaluateAsBuilt();
+        ThrowIfUntakenAndUnobservable(right, BinaryExpression.Right);
     }
 }

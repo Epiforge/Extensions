@@ -1,8 +1,7 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable;
 
 sealed class ObservableConditionalExpression(ExpressionObserver observer, ConditionalExpression conditionalExpression, bool deferEvaluation) :
-    ObservableExpression(observer, conditionalExpression, deferEvaluation),
-    IObservableExpressionDependent
+    ObservableExpressionWithArms(observer, conditionalExpression, deferEvaluation)
 {
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     ObservableExpression? ifFalse;
@@ -37,6 +36,7 @@ sealed class ObservableConditionalExpression(ExpressionObserver observer, Condit
         ReleaseOperand(test, testSubscription, ref thrown);
         ReleaseOperand(ifTrue, ifTrueSubscription, ref thrown);
         ReleaseOperand(ifFalse, ifFalseSubscription, ref thrown);
+        ReleaseArmConstants(ref thrown);
         RemovedFromCache();
         thrown?.Throw();
     }
@@ -51,7 +51,10 @@ sealed class ObservableConditionalExpression(ExpressionObserver observer, Condit
         }
         else if (testResult is bool testBool)
         {
-            Evaluation = testBool ? ifTrue!.Evaluation : ifFalse!.Evaluation;
+            if (testBool)
+                Evaluation = ifTrue is { } taken ? taken.Evaluation : TakeArm(ConditionalExpression.IfTrue, ref ifTrue, ref ifTrueSubscription);
+            else
+                Evaluation = ifFalse is { } taken ? taken.Evaluation : TakeArm(ConditionalExpression.IfFalse, ref ifFalse, ref ifFalseSubscription);
             observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{ConditionalExpression} test: {TestResult}", ConditionalExpression, testBool);
         }
         else
@@ -65,17 +68,10 @@ sealed class ObservableConditionalExpression(ExpressionObserver observer, Condit
     {
         var conditionalExpression = ConditionalExpression;
         test = observer.GetObservableExpression(conditionalExpression.Test, IsDeferringEvaluation);
-        ifTrue = observer.GetObservableExpression(conditionalExpression.IfTrue, true);
-        ifFalse = observer.GetObservableExpression(conditionalExpression.IfFalse, true);
         if (test.CanChange)
             testSubscription = test.SubscribeDependent(this);
-        if (ifTrue.CanChange)
-            ifTrueSubscription = ifTrue.SubscribeDependent(this);
-        if (ifFalse.CanChange)
-            ifFalseSubscription = ifFalse.SubscribeDependent(this);
-        EvaluateIfNotDeferred();
+        EvaluateAsBuilt();
+        ThrowIfUntakenAndUnobservable(ifTrue, conditionalExpression.IfTrue);
+        ThrowIfUntakenAndUnobservable(ifFalse, conditionalExpression.IfFalse);
     }
-
-    void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency) =>
-        EvaluateOnce();
 }
