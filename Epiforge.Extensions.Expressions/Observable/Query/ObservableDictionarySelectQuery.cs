@@ -347,8 +347,20 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
     /// </summary>
     void SetOperationFault()
     {
+        if (TryTakeOperationFaultWithAccess(out var fault))
+            OperationFault = fault;
+    }
+
+    /// <summary>
+    /// Takes the fault the query is to report, unless nothing it is made of has changed since it was last taken
+    /// </summary>
+    bool TryTakeOperationFaultWithAccess(out Exception? fault)
+    {
         if (!faultsChanged && nullKeys == reportedNullKeys && duplicateClaims == reportedDuplicateClaims)
-            return;
+        {
+            fault = null;
+            return false;
+        }
         faultsChanged = false;
         reportedNullKeys = nullKeys;
         reportedDuplicateClaims = duplicateClaims;
@@ -360,7 +372,8 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
         faultList.Check(source!);
         foreach (var (observableExpression, _, _) in observableExpressions.Values)
             faultList.Check(observableExpression);
-        OperationFault = faultList.Fault;
+        fault = faultList.Fault;
+        return true;
     }
 
     void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e) =>
@@ -371,11 +384,15 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
         if (e.PropertyName == nameof(OperationFault))
         {
             using var changeHold = HoldOwnChanges();
+            Exception? fault;
             using (ObservedLock.Enter(access, this, LockKind.Access))
             {
+                if (released)
+                    return;
                 faultsChanged = true;
-                SetOperationFault();
+                TryTakeOperationFaultWithAccess(out fault);
             }
+            OperationFault = fault;
         }
     }
 

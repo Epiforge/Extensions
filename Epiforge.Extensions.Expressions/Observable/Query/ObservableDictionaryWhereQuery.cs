@@ -276,7 +276,9 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
         {
             using var changeHold = HoldOwnChanges();
             using (ObservedLock.Enter(access, this, LockKind.Access))
-                InheritOperationFault(source.OperationFault);
+                if (released)
+                    return;
+            InheritOperationFault(source.OperationFault);
         }
     }
 

@@ -294,8 +294,9 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
         {
             using var changeHold = HoldOwnChanges();
             using (ObservedLock.Enter(access, this, LockKind.Access))
-                if (!released)
-                    InheritOperationFault(source.OperationFault);
+                if (released)
+                    return;
+            InheritOperationFault(source.OperationFault);
         }
     }
 
