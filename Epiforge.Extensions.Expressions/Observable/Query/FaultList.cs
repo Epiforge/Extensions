@@ -249,4 +249,10 @@ class FaultList
     /// </summary>
     public int RemoveKey<TKey>(TKey key, IEqualityComparer<TKey> keyComparer) =>
         exceptions?.RemoveAll(exception => exception is EvaluationFaultException elementFault && IsFaultOf(elementFault, key, keyComparer) || exception is UnsettledUnitException owed && (owed.Element is TKey owedKey ? keyComparer.Equals(owedKey, key) : owed.Element is null && key is null)) ?? 0;
+
+    /// <summary>
+    /// Removes every fault recorded for any of the keys specified, in one pass
+    /// </summary>
+    public int RemoveKeys<TKey>(HashSet<TKey> keys) =>
+        exceptions?.RemoveAll(exception => exception is EvaluationFaultException { Element: TKey key } && keys.Contains(key)) ?? 0;
 }

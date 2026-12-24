@@ -367,7 +367,7 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
             }
             return;
         }
-        FaultList? keyFaultList = null;
+        HashSet<TKey>? changedFaults = null;
         foreach (var keyValuePair in e.OldItems)
         {
             using (ObservedLock.Enter(access, this, LockKind.Access))
@@ -378,10 +378,7 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
                 if (!observableExpressions.TryGetValue(key, out var committed))
                     continue;
                 if (committed.CommittedFault is not null)
-                {
-                    keyFaultList ??= new FaultList(OwnOperationFault);
-                    keyFaultList.RemoveKey(key, source.KeyComparer);
-                }
+                    (changedFaults ??= new(source.KeyComparer)).Add(key);
                 else if (committed.IsIncluded)
                     RemoveFromResultWithAccess(key);
                 committed.ObservableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
@@ -402,20 +399,30 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
                 var (fault, predicateResult) = observableExpression.Evaluation;
                 var isIncluded = fault is null && predicateResult;
                 if (fault is not null)
-                {
-                    keyFaultList ??= new FaultList(OwnOperationFault);
-                    keyFaultList.Check(observableExpression, fault);
-                }
+                    (changedFaults ??= new(source.KeyComparer)).Add(key);
                 else if (isIncluded)
                     AddToResultWithAccess(key, keyValuePair.Value);
                 observableExpressions.Add(key, (observableExpression, fault, isIncluded));
             }
             RaiseNotificationsDeferredSoFar();
         }
-        if (keyFaultList is not null)
+        if (changedFaults is not null)
             using (ObservedLock.Enter(access, this, LockKind.Access))
                 if (!released)
-                    OperationFault = keyFaultList.Fault;
+                    TakeChangedFaultsWithAccess(changedFaults, e.NewItems);
+    }
+
+    /// <summary>
+    /// Applies what a change of the source did to the faults of the keys specified, once each key has been announced, to the faults as they are by then and with the fault each key has by then, since a handler told of one key can have changed the fault of any other
+    /// </summary>
+    void TakeChangedFaultsWithAccess(HashSet<TKey> changedFaults, IReadOnlyList<KeyValuePair<TKey, TValue>> newItems)
+    {
+        var faultList = new FaultList(OwnOperationFault);
+        faultList.RemoveKeys(changedFaults);
+        foreach (var keyValuePair in newItems)
+            if (changedFaults.Contains(keyValuePair.Key) && observableExpressions.TryGetValue(keyValuePair.Key, out var committed))
+                faultList.Check(committed.ObservableExpression, committed.CommittedFault);
+        OperationFault = faultList.Fault;
     }
 
     private protected override void TearDown()
