@@ -308,7 +308,7 @@ public class GroupingsTakeOneChangeAtATime
     /// <summary>
     /// An interrupt of the thread part way through a change, after a handler made another, has the grouping told everything its source holds, the change which waited included
     /// </summary>
-    [TestMethod]
+    [TestMethodOnItsOwnThread]
     [DataRow(grouping, false, false)]
     [DataRow(grouping, true, false)]
     [DataRow(lookup, false, false)]
