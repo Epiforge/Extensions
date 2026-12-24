@@ -1,0 +1,1 @@
+`IReadOnlyObservableRangeDictionary` now includes `INotifyPropertyChanged`, so a class that implements it, or `IObservableRangeDictionary`, must have the `PropertyChanged` event. `ReadOnlyObservableRangeDictionary` announces the properties of the dictionary it wraps.

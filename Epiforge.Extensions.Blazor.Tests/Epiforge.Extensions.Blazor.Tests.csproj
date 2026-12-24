@@ -9,6 +9,7 @@
 
     <ItemGroup>
         <ProjectReference Include="..\Epiforge.Extensions.Blazor\Epiforge.Extensions.Blazor.csproj" />
+        <ProjectReference Include="..\Epiforge.Extensions.Collections\Epiforge.Extensions.Collections.csproj" />
     </ItemGroup>
 
     <ItemGroup>

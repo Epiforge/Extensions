@@ -9,6 +9,7 @@ public interface IReadOnlyObservableRangeDictionary<TKey, TValue> :
     INotifyCollectionChanged,
     INotifyDictionaryChanged,
     INotifyDictionaryChanged<TKey, TValue>,
+    INotifyPropertyChanged,
     IReadOnlyRangeDictionary<TKey, TValue>
 {
     /// <summary>

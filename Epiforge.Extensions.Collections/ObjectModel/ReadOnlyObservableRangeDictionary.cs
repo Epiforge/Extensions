@@ -23,6 +23,7 @@ public class ReadOnlyObservableRangeDictionary<TKey, TValue> :
         this.observableRangeDictionary!.CollectionChanged += HandleCollectionChanged;
         ((INotifyDictionaryChanged)this.observableRangeDictionary).DictionaryChanged += HandleDictionaryChanged;
         ((INotifyDictionaryChanged<TKey, TValue>)this.observableRangeDictionary).DictionaryChanged += HandleDictionaryChanged;
+        this.observableRangeDictionary.PropertyChanged += HandlePropertyChanged;
     }
 
     /// <summary>
@@ -48,6 +49,9 @@ public class ReadOnlyObservableRangeDictionary<TKey, TValue> :
     /// Occurs when the dictionary changes
     /// </summary>
     protected event EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>>? NonGenericDictionaryChanged;
+
+    /// <inheritdoc/>
+    public event PropertyChangedEventHandler? PropertyChanged;
 
     event EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>>? INotifyDictionaryChanged.DictionaryChanged
     {
@@ -77,6 +81,7 @@ public class ReadOnlyObservableRangeDictionary<TKey, TValue> :
             observableRangeDictionary!.CollectionChanged -= HandleCollectionChanged;
             ((INotifyDictionaryChanged)observableRangeDictionary).DictionaryChanged -= HandleDictionaryChanged;
             ((INotifyDictionaryChanged<TKey, TValue>)observableRangeDictionary).DictionaryChanged -= HandleDictionaryChanged;
+            observableRangeDictionary.PropertyChanged -= HandlePropertyChanged;
         }
         isDisposed = true;
     }
@@ -89,6 +94,9 @@ public class ReadOnlyObservableRangeDictionary<TKey, TValue> :
 
     void HandleDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e) =>
         OnDictionaryChanged(e);
+
+    void HandlePropertyChanged(object? sender, PropertyChangedEventArgs e) =>
+        OnPropertyChanged(e);
 
     /// <summary>
     /// Raises the <see cref="INotifyCollectionChanged.CollectionChanged"/> event
@@ -110,4 +118,11 @@ public class ReadOnlyObservableRangeDictionary<TKey, TValue> :
     /// <param name="e">The event arguments</param>
     protected virtual void OnDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e) =>
         DictionaryChanged?.Invoke(this, e);
+
+    /// <summary>
+    /// Raises the <see cref="INotifyPropertyChanged.PropertyChanged"/> event
+    /// </summary>
+    /// <param name="e">The event data</param>
+    protected virtual void OnPropertyChanged(PropertyChangedEventArgs e) =>
+        PropertyChanged?.Invoke(this, e);
 }
