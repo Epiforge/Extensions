@@ -22,9 +22,9 @@ static class ProjectedPositions
         var nearest = Math.Clamp(index ?? 0, 0, count - 1);
         for (int distance = 0, farthest = index is null ? count - 1 : reach; distance <= farthest; ++distance)
         {
-            if (nearest + distance < count && positions.NodeAt(nearest + distance).Item is var after && RuntimeHelpers.Equals(resultOf(after), held))
+            if (nearest + distance < count && positions.NodeAt(nearest + distance).Item is var after && BoxedValues.Equals(resultOf(after), held))
                 return after;
-            if (distance > 0 && nearest - distance >= 0 && positions.NodeAt(nearest - distance).Item is var before && RuntimeHelpers.Equals(resultOf(before), held))
+            if (distance > 0 && nearest - distance >= 0 && positions.NodeAt(nearest - distance).Item is var before && BoxedValues.Equals(resultOf(before), held))
                 return before;
         }
         return null;

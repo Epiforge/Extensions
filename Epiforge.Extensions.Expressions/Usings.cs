@@ -22,3 +22,6 @@ global using System.Reflection;
 global using System.Runtime.CompilerServices;
 global using System.Runtime.ExceptionServices;
 global using System.Runtime.InteropServices;
+#if IS_NET_9_0_OR_GREATER
+global using BoxedValues = System.Runtime.CompilerServices.RuntimeHelpers;
+#endif

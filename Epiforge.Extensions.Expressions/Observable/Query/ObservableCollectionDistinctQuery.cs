@@ -196,7 +196,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
         {
             var occurrence = (object?)element;
             for (var i = 0; i < standing.Count; ++i)
-                if (RuntimeHelpers.Equals(standing[i].Occurrence, occurrence))
+                if (BoxedValues.Equals(standing[i].Occurrence, occurrence))
                     return i;
         }
         return -1;
@@ -388,7 +388,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
             }
             catch (Exception ex) when (OwedInterrupts.IsFault(ex))
             {
-                if (FaultOfWithAccess(element) < 0 && !(isReported && RuntimeHelpers.Equals(element, reported)))
+                if (FaultOfWithAccess(element) < 0 && !(isReported && BoxedValues.Equals(element, reported)))
                     ReportComparison(ex, noted);
                 continue;
             }

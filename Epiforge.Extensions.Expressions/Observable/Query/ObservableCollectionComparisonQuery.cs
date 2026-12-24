@@ -376,7 +376,7 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
             return false;
         var occurrence = (object?)value;
         for (var i = 0; i < standing.Count; ++i)
-            if (RuntimeHelpers.Equals(standing[i].Occurrence, occurrence))
+            if (BoxedValues.Equals(standing[i].Occurrence, occurrence))
             {
                 standing.RemoveAt(i);
                 return true;
