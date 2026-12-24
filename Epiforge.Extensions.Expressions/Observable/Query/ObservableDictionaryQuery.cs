@@ -264,13 +264,13 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     public abstract IEnumerable<TKey> Keys { get; }
 
     /// <summary>
-    /// Copies the key-value pairs this query holds now, which copying it as any other dictionary is copied does not do while its count is announced as changing
+    /// Copies the key-value pairs this query holds now, which copying it as any other dictionary is copied does not do while its count is announced as changing, comparing none of their keys
     /// </summary>
-    internal Dictionary<TKey, TValue> ReadHeld()
+    internal HeldPairs<TKey, TValue> ReadHeld()
     {
-        var held = new Dictionary<TKey, TValue>(HeldCount);
+        var held = new HeldPairs<TKey, TValue>(HeldCount);
         foreach (var keyValuePair in this)
-            held.Add(keyValuePair.Key, keyValuePair.Value);
+            held.Add(keyValuePair);
         return held;
     }
 

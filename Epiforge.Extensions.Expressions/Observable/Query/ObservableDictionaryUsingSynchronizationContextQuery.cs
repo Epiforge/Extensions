@@ -26,7 +26,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
     /// </summary>
     int recovered;
     ObservableQuerySubscription? sourceSubscription;
-    readonly ConcurrentQueue<(NotifyDictionaryChangedEventArgs<TKey, TValue> change, Dictionary<TKey, TValue>? reset, int defects, bool recovering)> pending = new();
+    readonly ConcurrentQueue<(NotifyDictionaryChangedEventArgs<TKey, TValue> change, HeldPairs<TKey, TValue>? reset, int defects, bool recovering)> pending = new();
     internal readonly SynchronizationContext SynchronizationContext = synchronizationContext;
 
     public override TValue this[TKey key] =>
@@ -142,7 +142,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
     /// <summary>
     /// Applies one change of the source to what this query keeps
     /// </summary>
-    void Apply(NotifyDictionaryChangedEventArgs<TKey, TValue> e, Dictionary<TKey, TValue>? reset)
+    void Apply(NotifyDictionaryChangedEventArgs<TKey, TValue> e, HeldPairs<TKey, TValue>? reset)
     {
         ObservableQuerySeams.Applying?.Invoke(this, e);
         using var bounded = BoundDeliveryOfStep();

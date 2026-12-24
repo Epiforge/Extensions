@@ -17,7 +17,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
     /// Whether the source's fault could not be posted, so that the next drain applies the source's fault as it is then
     /// </summary>
     int faultPending;
-    readonly ConcurrentQueue<(NotifyDictionaryChangedEventArgs<TKey, TValue> Change, Dictionary<TKey, TValue>? Reset, int Defects, bool Recovering, ShownValues<KeyValuePair<TKey, TValue>> Shown)> pending = new();
+    readonly ConcurrentQueue<(NotifyDictionaryChangedEventArgs<TKey, TValue> Change, HeldPairs<TKey, TValue>? Reset, int Defects, bool Recovering, ShownValues<KeyValuePair<TKey, TValue>> Shown)> pending = new();
     ObservableDictionary<TKey, TValue>? dictionary;
     /// <summary>
     /// Whether this query has been let go of, so that it holds nothing any longer
@@ -182,7 +182,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
     /// <summary>
     /// Applies one change of the source to what this query keeps
     /// </summary>
-    void Apply(NotifyDictionaryChangedEventArgs<TKey, TValue> e, Dictionary<TKey, TValue>? reset)
+    void Apply(NotifyDictionaryChangedEventArgs<TKey, TValue> e, HeldPairs<TKey, TValue>? reset)
     {
         ObservableQuerySeams.Applying?.Invoke(this, e);
         using var bounded = BoundDeliveryOfStep();
