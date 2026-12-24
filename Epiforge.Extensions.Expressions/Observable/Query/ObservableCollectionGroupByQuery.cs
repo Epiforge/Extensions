@@ -251,10 +251,11 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
         try
         {
             TakeKeepingThrown(change, number, null, observation, ref thrown);
+            RaiseNotificationsDeferredSoFar();
             while (waitingChanges is { } waiting && waiting.TryDequeue(out var next))
             {
-                RaiseNotificationsDeferredSoFar();
                 TakeKeepingThrown(next.Change, next.Number, next.Held, next.Observation, ref thrown);
+                RaiseNotificationsDeferredSoFar();
             }
             isCut = false;
         }
