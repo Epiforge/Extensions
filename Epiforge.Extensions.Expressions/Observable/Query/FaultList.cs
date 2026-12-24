@@ -133,9 +133,13 @@ class FaultList
             Add(exception);
     }
 
-    public bool Check<TElement, TResult>(IObservableExpression<TElement, TResult> observableExpression)
+    /// <summary>
+    /// Adds the fault an observation of an element was read to have, if it had one, taking it from the caller rather than from the observation, which another thread can have evaluate to something else once the caller has read it
+    /// </summary>
+    /// <returns><c>true</c> if the observation had a fault; otherwise, <c>false</c></returns>
+    public bool Check<TElement, TResult>(IObservableExpression<TElement, TResult> observableExpression, Exception? fault)
     {
-        if (observableExpression.Evaluation.Fault is { } fault)
+        if (fault is not null)
         {
             Add(new EvaluationFaultException(observableExpression.Argument, fault, observableExpression));
             return true;
@@ -143,9 +147,13 @@ class FaultList
         return false;
     }
 
-    public bool Check<TKey, TValue, TEvaluation>(IObservableExpression<KeyValuePair<TKey, TValue>, TEvaluation> observableExpression)
+    /// <summary>
+    /// Adds the fault an observation of a pair was read to have, if it had one, taking it from the caller rather than from the observation, which another thread can have evaluate to something else once the caller has read it
+    /// </summary>
+    /// <returns><c>true</c> if the observation had a fault; otherwise, <c>false</c></returns>
+    public bool Check<TKey, TValue, TEvaluation>(IObservableExpression<KeyValuePair<TKey, TValue>, TEvaluation> observableExpression, Exception? fault)
     {
-        if (observableExpression.Evaluation.Fault is { } fault)
+        if (fault is not null)
         {
             Add(new EvaluationFaultException(observableExpression.Argument.Key, fault));
             return true;

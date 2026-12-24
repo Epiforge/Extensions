@@ -168,7 +168,7 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
                 observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
                 var (fault, predicateResult) = observableExpression.Evaluation;
                 var isIncluded = fault is null && predicateResult;
-                if (!faultList.Check(observableExpression) && isIncluded)
+                if (!faultList.Check(observableExpression, fault) && isIncluded)
                     AddToResultWithAccess(keyValuePair.Key, keyValuePair.Value);
                 observableExpressions.Add(keyValuePair.Key, (observableExpression, fault, isIncluded));
             }
@@ -358,7 +358,7 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
                     observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
                     var (fault, predicateResult) = observableExpression.Evaluation;
                     var isIncluded = fault is null && predicateResult;
-                    if (!faultList.Check(observableExpression) && isIncluded)
+                    if (!faultList.Check(observableExpression, fault) && isIncluded)
                         newResult.Add(keyValuePair.Key, keyValuePair.Value);
                     observableExpressions.Add(keyValuePair.Key, (observableExpression, fault, isIncluded));
                 }
@@ -404,7 +404,7 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
                 if (fault is not null)
                 {
                     keyFaultList ??= new FaultList(OwnOperationFault);
-                    keyFaultList.Check(observableExpression);
+                    keyFaultList.Check(observableExpression, fault);
                 }
                 else if (isIncluded)
                     AddToResultWithAccess(key, keyValuePair.Value);

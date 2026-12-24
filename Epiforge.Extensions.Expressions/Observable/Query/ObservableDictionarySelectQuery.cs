@@ -370,8 +370,8 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
         if (duplicateClaims > 0)
             faultList.AddRange(Enumerable.Range(0, duplicateClaims).Select(_ => ExceptionHelper.SameKeyAlreadyAdded));
         faultList.Check(source!);
-        foreach (var (observableExpression, _, _) in observableExpressions.Values)
-            faultList.Check(observableExpression);
+        foreach (var (observableExpression, committedFault, _) in observableExpressions.Values)
+            faultList.Check(observableExpression, committedFault);
         fault = faultList.Fault;
         return true;
     }

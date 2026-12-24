@@ -976,7 +976,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                         if (fault is not null)
                         {
                             faultList ??= new FaultList(OwnOperationFault);
-                            faultList.Check(observableExpression);
+                            faultList.Check(observableExpression, fault);
                         }
                         if (result)
                             newItems.Add(element);
@@ -1001,7 +1001,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
                                     if (observed.FaultAt(j) is not null)
                                     {
                                         faultList ??= new FaultList(OwnOperationFault);
-                                        faultList.Check(observed[j].Item);
+                                        faultList.Check(observed[j].Item, observed.FaultAt(j));
                                     }
                                 placed += observed.Count;
                                 observed.Clear();

@@ -142,7 +142,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
                 var observableExpression = ObserveForThis(Selector, keyValuePair);
                 observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
                 var (fault, element) = observableExpression.Evaluation;
-                if (!faultList.Check(observableExpression))
+                if (!faultList.Check(observableExpression, fault))
                     AppendElementWithAccess(keyValuePair.Key, element, elements);
                 observableExpressions.Add(keyValuePair.Key, (observableExpression, fault, element));
             }
@@ -251,7 +251,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
                 var observableExpression = ObserveForThis(Selector, keyValuePair);
                 observableExpression.PropertyChanged += ObservableExpressionPropertyChangedHandler;
                 var (fault, element) = observableExpression.Evaluation;
-                if (!faultList.Check(observableExpression))
+                if (!faultList.Check(observableExpression, fault))
                     AppendElementWithAccess(keyValuePair.Key, element, newElements);
                 observableExpressions.Add(keyValuePair.Key, (observableExpression, fault, element));
             }
@@ -284,7 +284,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
                 if (fault is not null)
                 {
                     faultList ??= new FaultList(OwnOperationFault);
-                    faultList.Check(observableExpression);
+                    faultList.Check(observableExpression, fault);
                 }
                 else
                     AppendElementWithAccess(keyValuePair.Key, element, elements);
