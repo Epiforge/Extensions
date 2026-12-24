@@ -559,7 +559,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     void EmptyWithAccess()
     {
         keys.LetGoOfAll();
-        foreach (var (_, (collection, _)) in collectionAndGroupingByKey)
+        foreach (var (collection, _) in collectionAndGroupingByKey.Values.ToArray())
             collection.RemoveRange(0, collection.Count);
     }
 
@@ -601,10 +601,13 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
             collectionAndGrouping.collection.Reset(retained);
         }
         foreach (var (key, keyElements) in elementsByKey)
-            if (!collectionAndGroupingByKey.TryGetValue(key, out var kept))
+        {
+            var isKept = collectionAndGroupingByKey.TryGetValue(key, out var kept);
+            if (!isKept || kept.collection.Count == 0)
                 AddElements(key, keyElements);
-            else if (DirectRemake.KeepsApart<TKey>() && !DirectRemake.IsSameInstance(kept.grouping.Key, key))
+            if (isKept && DirectRemake.KeepsApart<TKey>() && !DirectRemake.IsSameInstance(kept.grouping.Key, key))
                 StandOnWithAccess(key, kept);
+        }
     }
 
     bool ICollection<KeyValuePair<TKey, IObservableGrouping<TKey, TElement>>>.Remove(KeyValuePair<TKey, IObservableGrouping<TKey, TElement>> item) =>
@@ -646,7 +649,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
             released = true;
             DisposePastAThrow(groupingByKey, ref thrown);
             DisposePastAThrow(groupingsQuery, ref thrown);
-            foreach (var (_, grouping) in collectionAndGroupingByKey.Values)
+            foreach (var (_, grouping) in collectionAndGroupingByKey.Values.ToArray())
                 ((ObservableGrouping<TKey, TElement>)grouping).InternalDispose();
             groupings.CollectionChanged -= GroupingsCollectionChanged;
             keys.Clear(ref thrown);
