@@ -207,14 +207,16 @@ public class QueriesBuiltOverQueriesWhoseHandlersThrow
                 var usingSyncRoot = query.ObserveUsingSyncRoot(new object());
                 return (usingSyncRoot, () => $"{usingSyncRoot.Count}", "1");
             case "using sync root eventually":
-                var usingSyncRootEventually = query.ObserveUsingSyncRootEventually(new object());
-                return (usingSyncRootEventually, () => $"{usingSyncRootEventually.Count}", "1");
+                var eventualRoot = new object();
+                var usingSyncRootEventually = query.ObserveUsingSyncRootEventually(eventualRoot);
+                return (usingSyncRootEventually, () => { lock (eventualRoot) return $"{usingSyncRootEventually.Count}"; }, "1");
             case "using synchronization callback":
                 var usingCallback = query.ObserveUsingSynchronizationCallback(new object(), (collection, callbackContext, accessMethod, writeAccess) => accessMethod());
                 return (usingCallback, () => $"{usingCallback.Count}", "1");
             case "using synchronization callback eventually":
-                var usingCallbackEventually = query.ObserveUsingSynchronizationCallbackEventually(new object(), (collection, callbackContext, accessMethod, writeAccess) => accessMethod());
-                return (usingCallbackEventually, () => $"{usingCallbackEventually.Count}", "1");
+                var eventualAccess = new object();
+                var usingCallbackEventually = query.ObserveUsingSynchronizationCallbackEventually(eventualAccess, (collection, callbackContext, accessMethod, writeAccess) => { lock (callbackContext) accessMethod(); });
+                return (usingCallbackEventually, () => { lock (eventualAccess) return $"{usingCallbackEventually.Count}"; }, "1");
             case "using synchronization context":
                 var usingContext = query.ObserveUsingSynchronizationContext(context);
                 return (usingContext, () => $"{usingContext.Count}", "1");

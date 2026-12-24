@@ -625,11 +625,14 @@ public class ReportsOfSynchronizationWhichThrows
     {
         int throws = throws;
 
+        public object Gate { get; } = new();
+
         public int Thrown { get; private set; }
 
         public void Synchronize(IEnumerable collection, object context, Action accessMethod, bool writeAccess)
         {
-            accessMethod();
+            lock (Gate)
+                accessMethod();
             if (Interlocked.Decrement(ref throws) >= 0)
             {
                 ++Thrown;
@@ -767,9 +770,9 @@ public class ReportsOfSynchronizationWhichThrows
         Assert.IsNull(Caught(() => source.Add(1)));
         AssertEventually(() => callback.Thrown == 1, () => "the callback threw nothing, so this row does not try what it is for");
         Assert.IsNull(Caught(() => source.Add(2)));
-        AssertEventually(() => synchronized.Count == 2, () => $"the query holds [{string.Join(",", synchronized)}]");
+        AssertEventually(() => { lock (callback.Gate) return synchronized.Count == 2; }, () => $"the query holds [{Held(synchronized, callback.Gate)}]");
         Assert.IsNull(Caught(() => source.Add(3)));
-        AssertEventually(() => synchronized.Count == 3, () => $"the query holds [{string.Join(",", synchronized)}]");
+        AssertEventually(() => { lock (callback.Gate) return synchronized.Count == 3; }, () => $"the query holds [{Held(synchronized, callback.Gate)}]");
         CollectionAssert.AreEqual(new[] { 1, 2, 3 }, synchronized.ToArray());
         lock (heard)
             CollectionAssert.AreEqual(new[] { 1, 2, 3 }, heard);
