@@ -34,7 +34,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     readonly IObservableCollectionQuery<IObservableGrouping<TKey, TElement>> groupingsQuery;
     /// <summary>
-    /// The number of the last change of the source taken or read, by which a change delivered out of the order the source made it is found
+    /// The number of the last change of the source taken, waiting or read, by which a change delivered out of the order the source made it is found
     /// </summary>
     long heardNumber;
     PropertyChangedEventHandler? keyEvaluationChangedHandler;
@@ -43,9 +43,21 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     /// What disposes of the instance of its key each group stands on which no element's observation holds any longer, the group having taken it over as its last element left, so that an empty group keeps an undisposed key until an element arriving with it stands the group on its own instance or the query is disposed of
     /// </summary>
     Dictionary<IObservableGrouping<TKey, TElement>, RelinquishedValues>? keptKeys;
+    /// <summary>
+    /// The number of the last change of the source in what was last read of it, by which a change left waiting as that was read is found to be in it
+    /// </summary>
+    long readNumber;
     bool released;
     readonly ObservableCollectionQuery<TElement> source;
     ObservableQuerySubscription? sourceSubscription;
+    /// <summary>
+    /// Whether a change is being taken, read and written only with the change lock held, which the thread taking it holds until nothing waits, so that a thread which finds it set is that very thread, further up its stack
+    /// </summary>
+    bool takingChange;
+    /// <summary>
+    /// The changes of the source, each with its number, and of keys which arrived as another was being taken, in the order they arrived, touched only with the change lock held; a reset comes with what the source held as it arrived, since another thread may be changing the source by the time the reset is taken
+    /// </summary>
+    Queue<(NotifyCollectionChangedEventArgs? Change, long Number, StrongBox<HeldElements<TElement>?>? Held, IObservableExpression<TElement, TKey>? Observation)>? waitingChanges;
 
     internal readonly Expression<Func<TElement, TKey>> KeySelector;
     internal readonly IEqualityComparer<TKey> KeyEqualityComparer;
@@ -170,6 +182,8 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     /// </summary>
     void AddElements(TKey key, List<TElement> elements)
     {
+        if (released)
+            return;
         if (collectionAndGroupingByKey.TryGetValue(key, out var existing))
         {
             existing.collection.AddRange(elements);
@@ -186,6 +200,8 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
 
     void AddElement(TElement element, TKey key)
     {
+        if (released)
+            return;
         GroupCollection<TElement> collection;
         if (!collectionAndGroupingByKey.TryGetValue(key, out var collectionAndGrouping))
         {
@@ -339,20 +355,88 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<TElement, TKey> observation || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
+        TakeOrHaveWait(null, 0, observation);
+    }
+
+    /// <summary>
+    /// Takes the key an observation evaluates to now, unless this thread is part way through building this query, which then takes it once it has read the source
+    /// </summary>
+    void TakeKey(IObservableExpression<TElement, TKey> observation)
+    {
         if (!TryEnterToTake(access, observation, out var entered))
             return;
         using (entered)
         {
-            if (released)
+            if (released || sourceSubscription?.Heard?.TryAddObservation(observation) is true)
                 return;
             keys.EvaluationChanged(observation);
             TakeKeyFaultWithAccess();
         }
     }
 
+    /// <summary>
+    /// Takes a change of the source or of a key and then each which arrived on this thread meanwhile, one at a time in the order they arrived, telling what each did before taking the next; a change which arrives while another is being taken is left waiting for that. Called with notifications deferred, and so with the change lock held from before it is found whether a change is being taken until none is and none waits
+    /// </summary>
+    /// <remarks>
+    /// What taking one throws is kept until none waits, except an interrupt which has this query told everything its source holds, which leaves nothing waiting to be taken
+    /// </remarks>
+    void TakeOrHaveWait(NotifyCollectionChangedEventArgs? change, long number, IObservableExpression<TElement, TKey>? observation)
+    {
+        if (takingChange)
+        {
+            var held = change is { Action: NotifyCollectionChangedAction.Reset } ? new StrongBox<HeldElements<TElement>?>() : null;
+            (waitingChanges ??= new()).Enqueue((change, number, held, observation));
+            if (held is not null)
+            {
+                var read = source.BeginRead(sourceSubscription);
+                held.Value = source.HasIndexerPenalty ? read.ReadWhole(source.HeldCount) : read;
+            }
+            return;
+        }
+        ExceptionDispatchInfo? thrown = null;
+        var isCut = true;
+        takingChange = true;
+        try
+        {
+            TakeKeepingThrown(change, number, null, observation, ref thrown);
+            while (waitingChanges is { } waiting && waiting.TryDequeue(out var next))
+            {
+                RaiseNotificationsDeferredSoFar();
+                TakeKeepingThrown(next.Change, next.Number, next.Held, next.Observation, ref thrown);
+            }
+            isCut = false;
+        }
+        finally
+        {
+            takingChange = false;
+            if (isCut)
+            {
+                waitingChanges?.Clear();
+                KeepWhileMutating(thrown);
+            }
+        }
+        thrown?.Throw();
+    }
+
+    void TakeKeepingThrown(NotifyCollectionChangedEventArgs? change, long number, StrongBox<HeldElements<TElement>?>? held, IObservableExpression<TElement, TKey>? observation, ref ExceptionDispatchInfo? thrown)
+    {
+        try
+        {
+            if (observation is not null)
+                TakeKey(observation);
+            else
+                TakeSourceChange(change!, number, held);
+        }
+        catch (Exception ex) when (!CutHearing(sourceSubscription, ex))
+        {
+            Keep(ref thrown, ex);
+        }
+    }
+
     void ObserveHeldWithAccess(HeldElements<TElement> held)
     {
-        heardNumber = held.Number;
+        readNumber = held.Number;
+        heardNumber = Math.Max(heardNumber, readNumber);
         foreach (var element in held)
             keys.Add(element);
     }
@@ -393,15 +477,27 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
-        if (!PlaceSourceChange(source, DeliveringNumber, ref heardNumber, ref e))
+        var number = DeliveringNumber;
+        if (number != 0 && number <= Volatile.Read(ref heardNumber))
             return;
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
+        if (PlaceSourceChange(source, number, ref heardNumber, ref e))
+            TakeOrHaveWait(e, number, null);
+    }
+
+    /// <summary>
+    /// Takes a change of the source, unless what was read of the source while it waited has it already
+    /// </summary>
+    void TakeSourceChange(NotifyCollectionChangedEventArgs e, long number, StrongBox<HeldElements<TElement>?>? held)
+    {
+        if (number != 0 && number <= readNumber || held is { Value: null })
+            return;
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (released)
                 return;
             if (e.Action is NotifyCollectionChangedAction.Reset)
-                RebuildWithAccess();
+                RebuildWithAccess(number, held);
             else if (e.NewItems is null && e.OldItems is { Count: > 0 } oldItemsOfAll && oldItemsOfAll.Count == keys.Occurrences)
                 EmptyWithAccess();
             else if (e.Action is not NotifyCollectionChangedAction.Move)
@@ -483,16 +579,16 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         }
     }
 
-    void RebuildWithAccess()
+    void RebuildWithAccess(long number, StrongBox<HeldElements<TElement>?>? held)
     {
-        if (DeliveringNumber == 0)
+        if (number == 0)
             AlignGroupingsWithAccess();
         keys.LetGoOfAll();
         var elementsByKey = new Dictionary<TKey, List<TElement>>(KeyEqualityComparer);
         elementsByKeyBeingRebuilt = elementsByKey;
         try
         {
-            ObserveHeldWithAccess(source.BeginRead(sourceSubscription));
+            ObserveHeldWithAccess(held?.Value ?? source.BeginRead(sourceSubscription));
         }
         finally
         {
