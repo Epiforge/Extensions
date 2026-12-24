@@ -21,35 +21,44 @@ sealed class GroupCollection<T> :
     static bool IsInstance(T element, T item) =>
         typeof(T).IsValueType ? ElementIdentity<T>.TellsEqualElementsApart ? ElementIdentity<T>.Comparer.Equals(element, item) : EqualityComparer<T>.Default.Equals(element, item) : ReferenceEquals(element, item);
 
-    internal void RemoveInstance(T item, bool isOnlyOccurrence)
+    /// <summary>
+    /// Finds the place of an element leaving, or a negative number where it has none, noting what comparing elements of a value type throws as the consumer's comparison
+    /// </summary>
+    int IndexOfInstance(T item, bool isOnlyOccurrence)
     {
-        if (Items is List<T> list)
+        var noted = HousekeepingFaults.Noted;
+        try
         {
-            var elements = CollectionsMarshal.AsSpan(list);
-            if (isOnlyOccurrence)
+            if (Items is List<T> list)
             {
-                for (int front = 0, back = elements.Length - 1; front <= back; ++front, --back)
+                var elements = CollectionsMarshal.AsSpan(list);
+                if (isOnlyOccurrence)
                 {
-                    if (IsInstance(elements[front], item))
+                    for (int front = 0, back = elements.Length - 1; front <= back; ++front, --back)
                     {
-                        RemoveAt(front);
-                        return;
-                    }
-                    if (IsInstance(elements[back], item))
-                    {
-                        RemoveAt(back);
-                        return;
+                        if (IsInstance(elements[front], item))
+                            return front;
+                        if (IsInstance(elements[back], item))
+                            return back;
                     }
                 }
+                else if (!typeof(T).IsValueType || ElementIdentity<T>.TellsEqualElementsApart)
+                    for (var i = 0; i < elements.Length; ++i)
+                        if (IsInstance(elements[i], item))
+                            return i;
             }
-            else if (!typeof(T).IsValueType || ElementIdentity<T>.TellsEqualElementsApart)
-                for (var i = 0; i < elements.Length; ++i)
-                    if (IsInstance(elements[i], item))
-                    {
-                        RemoveAt(i);
-                        return;
-                    }
+            return IndexOf(item);
         }
-        Remove(item);
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+            throw;
+        }
+    }
+
+    internal void RemoveInstance(T item, bool isOnlyOccurrence)
+    {
+        var index = IndexOfInstance(item, isOnlyOccurrence);
+        if (index >= 0)
+            RemoveAt(index);
     }
 }

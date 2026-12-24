@@ -171,13 +171,23 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
     /// <summary>
     /// Yields what this query shows which a change takes away
     /// </summary>
-    List<KeyValuePair<TKey, TValue>>? Leaving(NotifyDictionaryChangedEventArgs<TKey, TValue> e) =>
-        e.Action switch
+    List<KeyValuePair<TKey, TValue>>? Leaving(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
+    {
+        var noted = HousekeepingFaults.Noted;
+        try
         {
-            NotifyDictionaryChangedAction.Remove or NotifyDictionaryChangedAction.Replace => [.. dictionary!.GetRange(e.OldItems.Select(oldKeyValuePair => oldKeyValuePair.Key).Where(dictionary.ContainsKey))],
-            NotifyDictionaryChangedAction.Reset => [.. dictionary!],
-            _ => null
-        };
+            return e.Action switch
+            {
+                NotifyDictionaryChangedAction.Remove or NotifyDictionaryChangedAction.Replace => [.. dictionary!.GetRange(e.OldItems.Select(oldKeyValuePair => oldKeyValuePair.Key).Where(dictionary.ContainsKey))],
+                NotifyDictionaryChangedAction.Reset => [.. dictionary!],
+                _ => null
+            };
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+            throw;
+        }
+    }
 
     /// <summary>
     /// Applies one change of the source to what this query keeps
@@ -189,22 +199,22 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
         switch (e.Action)
         {
             case NotifyDictionaryChangedAction.Add:
-                dictionary!.AddRange(e.NewItems);
+                dictionary!.AddRangeKeyed(e.NewItems);
                 break;
             case NotifyDictionaryChangedAction.Remove:
-                dictionary!.RemoveRange(e.OldItems.Select(oldKeyValuePair => oldKeyValuePair.Key));
+                dictionary!.RemoveRangeKeyed(e.OldItems.Select(oldKeyValuePair => oldKeyValuePair.Key));
                 break;
             case NotifyDictionaryChangedAction.Replace:
-                dictionary!.ReplaceRange(e.OldItems.Select(oldKeyValuePair => oldKeyValuePair.Key), e.NewItems);
+                dictionary!.ReplaceRangeKeyed(e.OldItems.Select(oldKeyValuePair => oldKeyValuePair.Key), e.NewItems);
                 break;
             case NotifyDictionaryChangedAction.Reset:
-                dictionary!.Reset(reset!);
+                dictionary!.ResetKeyed(reset!);
                 break;
         }
     }
 
     /// <summary>
-    /// Applies, on the context, every change of the source not yet applied, in the order the source announced them, and the source's fault where posting it was refused; where applying one throws, which only a defect of the library can cause, that is reported, the changes heard before it are passed over, and the query shows itself out of step until its next change is posted as a copy of the source
+    /// Applies, on the context, every change of the source not yet applied, in the order the source announced them, and the source's fault where posting it was refused; where applying one throws, which only a comparison of the consumer's or a defect of the library can cause, that is reported, the changes heard before it are passed over, and the query shows what the comparison threw, or itself out of step, until its next change is posted as a copy of the source
     /// </summary>
     void ApplyPendingChanges()
     {
@@ -238,8 +248,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
         {
             ShowOnlyWhatIsShown();
             Interlocked.Increment(ref defects);
-            Report(ex, ObserverFaultKind.LibraryDefect);
-            OperationFault = ReportOutOfStep();
+            OperationFault = ReportApplyingFault(ex);
             return;
         }
         if (Interlocked.Exchange(ref faultPending, 0) != 0 && recovered == Volatile.Read(ref defects))

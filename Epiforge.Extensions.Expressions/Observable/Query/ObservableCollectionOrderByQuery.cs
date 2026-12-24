@@ -827,7 +827,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         for (var i = 0; i < elements.Count && !released; ++i)
         {
             var element = elements[i];
-            if (observed.TryGetValue(element, out var entry))
+            if (observed.TryGetKeyed(element, out var entry))
                 ++entry.Occurrences;
             else if (known.TryGetValue(element, out entry))
             {
@@ -840,7 +840,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                 entry = ObserveElement(element);
                 observedInTake.Add(entry);
                 entry.Occurrences = 1;
-                observed.Add(element, entry);
+                observed.AddKeyed(element, entry);
                 arrived.Add(entry);
             }
         }

@@ -343,26 +343,26 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
             case NotifyDictionaryChangedAction.Add when e.NewItems.Count is 1 && e.OldItems.Count is 0:
                 {
                     var (key, value) = e.NewItems[0];
-                    if (kept.ContainsKey(key) || !ReadOnlyDictionary.TryGetValue(key, out var present) || !IsSame(present, value))
+                    if (kept.ContainsKeyed(key) || !TryReadDictionary(key, out var present) || !IsSame(present, value))
                         return false;
-                    kept.Add(key, value);
+                    kept.AddKeyed(key, value);
                     break;
                 }
             case NotifyDictionaryChangedAction.Remove when e.OldItems.Count is 1 && e.NewItems.Count is 0:
                 {
                     var (key, value) = e.OldItems[0];
-                    if (ReadOnlyDictionary.TryGetValue(key, out _) || !kept.TryGetValue(key, out var keptValue) || !IsSame(keptValue, value))
+                    if (TryReadDictionary(key, out _) || !kept.TryGetKeyed(key, out var keptValue) || !IsSame(keptValue, value))
                         return false;
-                    kept.Remove(key);
+                    kept.RemoveKeyed(key);
                     break;
                 }
             case NotifyDictionaryChangedAction.Replace when e.NewItems.Count is 1 && e.OldItems.Count is 1:
                 {
                     var (key, value) = e.NewItems[0];
                     var (oldKey, oldValue) = e.OldItems[0];
-                    if (!KeyComparer.Equals(key, oldKey) || IsSame(value, oldValue) || !ReadOnlyDictionary.TryGetValue(key, out var present) || !IsSame(present, value) || !kept.TryGetValue(key, out var keptValue) || !IsSame(keptValue, oldValue))
+                    if (!ConsumerKeyedTables.AreEqual(KeyComparer, key, oldKey) || IsSame(value, oldValue) || !TryReadDictionary(key, out var present) || !IsSame(present, value) || !kept.TryGetKeyed(key, out var keptValue) || !IsSame(keptValue, oldValue))
                         return false;
-                    kept[key] = value;
+                    kept.SetKeyed(key, value);
                     break;
                 }
             default:
@@ -440,7 +440,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
     }
 
     static bool IsSame(TValue value, TValue otherValue) =>
-        isValueType ? EqualityComparer<TValue>.Default.Equals(value, otherValue) : ReferenceEquals(value, otherValue);
+        isValueType ? ConsumerKeyedTables.AreEqual(EqualityComparer<TValue>.Default, value, otherValue) : ReferenceEquals(value, otherValue);
 
     protected override void OnInitialization()
     {
@@ -627,13 +627,13 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
         var isAgreeing = true;
         foreach (var key in keys)
         {
-            if (seen is not null && !seen.Add(key))
+            if (seen is not null && !seen.AddKeyed(key))
             {
                 isAgreeing &= !mayHoldKeysOrderedAlike || AreAlikeInTheDictionary(seen, key);
                 continue;
             }
-            var isPresent = ReadOnlyDictionary.TryGetValue(key, out var value);
-            var wasPresent = kept.TryGetValue(key, out var keptValue);
+            var isPresent = TryReadDictionary(key, out var value);
+            var wasPresent = kept.TryGetKeyed(key, out var keptValue);
             isAgreeing &= !mayHoldKeysOrderedAlike || !wasPresent || AreAlikeInTheDictionary(kept.Keys, key);
             if (isPresent && !wasPresent)
                 (added ??= []).Add(new(key, value!));
@@ -681,7 +681,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
                 copy = kept = afterRemoval;
             else
                 foreach (var keyValuePair in removed)
-                    kept.Remove(keyValuePair.Key);
+                    kept.RemoveKeyed(keyValuePair.Key);
             OnChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Remove, removed));
         }
         if ((replacements ?? added) is not null && IsOvertaken(kept))
@@ -692,7 +692,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
                 copy = kept = afterReplacement;
             else
                 foreach (var keyValuePair in replacements)
-                    kept[keyValuePair.Key] = keyValuePair.Value;
+                    kept.SetKeyed(keyValuePair.Key, keyValuePair.Value);
             OnChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Replace, replacements, replaced));
         }
         if (replacements is not null && added is not null && IsOvertaken(kept))
@@ -703,7 +703,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
                 copy = kept = afterAddition;
             else
                 foreach (var keyValuePair in added)
-                    kept.Add(keyValuePair.Key, keyValuePair.Value);
+                    kept.AddKeyed(keyValuePair.Key, keyValuePair.Value);
             OnChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Add, added));
         }
         if (comparisonThrown is not null)
@@ -731,7 +731,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
         {
             fault = FindKeysOrderedAlike();
             if (fault is null)
-                copy = new Dictionary<TKey, TValue>(ReadOnlyDictionary, KeyComparer);
+                copy = ConsumerKeyedTables.CopyKeyed(ReadOnlyDictionary, KeyComparer);
         }
         catch (Exception ex) when (mayHoldKeysOrderedAlike && OwedInterrupts.IsFault(ex))
         {
@@ -781,4 +781,20 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
 
     public override bool TryGetValue(TKey key, out TValue value) =>
         copy is { } kept ? kept.TryGetValue(key, out value!) : ReadOnlyDictionary.TryGetValue(key, out value!);
+
+    /// <summary>
+    /// Finds what the dictionary holds by a key, noting what looking it up throws as the consumer's comparison
+    /// </summary>
+    bool TryReadDictionary(TKey key, [MaybeNullWhen(false)] out TValue value)
+    {
+        var noted = HousekeepingFaults.Noted;
+        try
+        {
+            return ReadOnlyDictionary.TryGetValue(key, out value);
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+            throw;
+        }
+    }
 }

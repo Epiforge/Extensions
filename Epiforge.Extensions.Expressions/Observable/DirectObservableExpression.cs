@@ -781,8 +781,13 @@ class DirectObservableExpression<TArgument, TResult> :
     void IEvaluationAnnouncer.RaiseEvaluationChanging() =>
         EventHandlers.RaiseLoneOrSeveral(Volatile.Read(ref propertyChanging), this, EvaluationPropertyChangingEventArgs, this);
 
-    void IHandlerFaultReporter.ReportHandlerFault(Exception exception, Delegate handler) =>
-        observer.Report(exception, ObserverFaultKind.ConsumerHandler, handler.Target, this);
+    void IHandlerFaultReporter.ReportHandlerFault(Exception exception, Delegate handler)
+    {
+        if (handler.Target is Query.ObservableQuery query && exception is not ThreadInterruptedException)
+            query.ReportTakingFault(exception);
+        else
+            observer.Report(exception, ObserverFaultKind.ConsumerHandler, handler.Target, this);
+    }
 
     void IHousekeepingReporter.ReportHousekeeping(Exception exception, ObserverFaultKind kind, object? subject) =>
         ReportsHousekeeping(exception, kind, subject);

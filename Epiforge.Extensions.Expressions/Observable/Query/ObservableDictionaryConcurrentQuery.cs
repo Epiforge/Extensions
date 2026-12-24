@@ -134,17 +134,17 @@ sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserve
         using var changeHold = HoldOwnChanges();
         if (e.Action is NotifyDictionaryChangedAction.Reset)
             using (BoundDeliveryOfStep())
-                observableConcurrentDictionary!.Reset(source.ReadHeld());
+                observableConcurrentDictionary!.ResetKeyed(source.ReadHeld());
         else
         {
             if (e.OldItems is { } oldItems && oldItems.Count > 0)
                 foreach (var oldKeyValuePair in e.OldItems)
                     using (BoundDeliveryOfStep())
-                        observableConcurrentDictionary!.TryRemove(oldKeyValuePair.Key, out _);
+                        observableConcurrentDictionary!.RemoveKeyed(oldKeyValuePair.Key);
             if (e.NewItems is { } newItems && newItems.Count > 0)
                 foreach (var newKeyValuePair in e.NewItems)
                     using (BoundDeliveryOfStep())
-                        observableConcurrentDictionary!.TryAdd(newKeyValuePair.Key, newKeyValuePair.Value);
+                        observableConcurrentDictionary!.AddKeyed(newKeyValuePair.Key, newKeyValuePair.Value);
         }
     }
 

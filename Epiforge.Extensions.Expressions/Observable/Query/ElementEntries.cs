@@ -24,7 +24,7 @@ sealed class ElementEntries<TElement, TEntry>(IEqualityComparer<TElement> elemen
             referenced.Add(element, entry);
             return;
         }
-        var hash = element is null ? 0 : elementIdentity.GetHashCode(element);
+        var hash = element is null ? 0 : ConsumerKeyedTables.HashCodeOf(elementIdentity, element);
         filed!.Add(entry, (element, hash));
         if (!byHash!.TryGetValue(hash, out var held))
             byHash[hash] = entry;
@@ -102,10 +102,10 @@ sealed class ElementEntries<TElement, TEntry>(IEqualityComparer<TElement> elemen
     {
         if (TryGetValue(element, out entry))
             return true;
-        if (!ElementIdentity<TElement>.TellsEqualElementsApart || !byHash!.TryGetValue(element is null ? 0 : elementIdentity.GetHashCode(element), out var held))
+        if (!ElementIdentity<TElement>.TellsEqualElementsApart || !byHash!.TryGetValue(element is null ? 0 : ConsumerKeyedTables.HashCodeOf(elementIdentity, element), out var held))
             return false;
         foreach (var candidate in held as List<TEntry> ?? [(TEntry)held])
-            if (EqualityComparer<TElement>.Default.Equals(filed![candidate].Element, element))
+            if (ConsumerKeyedTables.AreEqual(EqualityComparer<TElement>.Default, filed![candidate].Element, element))
             {
                 entry = candidate;
                 return true;
@@ -118,12 +118,12 @@ sealed class ElementEntries<TElement, TEntry>(IEqualityComparer<TElement> elemen
         if (byReference is { } referenced)
             return referenced.TryGetValue(element, out entry);
         entry = null;
-        if (!byHash!.TryGetValue(element is null ? 0 : elementIdentity.GetHashCode(element), out var held))
+        if (!byHash!.TryGetValue(element is null ? 0 : ConsumerKeyedTables.HashCodeOf(elementIdentity, element), out var held))
             return false;
         if (held is List<TEntry> several)
         {
             foreach (var candidate in several)
-                if (elementIdentity.Equals(filed![candidate].Element, element))
+                if (ConsumerKeyedTables.AreEqual(elementIdentity, filed![candidate].Element, element))
                 {
                     entry = candidate;
                     return true;
@@ -131,7 +131,7 @@ sealed class ElementEntries<TElement, TEntry>(IEqualityComparer<TElement> elemen
             return false;
         }
         var lone = (TEntry)held;
-        if (!elementIdentity.Equals(filed![lone].Element, element))
+        if (!ConsumerKeyedTables.AreEqual(elementIdentity, filed![lone].Element, element))
             return false;
         entry = lone;
         return true;

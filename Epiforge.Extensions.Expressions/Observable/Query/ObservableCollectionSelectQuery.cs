@@ -232,7 +232,7 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
             OperationFault = ExchangeOccurrenceFaults(observableExpression.Argument, observableExpression, state.Fault, newFault, nodes.Count);
         }
         var committedResult = state.Projection.CommittedResult;
-        if (!DirectRemake.IsRetiring(committedResult, newResult) && resultComparer.Equals(committedResult, newResult))
+        if (!DirectRemake.IsRetiring(committedResult, newResult) && ConsumerKeyedTables.AreEqual(resultComparer, committedResult, newResult))
             return;
         state.Projection.CommittedResult = newResult;
         if (nodes.Count == 1)
@@ -412,18 +412,18 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
             var held = new UnheardObservation<TElement, TResult>(collectionObserver.ExpressionObserver, element, lambda.Evaluate, ForgetUnheard);
             if (lambda.Hears)
                 held.Hear(lambda, HearUnheard, KeepWhileMutating);
-            if ((unheard ??= new(typeof(TElement).IsValueType ? EqualityComparer<object>.Default : ReferenceEqualityComparer.Instance)).TryGetValue(element, out var others))
+            if ((unheard ??= new(typeof(TElement).IsValueType ? EqualityComparer<object>.Default : ReferenceEqualityComparer.Instance)).TryGetKeyed(element, out var others))
             {
                 foreach (var other in others)
                     other.Evaluate();
                 others.Add(held);
             }
             else
-                unheard.Add(element, [held]);
+                unheard.AddKeyed(element, [held]);
             held.Evaluate();
             return held;
         }
-        if (unheard is { Count: > 0 } heldUnheard && element is not null && heldUnheard.ContainsKey(element))
+        if (unheard is { Count: > 0 } heldUnheard && element is not null && heldUnheard.ContainsKeyed(element))
             (heardAgain ??= []).Add(observableExpression);
         return observableExpression;
     }
@@ -459,8 +459,8 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
     void ForgetUnheard(UnheardObservation<TElement, TResult> placeholder)
     {
         ElementObservationSeams.Changing?.Invoke(this);
-        if (unheard is { } heldUnheard && placeholder.Argument is { } element && heldUnheard.TryGetValue(element, out var held) && held.Remove(placeholder) && held.Count == 0)
-            heldUnheard.Remove(element);
+        if (unheard is { } heldUnheard && placeholder.Argument is { } element && heldUnheard.TryGetKeyed(element, out var held) && held.Remove(placeholder) && held.Count == 0)
+            heldUnheard.RemoveKeyed(element);
     }
 
     /// <summary>
@@ -474,7 +474,7 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
             for (var a = 0; a < arrivals.Count; ++a)
             {
                 var element = arrivals[a].Argument;
-                if (released || unheard is not { } heldUnheard || element is null || !heldUnheard.TryGetValue(element, out var held) || observableExpressionStates is not { } states)
+                if (released || unheard is not { } heldUnheard || element is null || !heldUnheard.TryGetKeyed(element, out var held) || observableExpressionStates is not { } states)
                     continue;
                 var replaced = new List<IObservableExpression<TElement, TResult>>(held.Count + arrivals.Count - a);
                 foreach (var placeholder in held)
@@ -484,7 +484,7 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
                     continue;
                 var placeholderCount = replaced.Count;
                 for (var later = a; later < arrivals.Count; ++later)
-                    if (arrivals[later].Argument is { } arrived && heldUnheard.Comparer.Equals(arrived, element) && states.ContainsKey(arrivals[later]))
+                    if (arrivals[later].Argument is { } arrived && ConsumerKeyedTables.AreEqual(heldUnheard.Comparer, arrived, element) && states.ContainsKey(arrivals[later]))
                         replaced.Add(arrivals[later]);
                 var observations = new IObservableExpression<TElement, TResult>[replaced.Count];
                 var built = 0;

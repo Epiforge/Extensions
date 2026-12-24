@@ -93,7 +93,7 @@ class FaultList
     /// Determines whether a fault is the one recorded for an element, which for a null element is one recorded for null, since null matches no type pattern
     /// </summary>
     static bool IsFaultOf<TElement>(EvaluationFaultException elementFault, TElement element, IEqualityComparer<TElement> elementComparer) =>
-        elementFault.Element is TElement faultElement ? elementComparer.Equals(faultElement, element) : elementFault.Element is null && element is null;
+        elementFault.Element is TElement faultElement ? ConsumerKeyedTables.AreEqual(elementComparer, faultElement, element) : elementFault.Element is null && element is null;
 
     public FaultList()
     {
@@ -248,11 +248,11 @@ class FaultList
     /// Removes every fault recorded for a key or element, and the entry showing it owed an answer where it is
     /// </summary>
     public int RemoveKey<TKey>(TKey key, IEqualityComparer<TKey> keyComparer) =>
-        exceptions?.RemoveAll(exception => exception is EvaluationFaultException elementFault && IsFaultOf(elementFault, key, keyComparer) || exception is UnsettledUnitException owed && (owed.Element is TKey owedKey ? keyComparer.Equals(owedKey, key) : owed.Element is null && key is null)) ?? 0;
+        exceptions?.RemoveAll(exception => exception is EvaluationFaultException elementFault && IsFaultOf(elementFault, key, keyComparer) || exception is UnsettledUnitException owed && (owed.Element is TKey owedKey ? ConsumerKeyedTables.AreEqual(keyComparer, owedKey, key) : owed.Element is null && key is null)) ?? 0;
 
     /// <summary>
     /// Removes every fault recorded for any of the keys specified, in one pass
     /// </summary>
     public int RemoveKeys<TKey>(HashSet<TKey> keys) =>
-        exceptions?.RemoveAll(exception => exception is EvaluationFaultException { Element: TKey key } && keys.Contains(key)) ?? 0;
+        exceptions?.RemoveAll(exception => exception is EvaluationFaultException { Element: TKey key } && keys.ContainsKeyed(key)) ?? 0;
 }

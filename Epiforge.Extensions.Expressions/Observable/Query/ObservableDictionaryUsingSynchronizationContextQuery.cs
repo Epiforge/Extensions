@@ -149,22 +149,22 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
         switch (e.Action)
         {
             case NotifyDictionaryChangedAction.Add:
-                dictionary!.AddRange(e.NewItems);
+                dictionary!.AddRangeKeyed(e.NewItems);
                 break;
             case NotifyDictionaryChangedAction.Remove:
-                dictionary!.RemoveRange(e.OldItems.Select(oldKeyValuePair => oldKeyValuePair.Key));
+                dictionary!.RemoveRangeKeyed(e.OldItems.Select(oldKeyValuePair => oldKeyValuePair.Key));
                 break;
             case NotifyDictionaryChangedAction.Replace:
-                dictionary!.ReplaceRange(e.OldItems.Select(oldKeyValuePair => oldKeyValuePair.Key), e.NewItems);
+                dictionary!.ReplaceRangeKeyed(e.OldItems.Select(oldKeyValuePair => oldKeyValuePair.Key), e.NewItems);
                 break;
             case NotifyDictionaryChangedAction.Reset:
-                dictionary!.Reset(reset!);
+                dictionary!.ResetKeyed(reset!);
                 break;
         }
     }
 
     /// <summary>
-    /// Applies, on the context's thread, every change of the source not yet applied, in the order the source announced them, and the source's fault where its delivery was refused; where applying one throws, which only a defect of the library can cause, that is reported, the changes heard before it are passed over, and the query shows itself out of step until its next delivery copies the source
+    /// Applies, on the context's thread, every change of the source not yet applied, in the order the source announced them, and the source's fault where its delivery was refused; where applying one throws, which only a comparison of the consumer's or a defect of the library can cause, that is reported, the changes heard before it are passed over, and the query shows what the comparison threw, or itself out of step, until its next delivery copies the source
     /// </summary>
     void ApplyPendingChanges()
     {
@@ -193,8 +193,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue>(
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
             Interlocked.Increment(ref defects);
-            Report(ex, ObserverFaultKind.LibraryDefect);
-            OperationFault = ReportOutOfStep();
+            OperationFault = ReportApplyingFault(ex);
             return;
         }
         if (Interlocked.Exchange(ref faultPending, 0) != 0 && recovered == Volatile.Read(ref defects))

@@ -70,7 +70,7 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
 
     internal void Add(TElement element)
     {
-        if (!entries.TryGetValue(element, out var entry))
+        if (!entries.TryGetKeyed(element, out var entry))
         {
             IObservableExpression<TElement, TKey> observation;
             using (new BuildingFor(owner))
@@ -82,7 +82,7 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
             }
             observation.PropertyChanged += owner.KeyEvaluationChangedHandler;
             entry = new(observation);
-            entries.Add(element, entry);
+            entries.AddKeyed(element, entry);
             (entry.Fault, entry.Key) = observation.Evaluation;
             if (nullKeysFault && entry.Fault is null && entry.Key is null)
                 entry.Fault = nullKey;
@@ -159,7 +159,7 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     internal void EvaluationChanged(IObservableExpression<TElement, TKey> observation)
     {
         var element = observation.Argument;
-        if (!entries.TryGetValue(element, out var entry) || !ReferenceEquals(entry.Observation, observation))
+        if (!entries.TryGetKeyed(element, out var entry) || !ReferenceEquals(entry.Observation, observation))
             return;
         var (fault, key) = observation.Evaluation;
         if (nullKeysFault && fault is null && key is null)
@@ -207,10 +207,10 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     internal bool TryGetStandingKey(TElement leaving, TKey standing, bool isOnlyOccurrence, IReadOnlyList<TElement> remaining, out TKey replacement)
     {
         replacement = default!;
-        if (!keepsKeysApart || !isOnlyOccurrence && entries.TryGetValue(leaving, out var still) && DirectRemake.IsSameInstance(still.Key, standing))
+        if (!keepsKeysApart || !isOnlyOccurrence && entries.TryGetKeyed(leaving, out var still) && DirectRemake.IsSameInstance(still.Key, standing))
             return false;
         for (var i = 0; i < remaining.Count; ++i)
-            if (!elementComparer.Equals(remaining[i], leaving) && entries.TryGetValue(remaining[i], out var entry) && entry.Fault is null)
+            if (!ConsumerKeyedTables.AreEqual(elementComparer, remaining[i], leaving) && entries.TryGetKeyed(remaining[i], out var entry) && entry.Fault is null)
             {
                 replacement = entry.Key;
                 return true;
@@ -222,19 +222,29 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     /// Hands over to the owner the instance of the key specified which the observation of an element's key made, where it made it, so that a group left standing on it keeps it undisposed
     /// </summary>
     internal RelinquishedValues? Relinquish(TElement element, TKey key) =>
-        key is not null && entries.TryGetValue(element, out var entry) && entry.Observation is IRelinquishesMade relinquishing ? relinquishing.Relinquish(key) : null;
+        key is not null && entries.TryGetKeyed(element, out var entry) && entry.Observation is IRelinquishesMade relinquishing ? relinquishing.Relinquish(key) : null;
 
     /// <summary>
     /// Marks as retiring the instance of the key specified which the observation of an element's key made, as a group stops standing on it ahead of the observation being let go of
     /// </summary>
     internal void MarkRetiring(TElement element, TKey key)
     {
-        if (key is not null && entries.TryGetValue(element, out var entry) && entry.Observation is IRelinquishesMade relinquishing)
+        if (key is not null && entries.TryGetKeyed(element, out var entry) && entry.Observation is IRelinquishesMade relinquishing)
             relinquishing.MarkRetiring(key);
     }
 
-    bool KeysEqual(TKey x, TKey y) =>
-        comparer is null ? EqualityComparer<TKey>.Default.Equals(x, y) : x is null || y is null ? x is null && y is null : comparer.Equals(x, y);
+    bool KeysEqual(TKey x, TKey y)
+    {
+        var noted = HousekeepingFaults.Noted;
+        try
+        {
+            return comparer is null ? EqualityComparer<TKey>.Default.Equals(x, y) : x is null || y is null ? x is null && y is null : comparer.Equals(x, y);
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+            throw;
+        }
+    }
 
     /// <summary>
     /// Observes the key of an element so that the observation announces every key the owner's comparer tells apart from the one before it and none it holds equal to it, which an expression observer other than the library's cannot do, and so observes as it does for any consumer
@@ -247,14 +257,14 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     /// </summary>
     internal void Remove(TElement element, ref ExceptionDispatchInfo? thrown)
     {
-        if (!entries.TryGetValue(element, out var entry) && !TryGetEqual(ref element, out entry))
+        if (!entries.TryGetKeyed(element, out var entry) && !TryGetEqual(ref element, out entry))
             return;
         --Occurrences;
         if (entry.Fault is null)
             owner.ElementLostKey(element, entry.Key, entry.Occurrences == 1);
         if (--entry.Occurrences > 0)
             return;
-        entries.Remove(element);
+        entries.RemoveKeyed(element);
         owner.LetGoOf(entry.Observation, entry.Key, entry.Fault is null);
         if (entry.Fault is not null)
         {
@@ -270,7 +280,7 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     {
         if (ElementIdentity<TElement>.TellsEqualElementsApart)
             foreach (var (kept, keptEntry) in entries)
-                if (EqualityComparer<TElement>.Default.Equals(kept, element))
+                if (ConsumerKeyedTables.AreEqual(EqualityComparer<TElement>.Default, kept, element))
                 {
                     element = kept;
                     entry = keptEntry;

@@ -49,7 +49,7 @@ public enum ObserverFaultKind
     Interrupt,
 
     /// <summary>
-    /// A comparer the library was given, or the <see cref="object.Equals(object)"/>, <see cref="object.GetHashCode"/> or <see cref="IComparable.CompareTo(object)"/> of a value it compared or kept by, which threw where no fault of a query shows it; the exception reported names no subject, since the library can't tell whether the comparer or one of the values threw it. Consumer code is code the library called and does not own, whether the consumer's own or a dependency's; the kind names where the library's boundary was crossed, not who wrote the code
+    /// A comparer the library was given, or the <see cref="object.Equals(object)"/>, <see cref="object.GetHashCode"/> or <see cref="IComparable.CompareTo(object)"/> of a value it compared or kept by, which threw where no fault of a query shows it, or as a dictionary query kept on a synchronization context applied a change, which that query also shows as its fault until its next change; the exception reported names no subject, since the library can't tell whether the comparer or one of the values threw it. Consumer code is code the library called and does not own, whether the consumer's own or a dependency's; the kind names where the library's boundary was crossed, not who wrote the code
     /// </summary>
     ConsumerComparison
 }

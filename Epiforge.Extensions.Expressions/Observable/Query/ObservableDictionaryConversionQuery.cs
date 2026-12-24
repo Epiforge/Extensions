@@ -94,7 +94,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
     void ConvertInto(KeyValuePair<TKey, TValue> keyValuePair, ObservableDictionary<TKey, TResult> into, ref FaultList? faultList, Exception? standingFault)
     {
         if (TryConvert(keyValuePair.Value, out var converted, out var fault))
-            into.Add(keyValuePair.Key, converted);
+            into.AddKeyed(keyValuePair.Key, converted);
         else if (fault is not null)
             (faultList ??= new(standingFault)).Add(new EvaluationFaultException(keyValuePair.Key, fault));
     }
@@ -218,7 +218,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
                 foreach (var keyValuePair in source.ReadHeldPairs(sourceSubscription))
                     ConvertInto(keyValuePair, newResult, ref faultList, null);
                 DiscardSnapshots();
-                result.Reset(newResult);
+                result.ResetKeyed(newResult);
                 OperationFault = faultList?.Fault;
             }
             return;
@@ -233,7 +233,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
                     if (released)
                         return;
                     DiscardSnapshots();
-                    result.Remove(keyValuePair.Key);
+                    result.RemoveKeyed(keyValuePair.Key);
                 }
                 RaiseNotificationsDeferredSoFar();
             }
@@ -250,7 +250,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
                     if (released)
                         return;
                     DiscardSnapshots();
-                    result.Add(keyValuePair.Key, converted);
+                    result.AddKeyed(keyValuePair.Key, converted);
                 }
                 RaiseNotificationsDeferredSoFar();
             }

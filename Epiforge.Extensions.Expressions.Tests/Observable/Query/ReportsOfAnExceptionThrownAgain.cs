@@ -352,7 +352,7 @@ public partial class ReportsOfAnExceptionThrownAgain
         throws = true;
         Assert.IsNull(Caught(() => source.Add(3)));
         throws = false;
-        AssertReported(reports, thrown, (ObserverFaultKind.LibraryDefect, null));
+        AssertReported(reports, thrown, (ObserverFaultKind.ConsumerComparison, null));
     }
 
     /// <summary>

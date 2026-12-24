@@ -357,7 +357,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         {
             return HoldUnheardWithAccess(element, ex);
         }
-        if (unheard is { Count: > 0 } heldUnheard && element is not null && heldUnheard.TryGetValue(element, out var placeholders))
+        if (unheard is { Count: > 0 } heldUnheard && element is not null && heldUnheard.TryGetKeyed(element, out var placeholders))
         {
             (heardAgain ??= []).Add(element);
             if (HearAheadWithAccess(placeholders))
@@ -386,14 +386,14 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         var held = new UnheardObservation<TElement, bool>(collectionObserver.ExpressionObserver, element, lambda.Evaluate, ForgetUnheard);
         if (lambda.Hears)
             held.Hear(lambda, HearUnheard, KeepWhileMutating);
-        if ((unheard ??= new(typeof(TElement).IsValueType ? EqualityComparer<object>.Default : ReferenceEqualityComparer.Instance)).TryGetValue(element!, out var others))
+        if ((unheard ??= new(typeof(TElement).IsValueType ? EqualityComparer<object>.Default : ReferenceEqualityComparer.Instance)).TryGetKeyed(element!, out var others))
         {
             foreach (var other in others)
                 other.Evaluate();
             others.Add(held);
         }
         else
-            unheard.Add(element!, [held]);
+            unheard.AddKeyed(element!, [held]);
         held.Evaluate();
         return held;
     }
@@ -456,8 +456,8 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     void ForgetUnheard(UnheardObservation<TElement, bool> placeholder)
     {
         ElementObservationSeams.Changing?.Invoke(this);
-        if (unheard is { } heldUnheard && placeholder.Argument is { } element && heldUnheard.TryGetValue(element, out var held) && held.Remove(placeholder) && held.Count == 0)
-            heldUnheard.Remove(element);
+        if (unheard is { } heldUnheard && placeholder.Argument is { } element && heldUnheard.TryGetKeyed(element, out var held) && held.Remove(placeholder) && held.Count == 0)
+            heldUnheard.RemoveKeyed(element);
     }
 
     /// <summary>
@@ -471,7 +471,7 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
             heardAgain = null;
             foreach (var element in elements)
             {
-                if (released || unheard is not { } heldUnheard || !heldUnheard.TryGetValue(element, out var held) || observableExpressionStates is not { } states)
+                if (released || unheard is not { } heldUnheard || !heldUnheard.TryGetKeyed(element, out var held) || observableExpressionStates is not { } states)
                     continue;
                 var placeholders = held.FindAll(states.ContainsKey);
                 var observations = new IObservableExpression<TElement, bool>[placeholders.Count];

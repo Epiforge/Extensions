@@ -170,7 +170,7 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
                 var isIncluded = fault is null && predicateResult;
                 if (!faultList.Check(observableExpression, fault) && isIncluded)
                     AddToResultWithAccess(keyValuePair.Key, keyValuePair.Value);
-                observableExpressions.Add(keyValuePair.Key, (observableExpression, fault, isIncluded));
+                observableExpressions.AddKeyed(keyValuePair.Key, (observableExpression, fault, isIncluded));
             }
             OperationFault = faultList.Fault;
             InheritOperationFault(sourceFault);
@@ -185,7 +185,7 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
     void AddToResultWithAccess(TKey key, TValue value)
     {
         DiscardSnapshots();
-        result.Add(key, value);
+        result.AddKeyed(key, value);
     }
 
     void DiscardSnapshots()
@@ -198,13 +198,13 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
     void RemoveFromResultWithAccess(TKey key)
     {
         DiscardSnapshots();
-        result.Remove(key);
+        result.RemoveKeyed(key);
     }
 
     void ResetResultWithAccess(ObservableDictionary<TKey, TValue> newResult)
     {
         DiscardSnapshots();
-        result.Reset(newResult);
+        result.ResetKeyed(newResult);
     }
 
     void ResultCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
@@ -253,7 +253,7 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
                 return;
             var keyValuePair = observableExpression.Argument;
             var key = keyValuePair.Key;
-            if (!observableExpressions.TryGetValue(key, out var committed) || !ReferenceEquals(committed.ObservableExpression, observableExpression))
+            if (!observableExpressions.TryGetKeyed(key, out var committed) || !ReferenceEquals(committed.ObservableExpression, observableExpression))
                 return;
             var (newFault, newPredicateResult) = observableExpression.Evaluation;
             var isIncluded = newFault is null && newPredicateResult;
@@ -261,7 +261,7 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
                 AddToResultWithAccess(key, keyValuePair.Value);
             else if (committed.IsIncluded && !isIncluded)
                 RemoveFromResultWithAccess(key);
-            observableExpressions[key] = (observableExpression, newFault, isIncluded);
+            observableExpressions.SetKeyed(key, (observableExpression, newFault, isIncluded));
             if (FaultList.ExchangeKeyFault(OwnOperationFault, key, source.KeyComparer, committed.CommittedFault, newFault, out var newOperationFault))
                 OperationFault = newOperationFault;
         }
@@ -359,8 +359,8 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
                     var (fault, predicateResult) = observableExpression.Evaluation;
                     var isIncluded = fault is null && predicateResult;
                     if (!faultList.Check(observableExpression, fault) && isIncluded)
-                        newResult.Add(keyValuePair.Key, keyValuePair.Value);
-                    observableExpressions.Add(keyValuePair.Key, (observableExpression, fault, isIncluded));
+                        newResult.AddKeyed(keyValuePair.Key, keyValuePair.Value);
+                    observableExpressions.AddKeyed(keyValuePair.Key, (observableExpression, fault, isIncluded));
                 }
                 ResetResultWithAccess(newResult);
                 OperationFault = faultList.Fault;
@@ -375,15 +375,15 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
                 if (released)
                     return;
                 var key = keyValuePair.Key;
-                if (!observableExpressions.TryGetValue(key, out var committed))
+                if (!observableExpressions.TryGetKeyed(key, out var committed))
                     continue;
                 if (committed.CommittedFault is not null)
-                    (changedFaults ??= new(source.KeyComparer)).Add(key);
+                    (changedFaults ??= new(source.KeyComparer)).AddKeyed(key);
                 else if (committed.IsIncluded)
                     RemoveFromResultWithAccess(key);
                 committed.ObservableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
                 DisposeWhileMutating(committed.ObservableExpression);
-                observableExpressions.Remove(key);
+                observableExpressions.RemoveKeyed(key);
             }
             RaiseNotificationsDeferredSoFar();
         }
@@ -399,10 +399,10 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
                 var (fault, predicateResult) = observableExpression.Evaluation;
                 var isIncluded = fault is null && predicateResult;
                 if (fault is not null)
-                    (changedFaults ??= new(source.KeyComparer)).Add(key);
+                    (changedFaults ??= new(source.KeyComparer)).AddKeyed(key);
                 else if (isIncluded)
                     AddToResultWithAccess(key, keyValuePair.Value);
-                observableExpressions.Add(key, (observableExpression, fault, isIncluded));
+                observableExpressions.AddKeyed(key, (observableExpression, fault, isIncluded));
             }
             RaiseNotificationsDeferredSoFar();
         }
@@ -420,7 +420,7 @@ sealed class ObservableDictionaryWhereQuery<TKey, TValue>(CollectionObserver col
         var faultList = new FaultList(OwnOperationFault);
         faultList.RemoveKeys(changedFaults);
         foreach (var keyValuePair in newItems)
-            if (changedFaults.Contains(keyValuePair.Key) && observableExpressions.TryGetValue(keyValuePair.Key, out var committed))
+            if (changedFaults.ContainsKeyed(keyValuePair.Key) && observableExpressions.TryGetKeyed(keyValuePair.Key, out var committed))
                 faultList.Check(committed.ObservableExpression, committed.CommittedFault);
         OperationFault = faultList.Fault;
     }

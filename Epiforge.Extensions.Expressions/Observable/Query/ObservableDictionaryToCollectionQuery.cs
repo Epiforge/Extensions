@@ -47,7 +47,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
 
     void AppendElementWithAccess(TKey key, TElement element, IList<TElement> into)
     {
-        positionsByKey.Add(key, keysByPosition.Count);
+        positionsByKey.AddKeyed(key, keysByPosition.Count);
         keysByPosition.Add(key);
         into.Add(element);
     }
@@ -111,16 +111,16 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
             if (released)
                 return;
             var key = observableExpression.Argument.Key;
-            if (!observableExpressions.TryGetValue(key, out var committed) || !ReferenceEquals(committed.ObservableExpression, observableExpression))
+            if (!observableExpressions.TryGetKeyed(key, out var committed) || !ReferenceEquals(committed.ObservableExpression, observableExpression))
                 return;
             var (newFault, newElement) = observableExpression.Evaluation;
             if (committed.CommittedFault is not null && newFault is null)
                 AppendElementWithAccess(key, newElement, elements);
             else if (committed.CommittedFault is null && newFault is not null)
                 RemoveElementWithAccess(key);
-            else if (newFault is null && !elementComparer.Equals(committed.CommittedElement, newElement))
+            else if (newFault is null && !ConsumerKeyedTables.AreEqual(elementComparer, committed.CommittedElement, newElement))
                 ReplaceElementWithAccess(key, newElement);
-            observableExpressions[key] = (observableExpression, newFault, newElement);
+            observableExpressions.SetKeyed(key, (observableExpression, newFault, newElement));
             if (FaultList.ExchangeKeyFault(OwnOperationFault, key, source.KeyComparer, committed.CommittedFault, newFault, out var newOperationFault))
                 OperationFault = newOperationFault;
         }
@@ -144,7 +144,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
                 var (fault, element) = observableExpression.Evaluation;
                 if (!faultList.Check(observableExpression, fault))
                     AppendElementWithAccess(keyValuePair.Key, element, elements);
-                observableExpressions.Add(keyValuePair.Key, (observableExpression, fault, element));
+                observableExpressions.AddKeyed(keyValuePair.Key, (observableExpression, fault, element));
             }
             OperationFault = faultList.Fault;
             InheritOperationFault(sourceFault);
@@ -158,18 +158,18 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
 
     void RemoveElementWithAccess(TKey key)
     {
-        if (!positionsByKey.TryGetValue(key, out var position))
+        if (!positionsByKey.TryGetKeyed(key, out var position))
             return;
-        positionsByKey.Remove(key);
+        positionsByKey.RemoveKeyed(key);
         keysByPosition.RemoveAt(position);
         elements.RemoveAt(position);
         for (int i = position, ii = keysByPosition.Count; i < ii; ++i)
-            positionsByKey[keysByPosition[i]] = i;
+            positionsByKey.SetKeyed(keysByPosition[i], i);
     }
 
     void ReplaceElementWithAccess(TKey key, TElement element)
     {
-        if (positionsByKey.TryGetValue(key, out var position))
+        if (positionsByKey.TryGetKeyed(key, out var position))
             elements[position] = element;
     }
 
@@ -253,7 +253,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
                 var (fault, element) = observableExpression.Evaluation;
                 if (!faultList.Check(observableExpression, fault))
                     AppendElementWithAccess(keyValuePair.Key, element, newElements);
-                observableExpressions.Add(keyValuePair.Key, (observableExpression, fault, element));
+                observableExpressions.AddKeyed(keyValuePair.Key, (observableExpression, fault, element));
             }
             elements.Reset(newElements);
             OperationFault = faultList.Fault;
@@ -263,7 +263,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
             FaultList? faultList = null;
             foreach (var keyValuePair in e.OldItems)
             {
-                if (!observableExpressions.TryGetValue(keyValuePair.Key, out var committed))
+                if (!observableExpressions.TryGetKeyed(keyValuePair.Key, out var committed))
                     continue;
                 if (committed.CommittedFault is not null)
                 {
@@ -273,7 +273,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
                 else
                     RemoveElementWithAccess(keyValuePair.Key);
                 committed.ObservableExpression.PropertyChanged -= ObservableExpressionPropertyChangedHandler;
-                observableExpressions.Remove(keyValuePair.Key);
+                observableExpressions.RemoveKeyed(keyValuePair.Key);
                 DisposeWhileMutating(committed.ObservableExpression);
             }
             foreach (var keyValuePair in e.NewItems)
@@ -288,7 +288,7 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
                 }
                 else
                     AppendElementWithAccess(keyValuePair.Key, element, elements);
-                observableExpressions.Add(keyValuePair.Key, (observableExpression, fault, element));
+                observableExpressions.AddKeyed(keyValuePair.Key, (observableExpression, fault, element));
             }
             if (faultList is not null)
                 OperationFault = faultList.Fault;

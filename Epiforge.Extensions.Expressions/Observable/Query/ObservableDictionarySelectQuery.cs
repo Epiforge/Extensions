@@ -93,7 +93,17 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
             ++nullKeys;
             return;
         }
-        ref var claimants = ref CollectionsMarshal.GetValueRefOrAddDefault(claimantsByProjectedKey, key, out var claimed);
+        scoped ref var claimants = ref Unsafe.NullRef<List<TSourceKey>?>();
+        bool claimed;
+        var noted = HousekeepingFaults.Noted;
+        try
+        {
+            claimants = ref CollectionsMarshal.GetValueRefOrAddDefault(claimantsByProjectedKey, key, out claimed);
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+            throw;
+        }
         if (claimed)
         {
             claimants!.Add(sourceKey);
@@ -104,7 +114,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
             claimants = [sourceKey];
             DiscardSnapshots();
             passedOnResultChange = false;
-            into.Add(key, projection.Value);
+            into.AddKeyed(key, projection.Value);
             if (ReferenceEquals(into, result) && !passedOnResultChange)
                 AnnounceCountOfUnobservedChange();
         }
@@ -182,7 +192,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
             if (released)
                 return;
             var sourceKey = observableExpression.Argument.Key;
-            ref var entry = ref CollectionsMarshal.GetValueRefOrNullRef(observableExpressions, sourceKey);
+            ref var entry = ref observableExpressions.KeyedOrNull(sourceKey);
             if (Unsafe.IsNullRef(ref entry) || !ReferenceEquals(entry.ObservableExpression, observableExpression))
                 return;
             var committed = entry;
@@ -193,11 +203,11 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
             var newKey = newProjection.Key;
             var wasApplied = committed.CommittedFault is null;
             var isApplied = newFault is null;
-            var keyIsUnchanged = committedKey is null ? newKey is null : newKey is not null && EqualityComparer.Equals(committedKey, newKey);
+            var keyIsUnchanged = committedKey is null ? newKey is null : newKey is not null && ConsumerKeyedTables.AreEqual(EqualityComparer, committedKey, newKey);
             var placementIsUnchanged = wasApplied == isApplied && keyIsUnchanged;
             if (placementIsUnchanged)
             {
-                if (isApplied && newKey is not null && !valueEqualityComparer.Equals(committedProjection.Value, newProjection.Value) && IsFirstClaimantWithAccess(newKey, sourceKey))
+                if (isApplied && newKey is not null && !ConsumerKeyedTables.AreEqual(valueEqualityComparer, committedProjection.Value, newProjection.Value) && IsFirstClaimantWithAccess(newKey, sourceKey))
                     SetInResultWithAccess(newKey, newProjection.Value);
             }
             else
@@ -214,7 +224,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
     }
 
     bool IsFirstClaimantWithAccess(TKey key, TSourceKey sourceKey) =>
-        claimantsByProjectedKey.TryGetValue(key, out var claimants) && claimants.Count > 0 && source.KeyComparer.Equals(claimants[0], sourceKey);
+        claimantsByProjectedKey.TryGetKeyed(key, out var claimants) && claimants.Count > 0 && ConsumerKeyedTables.AreEqual(source.KeyComparer, claimants[0], sourceKey);
 
     void ObserveSourceKeyValuePairWithAccess(KeyValuePair<TSourceKey, TSourceValue> sourceKeyValuePair, ObservableDictionary<TKey, TValue> into)
     {
@@ -225,7 +235,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
             ApplyProjectionWithAccess(sourceKeyValuePair.Key, projection, into);
         else
             faultsChanged = true;
-        observableExpressions.Add(sourceKeyValuePair.Key, (observableExpression, fault, projection));
+        observableExpressions.AddKeyed(sourceKeyValuePair.Key, (observableExpression, fault, projection));
     }
 
     private protected override void OnChangeObservationBegan(ObservableDictionaryChangeObservation observation)
@@ -311,35 +321,35 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
             --nullKeys;
             return;
         }
-        if (!claimantsByProjectedKey.TryGetValue(key, out var claimants))
+        if (!claimantsByProjectedKey.TryGetKeyed(key, out var claimants))
             return;
         var sourceKeyComparer = source.KeyComparer;
         var claimantSpan = CollectionsMarshal.AsSpan(claimants);
         var claimantIndex = 0;
-        while (claimantIndex < claimantSpan.Length && !sourceKeyComparer.Equals(claimantSpan[claimantIndex], sourceKey))
+        while (claimantIndex < claimantSpan.Length && !ConsumerKeyedTables.AreEqual(sourceKeyComparer, claimantSpan[claimantIndex], sourceKey))
             ++claimantIndex;
         if (claimantIndex == claimantSpan.Length)
             return;
         claimants.RemoveAt(claimantIndex);
         if (claimants.Count == 0)
         {
-            claimantsByProjectedKey.Remove(key);
+            claimantsByProjectedKey.RemoveKeyed(key);
             DiscardSnapshots();
             passedOnResultChange = false;
-            result.Remove(key);
+            result.RemoveKeyed(key);
             if (!passedOnResultChange)
                 AnnounceCountOfUnobservedChange();
             return;
         }
         --duplicateClaims;
-        if (claimantIndex == 0 && observableExpressions.TryGetValue(claimants[0], out var promoted))
+        if (claimantIndex == 0 && observableExpressions.TryGetKeyed(claimants[0], out var promoted))
             SetInResultWithAccess(key, promoted.CommittedProjection.Value);
     }
 
     void SetInResultWithAccess(TKey key, TValue value)
     {
         DiscardSnapshots();
-        result[key] = value;
+        result.SetKeyed(key, value);
     }
 
     /// <summary>
@@ -474,7 +484,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
                     ObserveSourceKeyValuePairWithAccess(sourceKeyValuePair, newResult);
                 DiscardSnapshots();
                 passedOnResultChange = false;
-                result.Reset(newResult);
+                result.ResetKeyed(newResult);
                 if (!passedOnResultChange)
                     AnnounceCountOfUnobservedChange();
 
@@ -491,7 +501,7 @@ sealed class ObservableDictionarySelectQuery<TKey, TValue, TSourceKey, TSourceVa
                 {
                     if (released)
                         return;
-                    if (!observableExpressions.Remove(keyValuePair.Key!, out var committed))
+                    if (!observableExpressions.RemoveKeyed(keyValuePair.Key!, out var committed))
                         continue;
                     if (committed.CommittedFault is null)
                         RetractProjectionWithAccess(keyValuePair.Key!, committed.CommittedProjection);

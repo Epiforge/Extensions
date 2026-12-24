@@ -552,10 +552,15 @@ abstract class ObservableQuery :
         collectionObserver.TraceLogger;
 
     /// <summary>
-    /// Reports an exception which a handler of an event of the specified handle of this query threw, which the raise caught rather than let it leave the change
+    /// Reports an exception which a handler of an event of the specified handle of this query threw, which the raise caught rather than let it leave the change; where the handler is that of a query reading the handle, that query reports it as what it threw taking a change
     /// </summary>
-    internal void ReportHandlerFault(Exception exception, object? subject, IObservableQuery handle) =>
-        collectionObserver.Report(exception, ObserverFaultKind.ConsumerHandler, subject, handle);
+    internal void ReportHandlerFault(Exception exception, object? subject, IObservableQuery handle)
+    {
+        if (subject is ObservableQuery query && exception is not ThreadInterruptedException)
+            query.ReportTakingFault(exception);
+        else
+            collectionObserver.Report(exception, ObserverFaultKind.ConsumerHandler, subject, handle);
+    }
 
     bool ILockOwner.WaitsPastInterrupts =>
         HasTurn;
@@ -802,6 +807,16 @@ abstract class ObservableQuery :
     }
 
     /// <summary>
+    /// Reports what this query threw as it applied a change of its source to what it holds, by the role noted for it and otherwise as a defect of the library, and yields what the query is to show in its fault until a copy of its source puts it right: what a comparison of the consumer's threw, or that the query is out of step, which is reported as well
+    /// </summary>
+    private protected Exception ReportApplyingFault(Exception exception)
+    {
+        var (kind, _) = HousekeepingFaults.RoleOf(exception, ObserverFaultKind.LibraryDefect);
+        Report(exception, ObserverFaultKind.LibraryDefect);
+        return kind is ObserverFaultKind.ConsumerComparison ? exception : ReportOutOfStep();
+    }
+
+    /// <summary>
     /// Makes and reports what a query out of step with its source shows, warning the observer's logger, and yields it for the query to show in its fault until a copy of its source puts it right
     /// </summary>
     private protected InvalidOperationException ReportOutOfStep()
@@ -845,8 +860,14 @@ abstract class ObservableQuery :
     private protected void Report(Exception exception, ObserverFaultKind otherwise)
     {
         var (kind, subject) = HousekeepingFaults.RoleOf(exception, otherwise);
-        collectionObserver.Report(exception, kind, subject, MakeReportHandle(), true);
+        collectionObserver.Report(exception, kind, subject, ReportedAs.MakeReportHandle(), true);
     }
+
+    /// <summary>
+    /// Gets the query the reports of this one name, which is another only where this one is a part of it which the consumer never made
+    /// </summary>
+    private protected virtual ObservableQuery ReportedAs =>
+        this;
 
     void IHousekeepingReporter.ReportHousekeeping(Exception exception, ObserverFaultKind kind, object? subject) =>
         collectionObserver.Report(exception, kind, subject, MakeReportHandle(), true);
@@ -944,6 +965,12 @@ abstract class ObservableQuery :
     /// Reports what letting go of a handle to this query threw, which a handle's disposal reports rather than throws, as every disposal of the library does (R2-7)
     /// </summary>
     internal void ReportTeardownFault(Exception exception) =>
+        Report(exception, ObserverFaultKind.LibraryDefect);
+
+    /// <summary>
+    /// Reports what this query threw as it took a change of its source or of an observation, by the role noted for it and otherwise as a defect of the library, so that neither the source nor whoever listens to the observation's observer is told of it as its own
+    /// </summary>
+    internal void ReportTakingFault(Exception exception) =>
         Report(exception, ObserverFaultKind.LibraryDefect);
 
     /// <summary>
@@ -1530,7 +1557,7 @@ abstract class ObservableQuery :
                 }
                 catch (Exception ex)
                 {
-                    Report(ex, ObserverFaultKind.LibraryDefect);
+                    (current.Dependent as ObservableQuery ?? this).ReportTakingFault(ex);
                 }
             current = following;
         }

@@ -128,6 +128,14 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
     internal readonly Expression<Func<TElement, TKey>> KeySelector = collectionObserver.Engine.Observable(keySelector);
     internal readonly Expression<Func<TElement, TValue>> ValueSelector = collectionObserver.Engine.Observable(valueSelector);
 
+    /// <summary>
+    /// Gets or sets the query this one is a part of, where the consumer never made this one
+    /// </summary>
+    internal ObservableQuery? PartOf { get; set; }
+
+    private protected override ObservableQuery ReportedAs =>
+        PartOf ?? this;
+
     public override TValue this[TKey key]
     {
         get
@@ -264,34 +272,14 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
     /// <summary>
     /// Keeps claimants by an instance of their key
     /// </summary>
-    void KeepClaimantsWithAccess(TKey key, Claimants claimants)
-    {
-        var noted = HousekeepingFaults.Noted;
-        try
-        {
-            claimantsByKey.Add(key, claimants);
-        }
-        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
-        {
-            throw;
-        }
-    }
+    void KeepClaimantsWithAccess(TKey key, Claimants claimants) =>
+        claimantsByKey.AddKeyed(key, claimants);
 
     /// <summary>
     /// Maps a key the dictionary specified does not hold to a value
     /// </summary>
-    static void Map(ObservableDictionary<TKey, TValue> into, TKey key, TValue value)
-    {
-        var noted = HousekeepingFaults.Noted;
-        try
-        {
-            into.Add(key, value);
-        }
-        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
-        {
-            throw;
-        }
-    }
+    static void Map(ObservableDictionary<TKey, TValue> into, TKey key, TValue value) =>
+        into.AddKeyed(key, value);
 
     void SetWithAccess(TKey key, TValue value)
     {
@@ -309,18 +297,8 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
     /// <summary>
     /// Replaces the instance of a key the dictionary holds along with the value
     /// </summary>
-    void ReplaceKeyWithAccess(TKey published, TKey key, TValue value)
-    {
-        var noted = HousekeepingFaults.Noted;
-        try
-        {
-            dictionary.ReplaceRange([published], [new KeyValuePair<TKey, TValue>(key, value)]);
-        }
-        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
-        {
-            throw;
-        }
-    }
+    void ReplaceKeyWithAccess(TKey published, TKey key, TValue value) =>
+        dictionary.ReplaceRangeKeyed([published], [new KeyValuePair<TKey, TValue>(key, value)]);
 
     void UnmapWithAccess(TKey key)
     {
@@ -735,7 +713,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
         BuildWithAccess(source.BeginRead(sourceSubscription));
         var replacement = new ObservableDictionary<TKey, TValue>(EqualityComparer);
         MapClaimedKeysWithAccess(replacement);
-        dictionary.Reset(replacement);
+        dictionary.ResetKeyed(replacement);
     }
 
     /// <summary>

@@ -26,7 +26,7 @@ sealed class ObservableDictionaryValueForQuery<TKey, TValue>(CollectionObserver 
     }
 
     void Evaluate() =>
-        Evaluation = observableDictionaryQuery.OperationFault is { } fault ? (fault, default!) : observableDictionaryQuery.TryGetValue(Key, out var value) ? (null, value) : NotFoundIsDefault ? (null, default!) : (OwnFault(ExceptionHelper.KeyNotFound), default!);
+        Evaluation = observableDictionaryQuery.OperationFault is { } fault ? (fault, default!) : TryRead(out var value) ? (null, value) : NotFoundIsDefault ? (null, default!) : (OwnFault(ExceptionHelper.KeyNotFound), default!);
 
     void ObservableDictionaryQueryDictionaryChanged(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
@@ -44,9 +44,25 @@ sealed class ObservableDictionaryValueForQuery<TKey, TValue>(CollectionObserver 
             return false;
         var keyComparer = observableDictionaryQuery.KeyComparer;
         for (int i = 0, ii = keyValuePairs.Count; i < ii; ++i)
-            if (keyComparer.Equals(keyValuePairs[i].Key, Key))
+            if (ConsumerKeyedTables.AreEqual(keyComparer, keyValuePairs[i].Key, Key))
                 return true;
         return false;
+    }
+
+    /// <summary>
+    /// Finds the value for this query's key, noting what looking it up throws as the consumer's comparison
+    /// </summary>
+    bool TryRead([MaybeNullWhen(false)] out TValue value)
+    {
+        var noted = HousekeepingFaults.Noted;
+        try
+        {
+            return observableDictionaryQuery.TryGetValue(Key, out value);
+        }
+        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+        {
+            throw;
+        }
     }
 
     void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e) =>

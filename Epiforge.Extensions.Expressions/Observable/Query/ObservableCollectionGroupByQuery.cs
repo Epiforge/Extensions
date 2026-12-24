@@ -85,7 +85,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
     {
         if (released)
             return;
-        if (collectionAndGroupingByKey.TryGetValue(key, out var existing))
+        if (collectionAndGroupingByKey.TryGetKeyed(key, out var existing))
         {
             existing.collection.AddRange(elements);
             return;
@@ -95,7 +95,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
         var grouping = new ObservableGrouping<TKey, TElement>(collectionObserver, key, collectionObserver.GetObservableCollectionQuery(collection, this), this);
         grouping.InheritOwnerFault(OperationFault);
         grouping.Initialize();
-        collectionAndGroupingByKey.Add(key, (collection, grouping));
+        collectionAndGroupingByKey.AddKeyed(key, (collection, grouping));
         groupings.Add(grouping);
     }
 
@@ -104,14 +104,14 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
         if (released)
             return;
         GroupCollection<TElement> collection;
-        if (!collectionAndGroupingByKey.TryGetValue(key, out var collectionAndGrouping))
+        if (!collectionAndGroupingByKey.TryGetKeyed(key, out var collectionAndGrouping))
         {
             collection = collectionObserver.ExpressionObserver.Logger is { } logger ? new(logger) : new();
             var grouping = new ObservableGrouping<TKey, TElement>(collectionObserver, key, collectionObserver.GetObservableCollectionQuery(collection, this), this);
             grouping.InheritOwnerFault(OperationFault);
             grouping.Initialize();
             collectionAndGrouping = (collection, grouping);
-            collectionAndGroupingByKey.Add(key, collectionAndGrouping);
+            collectionAndGroupingByKey.AddKeyed(key, collectionAndGrouping);
             groupings.Add(grouping);
         }
         else
@@ -138,11 +138,11 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
     {
         if (elementsByKeyBeingRebuilt is { } elementsByKey)
         {
-            if (elementsByKey.TryGetValue(key, out var keyElements))
+            if (elementsByKey.TryGetKeyed(key, out var keyElements))
                 keyElements.Add(element);
             else
             {
-                elementsByKey.Add(key, [element]);
+                elementsByKey.AddKeyed(key, [element]);
                 keysInOrderBeingRebuilt?.Add(key);
             }
         }
@@ -155,7 +155,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
 
     void ObservedElementKeys<TElement, TKey>.IOwner.ElementKeyReplaced(TElement element, TKey replaced, TKey key)
     {
-        if (elementsByKeyBeingRebuilt is null && collectionAndGroupingByKey.TryGetValue(key, out var collectionAndGrouping) && StandsOn(collectionAndGrouping.grouping.Key, replaced, key))
+        if (elementsByKeyBeingRebuilt is null && collectionAndGroupingByKey.TryGetKeyed(key, out var collectionAndGrouping) && StandsOn(collectionAndGrouping.grouping.Key, replaced, key))
             StandOnWithAccess(key, collectionAndGrouping);
     }
 
@@ -173,8 +173,8 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
 
     void StandOnWithAccess(TKey key, (GroupCollection<TElement> collection, IObservableGrouping<TKey, TElement> grouping) collectionAndGrouping)
     {
-        collectionAndGroupingByKey.Remove(key);
-        collectionAndGroupingByKey.Add(key, collectionAndGrouping);
+        collectionAndGroupingByKey.RemoveKeyed(key);
+        collectionAndGroupingByKey.AddKeyed(key, collectionAndGrouping);
         ((ObservableGrouping<TKey, TElement>)collectionAndGrouping.grouping).ReplaceKey(key);
     }
 
@@ -319,7 +319,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
                 keysInOrderBeingRebuilt = null;
             }
             foreach (var key in keysInOrder)
-                AddElements(key, elementsByKey[key]);
+                AddElements(key, elementsByKey.GetKeyed(key));
             TakeKeyFaultWithAccess();
             InheritOperationFault(sourceFault);
             observationsHeard = sourceSubscription.Heard?.StopHearingObservations();
@@ -379,7 +379,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
                         keysInOrderBeingRebuilt = null;
                     }
                     foreach (var key in keysInOrder)
-                        AddElements(key, elementsByKey[key]);
+                        AddElements(key, elementsByKey.GetKeyed(key));
                 }
                 else if (e.NewItems is { Count: 1 } newItems)
                     keys.Add((TElement)newItems[0]!);
@@ -453,16 +453,16 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
             elementsByKeyBeingRebuilt = null;
         }
         foreach (var (key, collectionAndGrouping) in collectionAndGroupingByKey.ToList())
-            if (elementsByKey.TryGetValue(key, out var retained))
+            if (elementsByKey.TryGetKeyed(key, out var retained))
                 collectionAndGrouping.collection.Reset(retained);
             else
             {
-                collectionAndGroupingByKey.Remove(key);
+                collectionAndGroupingByKey.RemoveKeyed(key);
                 groupings.Remove(collectionAndGrouping.grouping);
                 ((ObservableGrouping<TKey, TElement>)collectionAndGrouping.grouping).InternalDispose();
             }
         foreach (var (key, keyElements) in elementsByKey)
-            if (!collectionAndGroupingByKey.TryGetValue(key, out var kept))
+            if (!collectionAndGroupingByKey.TryGetKeyed(key, out var kept))
                 AddElements(key, keyElements);
             else if (DirectRemake.KeepsApart<TKey>() && !DirectRemake.IsSameInstance(kept.grouping.Key, key))
                 StandOnWithAccess(key, kept);
@@ -470,13 +470,13 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
 
     void RemoveElement(TElement element, TKey key, bool isOnlyOccurrence)
     {
-        if (collectionAndGroupingByKey.TryGetValue(key, out var collectionAndGrouping))
+        if (collectionAndGroupingByKey.TryGetKeyed(key, out var collectionAndGrouping))
         {
             var collection = collectionAndGrouping.collection;
             collection.RemoveInstance(element, isOnlyOccurrence);
             if (collection.Count == 0)
             {
-                collectionAndGroupingByKey.Remove(key);
+                collectionAndGroupingByKey.RemoveKeyed(key);
                 var grouping = collectionAndGrouping.grouping;
                 groupings.Remove(grouping);
                 ((ObservableGrouping<TKey, TElement>)grouping).InternalDispose();

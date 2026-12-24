@@ -13,7 +13,20 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
         internal static readonly EvaluationComparer Instance = new();
         static readonly bool tellsInstancesApart = OwedInterrupts.Once(static () => DirectRemake.KeepsApart<TResult>());
 
-        public bool Equals((Exception? Fault, TResult Result) x, (Exception? Fault, TResult Result) y) =>
+        public bool Equals((Exception? Fault, TResult Result) x, (Exception? Fault, TResult Result) y)
+        {
+            var noted = HousekeepingFaults.Noted;
+            try
+            {
+                return AreEqual(x, y);
+            }
+            catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.ConsumerComparison, null, noted))
+            {
+                throw;
+            }
+        }
+
+        static bool AreEqual((Exception? Fault, TResult Result) x, (Exception? Fault, TResult Result) y) =>
             EqualityComparer<Exception?>.Default.Equals(x.Fault, y.Fault) && (tellsInstancesApart ? DirectRemake.IsSameInstance(x.Result, y.Result) && (!typeof(TResult).IsValueType || EqualityComparer<TResult>.Default.Equals(x.Result, y.Result)) : !DirectRemake.IsRetiring(x.Result, y.Result) && EqualityComparer<TResult>.Default.Equals(x.Result, y.Result));
 
         public int GetHashCode((Exception? Fault, TResult Result) obj) =>

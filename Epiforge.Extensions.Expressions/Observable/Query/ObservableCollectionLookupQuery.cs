@@ -20,6 +20,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         groupings = [];
         groupingsQuery = this.collectionObserver.ObserveReadOnlyList(groupings);
         groupingByKey = groupingsQuery.ObserveToDictionary(groupingKey, KeyEqualityComparer);
+        ((ObservableCollectionToDictionaryQuery<IObservableGrouping<TKey, TElement>, TKey, IObservableGrouping<TKey, TElement>>)Unscoped(groupingByKey)).PartOf = this;
         keys = new(this, collectionObserver, keySelector, keyEqualityComparer, true);
     }
 
@@ -184,7 +185,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     {
         if (released)
             return;
-        if (collectionAndGroupingByKey.TryGetValue(key, out var existing))
+        if (collectionAndGroupingByKey.TryGetKeyed(key, out var existing))
         {
             existing.collection.AddRange(elements);
             return;
@@ -194,7 +195,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         var grouping = new ObservableGrouping<TKey, TElement>(collectionObserver, key, collectionObserver.GetObservableCollectionQuery(collection, this), this);
         grouping.InheritOwnerFault(OperationFault);
         grouping.Initialize();
-        collectionAndGroupingByKey.Add(key, (collection, grouping));
+        collectionAndGroupingByKey.AddKeyed(key, (collection, grouping));
         groupings.Add(grouping);
     }
 
@@ -203,14 +204,14 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         if (released)
             return;
         GroupCollection<TElement> collection;
-        if (!collectionAndGroupingByKey.TryGetValue(key, out var collectionAndGrouping))
+        if (!collectionAndGroupingByKey.TryGetKeyed(key, out var collectionAndGrouping))
         {
             collection = collectionObserver.ExpressionObserver.Logger is { } logger ? new(logger) : new();
             var grouping = new ObservableGrouping<TKey, TElement>(collectionObserver, key, collectionObserver.GetObservableCollectionQuery(collection, this), this);
             grouping.InheritOwnerFault(OperationFault);
             grouping.Initialize();
             collectionAndGrouping = (collection, grouping);
-            collectionAndGroupingByKey.Add(key, collectionAndGrouping);
+            collectionAndGroupingByKey.AddKeyed(key, collectionAndGrouping);
             groupings.Add(grouping);
         }
         else
@@ -265,11 +266,11 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     {
         if (elementsByKeyBeingRebuilt is { } elementsByKey)
         {
-            if (elementsByKey.TryGetValue(key, out var keyElements))
+            if (elementsByKey.TryGetKeyed(key, out var keyElements))
                 keyElements.Add(element);
             else
             {
-                elementsByKey.Add(key, [element]);
+                elementsByKey.AddKeyed(key, [element]);
                 keysInOrderBeingRebuilt?.Add(key);
             }
         }
@@ -282,7 +283,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
 
     void ObservedElementKeys<TElement, TKey>.IOwner.ElementKeyReplaced(TElement element, TKey replaced, TKey key)
     {
-        if (elementsByKeyBeingRebuilt is null && collectionAndGroupingByKey.TryGetValue(key, out var collectionAndGrouping) && StandsOn(collectionAndGrouping.grouping.Key, replaced, key))
+        if (elementsByKeyBeingRebuilt is null && collectionAndGroupingByKey.TryGetKeyed(key, out var collectionAndGrouping) && StandsOn(collectionAndGrouping.grouping.Key, replaced, key))
             StandOnWithAccess(key, collectionAndGrouping);
     }
 
@@ -297,7 +298,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     /// </summary>
     void ObservedElementKeys<TElement, TKey>.IOwner.LetGoOf(IObservableExpression observation, TKey key, bool observedKey)
     {
-        if (observedKey && key is not null && DirectRemake.HandsOver<TKey>() && collectionAndGroupingByKey.TryGetValue(key, out var collectionAndGrouping) && DirectRemake.IsSameInstance(collectionAndGrouping.grouping.Key, key) && observation is IRelinquishesMade relinquishing && relinquishing.Relinquish(key) is { } kept)
+        if (observedKey && key is not null && DirectRemake.HandsOver<TKey>() && collectionAndGroupingByKey.TryGetKeyed(key, out var collectionAndGrouping) && DirectRemake.IsSameInstance(collectionAndGrouping.grouping.Key, key) && observation is IRelinquishesMade relinquishing && relinquishing.Relinquish(key) is { } kept)
             (keptKeys ??= [])[collectionAndGrouping.grouping] = kept;
         DisposeWhileMutating(observation);
     }
@@ -307,8 +308,8 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         RelinquishedValues? kept = null;
         if (keptKeys is not null && keptKeys.Remove(collectionAndGrouping.grouping, out kept))
             kept.Retire();
-        collectionAndGroupingByKey.Remove(key);
-        collectionAndGroupingByKey.Add(key, collectionAndGrouping);
+        collectionAndGroupingByKey.RemoveKeyed(key);
+        collectionAndGroupingByKey.AddKeyed(key, collectionAndGrouping);
         ((ObservableGrouping<TKey, TElement>)collectionAndGrouping.grouping).ReplaceKey(key);
         if (kept is not null)
             DisposeWhileMutating(kept);
@@ -467,7 +468,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
                 keysInOrderBeingRebuilt = null;
             }
             foreach (var key in keysInOrder)
-                AddElements(key, elementsByKey[key]);
+                AddElements(key, elementsByKey.GetKeyed(key));
             TakeKeyFaultWithAccess();
             InheritOperationFault(sourceFault);
             observationsHeard = sourceSubscription.Heard?.StopHearingObservations();
@@ -527,7 +528,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
                         keysInOrderBeingRebuilt = null;
                     }
                     foreach (var key in keysInOrder)
-                        AddElements(key, elementsByKey[key]);
+                        AddElements(key, elementsByKey.GetKeyed(key));
                 }
                 else if (e.NewItems is { Count: 1 } newItems)
                     keys.Add((TElement)newItems[0]!);
@@ -597,13 +598,13 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         }
         foreach (var (key, collectionAndGrouping) in collectionAndGroupingByKey.ToList())
         {
-            if (!elementsByKey.TryGetValue(key, out var retained))
+            if (!elementsByKey.TryGetKeyed(key, out var retained))
                 retained = [];
             collectionAndGrouping.collection.Reset(retained);
         }
         foreach (var (key, keyElements) in elementsByKey)
         {
-            var isKept = collectionAndGroupingByKey.TryGetValue(key, out var kept);
+            var isKept = collectionAndGroupingByKey.TryGetKeyed(key, out var kept);
             if (!isKept || kept.collection.Count == 0)
                 AddElements(key, keyElements);
             if (isKept && DirectRemake.KeepsApart<TKey>() && !DirectRemake.IsSameInstance(kept.grouping.Key, key))
@@ -619,7 +620,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
 
     void RemoveElement(TElement element, TKey key, bool isOnlyOccurrence)
     {
-        if (collectionAndGroupingByKey.TryGetValue(key, out var collectionAndGrouping))
+        if (collectionAndGroupingByKey.TryGetKeyed(key, out var collectionAndGrouping))
         {
             var collection = collectionAndGrouping.collection;
             collection.RemoveInstance(element, isOnlyOccurrence);
