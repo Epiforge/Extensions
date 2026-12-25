@@ -18,6 +18,12 @@ interface IQueryTurnTaker<TChange>
     void Take(TChange change);
 
     /// <summary>
+    /// Evaluates what the specified change of an element asks for, where that is all taking it could come to, yielding whether it left everything as it was, in which case the change is taken; otherwise the change is to be taken as ever, as what it is made here, which carries on from the evaluation where one was made
+    /// </summary>
+    bool TakesAtOnce(ref TChange change) =>
+        false;
+
+    /// <summary>
     /// Determines whether what taking the specified change throws is thrown into the call which entered it, as it is for the consumer's own call, rather than reported
     /// </summary>
     bool ThrowsToCaller(TChange change);
@@ -129,12 +135,12 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
         Volatile.Read(ref holder) == Environment.CurrentManagedThreadId;
 
     /// <summary>
-    /// Has the specified change taken: at once where the turn is free, after which every change handed meanwhile is taken, or the turn given to a thread waiting for its own, before the turn is let go; otherwise by whoever has the turn, once what is ahead of it has been taken, the calling thread waiting for that where its change is not the first handed since the turn was last free; what taking the consumer's own call throws is thrown once the turn is let go, the first, by the thread which took it, and what taking any other change throws is reported
+    /// Has the specified change taken: at once where the turn is free, after which every change handed meanwhile is taken, or the turn given to a thread waiting for its own, before the turn is let go; otherwise by whoever has the turn, once what is ahead of it has been taken, the calling thread waiting for that where its change is not the first handed since the turn was last free; what taking the consumer's own call throws is thrown once the turn is let go, the first, by the thread which took it, and what taking any other change throws is reported; a change of an element which finds the turn free, and which nothing the calling thread is evaluating or taking led to, is tried at once first (see <see cref="IQueryTurnTaker{TChange}.TakesAtOnce"/>)
     /// </summary>
     /// <remarks>
     /// Where something no catch keeps, as the abort of the thread, leaves the turn while the thread has it, the turn is let go of with whatever is in the inbox left there, to be taken by the next thread to take the turn, and a thread waiting for its change there goes on at the bound
     /// </remarks>
-    internal void Enter(TChange change)
+    internal void Enter(TChange change, bool isOfElement = false)
     {
         using var reports = new ObserverReports(values);
         ExceptionDispatchInfo? thrown = null;
@@ -149,7 +155,8 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
             {
                 generation = 0;
                 loopReportedPast = QueryTurnSeams.GenerationBound;
-                Take(change, line, true, ref thrown);
+                if (!isOfElement || line is not null || !TakesAtOnce(ref change))
+                    Take(change, line, true, ref thrown);
                 givenTo = ReleaseReporting(null, ref thrown);
                 letGo = true;
             }
@@ -372,6 +379,22 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
         finally
         {
             EvaluationLine.EndTake(kept);
+        }
+    }
+
+    /// <summary>
+    /// Has the taker try the specified change at once, reporting what that throws, which only a defect of the library can cause, the change then being taken as ever
+    /// </summary>
+    bool TakesAtOnce(ref TChange change)
+    {
+        try
+        {
+            return taker.TakesAtOnce(ref change);
+        }
+        catch (Exception ex) when (ex is not ThreadAbortException)
+        {
+            taker.ReportUncaught(ex);
+            return false;
         }
     }
 

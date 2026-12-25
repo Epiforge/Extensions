@@ -75,6 +75,10 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     }
 
     const int elementChanged = 0;
+    /// <summary>
+    /// A change of an element evaluated for already as it was tried at once, to be carried on with from that evaluation
+    /// </summary>
+    const int elementEvaluated = 10;
     const int elementReheard = 1;
     const int firstRead = 2;
     /// <summary>
@@ -123,6 +127,10 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     List<TResult>? enumerationSnapshot;
     int enumerationSnapshotPatches;
     bool enumerationSnapshotShared;
+    /// <summary>
+    /// What the evaluation of a change tried at once yielded, and the comparison of it with the result committed where one was made, which the take carrying on from it takes; only touched by the thread which has the turn
+    /// </summary>
+    (TResult Result, Exception? Fault, ExceptionDispatchInfo? Threw, bool IsCompared, bool IsEqual, ExceptionDispatchInfo? ComparingThrew) evaluatedAtOnce;
     /// <summary>
     /// The element the thread which has the turn is evaluating the selector for a change of, so that a change of it which that evaluation causes is taken as one it asked for itself
     /// </summary>
@@ -333,7 +341,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
             changeTaking!.AskedByItself = true;
             return;
         }
-        turn.Enter(new(elementChanged, element, wanted));
+        turn.Enter(new(elementChanged, element, wanted), true);
     }
 
     /// <summary>
@@ -719,6 +727,60 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     void IQueryTurnTaker<TurnChange>.Take(TurnChange change) =>
         TakeKeepingRaiseThrown(takeCore ??= TakeCore, change);
 
+    /// <summary>
+    /// Evaluates the selector for a change of an element where that is all the change can ask for: a lone occurrence of it, a selector which reads nothing but members of its element (see <see cref="ElementListener{TElement, TResult}.IsPlain"/>) and no unit owed an answer; where the unit is left as it was there is nothing to commit, and otherwise the change becomes one which carries on from the evaluation
+    /// </summary>
+    bool IQueryTurnTaker<TurnChange>.TakesAtOnce(ref TurnChange change)
+    {
+        if (released || !listener.IsPlain || owedUnits is { Count: > 0 } || followed is not { } elements || !elements.TryGetValue(change.Target!, out var nodes) || nodes.Count != 1)
+            return false;
+        var projection = nodes[0].Item;
+        if (projection.Node is null)
+            return false;
+        var element = projection.Element;
+        var taking = changeTaking ??= listener.BeginRun();
+        taking.AskedByItself = false;
+        taking.Requested = false;
+        taking.RoundsAskedByItself = 0;
+        var evaluation = default(ElementListener<TElement, TResult>.Change);
+        var result = default(TResult)!;
+        Exception? fault = null;
+        ExceptionDispatchInfo? threw = null;
+        evaluatingElement = element;
+        try
+        {
+            result = listener.EvaluateChange(element, element!, taking, ref evaluation, out fault);
+        }
+        catch (Exception ex) when (ex is not ThreadAbortException)
+        {
+            threw = ExceptionDispatchInfo.Capture(ex);
+        }
+        finally
+        {
+            evaluatingElement = null;
+        }
+        var equal = false;
+        ExceptionDispatchInfo? comparingThrew = null;
+        var isCompared = threw is null && fault is null && !taking.AskedByItself;
+        if (isCompared)
+        {
+            var noted = EvaluationLine.Note(listener, element!, 1);
+            try
+            {
+                equal = IsCommittedResult(element, projection.CommittedResult, result, out comparingThrew);
+            }
+            finally
+            {
+                EvaluationLine.Unnote(noted);
+            }
+            if (equal && (faults is not { Count: > 0 } known || !known.ContainsKey(projection)))
+                return true;
+        }
+        evaluatedAtOnce = (result, fault, threw, isCompared, equal, comparingThrew);
+        change = new(elementEvaluated, projection);
+        return false;
+    }
+
     bool IQueryTurnTaker<TurnChange>.ThrowsToCaller(TurnChange change) =>
         change.Kind is release or firstRead;
 
@@ -790,6 +852,9 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
             case elementChanged:
             case elementReheard:
                 TakeElementChange(change.Target!, change.Wanted);
+                break;
+            case elementEvaluated:
+                TakeUnit((Projection)change.Target!, true);
                 break;
             case sharedChanged:
                 TakeSharedChange(change.Wanted);
@@ -1479,7 +1544,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         }
     }
 
-    void TakeUnit(Projection projection)
+    void TakeUnit(Projection projection, bool isEvaluated = false)
     {
         var taking = changeTaking ??= listener.BeginRun();
         var element = projection.Element;
@@ -1499,15 +1564,29 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
                 return;
             }
             var change = listener.Begin(unit);
-            taking.AskedByItself = false;
-            taking.Requested = false;
-            taking.RoundsAskedByItself = first - 1 + rounds;
+            if (!isEvaluated)
+            {
+                taking.AskedByItself = false;
+                taking.Requested = false;
+                taking.RoundsAskedByItself = first - 1 + rounds;
+            }
             TResult result;
             Exception? fault;
+            var isCompared = false;
+            var equal = false;
+            ExceptionDispatchInfo? comparingThrew = null;
             evaluatingElement = element;
             try
             {
-                result = listener.EvaluateChange(element, unit, taking, ref change, out fault);
+                if (isEvaluated)
+                {
+                    isEvaluated = false;
+                    (result, fault, var threw, isCompared, equal, comparingThrew) = evaluatedAtOnce;
+                    evaluatedAtOnce = default;
+                    threw?.Throw();
+                }
+                else
+                    result = listener.EvaluateChange(element, unit, taking, ref change, out fault);
             }
             catch (Exception ex) when (ex is not ThreadAbortException)
             {
@@ -1545,16 +1624,17 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
                 continue;
             if (change.Apart is { } observed && !neverSettled)
                 (fault, result) = observed.Evaluation;
-            bool equal;
-            ExceptionDispatchInfo? comparingThrew;
-            var noted = EvaluationLine.Note(listener, unit, first + rounds);
-            try
+            if (!isCompared)
             {
-                equal = IsCommittedResult(unit, projection.CommittedResult, result, out comparingThrew);
-            }
-            finally
-            {
-                EvaluationLine.Unnote(noted);
+                var noted = EvaluationLine.Note(listener, unit, first + rounds);
+                try
+                {
+                    equal = IsCommittedResult(unit, projection.CommittedResult, result, out comparingThrew);
+                }
+                finally
+                {
+                    EvaluationLine.Unnote(noted);
+                }
             }
             Commit(projection, result, fault, equal, comparingThrew, ElementListener<TElement, TResult>.HasDecided(taking) ? taking : null, unit);
             SettleOwed(unit);

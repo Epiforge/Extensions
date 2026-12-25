@@ -556,6 +556,10 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     readonly bool[] groupsWithOperandTargets = GroupsWithOperandTargets(evaluator);
     readonly bool hasOperandTargets = Array.IndexOf(GroupsWithOperandTargets(evaluator), true) >= 0;
     bool[]? operandGroupsHeard;
+    /// <summary>
+    /// Whether the lambda reads nothing but members of its element, each of them at every evaluation, holding, sharing, making and following nothing, so that an evaluation for a change of an element leaves nothing for the take to end
+    /// </summary>
+    internal readonly bool IsPlain = !isValueType && HoldableCountOf(evaluator) == 0 && evaluator.RecordCount == 0 && evaluator.LinkCount == 0 && ArgumentRemakes(evaluator) == 0 && !ReachesBeyond(evaluator) && !ReadsWithinAnOperandNotAlwaysEvaluated(evaluator) && Array.IndexOf(GroupsWithOperandTargets(evaluator), true) < 0;
     bool reevaluationPending;
     int released;
     /// <summary>

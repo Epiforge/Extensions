@@ -103,6 +103,10 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     /// </summary>
     const long arrivingMember = long.MinValue;
     const int elementChanged = 0;
+    /// <summary>
+    /// A change of an element evaluated for already as it was tried at once, to be carried on with from that evaluation
+    /// </summary>
+    const int elementEvaluated = 10;
     const int elementReheard = 1;
     const int firstRead = 2;
     /// <summary>
@@ -150,6 +154,10 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     List<TElement>? enumerationSnapshot;
     int enumerationSnapshotPatches;
     bool enumerationSnapshotShared;
+    /// <summary>
+    /// What the evaluation of a change tried at once yielded, which the take carrying on from it takes; only touched by the thread which has the turn
+    /// </summary>
+    (bool Result, Exception? Fault, ExceptionDispatchInfo? Threw) evaluatedAtOnce;
     /// <summary>
     /// The element the thread which has the turn is evaluating the predicate for a change of, so that a change of it which that evaluation causes is taken as one it asked for itself
     /// </summary>
@@ -291,7 +299,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
             changeTaking!.AskedByItself = true;
             return;
         }
-        turn.Enter(new(elementChanged, element, wanted));
+        turn.Enter(new(elementChanged, element, wanted), true);
     }
 
     /// <summary>
@@ -550,6 +558,45 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     void IQueryTurnTaker<TurnChange>.Take(TurnChange change) =>
         TakeKeepingRaiseThrown(takeCore ??= TakeCore, change);
 
+    /// <summary>
+    /// Evaluates the predicate for a change of an element where that is all the change can ask for: a lone occurrence of it, a predicate which reads nothing but members of its element (see <see cref="ElementListener{TElement, TResult}.IsPlain"/>) and no unit owed an answer; where the unit is left as it was there is nothing to commit, and otherwise the change becomes one which carries on from the evaluation
+    /// </summary>
+    bool IQueryTurnTaker<TurnChange>.TakesAtOnce(ref TurnChange change)
+    {
+        if (released || listener is not { IsPlain: true } evaluating || owedUnits is { Count: > 0 } || listenedTo is not { } elements || !elements.TryGetValue(change.Target!, out var nodes) || nodes.Count != 1)
+            return false;
+        var node = nodes[0];
+        if (!IsPlaced(node))
+            return false;
+        var element = node.Item.Element;
+        var taking = changeTaking ??= evaluating.BeginRun();
+        taking.AskedByItself = false;
+        taking.Requested = false;
+        taking.RoundsAskedByItself = 0;
+        var evaluation = default(ElementListener<TElement, bool>.Change);
+        var evaluated = false;
+        Exception? fault = null;
+        ExceptionDispatchInfo? threw = null;
+        evaluatingElement = element;
+        try
+        {
+            evaluated = evaluating.EvaluateChange(element, element!, taking, ref evaluation, out fault);
+        }
+        catch (Exception ex) when (ex is not ThreadAbortException)
+        {
+            threw = ExceptionDispatchInfo.Capture(ex);
+        }
+        finally
+        {
+            evaluatingElement = null;
+        }
+        if (threw is null && fault is null && !taking.AskedByItself && node.Weight == (evaluated ? 1 : 0) && (faults is not { Count: > 0 } known || !known.ContainsKey(node)))
+            return true;
+        evaluatedAtOnce = (evaluated, fault, threw);
+        change = new(elementEvaluated, node);
+        return false;
+    }
+
     bool IQueryTurnTaker<TurnChange>.ThrowsToCaller(TurnChange change) =>
         change.Kind is release or firstRead;
 
@@ -621,6 +668,9 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
             case elementChanged:
             case elementReheard:
                 TakeElementChange(change.Target!, change.Wanted);
+                break;
+            case elementEvaluated:
+                TakeUnit((PrefixWeightedSequenceNode<Place>)change.Target!, true);
                 break;
             case sharedChanged:
                 TakeSharedChange(change.Wanted);
@@ -1246,7 +1296,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
         }
     }
 
-    void TakeUnit(PrefixWeightedSequenceNode<Place> node)
+    void TakeUnit(PrefixWeightedSequenceNode<Place> node, bool isEvaluated = false)
     {
         var evaluating = Listener;
         var taking = changeTaking ??= evaluating.BeginRun();
@@ -1265,15 +1315,26 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
                 return;
             }
             var change = evaluating.Begin(unit);
-            taking.AskedByItself = false;
-            taking.Requested = false;
-            taking.RoundsAskedByItself = first - 1 + rounds;
+            if (!isEvaluated)
+            {
+                taking.AskedByItself = false;
+                taking.Requested = false;
+                taking.RoundsAskedByItself = first - 1 + rounds;
+            }
             bool evaluated;
             Exception? fault;
             evaluatingElement = element;
             try
             {
-                evaluated = evaluating.EvaluateChange(element, unit, taking, ref change, out fault);
+                if (isEvaluated)
+                {
+                    isEvaluated = false;
+                    (evaluated, fault, var threw) = evaluatedAtOnce;
+                    evaluatedAtOnce = default;
+                    threw?.Throw();
+                }
+                else
+                    evaluated = evaluating.EvaluateChange(element, unit, taking, ref change, out fault);
             }
             catch (Exception ex) when (ex is not ThreadAbortException)
             {
