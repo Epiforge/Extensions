@@ -173,15 +173,22 @@ public class MadeValuesBehindEventuallyViews
             if (change != "the view is let go of")
             {
                 gate.Open();
-                Until(() => view.SequenceEqual(made), "the view never came to hold what its source does");
-                Assert.IsFalse(view.Any(element => part(element).Disposals != 0), "a value the view shows was disposed of");
+                Until(() =>
+                {
+                    lock (gate)
+                        return view.SequenceEqual(made);
+                }, "the view never came to hold what its source does");
                 lock (gate)
+                {
+                    Assert.IsFalse(view.Any(element => part(element).Disposals != 0), "a value the view shows was disposed of");
                     CollectionAssert.AreEquivalent(made.Select(part).ToList(), all.Where(each => each.Disposals == 0).ToList(), "a value the view no longer shows was not disposed of");
+                }
             }
             view.Dispose();
             CollectionAssert.AreEquivalent(made.Select(part).ToList(), all.Where(each => each.Disposals == 0).ToList(), "a value the view held was not disposed of once the view was");
         }
-        Assert.AreEqual(string.Empty, Unsettled(all));
+        lock (gate)
+            Assert.AreEqual(string.Empty, Unsettled(all));
         Assert.IsTrue(reports.IsEmpty, reports.FirstOrDefault());
     }
 
@@ -246,6 +253,7 @@ public class MadeValuesBehindEventuallyViews
             }, "the view never came to hold what its source does");
             Until(() => all.Count(each => each.Disposals == 0) == 1, "a value the view no longer shows was not disposed of");
         }
+        Until(() => all.All(each => each.Disposals != 0), "a value was not disposed of once nothing held it");
         Assert.AreEqual(string.Empty, Unsettled(all));
         Assert.IsTrue(reports.IsEmpty, reports.FirstOrDefault());
     }
@@ -423,7 +431,11 @@ public class MadeValuesBehindEventuallyViews
                 items.RemoveAt(0);
                 items[0] = own[3];
                 gate.Open();
-                Until(() => view.SequenceEqual(shown), "the view never came to hold what its source does");
+                Until(() =>
+                {
+                    lock (gate)
+                        return view.SequenceEqual(shown);
+                }, "the view never came to hold what its source does");
                 gate.Close();
                 items.Reset([own[0], own[0]]);
                 items.Clear();
@@ -528,10 +540,15 @@ public class MadeValuesBehindEventuallyViews
                 foreach (var thread in threads)
                     Assert.IsTrue(thread.Join(bound), "a thread never ended");
                 gate.Open();
-                Until(() => view.SequenceEqual(made), "the view never came to hold what its source does");
+                Until(() =>
+                {
+                    lock (gate)
+                        return view.SequenceEqual(made);
+                }, "the view never came to hold what its source does");
                 Assert.IsTrue(reports.IsEmpty, $"seed {seed}: {reports.FirstOrDefault()}");
             }
-            Assert.AreEqual(string.Empty, Unsettled(all), $"seed {seed}");
+            lock (gate)
+                Assert.AreEqual(string.Empty, Unsettled(all), $"seed {seed}");
         }
     }
 }
