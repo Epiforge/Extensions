@@ -348,10 +348,11 @@ public class ObservableRangeCollection<T> :
                 if (index >= 0)
                 {
                     CheckReentrancy();
+                    var removedItem = Items[index];
                     Items.RemoveAt(index);
                     NotifyCountChanged();
                     NotifyIndexerChanged();
-                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, (object?)item, index));
+                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, (object?)removedItem, index));
                 }
             }
             return;

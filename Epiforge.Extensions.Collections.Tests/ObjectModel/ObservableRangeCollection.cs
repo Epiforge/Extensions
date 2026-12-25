@@ -490,4 +490,18 @@ public class ObservableRangeCollection
     [ExpectedException(typeof(ArgumentNullException))]
     public void ResetWithNullCollection() =>
         new ObservableRangeCollection<int>(Enumerable.Range(1, 10)).Reset(null!);
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void RemovingARangeOfEqualItemsAnnouncesTheItemsHeld(bool raiseCollectionChangedEventsForIndividualElements)
+    {
+        var held = new Version(1, 2);
+        var removed = new List<object?>();
+        var rangeObservableCollection = new ObservableRangeCollection<Version>([new(1, 1), held, new(1, 3)], raiseCollectionChangedEventsForIndividualElements);
+        rangeObservableCollection.CollectionChanged += (_, e) => removed.AddRange(e.OldItems!.Cast<object?>());
+        rangeObservableCollection.RemoveRange([new Version(1, 2)]);
+        Assert.AreEqual(1, removed.Count);
+        Assert.AreSame(held, removed[0]);
+    }
 }
