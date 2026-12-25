@@ -48,7 +48,7 @@ class DirectEvaluator
         Shared = [];
     }
 
-    private protected DirectEvaluator(LambdaExpression lambdaExpression, Expression[] fixedSubexpressions, DirectSubscriptionSite[] sites, int deferredGroupCount, int linkCount, Func<Delegate>? settlerFactory, IReadOnlyList<(Expression Expression, bool Disposed)> held, int recapturedCount, int unitPinCount, bool recordCanDrift, SharedSubexpression[] shared, Type? sharedType, int armCount, (int Slot, int Span, int[][] Paths)[] releases, (int Pin, int[][] Paths)[] pinReleases, (int Part, int[][] Paths)[] partReleases, int[] remakeSlots)
+    private protected DirectEvaluator(LambdaExpression lambdaExpression, Expression[] fixedSubexpressions, DirectSubscriptionSite[] sites, int deferredGroupCount, int linkCount, Func<DirectSettler>? settlerFactory, IReadOnlyList<(Expression Expression, bool Disposed)> held, int recapturedCount, int unitPinCount, bool recordCanDrift, SharedSubexpression[] shared, Type? sharedType, int armCount, (int Slot, int Span, int[][] Paths)[] releases, (int Pin, int[][] Paths)[] pinReleases, (int Part, int[][] Paths)[] partReleases, int[] remakeSlots)
     {
         ArmCount = armCount;
         PartReleases = partReleases;
@@ -215,6 +215,17 @@ class DirectEvaluator
     /// </summary>
     internal readonly SharedSubexpression[] Shared;
     internal readonly DirectSubscriptionSite[]? Sites;
+
+    /// <summary>
+    /// The instances the constants of its evaluation hold, which that takes
+    /// </summary>
+    internal object[] Constants { get; init; } = [];
+
+    /// <summary>
+    /// The shape its evaluation was compiled as, which lives for as long as an evaluator of it does; <c>null</c> where its evaluation was not made to be shared
+    /// </summary>
+    internal LambdaShape? Shape { get; init; }
+
     /// <summary>
     /// How many slots the state of an observation has: its held slots, its links and what each is attached to, the marks of its deferred groups, its resolved values and shared subexpressions, and the attachments of the sites which follow a link or belong to a deferred group
     /// </summary>
@@ -309,18 +320,18 @@ class DirectEvaluator
     /// <summary>
     /// Gets what settles the links an evaluation did not reach, compiling it the first time it is needed
     /// </summary>
-    internal Delegate Settler
+    internal DirectSettler Settler
     {
         get
         {
             var current = Volatile.Read(ref settler);
-            if (current is Func<Delegate> factory)
+            if (current is Func<DirectSettler> factory)
             {
                 var compiled = factory();
                 var exchanged = Interlocked.CompareExchange(ref settler, compiled, current);
                 current = ReferenceEquals(exchanged, current) ? compiled : exchanged;
             }
-            return (Delegate)current!;
+            return (DirectSettler)current!;
         }
     }
 }
@@ -331,11 +342,11 @@ class DirectEvaluator
 sealed class DirectEvaluator<TArgument, TResult> :
     DirectEvaluator
 {
-    internal DirectEvaluator(LambdaExpression lambdaExpression, Func<TArgument, object?[], TResult> evaluate, Expression[] fixedSubexpressions, DirectSubscriptionSite[] sites, int deferredGroupCount, int linkCount, Func<Delegate>? settlerFactory, IReadOnlyList<(Expression Expression, bool Disposed)> held, int recapturedCount, int unitPinCount, bool recordCanDrift, SharedSubexpression[] shared, Type? sharedType, int armCount, (int Slot, int Span, int[][] Paths)[] releases, (int Pin, int[][] Paths)[] pinReleases, (int Part, int[][] Paths)[] partReleases, int[] remakeSlots) :
+    internal DirectEvaluator(LambdaExpression lambdaExpression, Func<TArgument, object?[], object[], TResult> evaluate, Expression[] fixedSubexpressions, DirectSubscriptionSite[] sites, int deferredGroupCount, int linkCount, Func<DirectSettler>? settlerFactory, IReadOnlyList<(Expression Expression, bool Disposed)> held, int recapturedCount, int unitPinCount, bool recordCanDrift, SharedSubexpression[] shared, Type? sharedType, int armCount, (int Slot, int Span, int[][] Paths)[] releases, (int Pin, int[][] Paths)[] pinReleases, (int Part, int[][] Paths)[] partReleases, int[] remakeSlots) :
         base(lambdaExpression, fixedSubexpressions, sites, deferredGroupCount, linkCount, settlerFactory, held, recapturedCount, unitPinCount, recordCanDrift, shared, sharedType, armCount, releases, pinReleases, partReleases, remakeSlots) =>
         Evaluate = evaluate;
 
-    internal readonly Func<TArgument, object?[], TResult> Evaluate;
+    internal readonly Func<TArgument, object?[], object[], TResult> Evaluate;
 
     /// <summary>
     /// What decides whether a result differs from the one before it where the consumer of the observations decides that by a comparer of its own, which only a copy made for that consumer has; the evaluator a lambda is compiled to has none, and its observations compare results by default equality

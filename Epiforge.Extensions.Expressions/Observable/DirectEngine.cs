@@ -13,6 +13,7 @@ sealed class DirectEngine
         this.observer = observer;
         Values = new(observer);
         IsThreadSafe = observer.IsThreadSafe;
+        keptShapes = new(observer.CompiledLambdasKept);
         DirectSubscriptions = new(IsThreadSafe);
         SourceNotifications = new(IsThreadSafe);
         ObservesElementsDirectly = observer.ObservesElementsDirectly;
@@ -27,6 +28,7 @@ sealed class DirectEngine
     internal DirectEngine(IExpressionObserver policy)
     {
         Values = new(null);
+        keptShapes = new(0);
         DirectSubscriptions = new(policy.IsThreadSafe);
         SourceNotifications = new(policy.IsThreadSafe);
         TraceLogger = policy.Logger.Guarded();
@@ -36,6 +38,8 @@ sealed class DirectEngine
     readonly ConditionalWeakTable<LambdaExpression, DirectEvaluator> compiledOptimizedLambdas = [];
     ConcurrentDictionary<Expression, Delegate>? compiledTransforms;
     DirectSubscriptionAnalyzer? directSubscriptionAnalyzer;
+    readonly LambdaShape.Cache evaluationShapes = new();
+    readonly LambdaShape.Kept keptShapes;
     ConcurrentDictionary<Expression, LambdaExpression>? stableKeySelectors;
 
     internal readonly DirectSubscriptionRegistry DirectSubscriptions;
@@ -170,7 +174,7 @@ sealed class DirectEngine
             for (var i = 0; i < sites.Length; ++i)
                 if (sites[i].IsOfContents && sites[i].Link < 0 && sites[i].Source is { } source && RemakeBitsOf(plan.Held, remakeSlots, source) is var bits && bits != 0)
                     sites[i] = sites[i] with { RemakeBits = bits };
-        Func<Delegate>? settlerFactory = null;
+        Func<DirectSettler>? settlerFactory = null;
         if (plan.Links.Count > 0)
         {
             var linkGroups = new int[plan.Links.Count];
@@ -179,7 +183,11 @@ sealed class DirectEngine
                 if (sites[i].Link is var link && link >= 0 && linkGroups[link] < 0)
                     linkGroups[link] = sites[i].DeferredGroup;
             var settling = rewriter.Settling(observedBody, linkGroups);
-            settlerFactory = () => CompileEvaluation<TArgument, object?>(settling(), parameter, state);
+            settlerFactory = () =>
+            {
+                var (settle, settledConstants, settledShape) = CompileEvaluation<TArgument, object?>(settling(), parameter, state);
+                return new DirectSettler<TArgument>(settle, settledConstants, settledShape);
+            };
         }
         var ownValueCount = fixedSubexpressions.Count;
         for (var i = 0; i < shared.Length; ++i)
@@ -191,7 +199,8 @@ sealed class DirectEngine
             LinkEqualReads(fixedSubexpressions, ownValueCount, shared, valueOffset, rewriter.OwnEqualReads);
         for (var i = 0; i < shared.Length; ++i)
             shared[i].Slot = valueOffset + fixedSubexpressions.Count + 2 * i;
-        var compiled = new DirectEvaluator<TArgument, TResult>(lambdaExpression, CompileEvaluation<TArgument, TResult>(body, parameter, state), [.. fixedSubexpressions], sites, plan.DeferredGroups.Count, plan.Links.Count, settlerFactory, plan.Held, plan.Recaptured.Count, unitPins.Count, !AreSettled(unitPins), shared, sharing?.ResultType, armCount, releases, pinReleases, partReleases, remakeSlots) { IgnoredSlots = IgnoredSlotsOf(plan), KeepsFieldsOfItsTargets = !AreSettled([.. plan.Recaptured.Where(read => read.Member is FieldInfo)]) };
+        var (evaluate, constants, shape) = CompileEvaluation<TArgument, TResult>(body, parameter, state);
+        var compiled = new DirectEvaluator<TArgument, TResult>(lambdaExpression, evaluate, [.. fixedSubexpressions], sites, plan.DeferredGroups.Count, plan.Links.Count, settlerFactory, plan.Held, plan.Recaptured.Count, unitPins.Count, !AreSettled(unitPins), shared, sharing?.ResultType, armCount, releases, pinReleases, partReleases, remakeSlots) { Constants = constants, Shape = shape, IgnoredSlots = IgnoredSlotsOf(plan), KeepsFieldsOfItsTargets = !AreSettled([.. plan.Recaptured.Where(read => read.Member is FieldInfo)]) };
         return compiled;
     }
 
@@ -343,15 +352,18 @@ sealed class DirectEngine
     }
 
     /// <summary>
-    /// Compiles the evaluation of a direct observation into a delegate which takes the observation's state as its second parameter: where the runtime can generate code, by compiling it; otherwise into closures, or, for what closures do not cover, into an interpreted delegate, two parameters being the most a runtime without dynamic code can give one without emitting a thunk
+    /// Compiles the evaluation of a direct observation into a delegate which takes the observation's state as its second parameter and the instances its constants held as its third: where the runtime can generate code, by compiling it once for all alike; otherwise into closures, or, for what closures do not cover, into an interpreted delegate, two parameters being the most a runtime without dynamic code can give one without emitting a thunk
     /// </summary>
-    static Func<TArgument, object?[], TResult> CompileEvaluation<TArgument, TResult>(Expression body, ParameterExpression argument, ParameterExpression state)
+    (Func<TArgument, object?[], object[], TResult> Evaluate, object[] Constants, LambdaShape? Shape) CompileEvaluation<TArgument, TResult>(Expression body, ParameterExpression argument, ParameterExpression state)
     {
 #if IS_NET_8_0_OR_GREATER
         if (!RuntimeFeature.IsDynamicCodeSupported && ClosureCompiler.TryCompile(body, [argument, state]) is { } closures)
-            return (evaluatedArgument, evaluatedState) => (TResult)closures.Invoke(evaluatedArgument, evaluatedState)!;
+            return ((evaluatedArgument, evaluatedState, _) => (TResult)closures.Invoke(evaluatedArgument, evaluatedState)!, [], null);
 #endif
-        return Expression.Lambda<Func<TArgument, object?[], TResult>>(body, argument, state).Compile();
+        if (RuntimeFeature.IsDynamicCodeSupported)
+            return LambdaShape.Compile<TArgument, TResult>(evaluationShapes, keptShapes, body, argument, state);
+        var interpreted = Expression.Lambda<Func<TArgument, object?[], TResult>>(body, argument, state).Compile();
+        return ((evaluatedArgument, evaluatedState, _) => interpreted(evaluatedArgument, evaluatedState), [], null);
     }
 
     static DirectSubscriptionSite Site(DirectSubscription subscription, Expression body, ParameterExpression parameter, List<Expression> fixedSubexpressions, int valueOffset, IReadOnlyList<Expression> links, SharedSubexpression.OwnEqualReads? ownEqualReads = null)

@@ -5,7 +5,9 @@ namespace Epiforge.Extensions.Expressions.Observable;
 /// </summary>
 static class MadeInstance
 {
-    static readonly ConcurrentDictionary<Type, (Func<object, object, bool> HoldSame, Func<object, int> HashCode)> structures = new();
+    static readonly ConditionalWeakTable<Type, StrongBox<(Func<object, object, bool> HoldSame, Func<object, int> HashCode)>> structures = [];
+    static readonly MethodInfo doubleBitsMethod = typeof(BitConverter).GetMethod(nameof(BitConverter.DoubleToInt64Bits), [typeof(double)])!;
+    static readonly MethodInfo floatBitsMethod = typeof(BitConverter).GetMethod(nameof(BitConverter.SingleToInt32Bits), [typeof(float)])!;
 
     /// <summary>
     /// Determines whether two values are the very same instance, or copies of one structure which could be disposed of: structures of one type each field of which holds the very reference, or the same value, the other's does, whatever their own equality says, unless the runtime may leave fields of theirs unseen, where that equality has to find them equal too
@@ -72,8 +74,14 @@ static class MadeInstance
     internal static int HashCodeOf(object value) =>
         IsStructure(value) ? Of(value.GetType()).HashCode(value) : RuntimeHelpers.GetHashCode(value);
 
+    /// <summary>
+    /// Gets a hash code agreeing with <see cref="IsCopy"/>
+    /// </summary>
+    internal static int StructureHashCode(object value) =>
+        Of(value.GetType()).HashCode(value);
+
     static (Func<object, object, bool> HoldSame, Func<object, int> HashCode) Of(Type type) =>
-        structures.GetOrAdd(type, Make);
+        structures.GetValue(type, static type => new(Make(type))).Value;
 
     static (Func<object, object, bool> HoldSame, Func<object, int> HashCode) Make(Type type)
     {
@@ -91,12 +99,10 @@ static class MadeInstance
             TypeCode.Boolean => typeof(bool).GetMethod(nameof(Equals), [typeof(bool)])!,
             TypeCode.Byte => typeof(byte).GetMethod(nameof(Equals), [typeof(byte)])!,
             TypeCode.Char => typeof(char).GetMethod(nameof(Equals), [typeof(char)])!,
-            TypeCode.Double => typeof(double).GetMethod(nameof(Equals), [typeof(double)])!,
             TypeCode.Int16 => typeof(short).GetMethod(nameof(Equals), [typeof(short)])!,
             TypeCode.Int32 => typeof(int).GetMethod(nameof(Equals), [typeof(int)])!,
             TypeCode.Int64 => typeof(long).GetMethod(nameof(Equals), [typeof(long)])!,
             TypeCode.SByte => typeof(sbyte).GetMethod(nameof(Equals), [typeof(sbyte)])!,
-            TypeCode.Single => typeof(float).GetMethod(nameof(Equals), [typeof(float)])!,
             TypeCode.UInt16 => typeof(ushort).GetMethod(nameof(Equals), [typeof(ushort)])!,
             TypeCode.UInt32 => typeof(uint).GetMethod(nameof(Equals), [typeof(uint)])!,
             TypeCode.UInt64 => typeof(ulong).GetMethod(nameof(Equals), [typeof(ulong)])!,
@@ -111,6 +117,10 @@ static class MadeInstance
             return Expression.ReferenceEqual(x, y);
         if (type.IsEnum)
             return HoldSame(Expression.Convert(x, type.GetEnumUnderlyingType()), Expression.Convert(y, type.GetEnumUnderlyingType()));
+        if (type == typeof(double))
+            return Expression.Equal(Expression.Call(doubleBitsMethod, x), Expression.Call(doubleBitsMethod, y));
+        if (type == typeof(float))
+            return Expression.Equal(Expression.Call(floatBitsMethod, x), Expression.Call(floatBitsMethod, y));
         if (type.IsPrimitive)
             return Expression.Call(x, EqualsOf(type), y);
         if (Nullable.GetUnderlyingType(type) is not null)

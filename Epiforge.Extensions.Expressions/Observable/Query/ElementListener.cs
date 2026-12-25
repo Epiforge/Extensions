@@ -1865,7 +1865,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             try
             {
                 fault = null;
-                result = evaluator.Evaluate(element, state);
+                result = evaluator.Evaluate(element, state, evaluator.Constants);
             }
             catch (Exception ex)
             {

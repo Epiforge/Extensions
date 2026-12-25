@@ -19,7 +19,7 @@ sealed class ComparingDirectObservableExpression<TArgument, TResult> :
         try
         {
             MarkRemakes();
-            var value = evaluator.Evaluate(argument, state);
+            var value = evaluator.Evaluate(argument, state, evaluator.Constants);
             TakeCompared(value, evaluator.ResultComparer!);
             observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{Expression} evaluated directly: {Value}", Expression, value);
         }

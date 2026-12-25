@@ -334,6 +334,7 @@ public class ExpressionObserver :
     {
         ArgumentNullException.ThrowIfNull(options);
         BlockOnAsyncDisposal = options.BlockOnAsyncDisposal;
+        CompiledLambdasKept = options.CompiledLambdasKept;
         ConstantExpressionsListenForCollectionChanged = options.ConstantExpressionsListenForCollectionChanged;
         ConstantExpressionsListenForDictionaryChanged = options.ConstantExpressionsListenForDictionaryChanged;
         DisposeConstructedObjects = options.DisposeConstructedObjects;
@@ -467,6 +468,11 @@ public class ExpressionObserver :
             return count;
         }
     }
+
+    /// <summary>
+    /// Gets how many compiled lambdas the expression observer keeps for reuse when nothing observes them any longer; the default is <c>512</c>
+    /// </summary>
+    public int CompiledLambdasKept { get; }
 
     /// <inheritdoc/>
     public bool ConstantExpressionsListenForCollectionChanged { get; }

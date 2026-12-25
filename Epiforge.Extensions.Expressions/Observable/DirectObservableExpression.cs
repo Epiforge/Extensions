@@ -663,7 +663,7 @@ class DirectObservableExpression<TArgument, TResult> :
         try
         {
             MarkRemakes();
-            var value = evaluator.Evaluate(argument, state);
+            var value = evaluator.Evaluate(argument, state, evaluator.Constants);
             if (!IsCurrentResult(value))
                 Evaluation = (null, Box(value));
             observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{Expression} evaluated directly: {Value}", Expression, value);
@@ -1050,7 +1050,7 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
                 Array.Clear(state, evaluator.ReachedOffset, evaluator.DeferredGroupCount);
                 MarkRemakes();
                 enclosing = EvaluatingFor.Begin(state, this);
-                var value = evaluator.Evaluate(argument, state);
+                var value = evaluator.Evaluate(argument, state, evaluator.Constants);
                 EvaluatingFor.End(state, enclosing);
                 SettleUnreachedLinks();
                 var again = FollowsAnotherLink(AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared(), ref moves);
@@ -1095,7 +1095,7 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
                 Array.Clear(state, evaluator.ReachedOffset, evaluator.DeferredGroupCount);
                 MarkRemakes();
                 enclosing = EvaluatingFor.Begin(state, this);
-                var value = evaluator.Evaluate(argument, state);
+                var value = evaluator.Evaluate(argument, state, evaluator.Constants);
                 EvaluatingFor.End(state, enclosing);
                 SettleUnreachedLinks();
                 var again = FollowsAnotherLink(AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared(), ref moves);
@@ -1315,7 +1315,7 @@ class LinkingDirectObservableExpression<TArgument, TResult> :
             if (ReferenceEquals(state[linkOffset + i], Unresolved))
             {
                 if (IsAnyToSettle(i))
-                    ((Func<TArgument, object?[], object?>)evaluator.Settler)(argument, state);
+                    ((DirectSettler<TArgument>)evaluator.Settler).Settle(argument, state);
                 for (var j = i; j < links; ++j)
                     if (ReferenceEquals(state[linkOffset + j], Unresolved))
                         state[linkOffset + j] = Volatile.Read(ref state[evaluator.AttachedLinkOffset + j]);

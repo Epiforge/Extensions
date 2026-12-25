@@ -38,6 +38,24 @@ public class ExpressionObserverOptions
     public bool BlockOnAsyncDisposal { get; set; } = false;
 
     /// <summary>
+    /// Gets/sets how many compiled lambdas the expression observer keeps for reuse when nothing observes them any longer; the default is <c>512</c>
+    /// </summary>
+    /// <remarks>
+    /// Lambdas which differ only in the objects they captured are compiled once and share the result. So a line of code which makes a query takes no more room however often it runs, and keeping the result saves compiling it again the next time. Each one kept usually holds a few kilobytes, and more the longer the lambda is. Raise this if your app uses more different lambdas than this, and set it to zero to keep only those in use. A lambda which holds a quoted one or captures more than 64 objects is compiled each time, and one which refers to a type which can be unloaded is never kept
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The number is negative</exception>
+    public int CompiledLambdasKept
+    {
+        get;
+        set
+        {
+            if (value < 0)
+                throw new ArgumentOutOfRangeException(nameof(value), value, "the number of compiled lambdas kept cannot be negative");
+            field = value;
+        }
+    } = 512;
+
+    /// <summary>
     /// Gets/sets whether the expression observer will subscribe to <see cref="INotifyCollectionChanged.CollectionChanged" /> events of constant expression values when present and cause re-evaluations when they occur; the default is <c>true</c>
     /// </summary>
     public bool ConstantExpressionsListenForCollectionChanged { get; set; } = true;

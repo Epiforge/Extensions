@@ -158,14 +158,38 @@ public class FirstReadsOfArms
     }
 
     /// <summary>
-    /// A constant whose hash code, which the graph asks for to look its node up, throws while it is told to
+    /// A property of its own whose hash code, which the graph asks for as it builds a node reading it, throws while it is told to
     /// </summary>
-    public sealed class Moody
+    public sealed class Moody :
+        PropertyInfo
     {
+        static readonly PropertyInfo zero = typeof(Moody).GetProperty(nameof(Zero))!;
+
         int refused;
+
+        public override PropertyAttributes Attributes =>
+            zero.Attributes;
+
+        public override bool CanRead =>
+            true;
+
+        public override bool CanWrite =>
+            false;
+
+        public override Type? DeclaringType =>
+            zero.DeclaringType;
+
+        public override string Name =>
+            zero.Name;
+
+        public override Type PropertyType =>
+            zero.PropertyType;
 
         public int Refused =>
             Volatile.Read(ref refused);
+
+        public override Type? ReflectedType =>
+            zero.ReflectedType;
 
         public Exception? Throws { get; set; }
 
@@ -175,6 +199,18 @@ public class FirstReadsOfArms
         public override bool Equals(object? obj) =>
             ReferenceEquals(this, obj);
 
+        public override MethodInfo[] GetAccessors(bool nonPublic) =>
+            zero.GetAccessors(nonPublic);
+
+        public override object[] GetCustomAttributes(bool inherit) =>
+            zero.GetCustomAttributes(inherit);
+
+        public override object[] GetCustomAttributes(Type attributeType, bool inherit) =>
+            zero.GetCustomAttributes(attributeType, inherit);
+
+        public override MethodInfo? GetGetMethod(bool nonPublic) =>
+            zero.GetGetMethod(nonPublic);
+
         public override int GetHashCode()
         {
             if (Throws is not { } throws)
@@ -182,6 +218,21 @@ public class FirstReadsOfArms
             Interlocked.Increment(ref refused);
             throw throws;
         }
+
+        public override ParameterInfo[] GetIndexParameters() =>
+            zero.GetIndexParameters();
+
+        public override MethodInfo? GetSetMethod(bool nonPublic) =>
+            zero.GetSetMethod(nonPublic);
+
+        public override object? GetValue(object? obj, BindingFlags invokeAttr, Binder? binder, object?[]? index, CultureInfo? culture) =>
+            zero.GetValue(obj, invokeAttr, binder, index, culture);
+
+        public override bool IsDefined(Type attributeType, bool inherit) =>
+            zero.IsDefined(attributeType, inherit);
+
+        public override void SetValue(object? obj, object? value, BindingFlags invokeAttr, Binder? binder, object?[]? index, CultureInfo? culture) =>
+            zero.SetValue(obj, value, invokeAttr, binder, index, culture);
     }
 
     public sealed class MoodyException :
@@ -619,7 +670,7 @@ public class FirstReadsOfArms
         var parameter = Expression.Parameter(typeof(Subject));
         var flag = Expression.Property(parameter, nameof(Subject.Flag));
         var faulting = Expression.Property(parameter, nameof(Subject.Faulting));
-        var arm = Expression.Add(Expression.Property(Expression.Constant(source), nameof(Source.Slow)), Expression.Property(Expression.Constant(moody), nameof(Moody.Zero)));
+        var arm = Expression.Add(Expression.Property(Expression.Constant(source), nameof(Source.Slow)), Expression.Property(Expression.Constant(moody), moody));
         var zero = Expression.Constant(0);
         Expression body = kind switch
         {

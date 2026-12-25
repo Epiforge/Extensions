@@ -126,7 +126,7 @@ public sealed class ExpressionEqualityComparer :
                 AddHash(ref hashCode, conditional.IfFalse);
                 break;
             case ConstantExpression constant:
-                hashCode.Add(constant.Value is not { } value ? 0 : ExpressionDiagramGenerator.IsConstantSubstitutedForArgument(constant) ? RuntimeHelpers.GetHashCode(value) : value.GetHashCode());
+                hashCode.Add(constant.Value is not { } value ? 0 : ExpressionDiagramGenerator.IsConstantSubstitutedForArgument(constant) ? RuntimeHelpers.GetHashCode(value) : ConstantIdentity.Of(constant)!.GetHashCode());
                 break;
             case DebugInfoExpression debugInfo:
                 hashCode.Add(debugInfo.Document.DocumentType);

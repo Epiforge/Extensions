@@ -31,6 +31,8 @@ static class ExpressionDiagramGenerator
         /// </summary>
         List<(ParameterExpression? parameter, (int set, int index)? position)>? replaced;
 
+        internal CapturedConstants? Captured { get; init; }
+
         /// <summary>
         /// Gives the parameters a node declares their places, until <see cref="Leave"/> is called once everything within the node has been diagrammed
         /// </summary>
@@ -191,13 +193,19 @@ static class ExpressionDiagramGenerator
     /// <remarks>
     /// What is yet to be diagrammed is kept in a list rather than on the thread's stack, so that no tree is too long or too deeply nested to be diagrammed
     /// </remarks>
-    public static IReadOnlyList<object?> GenerateDiagram(Expression? node)
+    public static IReadOnlyList<object?> GenerateDiagram(Expression? node) =>
+        GenerateDiagram(node, null);
+
+    /// <summary>
+    /// Generates a diagram which, given somewhere to put them, has the place of each constant holding an instance instead of the instance
+    /// </summary>
+    internal static object?[] GenerateDiagram(Expression? node, CapturedConstants? captured)
     {
         var diagram = scratch ??= [];
         diagram.Clear();
         var parts = scratchParts ??= [];
         parts.Clear();
-        var iterationState = new IterationState();
+        var iterationState = new IterationState { Captured = captured };
         parts.Add(node);
         while (parts.Count > 0)
         {
@@ -244,6 +252,11 @@ static class ExpressionDiagramGenerator
                 AddParts(switchCase.TestValues, diagram, parts);
                 break;
             case CatchBlock handler:
+                if (handler.Variable is { } caught)
+                {
+                    iterationState.Declare([caught]);
+                    parts.Add(endOfDeclaration);
+                }
                 diagram.Add(handler.Test);
                 parts.Add(handler.Body);
                 parts.Add(handler.Variable);
@@ -307,8 +320,8 @@ static class ExpressionDiagramGenerator
             case ConstantExpression constant:
                 if (constantsSubstitutedForArguments.TryGetValue(constant, out _))
                     diagram.Add(new ObservedArgument(constant.Value));
-                else
-                    diagram.Add(constant.Value);
+                else if (iterationState.Captured is not { } captured || !captured.Record(constant, diagram))
+                    diagram.Add(ConstantIdentity.Of(constant));
                 break;
             case DebugInfoExpression debugInfo:
                 diagram.Add(debugInfo.Document.DocumentType);
