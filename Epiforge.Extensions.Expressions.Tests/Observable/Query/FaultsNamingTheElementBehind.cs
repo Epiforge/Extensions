@@ -104,7 +104,9 @@ public class FaultsNamingTheElementBehind
         Build(100, kind, observesElementsDirectly);
         var (few, _, _) = Build(2000, kind, observesElementsDirectly);
         var (many, faulted, holders) = Build(8000, kind, observesElementsDirectly);
-        CollectionAssert.AreEqual(holders.Skip(kind == "max" ? 1 : 0).ToArray(), faulted.ToArray());
+        var expected = holders.Skip(kind == "max" ? 1 : 0).ToArray();
+        var wrong = Enumerable.Range(0, Math.Min(expected.Length, faulted.Count)).Where(i => !ReferenceEquals(expected[i], faulted[i])).ToArray();
+        CollectionAssert.AreEqual(expected, faulted.ToArray(), $"{wrong.Length} wrong names, the first at {string.Join(", ", wrong.Take(20).Select(i => $"{i}: {(faulted[i] is Unfit unfit ? $"value {unfit.Number}" : faulted[i])}"))}");
         Assert.IsTrue(many < few * 6, $"{few} bytes for 2,000 elements became {many} for 8,000");
     }
 
