@@ -15,10 +15,10 @@ sealed class DirectSlotFault(Exception exception)
     internal readonly ExceptionDispatchInfo Info = ExceptionDispatchInfo.Capture(exception);
 
     /// <summary>
-    /// Yields what a slot whose resolution threw is to hold: the fault, or, where the resolution was interrupted, nothing, so that the next evaluation to reach the slot resolves it
+    /// Yields what a slot whose resolution threw is to hold
     /// </summary>
     internal static object Of(Exception exception) =>
-        exception is ThreadInterruptedException ? DirectObservableExpression.Unresolved : new DirectSlotFault(exception);
+        new DirectSlotFault(exception);
 }
 
 abstract class DirectObservableExpression(ExpressionObserver observer, Type type, bool hasSoleDependent) :
@@ -371,7 +371,6 @@ class DirectObservableExpression<TArgument, TResult> :
         get
         {
             using var unrefused = StackRoom.RefuseNothing();
-            observer.Owed.TryAgainToRead();
             ObserverReports.Reads(observer.Engine.Values);
             return Evaluation;
         }
@@ -382,7 +381,6 @@ class DirectObservableExpression<TArgument, TResult> :
         get
         {
             using var unrefused = StackRoom.RefuseNothing();
-            observer.Owed.TryAgainToRead();
             ObserverReports.Reads(observer.Engine.Values);
             var (fault, result) = Decode(Volatile.Read(ref announcedState));
             return (fault, (TResult)result!);
@@ -397,30 +395,14 @@ class DirectObservableExpression<TArgument, TResult> :
 
     public event PropertyChangedEventHandler? PropertyChanged
     {
-        add
-        {
-            observer.Owed.TryAgainToRead();
-            EventHandlers.AddToLoneOrSeveral(ref propertyChanged, value);
-        }
-        remove
-        {
-            observer.Owed.TryAgainToRead();
-            EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanged, value);
-        }
+        add => EventHandlers.AddToLoneOrSeveral(ref propertyChanged, value);
+        remove => EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanged, value);
     }
 
     public event PropertyChangingEventHandler? PropertyChanging
     {
-        add
-        {
-            observer.Owed.TryAgainToRead();
-            EventHandlers.AddToLoneOrSeveral(ref propertyChanging, value);
-        }
-        remove
-        {
-            observer.Owed.TryAgainToRead();
-            EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanging, value);
-        }
+        add => EventHandlers.AddToLoneOrSeveral(ref propertyChanging, value);
+        remove => EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanging, value);
     }
 
     internal override void GatherRefused(RefusedRecords gathered)
@@ -776,7 +758,7 @@ class DirectObservableExpression<TArgument, TResult> :
 
     void IHandlerFaultReporter.ReportHandlerFault(Exception exception, Delegate handler)
     {
-        if (handler.Target is Query.ObservableQuery query && exception is not ThreadInterruptedException)
+        if (handler.Target is Query.ObservableQuery query)
             query.ReportTakingFault(exception);
         else
             observer.Report(exception, ObserverFaultKind.ConsumerHandler, handler.Target, this);
@@ -1042,7 +1024,7 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
         var moves = 0;
         var owed = false;
         var repeats = 0;
-        var interrupted = default(EvaluatingFor.Frame);
+        var enclosing = default(EvaluatingFor.Frame);
         while (true)
         {
             if (IdentityFaulted)
@@ -1053,9 +1035,9 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
                 MarkLinksUnreached();
                 Array.Clear(state, evaluator.ReachedOffset, evaluator.DeferredGroupCount);
                 MarkRemakes();
-                interrupted = EvaluatingFor.Begin(state, this);
+                enclosing = EvaluatingFor.Begin(state, this);
                 var value = evaluator.Evaluate(argument, state);
-                EvaluatingFor.End(state, interrupted);
+                EvaluatingFor.End(state, enclosing);
                 SettleUnreachedLinks();
                 var again = FollowsAnotherLink(AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared(), ref moves);
                 if (again)
@@ -1067,12 +1049,10 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
             }
             catch (Exception ex)
             {
-                var isInterrupt = OwedInterrupts.Owe(ex);
-                EvaluatingFor.End(state, interrupted);
-                if (!isInterrupt)
-                    SettleUnreachedLinks();
+                EvaluatingFor.End(state, enclosing);
+                SettleUnreachedLinks();
                 var again = FollowsAnotherLink(AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared(), ref moves);
-                if (again && !isInterrupt)
+                if (again)
                     continue;
                 Evaluation = (ex, defaultResult);
                 observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, ex, "{Expression} faulted: {Fault}", Expression, ex);
@@ -1089,7 +1069,7 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
         var moves = 0;
         var owed = false;
         var repeats = 0;
-        var interrupted = default(EvaluatingFor.Frame);
+        var enclosing = default(EvaluatingFor.Frame);
         while (true)
         {
             if (IdentityFaulted)
@@ -1100,9 +1080,9 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
                 MarkLinksUnreached();
                 Array.Clear(state, evaluator.ReachedOffset, evaluator.DeferredGroupCount);
                 MarkRemakes();
-                interrupted = EvaluatingFor.Begin(state, this);
+                enclosing = EvaluatingFor.Begin(state, this);
                 var value = evaluator.Evaluate(argument, state);
-                EvaluatingFor.End(state, interrupted);
+                EvaluatingFor.End(state, enclosing);
                 SettleUnreachedLinks();
                 var again = FollowsAnotherLink(AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared(), ref moves);
                 if (again)
@@ -1113,12 +1093,10 @@ class DeferringDirectObservableExpression<TArgument, TResult> :
             }
             catch (Exception ex)
             {
-                var isInterrupt = OwedInterrupts.Owe(ex);
-                EvaluatingFor.End(state, interrupted);
-                if (!isInterrupt)
-                    SettleUnreachedLinks();
+                EvaluatingFor.End(state, enclosing);
+                SettleUnreachedLinks();
                 var again = FollowsAnotherLink(AttachNewlyReached() | (owed |= RecordReached(ref repeats)) | SubscribeShared(), ref moves);
-                if (again && !isInterrupt)
+                if (again)
                     continue;
                 Evaluation = (ex, defaultResult);
                 observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, ex, "{Expression} faulted: {Fault}", Expression, ex);

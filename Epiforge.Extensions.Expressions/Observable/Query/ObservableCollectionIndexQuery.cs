@@ -61,7 +61,7 @@ sealed class ObservableCollectionIndexQuery<TElement>(CollectionObserver collect
                         _ => (OwnFault(ExceptionHelper.SequenceContainsMoreThanOneElement), default!)
                     };
             }
-            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+            catch (Exception ex)
             {
                 Evaluation = (ex, default!);
             }

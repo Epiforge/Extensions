@@ -38,9 +38,6 @@ sealed class ObservableCollectionUsingSynchronizationCallbackQuery<TElement>(Col
     private protected override int CurrentCount =>
         elements!.Count;
 
-    private protected override bool IsSynchronizing =>
-        true;
-
     protected override bool Dispose(bool disposing)
     {
         if (disposing)
@@ -127,15 +124,8 @@ sealed class ObservableCollectionUsingSynchronizationCallbackQuery<TElement>(Col
                     {
                         recovered = next.defects;
                         OperationFault = source.OperationFault;
-                        AnnounceWholeOwed();
                     }
                 }
-        }
-        catch (Exception ex) when (CutHearing(sourceSubscription, ex))
-        {
-            Interlocked.Increment(ref defects);
-            OweCopy(source, sourceSubscription!, ex);
-            return;
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
@@ -161,12 +151,10 @@ sealed class ObservableCollectionUsingSynchronizationCallbackQuery<TElement>(Col
         applyPendingChangesInCallbackAction ??= ApplyPendingChangesInCallback;
 
     /// <summary>
-    /// Has the callback apply the query's pending changes; where it throws, what it threw is reported, and whatever it did not apply, an interrupt having cut it short or not, waits for the source's next change, as does everything where the thread is doing what is owed, whose user of the library could hold a lock the callback waits for another thread to take
+    /// Has the callback apply the query's pending changes; where it throws, what it threw is reported, and whatever it did not apply, waits for the source's next change
     /// </summary>
     void ApplyPendingChangesInCallback()
     {
-        if (OwedWork.IsDoing)
-            return;
         try
         {
             using var waiting = TurnWaits.BeginOutside(Context);
@@ -174,8 +162,7 @@ sealed class ObservableCollectionUsingSynchronizationCallbackQuery<TElement>(Col
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
-            if (!OwedInterrupts.Owe(ex))
-                ReportSynchronizationRefused(ex, SynchronizationCallback.Target);
+            ReportSynchronizationRefused(ex, SynchronizationCallback.Target);
         }
     }
 
@@ -198,11 +185,6 @@ sealed class ObservableCollectionUsingSynchronizationCallbackQuery<TElement>(Col
         if (e.PropertyName == nameof(OperationFault))
             DeferUntilChangeLocksReleased(collectionObserver.Engine.Values, this, () =>
             {
-                if (OwedWork.IsDoing)
-                {
-                    Volatile.Write(ref faultPending, 1);
-                    return;
-                }
                 try
                 {
                     using var waiting = TurnWaits.BeginOutside(Context);
@@ -217,8 +199,7 @@ sealed class ObservableCollectionUsingSynchronizationCallbackQuery<TElement>(Col
                 catch (Exception ex) when (ex is not ThreadAbortException)
                 {
                     Volatile.Write(ref faultPending, 1);
-                    if (!OwedInterrupts.Owe(ex))
-                        ReportSynchronizationRefused(ex, SynchronizationCallback.Target);
+                    ReportSynchronizationRefused(ex, SynchronizationCallback.Target);
                 }
             });
     }

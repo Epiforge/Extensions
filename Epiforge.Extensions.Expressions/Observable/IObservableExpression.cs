@@ -5,7 +5,6 @@ namespace Epiforge.Extensions.Expressions.Observable;
 /// </summary>
 /// <remarks>
 /// Each call which produces one of these returns a distinct instance, even when the observed expression is shared; disposing it releases only that observation.
-/// Where <see cref="Thread.Interrupt"/> ends the adding or removing of a handler of something observed, the observer does it again the next time it is used by a thread which no interrupt is owed, by reading an observation as by anything else; so a handler an interrupted <see cref="IDisposable.Dispose"/> left stays on what was observed until then, and for as long as the observer is never used again
 /// </remarks>
 public interface IObservableExpression :
     IDisposable,

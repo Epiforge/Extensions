@@ -104,10 +104,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     const long arrivingMember = long.MinValue;
     const int elementChanged = 0;
     const int elementReheard = 1;
-    /// <summary>
-    /// The query was told everything its source holds, an interrupt having cut short what it was being told, and is to announce everything in turn
-    /// </summary>
-    const int everythingTold = 11;
     const int firstRead = 2;
     /// <summary>
     /// What the listener asks of every place for a change of a member the predicate reads outside every operand not always evaluated, or of an unnamed member, which every place heeds
@@ -127,10 +123,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     /// </summary>
     const int placementChunk = 2048;
     static readonly bool isValueType = typeof(TElement).IsValueType;
-    /// <summary>
-    /// No change, taken only so that what an interrupt of a thread left is evaluated again, as it is before any change is taken
-    /// </summary>
-    const int owedTurn = 10;
     const int release = 3;
     const int sharedChanged = 5;
     const int sourceChanged = 6;
@@ -257,7 +249,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
         if (source.HasIndexerPenalty)
             return source.ReadHeld();
         var heldCount = source.HeldCount;
-        rented = RentedArrays.Rent<TElement>(heldCount);
+        rented = ArrayPool<TElement>.Shared.Rent(heldCount);
         for (var i = 0; i < heldCount; ++i)
             rented[i] = source[i];
         return new ArraySegment<TElement>(rented, 0, heldCount);
@@ -552,20 +544,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
         ReportHandlerLoop(generations);
     }
 
-    bool IQueryTurnTaker<TurnChange>.IsCutShort(TurnChange change, Exception exception) =>
-        change.Kind != firstRead && (change.Kind == release ? exception is ThreadInterruptedException : CutHearing(sourceSubscription, exception));
-
-    void IQueryTurnTaker<TurnChange>.OweRest(TurnChange change, Exception exception)
-    {
-        if (change.Kind != release)
-        {
-            source.OweWhole(sourceSubscription!, exception);
-            return;
-        }
-        OwedInterrupts.Owe(exception);
-        collectionObserver.Engine.Owed.Owe(this, () => turn.Enter(new(release)));
-    }
-
     void IQueryTurnTaker<TurnChange>.ReportUncaught(Exception exception) =>
         Report(exception, ObserverFaultKind.LibraryDefect);
 
@@ -610,11 +588,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
         }
         if (released)
             return;
-        if (change.Kind == everythingTold)
-        {
-            AnnounceEverythingTold((ObservableQuerySubscription)change.Target!);
-            return;
-        }
         try
         {
             TakeOwed();
@@ -626,12 +599,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
             ReportOwed();
         }
     }
-
-    private protected override bool HasTurn =>
-        turn.IsHeldByCurrentThread;
-
-    private protected override void HaveEverythingToldAnnounced(ObservableQuerySubscription subscription) =>
-        turn.Enter(new(everythingTold, subscription));
 
     /// <summary>
     /// Has the listener let go of what no unit holds any more, once a take has committed
@@ -731,7 +698,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
                     {
                         var superseded = rented;
                         rented = null;
-                        RentedArrays.Return(superseded, true);
+                        ArrayPool<TElement>.Shared.Return(superseded, true);
                     }
                     copy = CopySourceForRead(out rented);
                 }
@@ -743,7 +710,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
         catch
         {
             if (rented is not null)
-                RentedArrays.Return(rented, true);
+                ArrayPool<TElement>.Shared.Return(rented, true);
             throw;
         }
         try
@@ -784,7 +751,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
             if (rented is not null)
             {
                 Array.Clear(rented, 0, copy.Count);
-                RentedArrays.Return(rented);
+                ArrayPool<TElement>.Shared.Return(rented);
             }
         }
     }
@@ -864,11 +831,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
                 var element = node.Item.Element;
                 result = Listener.EvaluateArriving(element, KeepsUnit(element) ? element! : node, ref WordOf(node), out fault);
             }
-            catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-            {
-                fault = ex;
-                result = false;
-            }
             catch (Exception ex) when (ex is not ThreadAbortException)
             {
                 var element = node.Item.Element;
@@ -880,8 +842,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
                 fault = null;
                 result = false;
             }
-        if (OwedInterrupts.IsInterrupt(fault))
-            (owedUnits ??= new()).OweInterrupted(KeepsUnit(node.Item.Element) ? node.Item.Element! : node);
         if (fault is null && result)
             Interlocked.Or(ref WordOf(node), arrivingMember);
         else if (fault is not null)
@@ -946,8 +906,8 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
             return;
         var placeCount = memberships.Count;
         var unitCount = 0;
-        var units = RentedArrays.Rent<PrefixWeightedSequenceNode<Place>>(placeCount);
-        var order = RentedArrays.Rent<long>(placeCount);
+        var units = ArrayPool<PrefixWeightedSequenceNode<Place>>.Shared.Rent(placeCount);
+        var order = ArrayPool<long>.Shared.Rent(placeCount);
         SharedChangeSeams.Rented?.Invoke(this, units, order);
         ExceptionDispatchInfo? thrown = null;
         try
@@ -988,8 +948,8 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
         finally
         {
             Array.Clear(units, 0, unitCount);
-            RentedArrays.Return(units);
-            RentedArrays.Return(order);
+            ArrayPool<PrefixWeightedSequenceNode<Place>>.Shared.Return(units);
+            ArrayPool<long>.Shared.Return(order);
         }
         thrown?.Throw();
     }
@@ -1225,7 +1185,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     }
 
     /// <summary>
-    /// Evaluates the predicate for a unit with no lock held, given the place which carries its word, and commits what it yields to each of its places in turn where their membership or fault changed: a change the evaluation causes of the unit's own element is taken as one it asked for itself, for which it is evaluated again, until it settles as an observation's evaluation would, the unit being held as faulted where it never does; an evaluation which reaches beyond the element builds an observation, by which the unit is observed apart from then on; one an interrupt of the thread ended commits nothing, the unit keeping what it last committed and being evaluated again in the query's next turn
+    /// Evaluates the predicate for a unit with no lock held, given the place which carries its word, and commits what it yields to each of its places in turn where their membership or fault changed: a change the evaluation causes of the unit's own element is taken as one it asked for itself, for which it is evaluated again, until it settles as an observation's evaluation would, the unit being held as faulted where it never does; an evaluation which reaches beyond the element builds an observation, by which the unit is observed apart from then on
     /// </summary>
     /// <summary>
     /// Records that a defect ended a unit's evaluation for a change with no answer, showing it in the query's own fault in a commit section of its own; nothing of the evaluation is committed, and the unit keeps what it last committed
@@ -1240,13 +1200,12 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     }
 
     /// <summary>
-    /// Reports the units the take under way left owed an answer, one report for all of them, where it left any, and owes the observer a turn for any an interrupt left
+    /// Reports the units the take under way left owed an answer, one report for all of them, where it left any
     /// </summary>
     void ReportOwed()
     {
         if (owedUnits is not { Count: > 0 } owed)
             return;
-        owed.OweTurn(collectionObserver.Engine.Owed, this, () => turn.Enter(new(owedTurn)));
         if (owed.TakeReport() is { } report)
             Report(report, ObserverFaultKind.LibraryDefect);
     }
@@ -1269,15 +1228,12 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     /// </summary>
     void TakeOwed()
     {
-        collectionObserver.Engine.Owed.TryAgain();
         if (owedUnits is not { Count: > 0 } owed)
             return;
         foreach (var unit in owed.Units())
         {
             if (released)
                 return;
-            if (owed.IsLeft(unit))
-                continue;
             var node = unit as PrefixWeightedSequenceNode<Place>;
             if (node is null && listenedTo is { } elements && elements.TryGetValue(unit, out var nodes) && nodes.Count > 0)
                 node = nodes[0];
@@ -1322,10 +1278,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
             catch (Exception ex) when (ex is not ThreadAbortException)
             {
                 ElementListener<TElement, bool>.Discard(ref change);
-                if (OwedInterrupts.Owe(ex))
-                    (owedUnits ??= new()).OweInterrupted(unit);
-                else
-                    Owe(unit, element, ex);
+                Owe(unit, element, ex);
                 return;
             }
             catch
@@ -1336,12 +1289,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
             finally
             {
                 evaluatingElement = null;
-            }
-            if (OwedInterrupts.IsInterrupt(fault))
-            {
-                ElementListener<TElement, bool>.Discard(ref change);
-                (owedUnits ??= new()).OweInterrupted(unit);
-                return;
             }
             var neverSettled = evaluating.NeverSettles(taking, change);
             if (neverSettled)
@@ -1403,10 +1350,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
         if (node is null || !IsPlaced(node) || Listener.Begin(unit).Apart is not { } observation)
             return;
         var (fault, result) = observation.Evaluation;
-        if (OwedInterrupts.IsInterrupt(fault))
-            (owedUnits ??= new()).OweInterrupted(unit);
-        else
-            Commit(node, fault is null && result, fault);
+        Commit(node, fault is null && result, fault);
     }
 
     /// <summary>

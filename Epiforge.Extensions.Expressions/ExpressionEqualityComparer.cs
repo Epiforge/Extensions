@@ -264,7 +264,7 @@ public sealed class ExpressionEqualityComparer :
     static Shape KeepShape(Expression expression)
     {
         var shape = new Shape(ComposeHash(expression));
-        Observable.OwedInterrupts.Leaf((expression, shape), static caching => cachedShapes.AddOrUpdate(caching.expression, caching.shape));
+        cachedShapes.AddOrUpdate(expression, shape);
         return shape;
     }
 

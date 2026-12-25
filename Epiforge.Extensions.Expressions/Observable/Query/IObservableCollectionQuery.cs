@@ -590,7 +590,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// <param name="context">An object that is passed to the callback</param>
     /// <param name="synchronizationCallback">The callback that is invoked whenever access to the collection is required; you can use it to ensure that the collection is accessed by one thread at a time</param>
     /// <returns>A collection that is kept consistent with this collection via a mechanism other than a simple lock</returns>
-    /// <remarks>Only a change of this collection has the callback called. Where an interrupt of a thread cuts a delivery short, or keeps this collection from showing a change until it is next used, the query shows its last whole contents until this collection next changes: no read, making of a query or an observation, addition or removal of a handler, disposal or change of anything else calls the callback for it, so that none waits for a callback whose thread needs a lock the caller holds</remarks>
+    /// <remarks>Only a change of this collection has the callback called: no read, making of a query or an observation, addition or removal of a handler, disposal or change of anything else calls the callback for it, so that none waits for a callback whose thread needs a lock the caller holds</remarks>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveUsingSynchronizationCallback(object context, CollectionSynchronizationCallback synchronizationCallback);
 
@@ -609,7 +609,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// <param name="synchronizationContext">The <see cref="SynchronizationContext"/> on which to perform consistency operations</param>
     /// <returns>A collection that is kept consistent with this collection on <paramref name="synchronizationContext"/></returns>
     /// <remarks>
-    /// An interrupt met as the context runs what the query hands it is given back as its thread would have met it: set again on a thread the context owns, at its next wait, and met and reported (<see cref="ObserverFaultKind.Interrupt"/>) on a thread of the pool, which no interrupt is ever left set on; a context which runs everything on one thread of the pool it holds for as long as it lives cannot be told from the pool, so an interrupt of that thread is reported, not set again on it; with a context which has no thread of its own, such as the base context, which runs what is posted on the thread pool and what is sent on the sending thread, reads are not serialized with deliveries, so reading element by element while a delivery runs can see a count and elements which disagree
+    /// With a context which has no thread of its own, such as the base context, which runs what is posted on the thread pool and what is sent on the sending thread, reads are not serialized with deliveries, so reading element by element while a delivery runs can see a count and elements which disagree
     /// </remarks>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveUsingSynchronizationContext(SynchronizationContext synchronizationContext);
@@ -620,7 +620,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// <param name="synchronizationContext">The <see cref="SynchronizationContext"/> on which to perform consistency operations</param>
     /// <returns>A collection that is eventually made consistent with this collection on <paramref name="synchronizationContext"/></returns>
     /// <remarks>
-    /// An interrupt met as the context runs what the query hands it is given back as its thread would have met it: set again on a thread the context owns, at its next wait, and met and reported (<see cref="ObserverFaultKind.Interrupt"/>) on a thread of the pool, which no interrupt is ever left set on; a context which runs everything on one thread of the pool it holds for as long as it lives cannot be told from the pool, so an interrupt of that thread is reported, not set again on it; with a context which has no thread of its own, such as the base context, which runs what is posted on the thread pool and what is sent on the sending thread, reads are not serialized with deliveries, so reading element by element while a delivery runs can see a count and elements which disagree
+    /// With a context which has no thread of its own, such as the base context, which runs what is posted on the thread pool and what is sent on the sending thread, reads are not serialized with deliveries, so reading element by element while a delivery runs can see a count and elements which disagree
     /// </remarks>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveUsingSynchronizationContextEventually(SynchronizationContext synchronizationContext);

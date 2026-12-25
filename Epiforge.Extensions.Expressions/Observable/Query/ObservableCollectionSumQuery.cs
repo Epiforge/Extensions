@@ -196,7 +196,7 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
             values += valuesArrived - valuesLeft;
             return true;
         }
-        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        catch
         {
             return false;
         }
@@ -217,7 +217,7 @@ sealed class ObservableCollectionSumQuery<TElement, TResult>(CollectionObserver 
             fault = null;
             return true;
         }
-        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        catch (Exception ex)
         {
             total = default!;
             fault = ex;

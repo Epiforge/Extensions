@@ -88,7 +88,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
     /// </summary>
     List<EvaluationFaultException>? faults;
     readonly NullableKeyDictionary<TElement, Instances>? instancesByElement = keepsInstancesApart ? new(comparer) : null;
-    static readonly bool keepsInstancesApart = OwedInterrupts.Once(static () => DirectRemake.KeepsApart<TElement>());
+    static readonly bool keepsInstancesApart = DirectRemake.KeepsApart<TElement>();
     int liveEnumerations;
     int occurrences;
     /// <summary>
@@ -160,7 +160,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
             else
                 countsByElement.Add(element, 1);
         }
-        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        catch (Exception ex)
         {
             FaultWithAccess(element, ex, index);
             return false;
@@ -322,7 +322,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
             else
                 countsByElement!.Add(kept, reading.Count);
         }
-        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        catch (Exception ex)
         {
             return ex;
         }
@@ -370,7 +370,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
                     elementIndices[i] = elements.Count - 1;
                 }
             }
-            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+            catch (Exception ex)
             {
                 FaultWithAccess(element, ex, i);
                 continue;
@@ -386,7 +386,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
                 if (!indexByElement.TryGetValue(element, out index))
                     continue;
             }
-            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+            catch (Exception ex)
             {
                 if (FaultOfWithAccess(element) < 0 && !(isReported && BoxedValues.Equals(element, reported)))
                     ReportComparison(ex, noted);
@@ -465,7 +465,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
             OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, (object?)removed, index));
             return true;
         }
-        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        catch (Exception ex)
         {
             ReportComparison(ex, noted);
             isReported = true;
@@ -607,9 +607,7 @@ sealed class ObservableCollectionDistinctQuery<TElement>(CollectionObserver coll
 
     private protected override void TearDown()
     {
-        if (!TryEnterToTearDown(access, out var entered))
-            return;
-        using (entered)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             released = true;
             source.UnsubscribeDependent(sourceSubscription);

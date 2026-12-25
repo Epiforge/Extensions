@@ -61,26 +61,9 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
     internal override bool HasIndexerPenalty =>
         true;
 
-    void CollectionChangedNotifierCollectionChangedWithinCall(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        try
-        {
-            TakeInnerChange(sender, e);
-        }
-        catch (Exception ex) when (CutHearing(selectSubscription, ex))
-        {
-            ((ScopedObservableCollectionQuery<IEnumerable<TResult>>)select!).query.OweWhole(selectSubscription!, ex);
-        }
-    }
-
     void CollectionChangedNotifierCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         using var unrefused = StackRoom.RefuseNothing();
-        CollectionChangedNotifierCollectionChangedWithinCall(sender, e);
-    }
-
-    void TakeInnerChange(object? sender, NotifyCollectionChangedEventArgs e)
-    {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IEnumerable<TResult> enumerable)
             return;
@@ -258,7 +241,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
         {
             return takenUp.Read(enumerable);
         }
-        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        catch
         {
             return null;
         }
@@ -316,16 +299,7 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
             }
             ObservableQuerySeams.TakingUp?.Invoke(enumerable);
             var takenUp = new TakenUpSequence(enumerable);
-            List<TResult> copy;
-            try
-            {
-                copy = takenUp.Read(enumerable);
-            }
-            catch (ThreadInterruptedException)
-            {
-                OwedInterrupts.Leaf((collectionChangedNotifier, this), static hearing => hearing.collectionChangedNotifier.CollectionChanged -= hearing.Item2.CollectionChangedNotifierCollectionChanged);
-                throw;
-            }
+            var copy = takenUp.Read(enumerable);
             (copies ??= []).Add(enumerable, (copy, takenUp, false, true));
             (enumerableNodes ??= []).Add(enumerable, new(positions.Insert(index, enumerable, copy.Count)));
         }
@@ -347,10 +321,6 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                     {
                         collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
                     }
-                    catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-                    {
-                        OweStoppingHearing(collectionChangedNotifier);
-                    }
                     catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, collectionChangedNotifier, noted))
                     {
                     }
@@ -360,25 +330,6 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                     }
                 }
     }
-
-    void OweStoppingHearing(INotifyCollectionChanged collectionChangedNotifier) =>
-        OweLettingGo(() => collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged);
-
-    /// <summary>
-    /// Has the query's handler taken off a sequence it stopped hearing as it changed, which an interrupt kept the sequence from doing, when the engine is next used, leaving the sequence with the handler once where the query hears it again by then and with none otherwise, since the sequence may have let go of it all the same
-    /// </summary>
-    void OweHearingSettled(IEnumerable<TResult> enumerable, INotifyCollectionChanged collectionChangedNotifier) =>
-        OweLettingGo(() =>
-        {
-            using (ObservedLock.Enter(access, this, LockKind.Access))
-            {
-                collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
-                if (Unsafe.IsNullRef(ref NodesOfWithAccess(enumerable)))
-                    return;
-                collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
-                collectionChangedNotifier.CollectionChanged += CollectionChangedNotifierCollectionChanged;
-            }
-        });
 
     /// <summary>
     /// Observes every projection of the source in order, as they stood when it began, since enumerating one may change the source
@@ -423,10 +374,6 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                 try
                 {
                     collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
-                }
-                catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-                {
-                    OweHearingSettled(enumerable, collectionChangedNotifier);
                 }
                 catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, collectionChangedNotifier, noted))
                 {
@@ -539,10 +486,6 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
                                 {
                                     collectionChangedNotifier.CollectionChanged -= CollectionChangedNotifierCollectionChanged;
                                 }
-                                catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-                                {
-                                    OweHearingSettled(enumerable, collectionChangedNotifier);
-                                }
                                 catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, collectionChangedNotifier, noted))
                                 {
                                 }
@@ -573,10 +516,8 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
 
     private protected override void TearDown()
     {
-        if (!TryEnterToTearDown(access, out var entered))
-            return;
         ExceptionDispatchInfo? thrown = null;
-        using (entered)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             StopHearingWithAccess(ref thrown);
             enumerableNodes = null;

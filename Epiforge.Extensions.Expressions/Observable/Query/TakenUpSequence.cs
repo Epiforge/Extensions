@@ -122,7 +122,7 @@ struct TakenUpSequence(IEnumerable sequence)
             {
                 elements = CopyOf(sequence);
             }
-            catch (Exception ex) when (reads < maximumReads && OwedInterrupts.IsFault(ex) && (!query.IsAtRest || query.ChangesRead != changes))
+            catch when (reads < maximumReads && (!query.IsAtRest || query.ChangesRead != changes))
             {
                 continue;
             }

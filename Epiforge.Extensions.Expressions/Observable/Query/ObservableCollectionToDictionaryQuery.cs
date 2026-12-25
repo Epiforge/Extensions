@@ -63,7 +63,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
         internal TKey Stored;
     }
 
-    static readonly bool keepsKeysApart = OwedInterrupts.Once(static () => DirectRemake.KeepsApart<TKey>());
+    static readonly bool keepsKeysApart = DirectRemake.KeepsApart<TKey>();
     static readonly IEqualityComparer<TElement> elementComparer = ElementIdentity<TElement>.Comparer;
     static readonly PairedLambdas<Expression<Func<TElement, TValue>>, Expression<Func<TElement, TKey>>, Expression<Func<TElement, Claim>>> pairSelectors = new(static (valueSelector, keySelector) =>
     {
@@ -338,25 +338,13 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
         {
             HearClaimChange(sender, e);
         }
-        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        catch (Exception ex)
         {
             Report(ex, ObserverFaultKind.LibraryDefect);
         }
     }
 
     void HearClaimChange(object? sender, PropertyChangedEventArgs e)
-    {
-        try
-        {
-            TakeClaimChange(sender, e);
-        }
-        catch (Exception ex) when (CutHearing(sourceSubscription, ex))
-        {
-            source.OweWhole(sourceSubscription!, ex);
-        }
-    }
-
-    void TakeClaimChange(object? sender, PropertyChangedEventArgs e)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<TElement, Claim> observation || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
@@ -658,7 +646,7 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
     /// </summary>
     void EndTakingSource()
     {
-        using (ObservedLock.EnterPastInterrupts(access, this, LockKind.Access))
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             if (--takingSource != 0 || !releasePending)
                 return;
@@ -920,10 +908,8 @@ sealed class ObservableCollectionToDictionaryQuery<TElement, TKey, TValue>(Colle
 
     private protected override void TearDown()
     {
-        if (!TryEnterToTearDown(access, out var entered))
-            return;
         ExceptionDispatchInfo? thrown = null;
-        using (entered)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             released = true;
             if (sourceSubscription is not null)

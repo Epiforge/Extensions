@@ -44,11 +44,6 @@ static class MadeValuesSeams
 /// </remarks>
 sealed class MadeValues(ExpressionObserver? observer)
 {
-    /// <summary>
-    /// What interrupts kept the observations whose made values these are from doing, which names itself here as it is made
-    /// </summary>
-    internal OwedWork? Owed;
-
     sealed class LetGo(object value, IHousekeepingReporter reporter, bool sparesAdopted, bool isCounted)
     {
         internal LetGo? Next;
@@ -180,7 +175,7 @@ sealed class MadeValues(ExpressionObserver? observer)
         }
         using var reports = new ObserverReports(this);
         var put = new LetGo(value, reporter, sparesAdopted, HeldValues.LetGo(value));
-        using (OwedInterrupts.EnterLeaf(access))
+        lock (access)
         {
             put.Number = ++lastNumber;
             if (last is null)
@@ -203,7 +198,7 @@ sealed class MadeValues(ExpressionObserver? observer)
         if (Volatile.Read(ref waiting) is null)
             return;
         List<Note>? left;
-        using (OwedInterrupts.EnterLeaf(access))
+        lock (access)
         {
             left = waiting;
             Volatile.Write(ref waiting, null);
@@ -223,7 +218,7 @@ sealed class MadeValues(ExpressionObserver? observer)
         try
         {
             if (answered is not null)
-                using (OwedInterrupts.EnterLeaf(access))
+                lock (access)
                     notes?.Remove(answered);
             while (true)
             {
@@ -334,14 +329,14 @@ sealed class MadeValues(ExpressionObserver? observer)
     {
         MadeValuesSeams.FoundReaderCounted?.Invoke();
         var note = new Note(this, reader);
-        using (OwedInterrupts.EnterLeaf(access))
+        lock (access)
         {
             if (notes?.Exists(each => ReferenceEquals(each.Reader, reader)) ?? false)
                 return false;
             (notes ??= []).Add(note);
         }
         MadeValuesSeams.ListedNote?.Invoke();
-        using (OwedInterrupts.EnterLeaf(reader.access))
+        lock (reader.access)
         {
             var left = reader.waiting ?? [];
             left.Add(note);
@@ -359,7 +354,7 @@ sealed class MadeValues(ExpressionObserver? observer)
     bool TakeNotesBack()
     {
         List<Note>? left;
-        using (OwedInterrupts.EnterLeaf(access))
+        lock (access)
         {
             if (last is not null)
                 return false;
@@ -377,7 +372,7 @@ sealed class MadeValues(ExpressionObserver? observer)
 
     void GiveBack(Note note)
     {
-        using (OwedInterrupts.EnterLeaf(access))
+        lock (access)
             if (waiting is { } left && left.Remove(note) && left.Count == 0)
                 Volatile.Write(ref waiting, null);
     }
@@ -387,7 +382,7 @@ sealed class MadeValues(ExpressionObserver? observer)
     /// </summary>
     LetGo? Take(long number)
     {
-        using (OwedInterrupts.EnterLeaf(access))
+        lock (access)
         {
             if (first is not { } taken || taken.Number > number)
                 return null;

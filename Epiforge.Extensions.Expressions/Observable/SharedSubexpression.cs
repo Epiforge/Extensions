@@ -137,10 +137,10 @@ sealed class SharedSubexpression
             Components.Length;
     }
 
-    static readonly MethodInfo placeholderMethod = OwedInterrupts.Once(static () => typeof(Component).GetMethod(nameof(Component.Unreplaced), BindingFlags.Instance | BindingFlags.NonPublic)!);
-    static readonly MethodInfo readMethod = OwedInterrupts.Once(static () => typeof(SharedSubexpression).GetMethod(nameof(Read), BindingFlags.Instance | BindingFlags.NonPublic)!);
-    static readonly ConstructorInfo slotFaultConstructor = OwedInterrupts.Once(static () => typeof(DirectSlotFault).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, [typeof(Exception)])!);
-    static readonly ConstructorInfo valuesConstructor = OwedInterrupts.Once(static () => typeof(Values).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, [typeof(object[]), typeof(FastEqualityComparer[])])!);
+    static readonly MethodInfo placeholderMethod = typeof(Component).GetMethod(nameof(Component.Unreplaced), BindingFlags.Instance | BindingFlags.NonPublic)!;
+    static readonly MethodInfo readMethod = typeof(SharedSubexpression).GetMethod(nameof(Read), BindingFlags.Instance | BindingFlags.NonPublic)!;
+    static readonly ConstructorInfo slotFaultConstructor = typeof(DirectSlotFault).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, [typeof(Exception)])!;
+    static readonly ConstructorInfo valuesConstructor = typeof(Values).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, [typeof(object[]), typeof(FastEqualityComparer[])])!;
 
     /// <summary>
     /// Marks a slot whose observation has been disposed of, so that an evaluation reaching it afterwards takes nothing which would outlive the observation
@@ -356,7 +356,7 @@ sealed class SharedSubexpression
             {
                 value = DirectObservableExpression.Resolve(inputs[i], null);
             }
-            catch (Exception ex) when (ex is not ThreadInterruptedException)
+            catch (Exception ex)
             {
                 value = new DirectSlotFault(ex);
             }
@@ -398,11 +398,6 @@ sealed class SharedSubexpression
         if (!Eager && ReferenceEquals(values[Slot + 1], DirectObservableExpression.Unresolved) && shared.CanChange && EvaluatingFor.Of(values) is { } observation)
             observation.SubscribeReached(this, shared);
         var (fault, result) = shared.CurrentEvaluation;
-        if (OwedInterrupts.IsInterrupt(fault))
-        {
-            shared.EvaluateIfInterrupted();
-            (fault, result) = shared.CurrentEvaluation;
-        }
         if (fault is not null)
             ExceptionDispatchInfo.Throw(fault);
         if (Components.Length == 1)

@@ -39,7 +39,7 @@ abstract class ObservableExpression :
     /// Yields the default value of a type, which for a value type is a box shared by every node of that type, since a default is never mutated and is only ever compared by value; a null entry means the type is not one for which a box may be shared, in which case a fresh one is made, and a type whose default is itself null costs nothing to make again
     /// </summary>
     static object? DefaultResult(Type type) =>
-        type.IsValueType && OwedInterrupts.LeafOf(type, static type => sharedDefaults.GetOrAdd(type, SharedDefaultsValueFactory)) is { } shared ? shared : type.FastDefault();
+        type.IsValueType && sharedDefaults.GetOrAdd(type, SharedDefaultsValueFactory) is { } shared ? shared : type.FastDefault();
 
     /// <summary>
     /// Yields the results of the specified expressions as an array, generic over the list rather than taking the interface so that a list which is a value type is not boxed to be read
@@ -162,8 +162,6 @@ abstract class ObservableExpression :
     ILogger? ILockOwner.DeadlockLogger =>
         observer.TraceLogger;
 
-    bool ILockOwner.WaitsPastInterrupts =>
-        true;
     readonly FastEqualityComparer resultEqualityComparer;
     /// <summary>
     /// What taking a value threw, by telling a dependent, disposing of the value replaced or disposing of a value set aside, for each node this thread is evaluating or building, kept for it to throw once the evaluation has ended; made only once something throws, so that a node costs nothing for it
@@ -199,7 +197,6 @@ abstract class ObservableExpression :
         protected set
         {
             var (currentFault, currentResult) = CurrentEvaluation;
-            var isInterrupted = OwedInterrupts.IsInterrupt(value.Fault) && !ReferenceEquals(currentFault, value.Fault);
             var isChanged = !ReferenceEquals(currentFault, value.Fault) || IsFirstMade(currentResult, value.Result) || DirectRemake.IsRetiring(currentResult, value.Result);
             if (!isChanged)
                 try
@@ -219,8 +216,6 @@ abstract class ObservableExpression :
                     Interlocked.Exchange(ref evaluation, newEvaluation);
                 else
                     Volatile.Write(ref evaluation, newEvaluation);
-                if (isInterrupted)
-                    observer.Owed.Owe(this, EvaluateIfInterrupted);
                 Took(currentResult);
             }
             else
@@ -279,19 +274,6 @@ abstract class ObservableExpression :
 
     protected virtual void Evaluate()
     {
-    }
-
-    /// <summary>
-    /// Evaluates again where the last evaluation was ended by an interrupt of the thread making it, unless the calling thread is owed an interrupt itself, so that what was interrupted is made again by the next thread to read it which was not, and stays owed where this observation is evaluating and declines
-    /// </summary>
-    internal void EvaluateIfInterrupted()
-    {
-        if (CurrentEvaluation.Fault is not ThreadInterruptedException || OwedInterrupts.IsOwed)
-            return;
-        if (IsEvaluatingOnThisThread)
-            observer.Owed.Owe(this, EvaluateIfInterrupted);
-        else
-            EvaluateOnce();
     }
 
     internal void EvaluateIfDeferred()
@@ -516,7 +498,7 @@ abstract class ObservableExpression :
             }
             return;
         }
-        OwedInterrupts.Leaf(this, static node => retiredFor.Remove(node));
+        retiredFor.Remove(this);
         using (BuildingFor.Releasing(releasing))
             try
             {
@@ -741,7 +723,7 @@ abstract class ObservableExpression :
                 return;
             }
             if (BuildingFor.Current is { } releasing)
-                OwedInterrupts.Leaf((this, releasing), static retiring => retiredFor.AddOrUpdate(retiring.Item1, retiring.releasing));
+                retiredFor.AddOrUpdate(this, releasing);
             if (ExchangeState(state | retired | tearDownPending, state))
                 return;
         }
@@ -805,9 +787,6 @@ abstract class ObservableExpression :
     /// </summary>
     internal IHousekeepingReporter LastingReporter =>
         HousekeepingReporter ?? this;
-
-    IHousekeepingReporter IHousekeepingReporter.Lasting =>
-        LastingReporter;
 
     void IHousekeepingReporter.ReportHousekeeping(Exception exception, ObserverFaultKind kind, object? subject)
     {
@@ -1088,7 +1067,6 @@ abstract class ScopedObservableExpression :
         get
         {
             using var unrefused = StackRoom.RefuseNothing();
-            observer.Owed.TryAgainToRead();
             ObserverReports.Reads(observer.Engine.Values);
             return observableExpression.Decode(Volatile.Read(ref evaluationState));
         }
@@ -1119,30 +1097,14 @@ abstract class ScopedObservableExpression :
 
     public event PropertyChangedEventHandler? PropertyChanged
     {
-        add
-        {
-            observer.Owed.TryAgainToRead();
-            EventHandlers.AddToLoneOrSeveral(ref propertyChanged, value);
-        }
-        remove
-        {
-            observer.Owed.TryAgainToRead();
-            EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanged, value);
-        }
+        add => EventHandlers.AddToLoneOrSeveral(ref propertyChanged, value);
+        remove => EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanged, value);
     }
 
     public event PropertyChangingEventHandler? PropertyChanging
     {
-        add
-        {
-            observer.Owed.TryAgainToRead();
-            EventHandlers.AddToLoneOrSeveral(ref propertyChanging, value);
-        }
-        remove
-        {
-            observer.Owed.TryAgainToRead();
-            EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanging, value);
-        }
+        add => EventHandlers.AddToLoneOrSeveral(ref propertyChanging, value);
+        remove => EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanging, value);
     }
 
     public event EventHandler? Disposed
@@ -1233,7 +1195,7 @@ abstract class ScopedObservableExpression :
 
     void IHandlerFaultReporter.ReportHandlerFault(Exception exception, Delegate handler)
     {
-        if (handler.Target is Query.ObservableQuery query && exception is not ThreadInterruptedException)
+        if (handler.Target is Query.ObservableQuery query)
             query.ReportTakingFault(exception);
         else
             observer.Report(exception, ObserverFaultKind.ConsumerHandler, handler.Target, Observation);

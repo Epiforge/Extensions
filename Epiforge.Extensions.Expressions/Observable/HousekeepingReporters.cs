@@ -6,12 +6,6 @@ namespace Epiforge.Extensions.Expressions.Observable;
 interface IHousekeepingReporter
 {
     /// <summary>
-    /// Gets what work under way for this reporter is to report through as it ends, by when this reporter may have nothing left to report through where it reports through something else
-    /// </summary>
-    IHousekeepingReporter Lasting =>
-        this;
-
-    /// <summary>
     /// Reports an exception of housekeeping, of the kind and about the subject specified, met by work done for this reporter
     /// </summary>
     void ReportHousekeeping(Exception exception, ObserverFaultKind kind, object? subject);

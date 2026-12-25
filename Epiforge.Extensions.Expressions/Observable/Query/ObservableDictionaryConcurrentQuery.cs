@@ -62,31 +62,22 @@ sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserve
     public override IReadOnlyList<KeyValuePair<TKey, TValue>> GetRange(IEnumerable<TKey> keys) =>
         [..keys.Select(key => new KeyValuePair<TKey, TValue>(key, observableConcurrentDictionary![key]))];
 
-    void ObservableConcurrentDictionaryCollectionChangedWithinCall(object? sender, NotifyCollectionChangedEventArgs e) =>
-        OnCollectionChanged(e);
-
     void ObservableConcurrentDictionaryCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         using var unrefused = StackRoom.RefuseNothing();
-        ObservableConcurrentDictionaryCollectionChangedWithinCall(sender, e);
+        OnCollectionChanged(e);
     }
-
-    void ObservableConcurrentDictionaryDictionaryChangedWithinCall(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e) =>
-        OnDictionaryChanged(e);
 
     void ObservableConcurrentDictionaryDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         using var unrefused = StackRoom.RefuseNothing();
-        ObservableConcurrentDictionaryDictionaryChangedWithinCall(sender, e);
+        OnDictionaryChanged(e);
     }
-
-    void ObservableDictionaryConcurrentQueryDictionaryChangedBoxedWithinCall(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e) =>
-        OnDictionaryChangedBoxed(e);
 
     void ObservableDictionaryConcurrentQueryDictionaryChangedBoxed(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e)
     {
         using var unrefused = StackRoom.RefuseNothing();
-        ObservableDictionaryConcurrentQueryDictionaryChangedBoxedWithinCall(sender, e);
+        OnDictionaryChangedBoxed(e);
     }
 
     void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e) =>

@@ -32,7 +32,7 @@ static class BoxedValues
         MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<StrongBox<byte>>(box).Value, size);
 
     static int? SizeOf(Type type) =>
-        sizes.TryGetValue(type, out var size) ? size : OwedInterrupts.LeafOf(type, static type => sizes.GetOrAdd(type, Measure));
+        sizes.GetOrAdd(type, Measure);
 
     /// <summary>
     /// Yields how far apart the elements of an array of a structure are, which is how many bytes it holds, or <c>null</c> where there can be no such array: of a structure too large for one, or in a program compiled ahead of time with no code for one

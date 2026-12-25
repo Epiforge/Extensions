@@ -397,7 +397,7 @@ public interface IObservableDictionaryQuery<TKey, TValue> :
     /// <param name="synchronizationContext">The <see cref="SynchronizationContext"/> on which to perform consistency operations</param>
     /// <returns>A dictionary that is kept consistent with this dictionary on <paramref name="synchronizationContext"/></returns>
     /// <remarks>
-    /// An interrupt met as the context runs what the query hands it is given back as its thread would have met it: set again on a thread the context owns, at its next wait, and met and reported (<see cref="ObserverFaultKind.Interrupt"/>) on a thread of the pool, which no interrupt is ever left set on; a context which runs everything on one thread of the pool it holds for as long as it lives cannot be told from the pool, so an interrupt of that thread is reported, not set again on it; with a context which has no thread of its own, such as the base context, which runs what is posted on the thread pool and what is sent on the sending thread, reads are not serialized with deliveries, so reading element by element while a delivery runs can see a count and elements which disagree
+    /// With a context which has no thread of its own, such as the base context, which runs what is posted on the thread pool and what is sent on the sending thread, reads are not serialized with deliveries, so reading element by element while a delivery runs can see a count and elements which disagree
     /// </remarks>
     [return: DisposeWhenDiscarded]
     IObservableDictionaryQuery<TKey, TValue> ObserveUsingSynchronizationContext(SynchronizationContext synchronizationContext);
@@ -408,7 +408,7 @@ public interface IObservableDictionaryQuery<TKey, TValue> :
     /// <param name="synchronizationContext">The <see cref="SynchronizationContext"/> on which to perform consistency operations</param>
     /// <returns>A dictionary that is eventually made consistent with this dictionary on <paramref name="synchronizationContext"/></returns>
     /// <remarks>
-    /// An interrupt met as the context runs what the query hands it is given back as its thread would have met it: set again on a thread the context owns, at its next wait, and met and reported (<see cref="ObserverFaultKind.Interrupt"/>) on a thread of the pool, which no interrupt is ever left set on; a context which runs everything on one thread of the pool it holds for as long as it lives cannot be told from the pool, so an interrupt of that thread is reported, not set again on it; with a context which has no thread of its own, such as the base context, which runs what is posted on the thread pool and what is sent on the sending thread, reads are not serialized with deliveries, so reading element by element while a delivery runs can see a count and elements which disagree
+    /// With a context which has no thread of its own, such as the base context, which runs what is posted on the thread pool and what is sent on the sending thread, reads are not serialized with deliveries, so reading element by element while a delivery runs can see a count and elements which disagree
     /// </remarks>
     [return: DisposeWhenDiscarded]
     IObservableDictionaryQuery<TKey, TValue> ObserveUsingSynchronizationContextEventually(SynchronizationContext synchronizationContext);

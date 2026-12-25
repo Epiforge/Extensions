@@ -28,15 +28,10 @@ sealed class ObservableCollectionQueryList(CollectionObserver collectionObserver
     internal override bool HasIndexerPenalty =>
         false;
 
-    void CollectionChangedNotifierCollectionChangedWithinCall(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        FollowChange(copy!, e);
-    }
-
     void CollectionChangedNotifierCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         using var unrefused = StackRoom.RefuseNothing();
-        CollectionChangedNotifierCollectionChangedWithinCall(sender, e);
+        FollowChange(copy!, e);
     }
 
     protected override bool Dispose(bool disposing)
@@ -113,29 +108,9 @@ sealed class ObservableCollectionQueryList(CollectionObserver collectionObserver
             LetGoOf(List, () => propertyChangedNotifier.PropertyChanged -= PropertyChangedNotifierPropertyChanged, ref thrown);
     }
 
-    void PropertyChangedNotifierPropertyChangedWithinCall(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == "Count")
-        {
-            using var changeHold = HoldOwnChanges();
-            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
-        }
-    }
-
     void PropertyChangedNotifierPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         using var unrefused = StackRoom.RefuseNothing();
-        try
-        {
-            PropertyChangedNotifierPropertyChangedWithinCall(sender, e);
-        }
-        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-        {
-        }
-    }
-
-    void PropertyChangingNotifierPropertyChangingWithinCall(object? sender, PropertyChangingEventArgs e)
-    {
         if (e.PropertyName == "Count")
         {
             using var changeHold = HoldOwnChanges();
@@ -146,12 +121,10 @@ sealed class ObservableCollectionQueryList(CollectionObserver collectionObserver
     void PropertyChangingNotifierPropertyChanging(object? sender, PropertyChangingEventArgs e)
     {
         using var unrefused = StackRoom.RefuseNothing();
-        try
+        if (e.PropertyName == "Count")
         {
-            PropertyChangingNotifierPropertyChangingWithinCall(sender, e);
-        }
-        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-        {
+            using var changeHold = HoldOwnChanges();
+            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
         }
     }
 

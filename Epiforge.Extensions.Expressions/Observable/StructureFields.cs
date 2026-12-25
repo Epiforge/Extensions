@@ -10,7 +10,7 @@ static class StructureFields
     /// </summary>
     static class Metadata
     {
-        internal static readonly bool IsLeftOut = OwedInterrupts.Once(static () => !typeof(StructureFields).HasMetadataToken());
+        internal static readonly bool IsLeftOut = !typeof(StructureFields).HasMetadataToken();
     }
 
     /// <summary>

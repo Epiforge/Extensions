@@ -199,15 +199,13 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
         }
 
         /// <summary>
-        /// Takes what the consumer's comparison threw, throwing it where it is an interrupt of the thread rather than a fault
+        /// Takes what the consumer's comparison threw
         /// </summary>
         internal Exception? TakeThrown()
         {
             if (thrown is not { } taken)
                 return null;
             thrown = null;
-            if (!OwedInterrupts.IsFault(taken))
-                ExceptionDispatchInfo.Throw(taken);
             return taken;
         }
     }
@@ -229,7 +227,7 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
     SortedSet<Occurrences>? occurrences;
     readonly OccurrencesComparer occurrencesComparer = new(comparer, soughtComparison);
     readonly Occurrences probe = new(default!);
-    static readonly bool keepsInstancesApart = OwedInterrupts.Once(static () => DirectRemake.KeepsApart<TResult>());
+    static readonly bool keepsInstancesApart = DirectRemake.KeepsApart<TResult>();
 
     internal readonly IComparer<TResult> Comparer = comparer;
     internal readonly int SoughtComparison = soughtComparison;
@@ -259,7 +257,7 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
                     found.CountIndistinguishable(value);
             }
         }
-        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        catch (Exception ex)
         {
             thrown = ex;
         }
@@ -416,7 +414,7 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
                 }
             }
         }
-        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        catch (Exception ex)
         {
             thrown = ex;
         }
@@ -460,7 +458,7 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
         {
             Evaluation = (null, sought);
         }
-        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        catch (Exception ex)
         {
             if (IsEqualityThrowing(sought))
             {
@@ -499,7 +497,7 @@ sealed class ObservableCollectionComparisonQuery<TResult>(CollectionObserver col
             _ = EqualityComparer<TResult>.Default.Equals(value, value);
             return false;
         }
-        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        catch
         {
             return true;
         }

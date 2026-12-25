@@ -65,7 +65,6 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     {
         add
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
@@ -76,7 +75,6 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         }
         remove
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanged is null)
@@ -91,7 +89,6 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     {
         add
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
@@ -102,7 +99,6 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         }
         remove
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanging is null)
@@ -117,7 +113,6 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     {
         add
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
@@ -130,7 +125,6 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         }
         remove
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (collectionChanged is null)
@@ -147,7 +141,6 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     {
         add
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
@@ -160,7 +153,6 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         }
         remove
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (dictionaryChanged is null)
@@ -177,7 +169,6 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     {
         add
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
@@ -190,7 +181,6 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
         }
         remove
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (boxedDictionaryChanged is null)
@@ -244,16 +234,11 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     }
 
     /// <summary>
-    /// Detaches from the query as <see cref="DetachWithAccess"/> does, which is owed where an interrupt ended the wait to do so
+    /// Detaches from the query as <see cref="DetachWithAccess"/> does
     /// </summary>
     void Detach()
     {
-        if (!ObservedLock.TryEnterUninterrupted(ChangeAccess, query, LockKind.Subscription, out var entered))
-        {
-            query.OweLettingGo(Detach);
-            return;
-        }
-        using (entered)
+        using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             DetachWithAccess();
     }
 
@@ -318,7 +303,7 @@ class ScopedObservableDictionaryQuery<TKey, TValue> :
     }
 
     /// <summary>
-    /// Gets the query for a consumer's read of it, once what interrupts of threads kept its observer from doing is done
+    /// Gets the query for a consumer's read of it
     /// </summary>
     ObservableDictionaryQuery<TKey, TValue> Read
     {

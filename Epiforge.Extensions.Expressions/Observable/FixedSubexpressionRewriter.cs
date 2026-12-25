@@ -142,17 +142,16 @@ sealed class FixedSubexpressionRewriter :
             !bound.Contains(node) && arguments.TryGetValue(node, out var argument) ? Visit(argument)! : node;
     }
 
-    static readonly MethodInfo oweMethod = OwedInterrupts.Once(static () => typeof(OwedInterrupts).GetMethod(nameof(OwedInterrupts.Owe), BindingFlags.NonPublic | BindingFlags.Static, [typeof(Exception)])!);
-    static readonly MethodInfo slotFaultOfMethod = OwedInterrupts.Once(static () => typeof(DirectSlotFault).GetMethod(nameof(DirectSlotFault.Of), BindingFlags.NonPublic | BindingFlags.Static)!);
-    static readonly MethodInfo handedBackMethod = OwedInterrupts.Once(static () => typeof(MadeInstance).GetMethod(nameof(MadeInstance.HandedBack), BindingFlags.NonPublic | BindingFlags.Static, [typeof(object), typeof(object)])!);
-    static readonly MethodInfo holdMethod = OwedInterrupts.Once(static () => typeof(HeldValues).GetMethod(nameof(HeldValues.Hold), BindingFlags.NonPublic | BindingFlags.Static)!);
-    static readonly MethodInfo faultLeavingMethod = OwedInterrupts.Once(static () => typeof(DirectRemake).GetMethod(nameof(DirectRemake.FaultLeaving), BindingFlags.NonPublic | BindingFlags.Static)!);
-    static readonly MethodInfo judgeDisposedMethod = OwedInterrupts.Once(static () => typeof(DirectRemake).GetMethod(nameof(DirectRemake.JudgeDisposed), BindingFlags.NonPublic | BindingFlags.Static)!);
-    static readonly MethodInfo judgeMethod = OwedInterrupts.Once(static () => typeof(DirectRemake).GetMethod(nameof(DirectRemake.Judge), BindingFlags.NonPublic | BindingFlags.Static)!);
-    static readonly MethodInfo makeFaultedMethod = OwedInterrupts.Once(static () => typeof(DirectRemake).GetMethod(nameof(DirectRemake.Faulted), BindingFlags.NonPublic | BindingFlags.Static)!);
-    static readonly MethodInfo takeEqualReadMethod = OwedInterrupts.Once(static () => typeof(SharedSubexpression.OwnEqualReads).GetMethod(nameof(SharedSubexpression.OwnEqualReads.Take), BindingFlags.NonPublic | BindingFlags.Instance)!);
-    static readonly MethodInfo unwrapMethod = OwedInterrupts.Once(static () => typeof(DirectObservableExpression).GetMethod(nameof(DirectObservableExpression.Unwrap), BindingFlags.NonPublic | BindingFlags.Static)!);
-    static readonly ConstantExpression unresolved = OwedInterrupts.Once(static () => Expression.Constant(DirectObservableExpression.Unresolved, typeof(object)));
+    static readonly MethodInfo slotFaultOfMethod = typeof(DirectSlotFault).GetMethod(nameof(DirectSlotFault.Of), BindingFlags.NonPublic | BindingFlags.Static)!;
+    static readonly MethodInfo handedBackMethod = typeof(MadeInstance).GetMethod(nameof(MadeInstance.HandedBack), BindingFlags.NonPublic | BindingFlags.Static, [typeof(object), typeof(object)])!;
+    static readonly MethodInfo holdMethod = typeof(HeldValues).GetMethod(nameof(HeldValues.Hold), BindingFlags.NonPublic | BindingFlags.Static)!;
+    static readonly MethodInfo faultLeavingMethod = typeof(DirectRemake).GetMethod(nameof(DirectRemake.FaultLeaving), BindingFlags.NonPublic | BindingFlags.Static)!;
+    static readonly MethodInfo judgeDisposedMethod = typeof(DirectRemake).GetMethod(nameof(DirectRemake.JudgeDisposed), BindingFlags.NonPublic | BindingFlags.Static)!;
+    static readonly MethodInfo judgeMethod = typeof(DirectRemake).GetMethod(nameof(DirectRemake.Judge), BindingFlags.NonPublic | BindingFlags.Static)!;
+    static readonly MethodInfo makeFaultedMethod = typeof(DirectRemake).GetMethod(nameof(DirectRemake.Faulted), BindingFlags.NonPublic | BindingFlags.Static)!;
+    static readonly MethodInfo takeEqualReadMethod = typeof(SharedSubexpression.OwnEqualReads).GetMethod(nameof(SharedSubexpression.OwnEqualReads.Take), BindingFlags.NonPublic | BindingFlags.Instance)!;
+    static readonly MethodInfo unwrapMethod = typeof(DirectObservableExpression).GetMethod(nameof(DirectObservableExpression.Unwrap), BindingFlags.NonPublic | BindingFlags.Static)!;
+    static readonly ConstantExpression unresolved = Expression.Constant(DirectObservableExpression.Unresolved, typeof(object));
 
     /// <summary>
     /// Instantiates a rewriter over the state of an observation, whose held slots begin it and whose links, marks of deferred groups reached and resolved values begin where specified
@@ -554,8 +553,7 @@ sealed class FixedSubexpressionRewriter :
             Expression unreached = Expression.ReferenceEqual(LinkRead(i), unresolved);
             if (group > 0)
                 unreached = Expression.AndAlso(unreached, Expression.ReferenceNotEqual(Expression.ArrayIndex(state, Expression.Constant(reachedOffset + group - 1)), Expression.Constant(null, typeof(object))));
-            var fault = Expression.Parameter(typeof(Exception), "fault");
-            settling.Add(Expression.IfThen(unreached, Expression.TryCatch(Expression.Block(typeof(void), settle), Expression.Catch(fault, Expression.Block(typeof(void), Expression.Call(oweMethod, fault))))));
+            settling.Add(Expression.IfThen(unreached, Expression.TryCatch(Expression.Block(typeof(void), settle), Expression.Catch(typeof(Exception), Expression.Empty()))));
         }
         settling.Add(Expression.Constant(null, typeof(object)));
         return Expression.Block(typeof(object), settling);

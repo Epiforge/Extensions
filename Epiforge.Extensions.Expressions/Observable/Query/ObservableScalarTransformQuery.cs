@@ -50,7 +50,7 @@ sealed class ObservableScalarTransformQuery<TResult, TTransform>(CollectionObser
             {
                 Evaluation = (null, transformDelegate!(sourceResult));
             }
-            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+            catch (Exception ex)
             {
                 Evaluation = (ex, default!);
             }

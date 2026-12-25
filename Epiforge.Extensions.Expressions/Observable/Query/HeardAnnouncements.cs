@@ -6,6 +6,7 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 /// <remarks>
 /// A dependent which evaluates what it first reads without holding the query has what other threads have the query announce meanwhile kept as well, and the observations they have evaluate to something else, so that none waits for the build; that is why these are touched under a lock, held for a few statements which run no code of the consumer's. What other threads made is of the first generation, is never counted toward the bound, and is no reason to read the query again
 /// </remarks>
+[SuppressMessage("Code Analysis", "CA2002: Do not lock on objects with weak identity", Justification = "nothing outside this class holds one of these, so nothing else locks it, and an object of its own to lock would cost every build another allocation")]
 sealed class HeardAnnouncements(ObservableQuery source, bool hearsEveryThread = false)
 {
     /// <summary>
@@ -53,7 +54,7 @@ sealed class HeardAnnouncements(ObservableQuery source, bool hearsEveryThread = 
     internal bool TryAdd(object eventArguments, long number)
     {
         var isOwn = Environment.CurrentManagedThreadId == builder;
-        using (OwedInterrupts.EnterLeaf(this))
+        lock (this)
         {
             if (!isOwn && !hearsOthers)
                 return false;
@@ -74,7 +75,7 @@ sealed class HeardAnnouncements(ObservableQuery source, bool hearsEveryThread = 
     /// </summary>
     internal bool TryAddObservation(object observation)
     {
-        using (OwedInterrupts.EnterLeaf(this))
+        lock (this)
         {
             if (hearsObservations)
                 (observations ??= new()).Enqueue(observation);
@@ -87,7 +88,7 @@ sealed class HeardAnnouncements(ObservableQuery source, bool hearsEveryThread = 
     /// </summary>
     internal Queue<object>? StopHearingObservations()
     {
-        using (OwedInterrupts.EnterLeaf(this))
+        lock (this)
         {
             hearsObservations = false;
             return observations;
@@ -101,7 +102,7 @@ sealed class HeardAnnouncements(ObservableQuery source, bool hearsEveryThread = 
     {
         if (!HasChanges && !hearsEveryThread)
             return;
-        using (OwedInterrupts.EnterLeaf(this))
+        lock (this)
             announcements = new(announcements.Where(static announcement => !IsChange(announcement.EventArguments)));
         HasChanges = false;
         if (hearsEveryThread && generation > 0)
@@ -125,7 +126,7 @@ sealed class HeardAnnouncements(ObservableQuery source, bool hearsEveryThread = 
     /// </summary>
     internal bool TryTake(out object eventArguments, out long number)
     {
-        using (OwedInterrupts.EnterLeaf(this))
+        lock (this)
         {
             while (announcements.TryDequeue(out var announcement))
             {
@@ -157,7 +158,7 @@ sealed class HeardAnnouncements(ObservableQuery source, bool hearsEveryThread = 
     internal bool TryTakeAll()
     {
         var isOwn = false;
-        using (OwedInterrupts.EnterLeaf(this))
+        lock (this)
         {
             if (announcements.Count == 0)
             {

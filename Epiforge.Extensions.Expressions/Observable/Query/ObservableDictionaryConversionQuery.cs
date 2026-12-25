@@ -302,9 +302,7 @@ sealed class ObservableDictionaryConversionQuery<TKey, TValue, TResult>(Collecti
 
     private protected override void TearDown()
     {
-        if (!TryEnterToTearDown(access, out var entered))
-            return;
-        using (entered)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             released = true;
             source.UnsubscribeDictionaryDependent(sourceSubscription);

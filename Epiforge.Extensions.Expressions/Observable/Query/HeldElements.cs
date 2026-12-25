@@ -32,7 +32,7 @@ readonly struct HeldElements<TElement>
                 return;
             }
             Array.Clear(rented!, 0, count);
-            RentedArrays.Return(rented!);
+            ArrayPool<TElement>.Shared.Return(rented!);
         }
 
         public bool MoveNext() =>
@@ -70,24 +70,24 @@ readonly struct HeldElements<TElement>
     internal HeldElements<TElement> ReadWhole(int expectedCount)
     {
         var read = 0;
-        var whole = RentedArrays.Rent<TElement>(expectedCount);
+        var whole = ArrayPool<TElement>.Shared.Rent(expectedCount);
         try
         {
             foreach (var element in this)
             {
                 if (read == whole.Length)
                 {
-                    var larger = RentedArrays.Rent<TElement>(read * 2 + 1);
+                    var larger = ArrayPool<TElement>.Shared.Rent(read * 2 + 1);
                     Array.Copy(whole, larger, read);
                     (whole, larger) = (larger, whole);
-                    RentedArrays.Return(larger, true);
+                    ArrayPool<TElement>.Shared.Return(larger, true);
                 }
                 whole[read++] = element;
             }
         }
         catch
         {
-            RentedArrays.Return(whole, true);
+            ArrayPool<TElement>.Shared.Return(whole, true);
             throw;
         }
         return new(Number, whole, read);

@@ -210,17 +210,6 @@ sealed class DirectSubscriptionSource
     internal bool Refused;
 
     /// <summary>
-    /// Whether it was an interrupt of the thread adding the handler which kept the source from taking it, so that the source may have it all the same, and it is taken off before it is added again
-    /// </summary>
-    internal bool Interrupted;
-
-    /// <summary>
-    /// Gets whether an attachment is to have the handler added which the source did not take, which is not so where an interrupt is what kept the source from taking it, since the engine then owes it and adds it under no lock
-    /// </summary>
-    internal bool IsToBeTriedAgain =>
-        Refused && !Interrupted;
-
-    /// <summary>
     /// The registry's count of refusals as the source last refused the handler, by which a refusal recorded before an arrival is told from one the arrival itself met
     /// </summary>
     internal long RefusedAt;
@@ -308,21 +297,10 @@ sealed class DirectSubscriptionSource
         Refused = false;
     }
 
-    /// <summary>
-    /// Adds the handler an interrupt kept the source from taking, taking it off first, since the source may have it all the same
-    /// </summary>
-    internal void RegisterAgain()
-    {
-        DirectSubscriptionRegistry.Unregister(source, registration, handler);
-        DirectSubscriptionRegistry.Register(source, registration, handler);
-    }
-
-    internal void Release(DirectSubscriptionRegistry registry, IHousekeepingReporter reporter)
+    internal void Release()
     {
         if (!Refused)
-            registry.LetGo(source, registration, handler, reporter);
-        else if (Interrupted)
-            registry.OweLetGo(source, registration, handler, reporter);
+            DirectSubscriptionRegistry.Unregister(source, registration, handler);
     }
 
     /// <summary>
@@ -464,82 +442,10 @@ sealed class DirectSubscriptionRegistry
     }
 
     /// <summary>
-    /// Takes a handler off a source, which is done again later where an interrupt of the thread kept the source from doing it, what that then throws being reported through the reporter specified
+    /// Records that a source did not take a record's handler
     /// </summary>
-    internal void LetGo(object source, DirectSubscriptionRegistration registration, Delegate handler, IHousekeepingReporter reporter)
-    {
-        try
-        {
-            Unregister(source, registration, handler);
-        }
-        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-        {
-            OweLetGo(source, registration, handler, reporter);
-        }
-    }
-
-    internal void OweLetGo(object source, DirectSubscriptionRegistration registration, Delegate handler, IHousekeepingReporter reporter) =>
-        Owed.Owe(reporter, () => LetGo(source, registration, handler, reporter));
-
-    /// <summary>
-    /// Records that a source did not take a record's handler, and where it was an interrupt of the thread which kept it from doing so, has the handler tried again by the next thread to use the engine, yielding whether it was
-    /// </summary>
-    bool Refuse(DirectSubscriptionSource record, Exception refusal, IHousekeepingReporter reporter)
-    {
+    void Refuse(DirectSubscriptionSource record) =>
         record.RefusedAt = Interlocked.Increment(ref refusals);
-        if (!OwedInterrupts.Owe(refusal))
-            return false;
-        record.Interrupted = true;
-        Owed.Owe(reporter, () => TryInterrupted(record, reporter));
-        return true;
-    }
-
-    /// <summary>
-    /// Adds the handler an interrupt kept a source from taking, with the registry's lock held only before and after, since adding it runs the source's code, and then has every observation reading the source evaluated, as <see cref="TryAgain"/> does; where the record was let go of meanwhile, the handler is taken off again
-    /// </summary>
-    void TryInterrupted(DirectSubscriptionSource record, IHousekeepingReporter reporter)
-    {
-        using (ObservedLock.Enter(registrationsAccess, null, LockKind.Registry))
-            if (record.Attachments == 0)
-                return;
-        Exception? refusal = null;
-        try
-        {
-            record.RegisterAgain();
-        }
-        catch (Exception ex) when (ex is not ThreadAbortException)
-        {
-            refusal = ex;
-        }
-        IHousekeepingReporter? reading = null;
-        using (ObservedLock.Enter(registrationsAccess, null, LockKind.Registry))
-        {
-            if (record.Attachments > 0)
-            {
-                reading = record.First!.Observation!.LastingReporter;
-                record.Interrupted = false;
-                if (refusal is null)
-                {
-                    record.Refused = false;
-                    --refusedSources;
-                }
-                else if (Refuse(record, refusal, reading))
-                    return;
-            }
-        }
-        if (reading is null)
-        {
-            if (refusal is not null)
-                OwedInterrupts.Owe(refusal);
-            LetGo(record.Source, record.Key.Registration, record.Handler, reporter);
-            return;
-        }
-        if (fences)
-            Interlocked.MemoryBarrier();
-        if (refusal is not null)
-            Report(refusal, reading);
-        record.HeardAtLast(null);
-    }
 
     /// <summary>
     /// Reports what a source threw as it was given a handler, through the reporter specified
@@ -549,11 +455,6 @@ sealed class DirectSubscriptionRegistry
         var (kind, subject) = HousekeepingFaults.RoleOf(refusal, ObserverFaultKind.LibraryDefect);
         reporter.ReportHousekeeping(refusal, kind, subject);
     }
-
-    /// <summary>
-    /// What interrupts of threads kept sources from doing with a handler, which the next thread to use the engine has them do
-    /// </summary>
-    internal OwedWork Owed { get; init; } = new(new(null));
 
     /// <summary>
     /// Whether an attachment fences once it is listed, before the observation reads its source, so that a change the source made visible before raising it is either heard by the attachment or read by the observation; an observer used on one thread need not pay for it
@@ -636,7 +537,7 @@ sealed class DirectSubscriptionRegistry
         List<(DirectSubscriptionSource Record, Exception? Refusal, IHousekeepingReporter Reading)>? tried = null;
         using (ObservedLock.Enter(registrationsAccess, null, LockKind.Registry))
             foreach (var record in candidates)
-                if (record.IsToBeTriedAgain && record.RefusedAt <= before && record.Attachments > 0)
+                if (record.Refused && record.RefusedAt <= before && record.Attachments > 0)
                 {
                     Exception? refusal = null;
                     var reading = record.First!.Observation!.LastingReporter;
@@ -647,8 +548,7 @@ sealed class DirectSubscriptionRegistry
                     }
                     catch (Exception ex) when (ex is not ThreadAbortException)
                     {
-                        if (Refuse(record, ex, reading))
-                            continue;
+                        Refuse(record);
                         refusal = ex;
                     }
                     (tried ??= []).Add((record, refusal, reading));
@@ -679,7 +579,6 @@ sealed class DirectSubscriptionRegistry
     /// </summary>
     internal DirectSubscriptionAttachment AttachRemaking(object source, DirectSubscriptionKind kind, string? propertyName, DirectObservableExpression observation, bool forcesNotification, byte group, long remakeBits)
     {
-        Owed.TryAgain();
         var attachment = remakeBits == 0 ? new DirectSubscriptionAttachment(observation, kind, propertyName, forcesNotification, group) : new RemakingDirectSubscriptionAttachment(observation, kind, propertyName, forcesNotification, group, remakeBits);
         DirectSubscriptionSource? heardAtLast = null;
         using (ObservedLock.Enter(registrationsAccess, null, LockKind.Registry))
@@ -723,10 +622,10 @@ sealed class DirectSubscriptionRegistry
                         Hold(valueSources, hash, valued).Add(record);
                     }
                 }
-                catch (Exception ex) when (ex is not ThreadAbortException && (OwedInterrupts.Owe(ex) || observation.ReportsHousekeeping(ex)))
+                catch (Exception ex) when (ex is not ThreadAbortException && observation.ReportsHousekeeping(ex))
                 {
                     var record = new DirectSubscriptionSource(source, registration, handler) { Refused = true, Hash = hash };
-                    Refuse(record, ex, observation.LastingReporter);
+                    Refuse(record);
                     record.Attach(attachment);
                     if (valued is null)
                         registrations.Add(key, record);
@@ -738,16 +637,16 @@ sealed class DirectSubscriptionRegistry
             else if (existing is DirectSubscriptionSource shared)
             {
                 shared.Attach(attachment);
-                if (shared.IsToBeTriedAgain)
+                if (shared.Refused)
                     try
                     {
                         shared.Register();
                         heardAtLast = shared;
                         --refusedSources;
                     }
-                    catch (Exception ex) when (ex is not ThreadAbortException && (OwedInterrupts.Owe(ex) || observation.ReportsHousekeeping(ex)))
+                    catch (Exception ex) when (ex is not ThreadAbortException && observation.ReportsHousekeeping(ex))
                     {
-                        Refuse(shared, ex, observation.LastingReporter);
+                        Refuse(shared);
                         heardAtLast = shared;
                     }
                     catch
@@ -778,14 +677,12 @@ sealed class DirectSubscriptionRegistry
             return;
         using (ObservedLock.Enter(registrationsAccess, null, LockKind.Registry))
             DetachWithAccess(attachment);
-        Owed.TryAgain();
     }
 
     void DetachWithAccess(DirectSubscriptionAttachment attachment)
     {
         if (attachment.IsRemoved)
             return;
-        var reporter = attachment.Observation!.LastingReporter;
         if (attachment.Source is DirectSubscriptionSource shared)
         {
             shared.Detach(attachment);
@@ -801,7 +698,7 @@ sealed class DirectSubscriptionRegistry
             }
             if (shared.Refused)
                 --refusedSources;
-            shared.Release(this, reporter);
+            shared.Release();
             return;
         }
         var source = attachment.Source;
@@ -809,6 +706,6 @@ sealed class DirectSubscriptionRegistry
         attachment.Observation = null;
         var registration = RegistrationOf(attachment.Kind);
         if (registrations.Remove((source, registration), out var handler))
-            LetGo(source, registration, (Delegate)handler, reporter);
+            Unregister(source, registration, (Delegate)handler);
     }
 }

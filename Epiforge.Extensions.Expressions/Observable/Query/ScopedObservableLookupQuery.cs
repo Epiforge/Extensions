@@ -33,7 +33,6 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
     {
         add
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
@@ -46,7 +45,6 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
         }
         remove
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (dictionaryChanged is null)
@@ -63,7 +61,6 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
     {
         add
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
@@ -76,7 +73,6 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
         }
         remove
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (boxedDictionaryChanged is null)
@@ -117,7 +113,7 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
     }
 
     /// <summary>
-    /// Gets the query for a consumer's read of it, once what interrupts of threads kept its observer from doing is done
+    /// Gets the query for a consumer's read of it
     /// </summary>
     new ObservableCollectionLookupQuery<TKey, TElement> Read
     {

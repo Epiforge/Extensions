@@ -62,7 +62,7 @@ sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver col
         {
             Evaluation = (faultList.Fault, result);
         }
-        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        catch (Exception ex)
         {
             Evaluation = (ex, default);
             Evaluation = (faultList.Fault, result);
@@ -117,7 +117,7 @@ sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver col
                 FollowChange(orderedPairs, e);
                 isChanged = wasEmpty || orderedPairs.IsEmpty ? wasEmpty != orderedPairs.IsEmpty : IsLeadingChanged(previousLeadingKey, orderedPairs.Leading.Key, e);
             }
-            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+            catch (Exception ex)
             {
                 OrderHeldPairs();
                 if (orderingFault is null)
@@ -166,7 +166,7 @@ sealed class ObservableDictionaryKeyedQuery<TKey, TValue>(CollectionObserver col
             {
                 pairs.Add(key, value);
             }
-            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+            catch (Exception ex)
             {
                 fault = new(key, ex);
                 break;

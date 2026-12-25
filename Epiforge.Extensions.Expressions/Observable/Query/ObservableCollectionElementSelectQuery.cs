@@ -76,10 +76,6 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
 
     const int elementChanged = 0;
     const int elementReheard = 1;
-    /// <summary>
-    /// The query was told everything its source holds, an interrupt having cut short what it was being told, and is to announce everything in turn
-    /// </summary>
-    const int everythingTold = 11;
     const int firstRead = 2;
     /// <summary>
     /// What the listener asks of every occurrence for a change of a member the selector reads outside every operand not always evaluated, or of an unnamed member, which every occurrence heeds
@@ -95,16 +91,12 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     /// <summary>
     /// Whether a result can hold anything that could be disposed of, so that a projection publishes an instance of another's only where it is the very instance or the observer did not make it
     /// </summary>
-    static readonly bool keepsResultsApart = OwedInterrupts.Once(static () => DirectRemake.KeepsApart<TResult>());
+    static readonly bool keepsResultsApart = DirectRemake.KeepsApart<TResult>();
 
     /// <summary>
     /// Whether a result can be or hold what an equal result does not stand for, so that results of a type which cannot are never looked at for it
     /// </summary>
-    static readonly bool looksIntoResults = OwedInterrupts.Once(static () => EqualResult.IsLookedInto(typeof(TResult)));
-    /// <summary>
-    /// No change, taken only so that what an interrupt of a thread left is evaluated again, as it is before any change is taken
-    /// </summary>
-    const int owedTurn = 10;
+    static readonly bool looksIntoResults = EqualResult.IsLookedInto(typeof(TResult));
     const int release = 3;
     const int sharedChanged = 5;
     const int sourceChanged = 6;
@@ -424,7 +416,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         oldFault is null ? newFault is null : newFault is not null && oldFault.GetType() == newFault.GetType() && oldFault.Message == newFault.Message;
 
     /// <summary>
-    /// Determines whether a result is the one an occurrence has already, asked with no lock held; where comparing them throws it is taken not to be and what was thrown is yielded, to become the fault of the unit whose result was compared, except an interrupt of the thread, which is owed and leaves the result taken as another; a result committed which a held slot made again has let go of is never equal to another instance, so that the query never publishes a value once it is disposed of, and one which compares equal is only where it stands for the other (see <see cref="EqualResult.StandsFor"/>) or the unit specified, which is nothing where the one having it is leaving, keeps it for as long as it is published
+    /// Determines whether a result is the one an occurrence has already, asked with no lock held; where comparing them throws it is taken not to be and what was thrown is yielded, to become the fault of the unit whose result was compared; a result committed which a held slot made again has let go of is never equal to another instance, so that the query never publishes a value once it is disposed of, and one which compares equal is only where it stands for the other (see <see cref="EqualResult.StandsFor"/>) or the unit specified, which is nothing where the one having it is leaving, keeps it for as long as it is published
     /// </summary>
     bool IsCommittedResult(object? unit, TResult committedResult, TResult newResult, out ExceptionDispatchInfo? comparingThrew)
     {
@@ -432,10 +424,6 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         try
         {
             return !DirectRemake.IsRetiring(committedResult, newResult) && resultComparer.Equals(committedResult, newResult) && (!looksIntoResults || EqualResult.StandsFor(committedResult, newResult) || IsKeptByUnit(unit, committedResult, newResult));
-        }
-        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-        {
-            return false;
         }
         catch (Exception ex)
         {
@@ -582,10 +570,6 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
             {
                 projection.CommittedResult = listener.EvaluateArriving(element, KeepsUnit(element) ? element! : projection, ref projection.Word, out fault);
             }
-            catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-            {
-                fault = ex;
-            }
             catch (Exception ex) when (ex is not ThreadAbortException)
             {
                 var made = (owedUnits ??= new()).Owe(KeepsUnit(element) ? element! : projection, element, ex, out var shown);
@@ -595,8 +579,6 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
                 faultList.Add(made);
                 fault = null;
             }
-        if (OwedInterrupts.IsInterrupt(fault))
-            (owedUnits ??= new()).OweInterrupted(KeepsUnit(element) ? element! : projection);
         if (fault is not null)
         {
             (faults ??= [])[projection] = fault;
@@ -731,20 +713,6 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         ReportHandlerLoop(generations);
     }
 
-    bool IQueryTurnTaker<TurnChange>.IsCutShort(TurnChange change, Exception exception) =>
-        change.Kind != firstRead && (change.Kind == release ? exception is ThreadInterruptedException : CutHearing(sourceSubscription, exception));
-
-    void IQueryTurnTaker<TurnChange>.OweRest(TurnChange change, Exception exception)
-    {
-        if (change.Kind != release)
-        {
-            source.OweWhole(sourceSubscription!, exception);
-            return;
-        }
-        OwedInterrupts.Owe(exception);
-        collectionObserver.Engine.Owed.Owe(this, () => turn.Enter(new(release)));
-    }
-
     void IQueryTurnTaker<TurnChange>.ReportUncaught(Exception exception) =>
         Report(exception, ObserverFaultKind.LibraryDefect);
 
@@ -789,11 +757,6 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         }
         if (released)
             return;
-        if (change.Kind == everythingTold)
-        {
-            AnnounceEverythingTold((ObservableQuerySubscription)change.Target!);
-            return;
-        }
         try
         {
             TakeOwed();
@@ -805,12 +768,6 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
             ReportOwed();
         }
     }
-
-    private protected override bool HasTurn =>
-        turn.IsHeldByCurrentThread;
-
-    private protected override void HaveEverythingToldAnnounced(ObservableQuerySubscription subscription) =>
-        turn.Enter(new(everythingTold, subscription));
 
     /// <summary>
     /// Has the listener let go of what no unit holds any more, once a take has committed
@@ -1059,8 +1016,8 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
             return;
         var placeCount = positions.Count;
         var unitCount = 0;
-        var units = RentedArrays.Rent<Projection>(placeCount);
-        var order = RentedArrays.Rent<long>(placeCount);
+        var units = ArrayPool<Projection>.Shared.Rent(placeCount);
+        var order = ArrayPool<long>.Shared.Rent(placeCount);
         SharedChangeSeams.Rented?.Invoke(this, units, order);
         ExceptionDispatchInfo? thrown = null;
         try
@@ -1100,8 +1057,8 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         finally
         {
             Array.Clear(units, 0, unitCount);
-            RentedArrays.Return(units);
-            RentedArrays.Return(order);
+            ArrayPool<Projection>.Shared.Return(units);
+            ArrayPool<long>.Shared.Return(order);
         }
         thrown?.Throw();
     }
@@ -1461,7 +1418,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     }
 
     /// <summary>
-    /// Evaluates the selector for a unit with no lock held, given the projection which carries its word, compares what it yields with the result committed, and commits it to each of the unit's projections in turn where the result or the fault changed: a change the evaluation causes of the unit's own element is taken as one it asked for itself, for which it is evaluated again, until it settles as an observation's evaluation would, the unit being held as faulted where it never does; an evaluation which reaches beyond the element builds an observation, by which the unit is observed apart from then on; one an interrupt of the thread ended commits nothing, the unit keeping what it last committed and being evaluated again in the query's next turn
+    /// Evaluates the selector for a unit with no lock held, given the projection which carries its word, compares what it yields with the result committed, and commits it to each of the unit's projections in turn where the result or the fault changed: a change the evaluation causes of the unit's own element is taken as one it asked for itself, for which it is evaluated again, until it settles as an observation's evaluation would, the unit being held as faulted where it never does; an evaluation which reaches beyond the element builds an observation, by which the unit is observed apart from then on
     /// </summary>
     /// <summary>
     /// Records that a defect ended a unit's evaluation for a change with no answer, showing it in the query's own fault in a commit section of its own; nothing of the evaluation is committed, and the unit keeps what it last committed
@@ -1476,13 +1433,12 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     }
 
     /// <summary>
-    /// Reports the units the take under way left owed an answer, one report for all of them, where it left any, and owes the observer a turn for any an interrupt left
+    /// Reports the units the take under way left owed an answer, one report for all of them, where it left any
     /// </summary>
     void ReportOwed()
     {
         if (owedUnits is not { Count: > 0 } owed)
             return;
-        owed.OweTurn(collectionObserver.Engine.Owed, this, () => turn.Enter(new(owedTurn)));
         if (owed.TakeReport() is { } report)
             Report(report, ObserverFaultKind.LibraryDefect);
     }
@@ -1505,15 +1461,12 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     /// </summary>
     void TakeOwed()
     {
-        collectionObserver.Engine.Owed.TryAgain();
         if (owedUnits is not { Count: > 0 } owed)
             return;
         foreach (var unit in owed.Units())
         {
             if (released)
                 return;
-            if (owed.IsLeft(unit))
-                continue;
             var projection = unit as Projection;
             if (projection is null && followed is { } elements && elements.TryGetValue(unit, out var nodes) && nodes.Count > 0)
                 projection = nodes[0].Item;
@@ -1559,10 +1512,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
             catch (Exception ex) when (ex is not ThreadAbortException)
             {
                 ElementListener<TElement, TResult>.Discard(ref change);
-                if (OwedInterrupts.Owe(ex))
-                    (owedUnits ??= new()).OweInterrupted(unit);
-                else
-                    Owe(unit, element, ex);
+                Owe(unit, element, ex);
                 return;
             }
             catch
@@ -1573,12 +1523,6 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
             finally
             {
                 evaluatingElement = null;
-            }
-            if (OwedInterrupts.IsInterrupt(fault))
-            {
-                ElementListener<TElement, TResult>.Discard(ref change);
-                (owedUnits ??= new()).OweInterrupted(unit);
-                return;
             }
             var neverSettled = listener.NeverSettles(taking, change);
             if (neverSettled)
@@ -1649,11 +1593,6 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         if (projection is null || projection.Node is null || listener.Begin(unit).Apart is not { } observation)
             return;
         var (fault, result) = observation.Evaluation;
-        if (OwedInterrupts.IsInterrupt(fault))
-        {
-            (owedUnits ??= new()).OweInterrupted(unit);
-            return;
-        }
         var equal = IsCommittedResult(unit, projection.CommittedResult, result, out var comparingThrew);
         Commit(projection, result, fault, equal, comparingThrew);
     }

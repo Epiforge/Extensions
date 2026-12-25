@@ -9,7 +9,7 @@ sealed class ElementIdentity<TElement> :
     /// <summary>
     /// The comparer by which the elements of a query are told apart: by reference where they are references, by the instances they hold which can be disposed of as well where they are of a value type which can hold what could be disposed of, and otherwise by the type's default equality alone
     /// </summary>
-    internal static readonly IEqualityComparer<TElement> Comparer = OwedInterrupts.Once(static () => !typeof(TElement).IsValueType ? (IEqualityComparer<TElement>)(object)ReferenceEqualityComparer.Instance : DirectRemake.KeepsApart<TElement>() ? new ElementIdentity<TElement>() : EqualityComparer<TElement>.Default);
+    internal static readonly IEqualityComparer<TElement> Comparer = !typeof(TElement).IsValueType ? (IEqualityComparer<TElement>)(object)ReferenceEqualityComparer.Instance : DirectRemake.KeepsApart<TElement>() ? new ElementIdentity<TElement>() : EqualityComparer<TElement>.Default;
 
     /// <summary>
     /// Whether two elements which are equal can be told apart by the instances they hold, so that where a change names one no query keeps, an equal one is what it names

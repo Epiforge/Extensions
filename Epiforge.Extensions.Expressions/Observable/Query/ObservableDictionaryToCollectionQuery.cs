@@ -89,18 +89,6 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
 
     void ObservableExpressionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        try
-        {
-            TakeObservationChange(sender, e);
-        }
-        catch (Exception ex) when (CutHearing(sourceSubscription, ex))
-        {
-            source.OweWhole(sourceSubscription!, ex);
-        }
-    }
-
-    void TakeObservationChange(object? sender, PropertyChangedEventArgs e)
-    {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<KeyValuePair<TKey, TValue>, TElement> observableExpression || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
@@ -297,10 +285,8 @@ sealed class ObservableDictionaryToCollectionQuery<TElement, TKey, TValue>(Colle
 
     private protected override void TearDown()
     {
-        if (!TryEnterToTearDown(access, out var entered))
-            return;
         ExceptionDispatchInfo? thrown = null;
-        using (entered)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             released = true;
             if (takingSource > 0)

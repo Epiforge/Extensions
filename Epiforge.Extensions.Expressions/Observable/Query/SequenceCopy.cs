@@ -61,7 +61,7 @@ sealed class SequenceCopy<TElement>(ObservableQuery owner, IEnumerable sequence)
     bool isAsRead;
     bool isLent;
     /// <summary>
-    /// Whether an interrupt, or the sequence as it was read again, kept a change the sequence announced from being made to the copy, so that the sequence is to be read again for the next
+    /// Whether something thrown, or the sequence as it was read again, kept a change the sequence announced from being made to the copy, so that the sequence is to be read again for the next
     /// </summary>
     volatile bool isStale;
     int liveEnumerations;

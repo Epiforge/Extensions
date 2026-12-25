@@ -7,7 +7,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     ObservedElementKeys<TElement, TKey>.IOwner
     where TKey : notnull
 {
-    static readonly Expression<Func<IObservableGrouping<TKey, TElement>, TKey>> groupingKey = OwedInterrupts.Once<Expression<Func<IObservableGrouping<TKey, TElement>, TKey>>>(static () => grouping => grouping.Key);
+    static readonly Expression<Func<IObservableGrouping<TKey, TElement>, TKey>> groupingKey = grouping => grouping.Key;
 
     public ObservableCollectionLookupQuery(CollectionObserver collectionObserver, ObservableCollectionQuery<TElement> source, Expression<Func<TElement, TKey>> keySelector, IEqualityComparer<TKey> keyEqualityComparer) :
         base(collectionObserver)
@@ -341,18 +341,6 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
 
     void KeyEvaluationChanged(object? sender, PropertyChangedEventArgs e)
     {
-        try
-        {
-            TakeKeyChange(sender, e);
-        }
-        catch (Exception ex) when (CutHearing(sourceSubscription, ex))
-        {
-            source.OweWhole(sourceSubscription!, ex);
-        }
-    }
-
-    void TakeKeyChange(object? sender, PropertyChangedEventArgs e)
-    {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<TElement, TKey> observation || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
@@ -379,7 +367,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     /// Takes a change of the source or of a key and then each which arrived on this thread meanwhile, one at a time in the order they arrived, telling what each did before taking the next; a change which arrives while another is being taken is left waiting for that. Called with notifications deferred, and so with the change lock held from before it is found whether a change is being taken until none is and none waits
     /// </summary>
     /// <remarks>
-    /// What taking one throws is kept until none waits, except an interrupt which has this query told everything its source holds, which leaves nothing waiting to be taken
+    /// What taking one throws is kept until none waits
     /// </remarks>
     void TakeOrHaveWait(NotifyCollectionChangedEventArgs? change, long number, IObservableExpression<TElement, TKey>? observation)
     {
@@ -395,7 +383,6 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
             return;
         }
         ExceptionDispatchInfo? thrown = null;
-        var isCut = true;
         takingChange = true;
         try
         {
@@ -406,16 +393,10 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
                 TakeKeepingThrown(next.Change, next.Number, next.Held, next.Observation, ref thrown);
                 RaiseNotificationsDeferredSoFar();
             }
-            isCut = false;
         }
         finally
         {
             takingChange = false;
-            if (isCut)
-            {
-                waitingChanges?.Clear();
-                KeepWhileMutating(thrown);
-            }
         }
         thrown?.Throw();
     }
@@ -429,7 +410,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
             else
                 TakeSourceChange(change!, number, held);
         }
-        catch (Exception ex) when (!CutHearing(sourceSubscription, ex))
+        catch (Exception ex)
         {
             Keep(ref thrown, ex);
         }
@@ -565,26 +546,8 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
             collection.RemoveRange(0, collection.Count);
     }
 
-    /// <summary>
-    /// Brings the groups into line with the groups by their keys, which an interrupt may have left one more of than of the others
-    /// </summary>
-    void AlignGroupingsWithAccess()
-    {
-        var strays = new HashSet<IObservableGrouping<TKey, TElement>>(groupings, ReferenceEqualityComparer.Instance);
-        foreach (var (_, (_, grouping)) in collectionAndGroupingByKey.ToList())
-            if (!strays.Remove(grouping))
-                groupings.Add(grouping);
-        foreach (var stray in strays)
-        {
-            groupings.Remove(stray);
-            ((ObservableGrouping<TKey, TElement>)stray).InternalDispose();
-        }
-    }
-
     void RebuildWithAccess(long number, StrongBox<HeldElements<TElement>?>? held)
     {
-        if (number == 0)
-            AlignGroupingsWithAccess();
         keys.LetGoOfAll();
         var elementsByKey = new Dictionary<TKey, List<TElement>>(KeyEqualityComparer);
         elementsByKeyBeingRebuilt = elementsByKey;
@@ -643,10 +606,8 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
 
     private protected override void TearDown()
     {
-        if (!TryEnterToTearDown(access, out var entered))
-            return;
         ExceptionDispatchInfo? thrown = null;
-        using (entered)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             released = true;
             DisposePastAThrow(groupingByKey, ref thrown);

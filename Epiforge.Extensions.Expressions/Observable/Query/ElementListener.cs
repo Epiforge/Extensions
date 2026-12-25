@@ -664,8 +664,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
                 ElementListenerThread.Announcing = outer;
             }
         }
-        if (observation is ObservableExpression interrupted)
-            interrupted.EvaluateIfInterrupted();
         var (observedFault, result) = observation.Evaluation;
         fault = observedFault;
         return result;
@@ -724,7 +722,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         if (disposed.Length == 0)
             return false;
         object?[]? record;
-        using (OwedInterrupts.EnterLeaf(recordsAccess))
+        lock (recordsAccess)
             record = records is { } recorded && recorded.TryGetValue(unit, out var kept) ? kept : null;
         if (record is null)
             return apart is { } observed && observed.TryGetValue(unit, out var one) && one.Observation is IRelinquishesMade made && made.Made(value);
@@ -765,7 +763,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     void ElementContentsChanged(object? sender)
     {
         if (argumentRemakes != 0 && sender is not null)
-            using (OwedInterrupts.EnterLeaf(contentsAnnouncedAccess))
+            lock (contentsAnnouncedAccess)
                 (contentsAnnounced ??= new(ReferenceEqualityComparer.Instance)).Add(sender);
         NoteArrivingChanged(sender);
         if (sender is null)
@@ -846,23 +844,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         if (Volatile.Read(ref released) != 0)
             return;
         using var unrefused = StackRoom.RefuseNothing();
-        try
-        {
-            Dispatch(kind, target, wanted);
-        }
-        catch (ThreadInterruptedException ex)
-        {
-            OweChange(ex, kind, target, wanted);
-        }
-    }
-
-    /// <summary>
-    /// Owes the owning query a change an interrupt of the thread kept from being entered, and the thread the interrupt; a change entered twice is taken twice, which costs an evaluation and nothing else
-    /// </summary>
-    void OweChange(ThreadInterruptedException interrupt, int kind, object? target, long wanted)
-    {
-        OwedInterrupts.Owe(interrupt);
-        engine.Owed.Owe(this, () => Enter(kind, target, wanted));
+        Dispatch(kind, target, wanted);
     }
 
     /// <summary>
@@ -911,7 +893,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             if (!reachedBeyond && evaluator.LinkCount != 0)
                 subscribed |= Settle(unit, scratch, ref result, ref fault) && ++moves <= evaluator.LinkCount;
             var rounds = 1;
-            while ((subscribed || arrivingChanged) && !OwedInterrupts.IsInterrupt(fault))
+            while (subscribed || arrivingChanged)
             {
                 if (arrivingChanged)
                 {
@@ -1637,13 +1619,15 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
                     if (kind is DirectSubscriptionKind.DictionaryChanged && held.DictionaryHandler is null)
                     {
                         EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>> handler = held.DictionaryChanged;
-                        added |= Add(target, DirectSubscriptionRegistration.DictionaryChanged, handler, sharedChanged, null);
+                        DirectSubscriptionRegistry.Register(target, DirectSubscriptionRegistration.DictionaryChanged, handler);
+                        added = true;
                         held.DictionaryHandler = handler;
                     }
                     else if (kind is DirectSubscriptionKind.CollectionChanged && held.CollectionHandler is null)
                     {
                         NotifyCollectionChangedEventHandler handler = held.CollectionChanged;
-                        added |= Add(target, DirectSubscriptionRegistration.CollectionChanged, handler, sharedChanged, null);
+                        DirectSubscriptionRegistry.Register(target, DirectSubscriptionRegistration.CollectionChanged, handler);
+                        added = true;
                         held.CollectionHandler = handler;
                     }
                 }
@@ -1671,7 +1655,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         try
         {
             if (held.CollectionHandler is { } collectionHandler)
-                Remove(target, DirectSubscriptionRegistration.CollectionChanged, collectionHandler);
+                DirectSubscriptionRegistry.Unregister(target, DirectSubscriptionRegistration.CollectionChanged, collectionHandler);
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
@@ -1680,7 +1664,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         try
         {
             if (held.DictionaryHandler is { } dictionaryHandler)
-                Remove(target, DirectSubscriptionRegistration.DictionaryChanged, dictionaryHandler);
+                DirectSubscriptionRegistry.Unregister(target, DirectSubscriptionRegistration.DictionaryChanged, dictionaryHandler);
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
@@ -1690,7 +1674,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
 
     void PinTargetChanged(object target)
     {
-        using (OwedInterrupts.EnterLeaf(pendingAccess))
+        lock (pendingAccess)
             (pending ??= Interlocked.Exchange(ref pendingSpare, null) ?? new(ReferenceEqualityComparer.Instance)).Add(target);
         Enter(sharedChanged, null, 0);
     }
@@ -1701,7 +1685,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     internal bool BeginScan(long wanted)
     {
         HashSet<object>? changed;
-        using (OwedInterrupts.EnterLeaf(pendingAccess))
+        lock (pendingAccess)
         {
             changed = pending;
             pending = null;
@@ -1816,7 +1800,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         var moves = 0;
         do
             result = EvaluateUnit(element, taking.EvaluatingUnit!, false, taking, out fault, out reachedBeyond, out subscribed);
-        while (evaluator.LinkCount != 0 && !reachedBeyond && Settle(taking.EvaluatingUnit!, scratch, ref result, ref fault) && !taking.AskedByItself && ++moves <= evaluator.LinkCount && !OwedInterrupts.IsInterrupt(fault) && Volatile.Read(ref released) == 0);
+        while (evaluator.LinkCount != 0 && !reachedBeyond && Settle(taking.EvaluatingUnit!, scratch, ref result, ref fault) && !taking.AskedByItself && ++moves <= evaluator.LinkCount && Volatile.Read(ref released) == 0);
         if (subscribed)
             taking.Requested = true;
         if (!reachedBeyond)
@@ -1885,7 +1869,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             }
             catch (Exception ex)
             {
-                OwedInterrupts.Owe(ex);
                 fault = ex;
                 result = default!;
             }
@@ -1971,7 +1954,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         if (argumentRemakes == 0 || !TookContentsNote(element) || unit is null)
             return;
         object?[]? record;
-        using (OwedInterrupts.EnterLeaf(recordsAccess))
+        lock (recordsAccess)
             record = records is { } recorded && recorded.TryGetValue(unit, out var kept) ? kept : null;
         if (record is not null)
             DirectRemake.Mark(record, evaluator.RemakeSlots, argumentRemakes);
@@ -1984,7 +1967,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     {
         if (element is null)
             return false;
-        using (OwedInterrupts.EnterLeaf(contentsAnnouncedAccess))
+        lock (contentsAnnouncedAccess)
             return contentsAnnounced is not null && contentsAnnounced.Remove(element);
     }
 
@@ -2018,7 +2001,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             return;
         }
         object?[]? current;
-        using (OwedInterrupts.EnterLeaf(recordsAccess))
+        lock (recordsAccess)
             current = records is { } recorded && recorded.TryGetValue(unit, out var record) ? record : null;
         for (var i = 0; i < decided.Count; ++i)
         {
@@ -2058,7 +2041,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     /// </summary>
     object?[] RecordOf(object unit, out bool kept)
     {
-        using (OwedInterrupts.EnterLeaf(recordsAccess))
+        lock (recordsAccess)
             if (records is { } recorded && recorded.TryGetValue(unit, out var record))
             {
                 kept = true;
@@ -2085,7 +2068,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             Volatile.Write(ref spareRecord, record);
             return;
         }
-        using (OwedInterrupts.EnterLeaf(recordsAccess))
+        lock (recordsAccess)
             if (Volatile.Read(ref released) == 0)
             {
                 (records ??= new(ReferenceEqualityComparer.Instance))[unit] = record;
@@ -2101,7 +2084,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     /// </summary>
     object?[]? TakeRecord(object unit)
     {
-        using (OwedInterrupts.EnterLeaf(recordsAccess))
+        lock (recordsAccess)
             return records is { } recorded && recorded.Remove(unit, out var record) ? record : null;
     }
 
@@ -2192,21 +2175,21 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             return;
         var listensToMembers = ListensToMembers(element);
         if (listensToMembers)
-            Add(element!, DirectSubscriptionRegistration.PropertyChanged, elementPropertyChangedHandler ??= ElementPropertyChanged, elementChanged, element);
+            DirectSubscriptionRegistry.Register(element!, DirectSubscriptionRegistration.PropertyChanged, elementPropertyChangedHandler ??= ElementPropertyChanged);
         if (ContentsKind(element) is var contents and not DirectSubscriptionKind.None)
             try
             {
                 if (contents is DirectSubscriptionKind.DictionaryChanged)
-                    Add(element!, DirectSubscriptionRegistration.DictionaryChanged, elementDictionaryChangedHandler ??= ElementDictionaryChanged, elementChanged, element);
+                    DirectSubscriptionRegistry.Register(element!, DirectSubscriptionRegistration.DictionaryChanged, elementDictionaryChangedHandler ??= ElementDictionaryChanged);
                 else
-                    Add(element!, DirectSubscriptionRegistration.CollectionChanged, elementCollectionChangedHandler ??= ElementCollectionChanged, elementChanged, element);
+                    DirectSubscriptionRegistry.Register(element!, DirectSubscriptionRegistration.CollectionChanged, elementCollectionChangedHandler ??= ElementCollectionChanged);
             }
             catch (Exception ex) when (ex is not ThreadAbortException)
             {
                 if (listensToMembers)
                     try
                     {
-                        Remove(element!, DirectSubscriptionRegistration.PropertyChanged, elementPropertyChangedHandler!);
+                        DirectSubscriptionRegistry.Unregister(element!, DirectSubscriptionRegistration.PropertyChanged, elementPropertyChangedHandler!);
                     }
                     catch (Exception undoing) when (undoing is not ThreadAbortException)
                     {
@@ -2286,7 +2269,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
 
     void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency)
     {
-        using (OwedInterrupts.EnterLeaf(pendingAccess))
+        lock (pendingAccess)
             (pending ??= Interlocked.Exchange(ref pendingSpare, null) ?? new(ReferenceEqualityComparer.Instance)).Add(dependency);
         if (!EvaluationAnnouncement.Enlisted(this, engine.IsThreadSafe, ref reevaluationPending))
             Enter(sharedChanged, null, 0);
@@ -2439,8 +2422,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     {
         try
         {
-            if (!Add(target.Source, registration, handler, targetChanged, target))
-                return false;
+            DirectSubscriptionRegistry.Register(target.Source, registration, handler);
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
@@ -2503,11 +2485,11 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         try
         {
             if (target.ListensToPropertyChanged)
-                Remove(source, DirectSubscriptionRegistration.PropertyChanged, (PropertyChangedEventHandler)target.PropertyChanged);
+                DirectSubscriptionRegistry.Unregister(source, DirectSubscriptionRegistration.PropertyChanged, (PropertyChangedEventHandler)target.PropertyChanged);
             if (target.ListensToCollectionChanged)
-                Remove(source, DirectSubscriptionRegistration.CollectionChanged, (NotifyCollectionChangedEventHandler)target.CollectionChanged);
+                DirectSubscriptionRegistry.Unregister(source, DirectSubscriptionRegistration.CollectionChanged, (NotifyCollectionChangedEventHandler)target.CollectionChanged);
             if (target.ListensToDictionaryChanged)
-                Remove(source, DirectSubscriptionRegistration.DictionaryChanged, (EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>>)target.DictionaryChanged);
+                DirectSubscriptionRegistry.Unregister(source, DirectSubscriptionRegistration.DictionaryChanged, (EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>>)target.DictionaryChanged);
         }
         catch (Exception ex)
         {
@@ -2623,13 +2605,13 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
                 if (kind is DirectSubscriptionKind.DictionaryChanged)
                 {
                     EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>> handler = BaseTargetDictionaryChanged;
-                    Add(target, DirectSubscriptionRegistration.DictionaryChanged, handler, sharedChanged, null);
+                    DirectSubscriptionRegistry.Register(target, DirectSubscriptionRegistration.DictionaryChanged, handler);
                     added = handler;
                 }
                 else
                 {
                     NotifyCollectionChangedEventHandler handler = BaseTargetCollectionChanged;
-                    Add(target, DirectSubscriptionRegistration.CollectionChanged, handler, sharedChanged, null);
+                    DirectSubscriptionRegistry.Register(target, DirectSubscriptionRegistration.CollectionChanged, handler);
                     added = handler;
                 }
             }
@@ -2639,13 +2621,13 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
                 if (kind is DirectSubscriptionKind.DictionaryChanged)
                 {
                     EventHandler<NotifyDictionaryChangedEventArgs<object?, object?>> handler = operandHandler.DictionaryChanged;
-                    Add(target, DirectSubscriptionRegistration.DictionaryChanged, handler, sharedChanged, null);
+                    DirectSubscriptionRegistry.Register(target, DirectSubscriptionRegistration.DictionaryChanged, handler);
                     added = handler;
                 }
                 else
                 {
                     NotifyCollectionChangedEventHandler handler = operandHandler.CollectionChanged;
-                    Add(target, DirectSubscriptionRegistration.CollectionChanged, handler, sharedChanged, null);
+                    DirectSubscriptionRegistry.Register(target, DirectSubscriptionRegistration.CollectionChanged, handler);
                     added = handler;
                 }
             }
@@ -2696,9 +2678,9 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             try
             {
                 if (kind is DirectSubscriptionKind.DictionaryChanged)
-                    Remove(target, DirectSubscriptionRegistration.DictionaryChanged, handler);
+                    DirectSubscriptionRegistry.Unregister(target, DirectSubscriptionRegistration.DictionaryChanged, handler);
                 else
-                    Remove(target, DirectSubscriptionRegistration.CollectionChanged, handler);
+                    DirectSubscriptionRegistry.Unregister(target, DirectSubscriptionRegistration.CollectionChanged, handler);
             }
             catch (Exception ex)
             {
@@ -2749,7 +2731,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         }
         StopListeningToBaseTargets(ref thrown);
         Dictionary<object, object?[]>? recorded;
-        using (OwedInterrupts.EnterLeaf(recordsAccess))
+        lock (recordsAccess)
         {
             recorded = records;
             records = null;
@@ -2765,7 +2747,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             EndBase(last);
         primary = null;
         places = null;
-        using (OwedInterrupts.EnterLeaf(pendingAccess))
+        lock (pendingAccess)
             pending = null;
         var shared = evaluator.Shared;
         for (var i = 0; i < shared.Length; ++i)
@@ -2777,162 +2759,8 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         scratchDirty = false;
         for (var i = 0; i < spares.Length; ++i)
             Interlocked.Exchange(ref spares[i], null);
-        engine.Owed.TryAgain();
         thrown?.Throw();
     }
-
-    /// <summary>
-    /// Adds a handler to an object the units read, yielding whether it did; where an interrupt of the thread kept the object from taking it, the engine owes it (see <see cref="OwedHandler"/>), and once it is on, what the units read of the object is taken as changed, as by a change of the specified kind and target
-    /// </summary>
-    bool Add(object source, DirectSubscriptionRegistration registration, Delegate handler, int kind, object? target)
-    {
-        if (OwedFor(source, handler) is { } outstanding && outstanding.Want(true, kind, target))
-            return false;
-        try
-        {
-            DirectSubscriptionRegistry.Register(source, registration, handler);
-            return true;
-        }
-        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-        {
-            Owe(new(this, source, registration, handler, true, kind, target));
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Takes a handler off an object the units read no longer; where an interrupt of the thread kept the object from doing it, the engine owes it (see <see cref="OwedHandler"/>)
-    /// </summary>
-    void Remove(object source, DirectSubscriptionRegistration registration, Delegate handler)
-    {
-        if (OwedFor(source, handler) is { } outstanding && outstanding.Want(false, 0, null))
-            return;
-        try
-        {
-            DirectSubscriptionRegistry.Unregister(source, registration, handler);
-        }
-        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-        {
-            Owe(new(this, source, registration, handler, false, 0, null));
-        }
-    }
-
-    DirectEngine Engine =>
-        engine;
-
-    IElementListenerOwner Owner =>
-        owner;
-
-    void Owe(OwedHandler one)
-    {
-        (owedHandlers ??= []).Add(one);
-        engine.Owed.Owe(this, one.TryAgain);
-    }
-
-    /// <summary>
-    /// Yields what is owed of a handler of an object, or <c>null</c> where nothing is, forgetting what has been done
-    /// </summary>
-    OwedHandler? OwedFor(object source, Delegate handler)
-    {
-        if (owedHandlers is not { } owed)
-            return null;
-        OwedHandler? found = null;
-        for (var i = owed.Count - 1; i >= 0; --i)
-            if (owed[i].IsDone)
-                owed.RemoveAt(i);
-            else if (ReferenceEquals(owed[i].Source, source) && owed[i].Handler.Equals(handler))
-                found = owed[i];
-        if (owed.Count == 0)
-            owedHandlers = null;
-        return found;
-    }
-
-    /// <summary>
-    /// A handler an interrupt of a thread kept an object from adding or removing, which the object may have or not, and which the engine has the next thread to use it add or remove, outside every lock of the library and outside the owning query's turn, as the query wants it by then
-    /// </summary>
-    sealed class OwedHandler(ElementListener<TElement, TResult> listener, object source, DirectSubscriptionRegistration registration, Delegate handler, bool wanted, int kind, object? target)
-    {
-        readonly object access = new();
-        bool done;
-
-        internal Delegate Handler { get; } = handler;
-
-        internal bool IsDone
-        {
-            get
-            {
-                using (OwedInterrupts.EnterLeaf(access))
-                    return done;
-            }
-        }
-
-        internal object Source { get; } = source;
-
-        /// <summary>
-        /// Has the object given the handler, or have it taken off, once what is owed is done, yielding <c>false</c> where it has been done already
-        /// </summary>
-        internal bool Want(bool adds, int changeKind, object? changeTarget)
-        {
-            using (OwedInterrupts.EnterLeaf(access))
-            {
-                if (done)
-                    return false;
-                wanted = adds;
-                kind = changeKind;
-                target = changeTarget;
-                return true;
-            }
-        }
-
-        /// <summary>
-        /// Takes the handler off, since the object may have it, and adds it where the query wants it, which then takes what it would have heard, as a change it may have missed
-        /// </summary>
-        internal void TryAgain()
-        {
-            while (true)
-            {
-                bool adds;
-                using (OwedInterrupts.EnterLeaf(access))
-                    adds = wanted;
-                try
-                {
-                    DirectSubscriptionRegistry.Unregister(Source, registration, Handler);
-                    if (adds)
-                        DirectSubscriptionRegistry.Register(Source, registration, Handler);
-                }
-                catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-                {
-                    listener.Engine.Owed.Owe(listener, TryAgain);
-                    return;
-                }
-                catch (Exception ex) when (ex is not ThreadAbortException)
-                {
-                    listener.Owner.ReportHousekeeping(ex, ObserverFaultKind.EventAccessor, Source);
-                }
-                int changeKind;
-                object? changeTarget;
-                using (OwedInterrupts.EnterLeaf(access))
-                {
-                    if (wanted != adds)
-                        continue;
-                    done = true;
-                    changeKind = kind;
-                    changeTarget = target;
-                }
-                if (!adds)
-                    return;
-                if (listener.Engine.IsThreadSafe)
-                    Interlocked.MemoryBarrier();
-                listener.Enter(changeKind, changeTarget, always);
-                return;
-            }
-        }
-    }
-
-    /// <summary>
-    /// What is owed of the handlers interrupts of threads kept objects from adding or removing, read and written in the owning query's turn
-    /// </summary>
-    List<OwedHandler>? owedHandlers;
 
     /// <summary>
     /// Determines whether an evaluation which built no observation is the last of <see cref="ObservableExpression.UnsettledEvaluationLimit"/> in a row each asked for again from within itself and by nothing else, in which case it is not asked for again, and its unit is to be held as faulted by <see cref="NeverSettled"/> instead
@@ -3031,7 +2859,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         if (ListensToMembers(element) && elementPropertyChangedHandler is { } handler)
             try
             {
-                Remove(element!, DirectSubscriptionRegistration.PropertyChanged, handler);
+                DirectSubscriptionRegistry.Unregister(element!, DirectSubscriptionRegistration.PropertyChanged, handler);
             }
             catch (Exception ex) when (ex is not ThreadAbortException)
             {
@@ -3043,10 +2871,10 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
                 if (contents is DirectSubscriptionKind.DictionaryChanged)
                 {
                     if (elementDictionaryChangedHandler is { } dictionaryHandler)
-                        Remove(element!, DirectSubscriptionRegistration.DictionaryChanged, dictionaryHandler);
+                        DirectSubscriptionRegistry.Unregister(element!, DirectSubscriptionRegistration.DictionaryChanged, dictionaryHandler);
                 }
                 else if (elementCollectionChangedHandler is { } collectionHandler)
-                    Remove(element!, DirectSubscriptionRegistration.CollectionChanged, collectionHandler);
+                    DirectSubscriptionRegistry.Unregister(element!, DirectSubscriptionRegistration.CollectionChanged, collectionHandler);
             }
             catch (Exception ex) when (ex is not ThreadAbortException)
             {

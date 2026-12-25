@@ -54,7 +54,7 @@ static class TurnWaits
     internal static Scope BeginOutside(object synchronizer, bool isLock = false)
     {
         (int, HeldTurn, object Change)[]? toLook;
-        using (OwedInterrupts.EnterLeaf(access))
+        lock (access)
         {
             outside.Add((Environment.CurrentManagedThreadId, synchronizer, isLock, false));
             ++sending;
@@ -70,7 +70,7 @@ static class TurnWaits
     internal static Scope BeginTurn(HeldTurn turn, object change)
     {
         (int, HeldTurn, object Change)[]? toLook;
-        using (OwedInterrupts.EnterLeaf(access))
+        lock (access)
         {
             toLook = BeganWithAccess();
             waiting.Add((Environment.CurrentManagedThreadId, turn, change));
@@ -100,7 +100,7 @@ static class TurnWaits
     {
         if (toLook is not null)
             foreach (var (_, _, change) in toLook)
-                using (OwedInterrupts.EnterLeaf(change))
+                lock (change)
                     Monitor.PulseAll(change);
     }
 
@@ -109,7 +109,7 @@ static class TurnWaits
     /// </summary>
     internal static bool MayNeedCallingThread(HeldTurn turn)
     {
-        using (OwedInterrupts.EnterLeaf(access))
+        lock (access)
         {
             var thread = turn.Holder;
             for (var passed = 0; passed <= waiting.Count; ++passed)
@@ -149,7 +149,7 @@ static class TurnWaits
     {
         if (sending == 0)
             return false;
-        using (OwedInterrupts.EnterLeaf(access))
+        lock (access)
             for (var i = outside.Count - 1; i >= 0; --i)
                 if (outside[i].Thread == Environment.CurrentManagedThreadId && ReferenceEquals(outside[i].Synchronizer, synchronizer))
                 {
@@ -164,9 +164,8 @@ static class TurnWaits
     /// </summary>
     internal static void Reached(object synchronizer)
     {
-        if (!reached.TryGetValue(synchronizer, out _))
-            OwedInterrupts.Leaf(synchronizer, static synchronizer => reached.GetValue(synchronizer, static _ => new()));
-        if (!ArrivesWhereSent(synchronizer) && reached.TryGetValue(synchronizer, out var thread))
+        var thread = reached.GetValue(synchronizer, static _ => new());
+        if (!ArrivesWhereSent(synchronizer))
             Volatile.Write(ref thread.Value, Environment.CurrentManagedThreadId);
     }
 
@@ -178,7 +177,7 @@ static class TurnWaits
         public void Dispose()
         {
             var thread = Environment.CurrentManagedThreadId;
-            using (OwedInterrupts.EnterLeaf(access))
+            lock (access)
                 if (isOutside)
                 {
                     var last = outside.Count - 1;

@@ -11,7 +11,7 @@ sealed class ShownValues<T>(MadeValues made, IHousekeepingReporter reporter)
     /// <summary>
     /// Whether a value of the type can be, or hold, what the library is to dispose of
     /// </summary>
-    static readonly bool canHold = OwedInterrupts.Once(static () => DirectRemake.KeepsApart<T>());
+    static readonly bool canHold = DirectRemake.KeepsApart<T>();
 
 #if IS_NET_9_0_OR_GREATER
     readonly Lock access = new();
@@ -63,7 +63,7 @@ sealed class ShownValues<T>(MadeValues made, IHousekeepingReporter reporter)
             return;
         if (Gather(values, true) is not { } holding)
             return;
-        using (OwedInterrupts.EnterLeaf(access))
+        lock (access)
             if (held is { } counted)
             {
                 foreach (var value in holding)
@@ -81,7 +81,7 @@ sealed class ShownValues<T>(MadeValues made, IHousekeepingReporter reporter)
     {
         if (values is null || !HoldsAny || Gather(values, false) is not { } holding)
             return;
-        using (OwedInterrupts.EnterLeaf(access))
+        lock (access)
         {
             holding.RemoveAll(value =>
             {
@@ -104,7 +104,7 @@ sealed class ShownValues<T>(MadeValues made, IHousekeepingReporter reporter)
     internal void End()
     {
         Dictionary<object, int>? ending;
-        using (OwedInterrupts.EnterLeaf(access))
+        lock (access)
         {
             ending = held;
             Volatile.Write(ref held, null);

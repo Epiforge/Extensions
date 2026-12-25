@@ -38,7 +38,7 @@ sealed class ObservableCollectionAggregateQuery<TElement, TAccumulate, TResult>(
             {
                 Evaluation = (null, Enumerable.Aggregate(elements, SeedFactory(), Func, ResultSelector));
             }
-            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+            catch (Exception ex)
             {
                 Evaluation = (ex, default!);
             }
@@ -102,7 +102,7 @@ sealed class ObservableCollectionAggregateQuery<TElement, TAccumulate, TResult>(
                 foreach (var element in observableCollectionQuery)
                     elements.Add(element);
             }
-            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+            catch (Exception ex)
             {
                 fault = ex;
             }

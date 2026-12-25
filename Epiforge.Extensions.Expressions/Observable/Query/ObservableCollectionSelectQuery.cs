@@ -187,18 +187,6 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
 
     void ObservableExpressionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        try
-        {
-            TakeObservationChange(sender, e);
-        }
-        catch (Exception ex) when (CutHearing(sourceSubscription, ex))
-        {
-            source.OweWhole(sourceSubscription!, ex);
-        }
-    }
-
-    void TakeObservationChange(object? sender, PropertyChangedEventArgs e)
-    {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (sender is not IObservableExpression<TElement, TResult> observableExpression || e.PropertyName != nameof(IObservableExpression<,>.Evaluation))
             return;
@@ -337,7 +325,7 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
             }
             catch (Exception ex)
             {
-                KeepFirst(ref thrown, ex);
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
             }
         thrown?.Throw();
     }
@@ -432,18 +420,6 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
     /// Evaluates again an occurrence whose observation could not be built once something its lambda reads for the element other than the element itself changed, as the query cannot hear the element but can hear that, taking what it evaluates to as it takes any observation's
     /// </summary>
     void HearUnheard(UnheardObservation<TElement, TResult> placeholder)
-    {
-        try
-        {
-            TakeUnheard(placeholder);
-        }
-        catch (Exception ex) when (CutHearing(sourceSubscription, ex))
-        {
-            source.OweWhole(sourceSubscription!, ex);
-        }
-    }
-
-    void TakeUnheard(UnheardObservation<TElement, TResult> placeholder)
     {
         using var notificationDeferral = DeferNotificationsUntilMutationCompletes();
         if (!TryEnterToTake(access, placeholder, out var entered))
@@ -603,7 +579,7 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
 
     private protected override List<Exception>? LetGoOfHeldForOccurrences(List<IDisposable?> leaving)
     {
-        using (ObservedLock.EnterPastInterrupts(access, this, LockKind.Access))
+        using (ObservedLock.Enter(access, this, LockKind.Access))
             return LetGoOfHeldForOccurrencesWithAccess(leaving);
     }
 
@@ -759,7 +735,7 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
         }
         catch (Exception ex)
         {
-            KeepFirst(ref thrown, ex);
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
         }
         thrown?.Throw();
     }
@@ -794,7 +770,7 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
             }
             catch (Exception ex)
             {
-                KeepFirst(ref thrown, ex);
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
             }
             if (pendingSourceChanges is not { Count: > 0 } pending)
                 break;
@@ -927,10 +903,8 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
 
     private protected override void TearDown()
     {
-        if (!TryEnterToTearDown(access, out var entered))
-            return;
         ExceptionDispatchInfo? thrown = null;
-        using (entered)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             released = true;
             if (takingSource > 0)

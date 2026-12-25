@@ -30,25 +30,13 @@ sealed class ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TEl
     /// Whether a thread of the pool is delivering what is pending, so that another asked to meanwhile leaves it to that one and no change is delivered out of order
     /// </summary>
     int draining;
-    /// <summary>
-    /// Whether what <see cref="held"/> holds is owed a delivery, since an interrupt of the thread of the pool cut the last one short
-    /// </summary>
-    int owesDelivery;
-    /// <summary>
-    /// How many deliveries in a row an interrupt has cut short, so that one which every delivery throws, though no thread is interrupted, is reported after so many rather than tried again for good
-    /// </summary>
-    int cutsInARow;
-    /// <summary>
-    /// The first interrupt of the deliveries <see cref="cutsInARow"/> counts, reported once one goes through, so that interrupts met on the pool are told of once, rather than lost
-    /// </summary>
-    ThreadInterruptedException? interruptCut;
     ObservableRangeCollection<TElement>? elements;
     /// <summary>
     /// What flowed with the thread which made this query, which each delivery is made in
     /// </summary>
     ExecutionContext? flowing;
     /// <summary>
-    /// The changes of the source heard and not yet delivered, in order, each as <see cref="held"/> holds it; a plain queue, so that no interrupt of a thread which hears a change leaves the next one waiting
+    /// The changes of the source heard and not yet delivered, in order, each as <see cref="held"/> holds it
     /// </summary>
     readonly ConcurrentQueue<(NotifyCollectionChangedEventArgs Change, List<TElement>? Reset, int Defects, bool Recovering, ShownValues<TElement> Shown)> pending = new();
     bool released;
@@ -69,9 +57,6 @@ sealed class ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TEl
 
     private protected override int CurrentCount =>
         elements!.Count;
-
-    private protected override bool IsSynchronizing =>
-        true;
 
     protected override bool Dispose(bool disposing)
     {
@@ -222,16 +207,8 @@ sealed class ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TEl
                     {
                         recovered = next.Defects;
                         OperationFault = source.OperationFault;
-                        AnnounceWholeOwed();
                     }
                 }
-        }
-        catch (Exception ex) when (CutHearing(sourceSubscription, ex))
-        {
-            ShowOnlyWhatIsShown();
-            Interlocked.Increment(ref defects);
-            OweCopy(source, sourceSubscription!, ex);
-            return;
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
@@ -243,72 +220,38 @@ sealed class ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TEl
     }
 
     /// <summary>
-    /// Has the callback apply what the drain holds, at once or later and on any thread, yielding whether the drain may go on: not where an interrupt ended the callback, which leaves what is held owed a delivery, unless one has ended so many deliveries in a row, which is reported and leaves what is held for the next change of the source, since an interrupt every delivery meets is no interrupt of a thread anyone owns; anything else it throws is reported and the drain goes on, whatever was not applied being held for the next delivery
+    /// Has the callback apply what the drain holds, at once or later and on any thread; anything it throws is reported and the drain goes on, whatever was not applied being held for the next delivery
     /// </summary>
-    bool Deliver()
+    void Deliver()
     {
         try
         {
-            using (OwedInterrupts.BeginConsumersCode())
-                SynchronizationCallback(this, Context, applyHeldAction ??= HandingOff(ApplyHeld), true);
-        }
-        catch (ThreadInterruptedException ex) when (++cutsInARow >= 64)
-        {
-            cutsInARow = 0;
-            interruptCut = null;
-            ReportSynchronizationRefused(new InvalidOperationException("The synchronization callback threw an interrupt 64 deliveries in a row, so delivering was given up until the source next changes", ex), SynchronizationCallback.Target);
-            return true;
-        }
-        catch (ThreadInterruptedException ex)
-        {
-            interruptCut ??= ex;
-            Interlocked.Exchange(ref owesDelivery, 1);
-            return false;
+            SynchronizationCallback(this, Context, applyHeldAction ??= HandingOff(ApplyHeld), true);
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
             ReportSynchronizationRefused(ex, SynchronizationCallback.Target);
         }
-        if (cutsInARow != 0)
-        {
-            Report(new InvalidOperationException($"An interrupt of a thread of the pool cut {cutsInARow} {(cutsInARow == 1 ? "delivery" : "deliveries")} short in a row before one went through, so it was met there rather than set again on the thread, whose next wait could be the pool's own", interruptCut), ObserverFaultKind.Interrupt);
-            interruptCut = null;
-        }
-        cutsInARow = 0;
-        return true;
     }
 
     /// <summary>
-    /// Delivers each pending change by itself, in order, unless another thread is doing so, going around again where a change arrived as that one finished; where an interrupt cuts a delivery short, the thread of the pool, which has nobody to tell of it, takes it and leaves the rest to a fresh drain
+    /// Delivers each pending change by itself, in order, unless another thread is doing so, going around again where a change arrived as that one finished
     /// </summary>
     void Drain()
     {
         while (Interlocked.Exchange(ref draining, 1) == 0)
         {
-            var isCut = false;
             try
             {
-                while (!Volatile.Read(ref released))
+                while (!Volatile.Read(ref released) && pending.TryDequeue(out var next))
                 {
-                    if (pending.TryDequeue(out var next))
-                        OwedInterrupts.Leaf((held, next), static holding => holding.held.Enqueue(holding.next));
-                    else if (Interlocked.Exchange(ref owesDelivery, 0) == 0)
-                        break;
-                    if (!Deliver())
-                    {
-                        isCut = true;
-                        break;
-                    }
+                    held.Enqueue(next);
+                    Deliver();
                 }
             }
             finally
             {
                 Interlocked.Exchange(ref draining, 0);
-            }
-            if (isCut)
-            {
-                QueueDrain();
-                return;
             }
             if (Volatile.Read(ref released) || pending.IsEmpty)
                 return;
@@ -316,24 +259,20 @@ sealed class ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TEl
     }
 
     void IThreadPoolWorkItem.Execute() =>
-        OwedInterrupts.HandedOff(this, static query => query.DrainOnThePool(), false, this);
+        DrainOnThePool();
 
     /// <summary>
-    /// Drains on the thread of the pool this query was queued to, taking an interrupt which cuts the drain short and queuing a fresh drain
+    /// Drains on the thread of the pool this query was queued to, with nothing refused for the depth of its stack
     /// </summary>
     void DrainOnThePool()
     {
+        using var unrefused = StackRoom.RefuseNothing();
         try
         {
             if (flowing is { } context)
                 ExecutionContext.Run(context, static query => ((ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TElement>)query!).Drain(), this);
             else
                 Drain();
-        }
-        catch (ThreadInterruptedException interrupt)
-        {
-            OwedInterrupts.Owe(interrupt);
-            QueueDrain();
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
@@ -342,18 +281,10 @@ sealed class ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TEl
     }
 
     /// <summary>
-    /// Has a thread of the pool deliver what is pending, which is owed where an interrupt kept it from being asked to
+    /// Has a thread of the pool deliver what is pending
     /// </summary>
-    void QueueDrain()
-    {
-        try
-        {
-            ThreadPool.UnsafeQueueUserWorkItem(this, false);
-        }
-        catch (ThreadInterruptedException ex) when (OweAgain(ex, QueueDrain))
-        {
-        }
-    }
+    void QueueDrain() =>
+        ThreadPool.UnsafeQueueUserWorkItem(this, false);
 
     public override string ToString() =>
         $"synchronizing {source} using callback eventually";

@@ -36,10 +36,6 @@ static class HeldChange
         {
             return (counted is null || counted.Count == copy.Count) && sequence.SequenceEqual(copy, SameElement<TElement>.Instance) && !LeavesAsItWas(copy, e);
         }
-        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-        {
-            return false;
-        }
         catch (Exception)
         {
             return false;

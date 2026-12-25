@@ -351,7 +351,6 @@ public class ExpressionObserver :
         Logger = options.Logger;
         Engine = new(this);
         DirectSubscriptions = Engine.DirectSubscriptions;
-        Owed = Engine.Owed;
         SourceNotifications = Engine.SourceNotifications;
         TraceLogger = Engine.TraceLogger;
     }
@@ -361,10 +360,6 @@ public class ExpressionObserver :
     /// The engine which compiles and builds what this observer observes by subscribing directly to its change sources, holds the registrations with change sources its observations make, and serves the queries of every collection observer using this observer, so that those queries and this observer's own observations share what either compiled and registered
     /// </summary>
     internal readonly DirectEngine Engine;
-    /// <summary>
-    /// What interrupts of threads kept the engine's observations from doing, which the next thread to use one does again
-    /// </summary>
-    internal readonly OwedWork Owed;
     internal readonly SourceNotificationRegistry SourceNotifications;
 
     readonly Dictionary<BinaryExpression, ObservableBinaryExpression> cachedObservableBinaryExpressions = new(ExpressionEqualityComparer.Default);
@@ -499,9 +494,6 @@ public class ExpressionObserver :
     ILogger? ILockOwner.DeadlockLogger =>
         TraceLogger;
 
-    bool ILockOwner.WaitsPastInterrupts =>
-        true;
-
     /// <inheritdoc/>
     public bool MemberExpressionsListenToGeneratedTypesFieldValuesForCollectionChanged { get; }
 
@@ -583,9 +575,9 @@ public class ExpressionObserver :
         if (cancellationToken.CanBeCanceled)
             registration = cancellationToken.Register(static state =>
             {
-                var (cancelled, reporter) = ((Action, IHousekeepingReporter?))state!;
-                OwedInterrupts.HandedOff(cancelled, static cancelled => cancelled(), true, reporter);
-            }, ((Action)cancellationTokenCancelled, observableExpression as IHousekeepingReporter));
+                using var unrefused = StackRoom.RefuseNothing();
+                ((Action)state!)();
+            }, (Action)cancellationTokenCancelled);
         return taskCompletionSource.Task;
     }
 
@@ -1331,24 +1323,12 @@ public class ExpressionObserver :
         Task.Run(() => BeginDisposal(asyncDisposable)).Wait();
 
     /// <summary>
-    /// Begins disposing of a value asynchronously on the thread of the pool it was handed, as work of the library's own there (see <see cref="OwedInterrupts.HandedOff{TState}(TState, Action{TState}, bool, IHousekeepingReporter?)"/>), yielding the rest of its disposal, which an interrupt that ends its beginning leaves undone, faulting the disposal with the interrupt, as the disposal's own task would have been, since the value's disposal is not to be begun twice
+    /// Begins disposing of a value asynchronously, with nothing refused for the depth of the thread's stack where a wait for a thread-pool thread ran it inline, yielding the rest of its disposal
     /// </summary>
     static Task BeginDisposal(IAsyncDisposable asyncDisposable)
     {
-        var disposal = new StrongBox<(IAsyncDisposable Disposable, Task Remaining)>((asyncDisposable, Task.CompletedTask));
-        OwedInterrupts.HandedOff(disposal, static disposal =>
-        {
-            try
-            {
-                using (OwedInterrupts.BeginConsumersCode())
-                    disposal.Value.Remaining = disposal.Value.Disposable.DisposeAsync().AsTask();
-            }
-            catch (ThreadInterruptedException interrupt)
-            {
-                disposal.Value.Remaining = Task.FromException(interrupt);
-            }
-        }, false, null);
-        return disposal.Value.Remaining;
+        using var unrefused = StackRoom.RefuseNothing();
+        return asyncDisposable.DisposeAsync().AsTask();
     }
 
     /// <inheritdoc/>
@@ -1384,7 +1364,6 @@ public class ExpressionObserver :
         ArgumentNullException.ThrowIfNull(lambdaExpression);
         ArgumentNullException.ThrowIfNull(arguments);
         using var walk = StackRoom.BeginMake();
-        Owed.TryAgainToRead();
         using var building = new BuildingObservation();
         var parameterReplacedExpression = ReplaceParameters(lambdaExpression, arguments);
         return Observe<TResult>(arguments, parameterReplacedExpression, building);
@@ -1397,7 +1376,6 @@ public class ExpressionObserver :
         ArgumentNullException.ThrowIfNull(lambdaExpression);
         ArgumentNullException.ThrowIfNull(arguments);
         using var walk = StackRoom.BeginMake();
-        Owed.TryAgainToRead();
         using var building = new BuildingObservation();
         var parameterReplacedExpression = ReplaceParametersOnTheGraph(lambdaExpression, arguments);
         return Observe<TResult>(arguments, parameterReplacedExpression, building);
@@ -1419,7 +1397,6 @@ public class ExpressionObserver :
     {
         ArgumentNullException.ThrowIfNull(expression);
         using var walk = StackRoom.BeginMake();
-        Owed.TryAgainToRead();
         using var building = new BuildingObservation();
         if (Engine.DirectObservation<TArgument, TResult>(expression, argument, true) is { } direct)
             return building.Reported(this, direct);
@@ -1433,7 +1410,6 @@ public class ExpressionObserver :
     {
         ArgumentNullException.ThrowIfNull(expression);
         using var walk = StackRoom.BeginMake();
-        Owed.TryAgainToRead();
         using var building = new BuildingObservation();
         if (Engine.DirectObservation<TArgument, TResult>(expression, argument, false) is { } direct)
             return building.Reported(this, direct);
@@ -1450,7 +1426,6 @@ public class ExpressionObserver :
     {
         ArgumentNullException.ThrowIfNull(expression);
         using var walk = StackRoom.BeginMake();
-        Owed.TryAgainToRead();
         using var building = new BuildingObservation();
         var parameterReplacedExpression = ReplaceParameters(expression, argument1, argument2);
         return Observe<TArgument1, TArgument2, TResult>(argument1, argument2, parameterReplacedExpression, building);
@@ -1462,7 +1437,6 @@ public class ExpressionObserver :
     {
         ArgumentNullException.ThrowIfNull(expression);
         using var walk = StackRoom.BeginMake();
-        Owed.TryAgainToRead();
         using var building = new BuildingObservation();
         var parameterReplacedExpression = ReplaceParametersOnTheGraph(expression, argument1, argument2);
         return Observe<TArgument1, TArgument2, TResult>(argument1, argument2, parameterReplacedExpression, building);
@@ -1477,7 +1451,6 @@ public class ExpressionObserver :
     {
         ArgumentNullException.ThrowIfNull(expression);
         using var walk = StackRoom.BeginMake();
-        Owed.TryAgainToRead();
         using var building = new BuildingObservation();
         var parameterReplacedExpression = ReplaceParameters(expression, argument1, argument2, argument3);
         return Observe<TArgument1, TArgument2, TArgument3, TResult>(argument1, argument2, argument3, parameterReplacedExpression, building);
@@ -1489,7 +1462,6 @@ public class ExpressionObserver :
     {
         ArgumentNullException.ThrowIfNull(expression);
         using var walk = StackRoom.BeginMake();
-        Owed.TryAgainToRead();
         using var building = new BuildingObservation();
         var parameterReplacedExpression = ReplaceParametersOnTheGraph(expression, argument1, argument2, argument3);
         return Observe<TArgument1, TArgument2, TArgument3, TResult>(argument1, argument2, argument3, parameterReplacedExpression, building);

@@ -387,7 +387,7 @@ static class SpanCallsOverArrays
         /// <summary>
         /// The characters <see cref="char.IsWhiteSpace(char)"/> is <c>true</c> for, which the methods .NET 11 added search for
         /// </summary>
-        static readonly SearchValues<char> whiteSpace = OwedInterrupts.Once(static () => SearchValues.Create("\t\n\v\f\r\u0020\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"));
+        static readonly SearchValues<char> whiteSpace = SearchValues.Create("\t\n\v\f\r\u0020\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000");
 
         internal static bool ContainsAnyWhiteSpace(char[]? array) =>
             MemoryExtensions.ContainsAny<char>((ReadOnlySpan<char>)array, whiteSpace);
@@ -452,7 +452,7 @@ static class SpanCallsOverArrays
     static char[]? Characters(string? text) =>
         text?.ToCharArray();
 
-    static readonly MethodInfo charactersMethod = OwedInterrupts.Once(static () => typeof(SpanCallsOverArrays).GetMethod(nameof(Characters), BindingFlags.NonPublic | BindingFlags.Static)!);
+    static readonly MethodInfo charactersMethod = typeof(SpanCallsOverArrays).GetMethod(nameof(Characters), BindingFlags.NonPublic | BindingFlags.Static)!;
 
     /// <summary>
     /// Yields what an argument makes its span of, as the array a call put in place takes, or <c>null</c> where it is neither the conversion of an array nor that of a string, which C# makes a call of <see cref="MemoryExtensions.AsSpan(string)"/>

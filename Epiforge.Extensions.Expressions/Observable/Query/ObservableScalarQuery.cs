@@ -11,7 +11,7 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
         IEqualityComparer<(Exception? Fault, TResult Result)>
     {
         internal static readonly EvaluationComparer Instance = new();
-        static readonly bool tellsInstancesApart = OwedInterrupts.Once(static () => DirectRemake.KeepsApart<TResult>());
+        static readonly bool tellsInstancesApart = DirectRemake.KeepsApart<TResult>();
 
         public bool Equals((Exception? Fault, TResult Result) x, (Exception? Fault, TResult Result) y)
         {
@@ -74,9 +74,6 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
     private protected override void TellWhole(ObservableQuerySubscription subscription, ref ExceptionDispatchInfo? thrown) =>
         TellOf(subscription, ObservableExpression.EvaluationPropertyChangingEventArgs, ObservableExpression.EvaluationPropertyChangedEventArgs, ref thrown);
 
-    private protected override void RaiseWhole(ref ExceptionDispatchInfo? thrown) =>
-        RaiseBothOf(ObservableExpression.EvaluationPropertyChangingEventArgs, ObservableExpression.EvaluationPropertyChangedEventArgs, ref thrown);
-
     public IObservableScalarQuery<TTransform> ObserveTransform<TTransform>(Expression<Func<TResult, TTransform>> transform)
     {
         ArgumentNullException.ThrowIfNull(transform);
@@ -92,7 +89,7 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
         var built = new ObservableScalarTransformQuery<TResult, TTransform>(collectionObserver, this, transform);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.EnterPastInterrupts(ChildrenAccess, this, LockKind.Children))
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedTransformQueries ??= new(ExpressionEqualityComparer.Default), transform, out var exists);
             if (!exists)
@@ -119,9 +116,7 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
 
     internal bool QueryDisposed<TTransform>(ObservableScalarTransformQuery<TResult, TTransform> query)
     {
-        if (!ObservedLock.TryEnterUninterrupted(ChildrenAccess, this, LockKind.Children, out var entered))
-            return query.OweRelease();
-        using (entered)
+        using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
             var remaining = --query.Observations;
             if (remaining < 0)

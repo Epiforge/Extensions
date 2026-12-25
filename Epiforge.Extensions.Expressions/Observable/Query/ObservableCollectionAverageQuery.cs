@@ -291,7 +291,7 @@ sealed class ObservableCollectionAverageQuery<TElement, TResult>(CollectionObser
             fault = null;
             return true;
         }
-        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        catch (Exception ex)
         {
             fault = ex;
             return false;

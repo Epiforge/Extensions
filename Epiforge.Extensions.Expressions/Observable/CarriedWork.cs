@@ -10,12 +10,6 @@ readonly struct CarriedWork(MadeValues values, IHousekeepingReporter reporter, A
     readonly Action work = work;
 
     /// <summary>
-    /// Reports the work as given up, an interrupt having ended it every time it was done, however many the limit specified is, so that what it leaves undone is known of
-    /// </summary>
-    internal void GiveUp(int limit) =>
-        reporter.ReportHousekeeping(new InvalidOperationException($"An interrupt of a thread ended something the library was doing again after another had, {limit} times in a row, so it was given up and is left undone: where it was letting go of something, as a disposal does, a source may keep a handler and a value made may never be disposed of, for good, and otherwise a query or an observation may not show what its sources hold until they next change"), ObserverFaultKind.LibraryDefect, null);
-
-    /// <summary>
     /// Does the work, which throws nothing here but the abort of the thread
     /// </summary>
     internal void Do()
@@ -25,10 +19,6 @@ readonly struct CarriedWork(MadeValues values, IHousekeepingReporter reporter, A
         try
         {
             work();
-        }
-        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-        {
-            values.Owed!.Owe(reporter, work);
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {

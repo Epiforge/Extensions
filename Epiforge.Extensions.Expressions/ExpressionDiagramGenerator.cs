@@ -106,8 +106,8 @@ static class ExpressionDiagramGenerator
 
     static readonly object boxedFalse = false;
     static readonly object boxedTrue = true;
-    static readonly object[] boxedNumbers = Observable.OwedInterrupts.Once(CreateBoxedNumbers);
-    static readonly object[] boxedNodeTypes = Observable.OwedInterrupts.Once(CreateBoxedNodeTypes);
+    static readonly object[] boxedNumbers = CreateBoxedNumbers();
+    static readonly object[] boxedNodeTypes = CreateBoxedNodeTypes();
 
     static object[] CreateBoxedNodeTypes()
     {
@@ -132,8 +132,8 @@ static class ExpressionDiagramGenerator
     /// <summary>
     /// The classes of the runtime's whose nodes were each given the type of something else than what is nested in them, which they keep
     /// </summary>
-    static readonly Type typedBlock = Observable.OwedInterrupts.Once(static () => Expression.Block(typeof(object), [Expression.Parameter(typeof(int))], Expression.Constant("")).GetType());
-    static readonly Type typedConditional = Observable.OwedInterrupts.Once(static () => Expression.Condition(Expression.Constant(true), Expression.Constant(""), Expression.Constant(""), typeof(object)).GetType());
+    static readonly Type typedBlock = Expression.Block(typeof(object), [Expression.Parameter(typeof(int))], Expression.Constant("")).GetType();
+    static readonly Type typedConditional = Expression.Condition(Expression.Constant(true), Expression.Constant(""), Expression.Constant(""), typeof(object)).GetType();
 
     /// <summary>
     /// Gets the type of a node, going down the blocks, the conditionals and the converted coalescences which are of the type of what is nested in them one after another, where the runtime's own property would go down them by recursion, however little of the thread's stack is left
@@ -173,7 +173,7 @@ static class ExpressionDiagramGenerator
         constantsSubstitutedForArguments.TryGetValue(constantExpression, out _);
 
     internal static void NoteConstantSubstitutedForArgument(ConstantExpression constantExpression) =>
-        Observable.OwedInterrupts.Leaf(constantExpression, static constantExpression => constantsSubstitutedForArguments.AddOrUpdate(constantExpression, constantSubstitutedForArgument));
+        constantsSubstitutedForArguments.AddOrUpdate(constantExpression, constantSubstitutedForArgument);
 
     /// <summary>
     /// Stands among the parts yet to be diagrammed where everything within a node which declares parameters has been

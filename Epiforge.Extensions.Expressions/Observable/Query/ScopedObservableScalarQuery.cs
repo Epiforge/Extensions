@@ -70,7 +70,6 @@ sealed class ScopedObservableScalarQuery<TResult> :
     {
         add
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
@@ -81,7 +80,6 @@ sealed class ScopedObservableScalarQuery<TResult> :
         }
         remove
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanged is null)
@@ -96,7 +94,6 @@ sealed class ScopedObservableScalarQuery<TResult> :
     {
         add
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (IsDisposed)
@@ -107,7 +104,6 @@ sealed class ScopedObservableScalarQuery<TResult> :
         }
         remove
         {
-            query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanging is null)
@@ -159,16 +155,11 @@ sealed class ScopedObservableScalarQuery<TResult> :
     }
 
     /// <summary>
-    /// Detaches from the query as <see cref="DetachWithAccess"/> does, which is owed where an interrupt ended the wait to do so
+    /// Detaches from the query as <see cref="DetachWithAccess"/> does
     /// </summary>
     void Detach()
     {
-        if (!ObservedLock.TryEnterUninterrupted(ChangeAccess, query, LockKind.Subscription, out var entered))
-        {
-            query.OweLettingGo(Detach);
-            return;
-        }
-        using (entered)
+        using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             DetachWithAccess();
     }
 
@@ -215,7 +206,7 @@ sealed class ScopedObservableScalarQuery<TResult> :
     }
 
     /// <summary>
-    /// Gets the query for a consumer's read of it, once what interrupts of threads kept its observer from doing is done
+    /// Gets the query for a consumer's read of it
     /// </summary>
     ObservableScalarQuery<TResult> Read
     {

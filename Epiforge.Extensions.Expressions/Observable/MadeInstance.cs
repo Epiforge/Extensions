@@ -73,7 +73,7 @@ static class MadeInstance
         IsStructure(value) ? Of(value.GetType()).HashCode(value) : RuntimeHelpers.GetHashCode(value);
 
     static (Func<object, object, bool> HoldSame, Func<object, int> HashCode) Of(Type type) =>
-        structures.TryGetValue(type, out var made) ? made : OwedInterrupts.LeafOf(type, static type => structures.GetOrAdd(type, Make));
+        structures.GetOrAdd(type, Make);
 
     static (Func<object, object, bool> HoldSame, Func<object, int> HashCode) Make(Type type)
     {
@@ -122,21 +122,18 @@ static class MadeInstance
     }
 
     /// <summary>
-    /// Determines whether two structures some of whose fields may be unseen are equal by their own equality, taking them for two where it throws, and asking once more past an interrupt, which is owed
+    /// Determines whether two structures some of whose fields may be unseen are equal by their own equality, taking them for two where it throws
     /// </summary>
     static bool AreEqual(object x, object y)
     {
-        for (var asked = 0; asked < 2; ++asked)
-            try
-            {
-                return x.Equals(y);
-            }
-            catch (Exception ex) when (ex is not ThreadAbortException)
-            {
-                if (!OwedInterrupts.Owe(ex))
-                    return false;
-            }
-        return false;
+        try
+        {
+            return x.Equals(y);
+        }
+        catch (Exception ex) when (ex is not ThreadAbortException)
+        {
+            return false;
+        }
     }
 
     static Expression HashCodeOf(Expression value)

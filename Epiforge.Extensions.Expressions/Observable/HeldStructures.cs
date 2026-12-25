@@ -23,16 +23,15 @@ static class HeldStructures
     internal static void Add(object box)
     {
         var hashCode = MadeInstance.HashCodeOf(box);
-        using (OwedInterrupts.EnterLeaf(access))
-            OwedInterrupts.Leaf((box, hashCode), static adding =>
-            {
-                if (listed >= mostListed)
-                    ForgetGone();
-                if (!boxes.TryGetValue(adding.hashCode, out var alike))
-                    boxes.Add(adding.hashCode, alike = []);
-                alike.Add(new(adding.box));
-                ++listed;
-            });
+        lock (access)
+        {
+            if (listed >= mostListed)
+                ForgetGone();
+            if (!boxes.TryGetValue(hashCode, out var alike))
+                boxes.Add(hashCode, alike = []);
+            alike.Add(new(box));
+            ++listed;
+        }
     }
 
     static void ForgetGone()
@@ -69,35 +68,33 @@ static class HeldStructures
     static List<object>? Alike(object structure)
     {
         var hashCode = MadeInstance.HashCodeOf(structure);
-        using (OwedInterrupts.EnterLeaf(access))
-            return OwedInterrupts.LeafOf((structure, hashCode), static finding =>
-            {
-                List<object>? found = null;
-                if (boxes.TryGetValue(finding.hashCode, out var alike))
-                    foreach (var each in alike)
-                        if (each.TryGetTarget(out var box) && (StructureFields.AnyMayBeUnseen || MadeInstance.IsSame(box, finding.structure)))
-                            (found ??= []).Add(box);
-                return found;
-            });
+        lock (access)
+        {
+            List<object>? found = null;
+            if (boxes.TryGetValue(hashCode, out var alike))
+                foreach (var each in alike)
+                    if (each.TryGetTarget(out var box) && (StructureFields.AnyMayBeUnseen || MadeInstance.IsSame(box, structure)))
+                        (found ??= []).Add(box);
+            return found;
+        }
     }
 
     internal static void Remove(object box)
     {
         var hashCode = MadeInstance.HashCodeOf(box);
-        using (OwedInterrupts.EnterLeaf(access))
-            OwedInterrupts.Leaf((box, hashCode), static removing =>
-            {
-                if (!boxes.TryGetValue(removing.hashCode, out var alike))
-                    return;
-                for (var i = 0; i < alike.Count; ++i)
-                    if (alike[i].TryGetTarget(out var box) && ReferenceEquals(box, removing.box))
-                    {
-                        alike.RemoveAt(i);
-                        --listed;
-                        break;
-                    }
-                if (alike.Count == 0)
-                    boxes.Remove(removing.hashCode);
-            });
+        lock (access)
+        {
+            if (!boxes.TryGetValue(hashCode, out var alike))
+                return;
+            for (var i = 0; i < alike.Count; ++i)
+                if (alike[i].TryGetTarget(out var listedBox) && ReferenceEquals(listedBox, box))
+                {
+                    alike.RemoveAt(i);
+                    --listed;
+                    break;
+                }
+            if (alike.Count == 0)
+                boxes.Remove(hashCode);
+        }
     }
 }

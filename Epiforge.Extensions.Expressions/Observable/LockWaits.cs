@@ -53,20 +53,6 @@ static class LockWaits
             foreach (var logger in loggers)
                 logger.LogCritical(EventIds.Epiforge_Extensions_Expressions_QueriesDeadlocked, "Threads are deadlocked on locks of the library, each waiting for a lock the next holds: {Cycle}", cycle);
         }
-
-        /// <summary>
-        /// Gets what reports for the cycle, which is the first of its owners which reports, where any does
-        /// </summary>
-        internal IHousekeepingReporter? Reporter
-        {
-            get
-            {
-                foreach (var owner in owners)
-                    if (owner is IHousekeepingReporter reporter)
-                        return reporter;
-                return null;
-            }
-        }
     }
 
     /// <summary>
@@ -126,7 +112,7 @@ static class LockWaits
     const int slice = 50;
 
     /// <summary>
-    /// Whether a thread holds the table, which is held only for reading and writing it and waited for only by yielding, since a wait which sleeps can be interrupted, and an interruption of a thread leaving the table would leave its entry behind
+    /// Whether a thread holds the table, which is held only for reading and writing it and waited for only by yielding, since a wait which sleeps can throw, and one which threw as a thread left the table would leave its entry behind
     /// </summary>
     static int tableHeld;
     static readonly List<Waiter> waiting = [];
@@ -205,33 +191,19 @@ static class LockWaits
 
 #if IS_NET_9_0_OR_GREATER
     /// <summary>
-    /// Waits for the specified lock, which another thread holds, reporting each cycle of waits it closes until the lock is entered; the thread leaves the table however the wait ends, and an interrupt ends it unless the caller or the lock's owner has the thread wait past it, as a lock of no owner does, being one of what observations listen through or share
+    /// Waits for the specified lock, which another thread holds, reporting each cycle of waits it closes until the lock is entered; the thread leaves the table however the wait ends
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static void Wait(Lock waited, ILockOwner? owner, LockKind kind, bool waitsPastInterrupts = false)
+    internal static void Wait(Lock waited, ILockOwner? owner, LockKind kind)
     {
-        waitsPastInterrupts |= owner is not { WaitsPastInterrupts: false };
-        ObserverReports.BeginWait();
-        try
-        {
-            WaitInside(waited, owner, kind, waitsPastInterrupts);
-        }
-        finally
-        {
-            ObserverReports.EndWait();
-        }
-    }
-
-    static void WaitInside(Lock waited, ILockOwner? owner, LockKind kind, bool waitsPastInterrupts)
-    {
-        if (TryEnter(waited, publishAfter, waitsPastInterrupts))
+        if (waited.TryEnter(publishAfter))
             return;
         var waiter = TakeWaiter();
         waiter.WaitedLock = waited;
         try
         {
             Enlist(waiter, owner, kind);
-            while (!TryEnter(waited, slice, waitsPastInterrupts))
+            while (!waited.TryEnter(slice))
                 LookForCycle(waiter);
         }
         finally
@@ -242,83 +214,35 @@ static class LockWaits
 #endif
 
     /// <summary>
-    /// Waits for the specified monitor, which another thread holds, reporting each cycle of waits it closes until the monitor is entered; the thread leaves the table however the wait ends, and an interrupt ends it unless the caller or the lock's owner has the thread wait past it, as a lock of no owner does, being one of what observations listen through or share
+    /// Waits for the specified monitor, which another thread holds, reporting each cycle of waits it closes until the monitor is entered; the thread leaves the table however the wait ends
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static void Wait(object waited, ILockOwner? owner, LockKind kind, bool waitsPastInterrupts = false)
-    {
-        waitsPastInterrupts |= owner is not { WaitsPastInterrupts: false };
-        ObserverReports.BeginWait();
-        try
-        {
-            WaitInside(waited, owner, kind, waitsPastInterrupts);
-        }
-        finally
-        {
-            ObserverReports.EndWait();
-        }
-    }
-
-    static void WaitInside(object waited, ILockOwner? owner, LockKind kind, bool waitsPastInterrupts)
+    internal static void Wait(object waited, ILockOwner? owner, LockKind kind)
     {
         if (kind is LockKind.SyncRoot)
         {
             using var waiting = Query.TurnWaits.BeginOutside(waited, true);
-            WaitListed(waited, owner, kind, waitsPastInterrupts);
+            WaitListed(waited, owner, kind);
         }
         else
-            WaitListed(waited, owner, kind, waitsPastInterrupts);
+            WaitListed(waited, owner, kind);
     }
 
-    static void WaitListed(object waited, ILockOwner? owner, LockKind kind, bool waitsPastInterrupts)
+    static void WaitListed(object waited, ILockOwner? owner, LockKind kind)
     {
-        if (TryEnter(waited, publishAfter, waitsPastInterrupts))
+        if (Monitor.TryEnter(waited, publishAfter))
             return;
         var waiter = TakeWaiter();
         waiter.WaitedMonitor = waited;
         try
         {
             Enlist(waiter, owner, kind);
-            while (!TryEnter(waited, slice, waitsPastInterrupts))
+            while (!Monitor.TryEnter(waited, slice))
                 LookForCycle(waiter);
         }
         finally
         {
             Withdraw(waiter);
-        }
-    }
-
-#if IS_NET_9_0_OR_GREATER
-    /// <summary>
-    /// Waits for the specified lock for as long as specified, an interrupt ending the wait as if that time had passed, and being owed, where the thread waits past it
-    /// </summary>
-    static bool TryEnter(Lock waited, int milliseconds, bool waitsPastInterrupts)
-    {
-        try
-        {
-            return waited.TryEnter(milliseconds);
-        }
-        catch (ThreadInterruptedException ex) when (waitsPastInterrupts)
-        {
-            OwedInterrupts.Owe(ex);
-            return false;
-        }
-    }
-#endif
-
-    /// <summary>
-    /// Waits for the specified monitor for as long as specified, an interrupt ending the wait as if that time had passed, and being owed, where the thread waits past it
-    /// </summary>
-    static bool TryEnter(object waited, int milliseconds, bool waitsPastInterrupts)
-    {
-        try
-        {
-            return Monitor.TryEnter(waited, milliseconds);
-        }
-        catch (ThreadInterruptedException ex) when (waitsPastInterrupts)
-        {
-            OwedInterrupts.Owe(ex);
-            return false;
         }
     }
 
@@ -360,7 +284,7 @@ static class LockWaits
             ExitTable();
         }
         if (cycle is not null)
-            ThreadPool.UnsafeQueueUserWorkItem(static found => OwedInterrupts.HandedOff(found, static found => found.Publish(), false, found.Reporter), cycle, false);
+            ThreadPool.UnsafeQueueUserWorkItem(static found => found.Publish(), cycle, false);
     }
 
     /// <summary>

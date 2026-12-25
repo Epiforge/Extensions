@@ -42,7 +42,7 @@ sealed class ObservableDictionaryAggregateQuery<TKey, TValue, TAccumulate, TResu
             {
                 Evaluation = (null, Enumerable.Aggregate(pairs, SeedFactory(), AggregateFunc, ResultSelector));
             }
-            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+            catch (Exception ex)
             {
                 Evaluation = (ex, default!);
             }
@@ -109,7 +109,7 @@ sealed class ObservableDictionaryAggregateQuery<TKey, TValue, TAccumulate, TResu
                 foreach (var pair in observableDictionaryQuery)
                     pairs.Add(pair);
             }
-            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+            catch (Exception ex)
             {
                 fault = ex;
             }

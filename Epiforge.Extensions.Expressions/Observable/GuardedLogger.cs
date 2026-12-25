@@ -1,7 +1,7 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable;
 
 /// <summary>
-/// Writes to a logger and swallows whatever it throws, since a logger which fails, for instance while formatting a value another thread is changing, would otherwise become the fault of the evaluation it was tracing, save an interrupt of the thread, which is owed it as any interrupt met in the library is
+/// Writes to a logger and swallows whatever it throws, since a logger which fails, for instance while formatting a value another thread is changing, would otherwise become the fault of the evaluation it was tracing
 /// </summary>
 sealed class GuardedLogger(ILogger logger) :
     ILogger
@@ -11,12 +11,10 @@ sealed class GuardedLogger(ILogger logger) :
     {
         try
         {
-            using (OwedInterrupts.BeginConsumersCode())
-                return logger.BeginScope(state);
+            return logger.BeginScope(state);
         }
-        catch (Exception ex)
+        catch
         {
-            OwedInterrupts.Owe(ex);
             return null;
         }
     }
@@ -25,12 +23,10 @@ sealed class GuardedLogger(ILogger logger) :
     {
         try
         {
-            using (OwedInterrupts.BeginConsumersCode())
-                return logger.IsEnabled(logLevel);
+            return logger.IsEnabled(logLevel);
         }
-        catch (Exception ex)
+        catch
         {
-            OwedInterrupts.Owe(ex);
             return false;
         }
     }
@@ -39,12 +35,10 @@ sealed class GuardedLogger(ILogger logger) :
     {
         try
         {
-            using (OwedInterrupts.BeginConsumersCode())
-                logger.Log(logLevel, eventId, state, exception, formatter);
+            logger.Log(logLevel, eventId, state, exception, formatter);
         }
-        catch (Exception ex)
+        catch
         {
-            OwedInterrupts.Owe(ex);
         }
     }
 }

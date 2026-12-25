@@ -141,10 +141,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
 
     const int elementChanged = 0;
     const int elementReheard = 1;
-    /// <summary>
-    /// The query was told everything its source holds, an interrupt having cut short what it was being told, and is to announce everything in turn
-    /// </summary>
-    const int everythingTold = 13;
     const int farthestGallopingStep = 8;
     const int firstRead = 2;
     /// <summary>
@@ -157,10 +153,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     /// The most keys an ordering observes its elements itself by; one by more builds an observation of each key of each element
     /// </summary>
     const int maximumKeysObservedDirectly = 32;
-    /// <summary>
-    /// No change, taken only so that what an interrupt of a thread left is evaluated again, as it is before any change is taken
-    /// </summary>
-    const int owedTurn = 12;
     const int release = 4;
     const int sharedChanged = 6;
     const int sourceChanged = 7;
@@ -326,13 +318,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                     }
                     else
                         destination = positions.CountWhile(precedesDestination, (searchComparer, probe, (ObservableCollectionOrderingComparer<TElement>.Entry?)null, false));
-                }
-                catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-                {
-                    OweInterrupted(entry);
-                    if (releasing is not null)
-                        keyListeners![keyIndex].ReleaseDecidedAfterCommit(releasing, entry, key.Comparable);
-                    return;
                 }
                 catch (Exception ex)
                 {
@@ -633,10 +618,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         {
             return !DirectRemake.IsRetiring(kept, evaluated) && Equals(kept, evaluated);
         }
-        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-        {
-            return false;
-        }
         catch (Exception ex)
         {
             fault = ex;
@@ -697,10 +678,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                 try
                 {
                     key.Comparable = listeners[i].EvaluateArriving(element, arriving, out key.Fault);
-                }
-                catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-                {
-                    key.Fault = ex;
                 }
                 catch (Exception ex) when (ex is not ThreadAbortException)
                 {
@@ -895,7 +872,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         var built = new ObservableCollectionRankQuery<TElement>(collectionObserver, this, element);
         built.Observations = 1;
         built.Initialize();
-        using (ObservedLock.EnterPastInterrupts(access, this, LockKind.Access))
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             cachedRankQueries ??= [];
             if (!cachedRankQueries.TryGetValue(element, out rankQuery!))
@@ -924,15 +901,14 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         {
             return [.. placeable.OrderBy(entry => entry, searchComparer)];
         }
-        catch (Exception ex)
+        catch
         {
-            OwedInterrupts.Owe(ex.InnerException ?? ex);
             return PlaceableOneAtATime(placeable);
         }
     }
 
     /// <summary>
-    /// Compares two entries, yielding nothing where a key refuses to be compared or an interrupt ends the comparison, which is owed
+    /// Compares two entries, yielding nothing where a key refuses to be compared
     /// </summary>
     int? CompareIfPossible(ObservableCollectionOrderingComparer<TElement>.Entry entry, ObservableCollectionOrderingComparer<TElement>.Entry other)
     {
@@ -942,7 +918,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
-            OwedInterrupts.Owe(ex);
             return null;
         }
     }
@@ -1061,7 +1036,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         ref var key = ref entry.KeyAt(searchComparer.KeyCompared);
         if (key.Fault is null)
             ++entry.FaultedKeys;
-        OwedInterrupts.Owe(exception);
         key.Fault = exception;
         key.Comparable = null;
     }
@@ -1095,9 +1069,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
 
     internal bool QueryDisposed(ObservableCollectionRankQuery<TElement> rankQuery)
     {
-        if (!ObservedLock.TryEnterUninterrupted(access, this, LockKind.Access, out var entered))
-            return rankQuery.OweRelease();
-        using (entered)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             var remaining = --rankQuery.Observations;
             if (remaining < 0)
@@ -1225,11 +1197,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         for (var occurrence = 0; occurrence < entry.Occurrences; ++occurrence)
             for (int i = 0, ii = keySelectors.Length; i < ii; ++i)
                 if (entry.KeyAt(i).Fault is { } fault and not UnsettledUnitException)
-                {
-                    if (OwedInterrupts.IsInterrupt(fault))
-                        OweInterrupted(entry);
                     faults.Add(new EvaluationFaultException(entry.Element, fault, entry));
-                }
         if (owedUnits?.Shown(entry) is { } owed)
             faults.Add(owed);
         faultsChanged = true;
@@ -1362,20 +1330,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         ReportHandlerLoop(generations);
     }
 
-    bool IQueryTurnTaker<TurnChange>.IsCutShort(TurnChange change, Exception exception) =>
-        change.Kind != firstRead && (change.Kind == release ? exception is ThreadInterruptedException : CutHearing(sourceSubscription, exception));
-
-    void IQueryTurnTaker<TurnChange>.OweRest(TurnChange change, Exception exception)
-    {
-        if (change.Kind != release)
-        {
-            source.OweWhole(sourceSubscription!, exception);
-            return;
-        }
-        OwedInterrupts.Owe(exception);
-        collectionObserver.Engine.Owed.Owe(this, () => turn.Enter(new(release)));
-    }
-
     void IQueryTurnTaker<TurnChange>.ReportUncaught(Exception exception) =>
         Report(exception, ObserverFaultKind.LibraryDefect);
 
@@ -1421,11 +1375,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         }
         if (released)
             return;
-        if (change.Kind == everythingTold)
-        {
-            AnnounceEverythingTold((ObservableQuerySubscription)change.Target!);
-            return;
-        }
         try
         {
             TakeOwed();
@@ -1641,29 +1590,13 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         }
     }
 
-    private protected override bool HasTurn =>
-        turn.IsHeldByCurrentThread;
-
-    private protected override void HaveEverythingToldAnnounced(ObservableQuerySubscription subscription) =>
-        turn.Enter(new(everythingTold, subscription));
-
     /// <summary>
-    /// Records that an interrupt of the thread ended the evaluation of an element's key, or a comparison of it, the element keeping what it holds until every key of it is evaluated again in the query's next turn
-    /// </summary>
-    void OweInterrupted(ObservableCollectionOrderingComparer<TElement>.Entry entry)
-    {
-        (owedUnits ??= new()).OweInterrupted(entry);
-        owedAgain = true;
-    }
-
-    /// <summary>
-    /// Reports the entries the take under way left owed an answer, one report for all of them, where it left any, and owes the observer a turn for any an interrupt left
+    /// Reports the entries the take under way left owed an answer, one report for all of them, where it left any
     /// </summary>
     void ReportOwed()
     {
         if (owedUnits is not { Count: > 0 } owed)
             return;
-        owed.OweTurn(collectionObserver.Engine.Owed, this, () => turn.Enter(new(owedTurn)));
         if (owed.TakeReport() is { } report)
             Report(report, ObserverFaultKind.LibraryDefect);
     }
@@ -1690,15 +1623,12 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     /// </summary>
     void TakeOwed()
     {
-        collectionObserver.Engine.Owed.TryAgain();
         if (owedUnits is not { Count: > 0 } owed)
             return;
         foreach (var unit in owed.Units())
         {
             if (released)
                 return;
-            if (owed.IsLeft(unit))
-                continue;
             var entry = (ObservableCollectionOrderingComparer<TElement>.Entry)unit;
             if (!IsCurrent(entry) || keyListeners is null)
             {
@@ -1743,10 +1673,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             catch (Exception ex) when (ex is not ThreadAbortException)
             {
                 ElementListener<TElement, IComparable>.Discard(ref change);
-                if (OwedInterrupts.Owe(ex))
-                    OweInterrupted(entry);
-                else
-                    Owe(entry, ex);
+                Owe(entry, ex);
                 return;
             }
             catch
@@ -1758,12 +1685,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
             {
                 evaluatingEntry = null;
                 evaluatingKey = -1;
-            }
-            if (OwedInterrupts.IsInterrupt(fault))
-            {
-                ElementListener<TElement, IComparable>.Discard(ref change);
-                OweInterrupted(entry);
-                return;
             }
             var neverSettled = listener.NeverSettles(taking, change);
             if (neverSettled)
@@ -1802,10 +1723,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         if (keyIndex == keyCount)
             return;
         var (fault, comparable) = observation.Evaluation;
-        if (OwedInterrupts.IsInterrupt(fault))
-            OweInterrupted(entry);
-        else
-            CommitKey(entry, keyIndex, fault, comparable, false);
+        CommitKey(entry, keyIndex, fault, comparable, false);
     }
 
     /// <summary>

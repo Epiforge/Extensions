@@ -6,16 +6,6 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 interface IQueryTurnTaker<TChange>
 {
     /// <summary>
-    /// Marks what the change left half done where what ended its taking is an interrupt, yielding whether it is and the taker is to owe the rest (see <see cref="OweRest"/>); asked as a filter, before anything is unwound
-    /// </summary>
-    bool IsCutShort(TChange change, Exception exception);
-
-    /// <summary>
-    /// Owes what a change an interrupt cut short left undone, and the thread the interrupt
-    /// </summary>
-    void OweRest(TChange change, Exception exception);
-
-    /// <summary>
     /// Reports what taking a change threw where the change is not one whose caller it is thrown to
     /// </summary>
     void ReportUncaught(Exception exception);
@@ -139,7 +129,7 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
         Volatile.Read(ref holder) == Environment.CurrentManagedThreadId;
 
     /// <summary>
-    /// Has the specified change taken: at once where the turn is free, after which every change handed meanwhile is taken, or the turn given to a thread waiting for its own, before the turn is let go; otherwise by whoever has the turn, once what is ahead of it has been taken, the calling thread waiting for that where its change is not the first handed since the turn was last free; what taking the consumer's own call throws is thrown once the turn is let go, the first, by the thread which took it, and what taking any other change throws is reported; a thread interrupted as it waits leaves its change where it is, to be taken in its order, and returns at once, owed the interrupt
+    /// Has the specified change taken: at once where the turn is free, after which every change handed meanwhile is taken, or the turn given to a thread waiting for its own, before the turn is let go; otherwise by whoever has the turn, once what is ahead of it has been taken, the calling thread waiting for that where its change is not the first handed since the turn was last free; what taking the consumer's own call throws is thrown once the turn is let go, the first, by the thread which took it, and what taking any other change throws is reported
     /// </summary>
     /// <remarks>
     /// Where something no catch keeps, as the abort of the thread, leaves the turn while the thread has it, the turn is let go of with whatever is in the inbox left there, to be taken by the next thread to take the turn, and a thread waiting for its change there goes on at the bound
@@ -175,7 +165,7 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
         }
         if (IsHeldByCurrentThread)
         {
-            using (OwedInterrupts.EnterLeaf(inboxAccess))
+            lock (inboxAccess)
                 (inbox ??= new()).Enqueue(new(change, line, own) { Generation = generation + 1 });
             ++owned;
             return;
@@ -183,7 +173,7 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
         Entry entry;
         int mark;
         long seen;
-        using (OwedInterrupts.EnterLeaf(inboxAccess))
+        lock (inboxAccess)
         {
             var first = Interlocked.Increment(ref word) == 1;
             entry = new(change, line, first ? own : handed && !gaveUp ? waitedFor : free);
@@ -205,28 +195,23 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
         if (mark != waitedFor)
             return;
         ExceptionDispatchInfo? waitThrew = null;
-        var interrupted = false;
         var isNeeded = false;
         try
         {
             isNeeded = Wait(entry);
-        }
-        catch (ThreadInterruptedException ex)
-        {
-            interrupted = OwedInterrupts.Owe(ex);
         }
         catch (Exception ex)
         {
             waitThrew = ExceptionDispatchInfo.Capture(ex);
         }
         if (Volatile.Read(ref entry.Mark) == waitedFor)
-            using (OwedInterrupts.EnterLeaf(inboxAccess))
+            lock (inboxAccess)
                 if (entry.Mark == waitedFor)
                 {
                     entry.Mark = left;
                     if (entry.InInbox)
                         --waiting;
-                    if (waitThrew is null && !interrupted && !isNeeded && takenOut == seen)
+                    if (waitThrew is null && !isNeeded && takenOut == seen)
                         gaveUp = true;
                 }
         if (Volatile.Read(ref entry.Mark) == given)
@@ -242,7 +227,7 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
     {
         Volatile.Write(ref holder, 0);
         owned = 0;
-        using (OwedInterrupts.EnterLeaf(inboxAccess))
+        lock (inboxAccess)
         {
             if (inbox is not null)
                 foreach (var entry in inbox)
@@ -259,7 +244,7 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
     /// </summary>
     static void Wake(Entry entry)
     {
-        using (OwedInterrupts.EnterLeaf(entry))
+        lock (entry)
             Monitor.PulseAll(entry);
     }
 
@@ -289,7 +274,7 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
             Entry? next = null;
             Entry? givenTo = null;
             var passSeam = false;
-            using (OwedInterrupts.EnterLeaf(inboxAccess))
+            lock (inboxAccess)
             {
                 gaveUp = false;
                 if (inbox!.Count == 0)
@@ -377,10 +362,6 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
         {
             taker.Take(change);
         }
-        catch (Exception ex) when (taker.IsCutShort(change, ex))
-        {
-            taker.OweRest(change, ex);
-        }
         catch (Exception ex)
         {
             if (isCallers && thrown is null && taker.ThrowsToCaller(change))
@@ -440,7 +421,7 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
             }
             return false;
         }
-        using (OwedInterrupts.EnterLeaf(entry))
+        lock (entry)
             while (Volatile.Read(ref entry.Mark) == waitedFor)
             {
                 if (MayNowNeedCallingThread(ref begun))

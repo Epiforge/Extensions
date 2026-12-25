@@ -33,9 +33,6 @@ sealed class ObservableCollectionUsingSyncRootQuery<TElement>(CollectionObserver
 
     public override object SyncRoot { get; } = syncRoot;
 
-    private protected override bool IsSynchronizing =>
-        true;
-
     protected override bool Dispose(bool disposing)
     {
         if (disposing)
@@ -121,7 +118,6 @@ sealed class ObservableCollectionUsingSyncRootQuery<TElement>(CollectionObserver
                     {
                         recovered = next.defects;
                         OperationFault = source.OperationFault;
-                        AnnounceWholeOwed();
                     }
                 }
             if (change is not null && heard == Volatile.Read(ref defects))
@@ -131,15 +127,8 @@ sealed class ObservableCollectionUsingSyncRootQuery<TElement>(CollectionObserver
                 {
                     recovered = heard;
                     OperationFault = source.OperationFault;
-                    AnnounceWholeOwed();
                 }
             }
-        }
-        catch (Exception ex) when (CutHearing(sourceSubscription, ex))
-        {
-            Interlocked.Increment(ref defects);
-            OweCopy(source, sourceSubscription!, ex);
-            return;
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {

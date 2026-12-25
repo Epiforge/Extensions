@@ -47,8 +47,8 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     }
 
     static readonly IEqualityComparer<TElement> elementComparer = ElementIdentity<TElement>.Comparer;
-    static readonly Exception nullKey = OwedInterrupts.Once(static () => ExceptionHelper.KeyNull);
-    static readonly bool keepsKeysApart = OwedInterrupts.Once(static () => DirectRemake.KeepsApart<TKey>());
+    static readonly Exception nullKey = ExceptionHelper.KeyNull;
+    static readonly bool keepsKeysApart = DirectRemake.KeepsApart<TKey>();
 
     /// <summary>
     /// The owner's comparer where it is not the default one, by which a key is then told apart from the one before it, both here and by the observation of the key, and otherwise nothing, so that keys the owner compares by default equality are observed and compared as they are for any consumer
@@ -112,12 +112,6 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
         {
             thrown = ExceptionDispatchInfo.Capture(exception);
             return;
-        }
-        if (exception is ThreadInterruptedException && thrown.SourceException is not ThreadInterruptedException)
-        {
-            var kept = thrown.SourceException;
-            thrown = ExceptionDispatchInfo.Capture(exception);
-            exception = kept;
         }
         var (kind, subject) = HousekeepingFaults.RoleOf(exception, ObserverFaultKind.LibraryDefect);
         owner.ReportHousekeeping(exception, kind, subject);

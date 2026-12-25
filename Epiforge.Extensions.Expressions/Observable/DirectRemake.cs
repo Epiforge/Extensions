@@ -38,7 +38,7 @@ sealed class DirectRemake(object? held)
     /// </summary>
     static class FieldsOf<T>
     {
-        internal static readonly Func<T, object?>[] Leaves = OwedInterrupts.Once(Build);
+        internal static readonly Func<T, object?>[] Leaves = Build();
 
         static Func<T, object?>[] Build()
         {
@@ -124,11 +124,11 @@ sealed class DirectRemake(object? held)
     /// </summary>
     static class HoldingOf<T>
     {
-        internal static readonly Holding Kind = OwedInterrupts.Once(static () => KindOf(typeof(T)));
+        internal static readonly Holding Kind = KindOf(typeof(T));
         /// <summary>
         /// Whether a value of the type is a structure which could be disposed of itself
         /// </summary>
-        internal static readonly bool IsStructure = OwedInterrupts.Once(static () => typeof(T).IsValueType && ExpressionObserverOptions.IsDisposable(Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T)));
+        internal static readonly bool IsStructure = typeof(T).IsValueType && ExpressionObserverOptions.IsDisposable(Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T));
     }
 
     /// <summary>
@@ -171,7 +171,7 @@ sealed class DirectRemake(object? held)
         if (left is not null && slotFault is DirectSlotFault)
         {
             HeldValues.Hold(left);
-            OwedInterrupts.Leaf((slotFault, left), static leaving => leftByFaults.Add(leaving.slotFault, leaving.left));
+            leftByFaults.Add(slotFault, left);
         }
         return slotFault;
     }
@@ -249,18 +249,13 @@ sealed class DirectRemake(object? held)
     }
 
     /// <summary>
-    /// Keeps the fault a make of a slot threw in the slot, leaving the value a marked slot held to be disposed of; a make which was interrupted leaves the slot marked, holding what it held, or unresolved
+    /// Keeps the fault a make of a slot threw in the slot, leaving the value a marked slot held to be disposed of
     /// </summary>
     internal static void Faulted(object?[] record, int slot, object? was, Exception fault, object? left, int waitingSlot)
     {
         if (was is not DirectRemake)
         {
             record[slot] = FaultLeaving(fault, left);
-            return;
-        }
-        if (fault is ThreadInterruptedException)
-        {
-            Wait(record, waitingSlot, left, false);
             return;
         }
         var held = ((DirectRemake)record[slot]!).Held;
@@ -485,7 +480,7 @@ sealed class DirectRemake(object? held)
         var hashCode = MadeInstance.HashCodeOf(value);
         if (StructureFields.AnyMayBeUnseen)
             return FindRetiringOutsideLock(value, hashCode) is not null;
-        using (OwedInterrupts.EnterLeaf(retiringAccess))
+        lock (retiringAccess)
             return retiring.Find(value, hashCode) is not null;
     }
 
@@ -495,7 +490,7 @@ sealed class DirectRemake(object? held)
     static object? FindRetiringOutsideLock(object value, int hashCode)
     {
         object[] alike;
-        using (OwedInterrupts.EnterLeaf(retiringAccess))
+        lock (retiringAccess)
             alike = retiring.Alike(value, hashCode);
         for (var i = 0; i < alike.Length; ++i)
             if (MadeInstance.IsSame(alike[i], value))
@@ -542,7 +537,7 @@ sealed class DirectRemake(object? held)
     internal static void Retiring(object value)
     {
         var hashCode = MadeInstance.HashCodeOf(value);
-        using (OwedInterrupts.EnterLeaf(retiringAccess))
+        lock (retiringAccess)
             if (retiring.Add(value, hashCode))
                 Interlocked.Increment(ref retiringCount);
     }
@@ -558,7 +553,7 @@ sealed class DirectRemake(object? held)
         while (true)
         {
             var foundOutsideLock = StructureFields.AnyMayBeUnseen ? FindRetiringOutsideLock(value, hashCode) : null;
-            using (OwedInterrupts.EnterLeaf(retiringAccess))
+            lock (retiringAccess)
             {
                 if ((StructureFields.AnyMayBeUnseen ? foundOutsideLock : retiring.Find(value, hashCode)) is not { } found)
                     return null;
@@ -580,7 +575,7 @@ sealed class DirectRemake(object? held)
         if (value is null || Volatile.Read(ref retiringCount) == 0 && Volatile.Read(ref adoptedCount) == 0)
             return true;
         var hashCode = MadeInstance.HashCodeOf(value);
-        using (OwedInterrupts.EnterLeaf(retiringAccess))
+        lock (retiringAccess)
         {
             if (retiring.Remove(value, hashCode))
                 Interlocked.Decrement(ref retiringCount);

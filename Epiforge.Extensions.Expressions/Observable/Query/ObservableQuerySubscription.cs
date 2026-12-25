@@ -2,7 +2,7 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 
 sealed class ObservableQuerySubscription
 {
-    const int isHandle = 1, isRemoved = 2, observesChanges = 4, isCut = 8, hasPassed = 16, isTakingUp = 32;
+    const int isHandle = 1, isRemoved = 2, observesChanges = 4, hasPassed = 8, isTakingUp = 16;
 
     internal ObservableQuerySubscription(IObservableQueryDependent dependent, int sequence, bool isHandle)
     {
@@ -12,7 +12,7 @@ sealed class ObservableQuerySubscription
     }
 
     /// <summary>
-    /// Everything which is or is not so of the subscription, in one word, so that the marks an interrupt leaves cost a subscription none met nothing
+    /// Everything which is or is not so of the subscription, in one word
     /// </summary>
     int flags;
     /// <summary>
@@ -31,22 +31,16 @@ sealed class ObservableQuerySubscription
     }
 
     /// <summary>
-    /// Gets whether an interrupt of a thread cut short what the dependent was being told, so that it is to be told everything before it is told anything else (see <see cref="ObservableQuery.DeliverWhole"/>)
-    /// </summary>
-    internal bool IsCut =>
-        Is(isCut);
-
-    /// <summary>
     /// Whether the dependent is a reference to the query through which a consumer listens to it, which is told of a change once every query derived from the query has been
     /// </summary>
     internal bool IsHandle =>
         Is(isHandle);
 
     /// <summary>
-    /// Gets whether a delivery has to look at the subscription before it delivers through it, which it has only after an interrupt or while the dependent is taking the query up
+    /// Gets whether a delivery has to look at the subscription before it delivers through it, which it has only once the dependent has passed changes by or while it is taking the query up
     /// </summary>
     internal bool IsMarked =>
-        Is(isCut | hasPassed | isTakingUp);
+        Is(hasPassed | isTakingUp);
 
     internal bool IsRemoved
     {
@@ -80,12 +74,6 @@ sealed class ObservableQuerySubscription
     bool Is(int flag) =>
         (Volatile.Read(ref flags) & flag) != 0;
 
-    /// <summary>
-    /// Marks the subscription as cut short, which writes and does nothing else, so that nothing can keep it from being done, yielding whether it was not before
-    /// </summary>
-    internal bool Mark() =>
-        (Interlocked.Or(ref flags, isCut) & isCut) == 0;
-
     void Set(int flag, bool value)
     {
         if (value)
@@ -93,10 +81,4 @@ sealed class ObservableQuerySubscription
         else
             Interlocked.And(ref flags, ~flag);
     }
-
-    /// <summary>
-    /// Takes the mark of having been cut short off, yielding whether it was there
-    /// </summary>
-    internal bool Unmark() =>
-        (Interlocked.And(ref flags, ~isCut) & isCut) != 0;
 }

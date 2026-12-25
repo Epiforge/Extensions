@@ -63,9 +63,6 @@ sealed class ObservableCollectionUsingSynchronizationContextEventuallyQuery<TEle
     public override bool IsSynchronized =>
         true;
 
-    private protected override bool IsSynchronizing =>
-        true;
-
     protected override bool Dispose(bool disposing)
     {
         if (disposing)
@@ -185,16 +182,8 @@ sealed class ObservableCollectionUsingSynchronizationContextEventuallyQuery<TEle
                     {
                         recovered = next.Defects;
                         OperationFault = source.OperationFault;
-                        AnnounceWholeOwed();
                     }
                 }
-        }
-        catch (Exception ex) when (CutHearing(sourceSubscription, ex))
-        {
-            ShowOnlyWhatIsShown();
-            Interlocked.Increment(ref defects);
-            OweCopy(source, sourceSubscription!, ex);
-            return;
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
@@ -239,8 +228,7 @@ sealed class ObservableCollectionUsingSynchronizationContextEventuallyQuery<TEle
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
-            if (!OweAgain(ex, PostDrain))
-                ReportSynchronizationRefused(ex, SynchronizationContext);
+            ReportSynchronizationRefused(ex, SynchronizationContext);
         }
     }
 
@@ -278,8 +266,7 @@ sealed class ObservableCollectionUsingSynchronizationContextEventuallyQuery<TEle
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
             Volatile.Write(ref faultPending, 1);
-            if (!OweAgain(ex, PostDrain))
-                ReportSynchronizationRefused(ex, SynchronizationContext);
+            ReportSynchronizationRefused(ex, SynchronizationContext);
         }
     }
 

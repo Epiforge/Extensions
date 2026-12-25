@@ -108,7 +108,7 @@ readonly ref struct ObserverReports
         ((untilTheEnd ??= new()).Outside ??= new()).Enqueue(work);
 
     /// <summary>
-    /// Does what was left to be done outside every call and lock, none of which throws here, and disposes of the made values nothing holds once the thread does not, then raises every report kept on the thread and sets again the interrupt it is owed
+    /// Does what was left to be done outside every call and lock, none of which throws here, and disposes of the made values nothing holds once the thread does not, then raises every report kept on the thread
     /// </summary>
     static void Leave()
     {
@@ -139,7 +139,6 @@ readonly ref struct ObserverReports
             }
             RaiseKept(ending);
         }
-        OwedInterrupts.Settle();
     }
 
     [Obsolete("a scope names the engine which counts the thread", true)]
@@ -175,30 +174,6 @@ readonly ref struct ObserverReports
     }
 
     /// <summary>
-    /// Sets again the interrupt the thread is owed where it is inside no call into the library and holds none of its locks
-    /// </summary>
-    internal static void SettleInterruptOutside()
-    {
-        if (depth == 0 && locksHeld == 0)
-            OwedInterrupts.Settle();
-    }
-
-    /// <summary>
-    /// Counts a wait for a lock of the library as inside a call, so that an interrupt the wait goes on past is not set again on the thread while it waits, which would have the wait meet it at once, again and again, for as long as the lock is held
-    /// </summary>
-    internal static void BeginWait() =>
-        ++depth;
-
-    /// <summary>
-    /// Ends a wait begun with <see cref="BeginWait"/>, setting again what the wait was owed where the thread is inside no call into the library and holds none of its locks
-    /// </summary>
-    internal static void EndWait()
-    {
-        --depth;
-        SettleInterruptOutside();
-    }
-
-    /// <summary>
     /// Counts a lock of the library the thread has entered
     /// </summary>
     internal static void Locked() =>
@@ -214,23 +189,17 @@ readonly ref struct ObserverReports
     }
 
     /// <summary>
-    /// Raises a report on its observer; a handler which throws leaves it unhandled, thrown on the thread pool, save one an interrupt of the thread cut short, which the thread is owed, the report having reached it, so that an interrupt never ends the process through a report
+    /// Raises a report on its observer; a handler which throws leaves it unhandled, thrown on the thread pool
     /// </summary>
     static void Raise(ObserverUnhandledExceptionEventArgs e)
     {
-        var wasReporting = OwedInterrupts.BeginReport();
         try
         {
-            using (OwedInterrupts.BeginConsumersCode())
-                e.RaiseOnObserver();
+            e.RaiseOnObserver();
         }
-        catch (Exception ex)
+        catch
         {
-            e.Handled = OwedInterrupts.Owe(ex);
-        }
-        finally
-        {
-            OwedInterrupts.EndReport(wasReporting);
+            e.Handled = false;
         }
         if (!e.Handled)
         {
@@ -249,11 +218,11 @@ readonly ref struct ObserverReports
         }, unhandledException, false);
 
     /// <summary>
-    /// Throws on the thread pool, as an exception no handler of a report marked as handled, one caught where nothing is left for a report to name, unless it is the abort of the thread or an interrupt, which the thread is owed instead
+    /// Throws on the thread pool, as an exception no handler of a report marked as handled, one caught where nothing is left for a report to name, unless it is the abort of the thread
     /// </summary>
     internal static void Unclaimed(Exception exception)
     {
-        if (exception is not ThreadAbortException && !OwedInterrupts.IsInterrupt(exception))
+        if (exception is not ThreadAbortException)
             ThrowOnThreadPool(exception);
     }
 
@@ -289,13 +258,11 @@ readonly ref struct ObserverReports
     }
 
     /// <summary>
-    /// Reports an exception the library caught rather than let it leave a change, at once where the thread is inside no call into the library, and otherwise once its outermost call ends; the abort of the thread is no exception the library catches, and is not reported; nor is an interrupt of the thread, which is a signal to whoever runs it rather than a fault of what was waiting, and which the thread is owed instead, save where a handler throws one again once its thread has met it, which is a fault of the handler like any other
+    /// Reports an exception the library caught rather than let it leave a change, at once where the thread is inside no call into the library, and otherwise once its outermost call ends; the abort of the thread is no exception the library catches, and is not reported
     /// </summary>
     internal static void Report(ObserverUnhandledExceptionEventArgs e)
     {
         if (e.Exception is ThreadAbortException || e.Exception.InnerException is ThreadAbortException)
-            return;
-        if (e.Kind is ObserverFaultKind.ConsumerHandler ? OwedInterrupts.OweHandlers(e.Exception) : OwedInterrupts.IsInterrupt(e.Exception))
             return;
         if (depth == 0 && locksHeld == 0)
         {

@@ -118,21 +118,10 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
     public override IEnumerable<TValue> Values =>
         copy is { } kept ? kept.Values : ReadOnlyDictionary.Values;
 
-    void CollectionChangedNotifierCollectionChangedWithinCall(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        try
-        {
-            FollowCollectionChange(e);
-        }
-        catch (ThreadInterruptedException ex) when (OweBehind(ex))
-        {
-        }
-    }
-
     void CollectionChangedNotifierCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         using var unrefused = StackRoom.RefuseNothing();
-        CollectionChangedNotifierCollectionChangedWithinCall(sender, e);
+        FollowCollectionChange(e);
     }
 
     void FollowCollectionChange(NotifyCollectionChangedEventArgs e)
@@ -152,7 +141,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
             else
                 Reconcile();
         }
-        catch (Exception ex) when (FallsBehind(isMade, ex))
+        catch when (FallsBehind(isMade))
         {
             Reconcile();
             if (!mayHoldKeysOrderedAlike)
@@ -161,27 +150,11 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
     }
 
     /// <summary>
-    /// Notes, where a change the dictionary announced was yet to be made to the copy as an exception was thrown, that all of the dictionary is to be read for the next, whatever was being read of the change or of the dictionary, yielding whether it is to be read at once, which it is unless the exception is an interrupt, for which it is owed
+    /// Notes, where a change the dictionary announced was yet to be made to the copy as an exception was thrown, that all of the dictionary is to be read for the next, whatever was being read of the change or of the dictionary, yielding whether it is to be read at once, which it is unless the change was made
     /// </summary>
-    bool FallsBehind(bool isMade, Exception exception)
+    bool FallsBehind(bool isMade)
     {
         if (isMade)
-            return false;
-        isBehind = true;
-        return OwedInterrupts.IsFault(exception);
-    }
-
-    /// <summary>
-    /// Owes the thread the interrupt which cut short following a change of the dictionary, leaving the copy behind, so that all of the dictionary is read as its next change is announced, on the thread announcing it, which may read it then; only a dictionary of this library, which is read under its own locks, is read again sooner, when the engine is next used
-    /// </summary>
-    /// <remarks>
-    /// Any other thread may be using the engine while the dictionary's owner changes it, and reading a dictionary of the consumer's then could read it torn; until the dictionary next changes, the query holds what it held before the change it missed
-    /// </remarks>
-    bool OweBehind(Exception exception)
-    {
-        if (ReadOnlyDictionary is IObservableQuery)
-            return OweAgain(exception, Reconcile);
-        if (!OwedInterrupts.Owe(exception))
             return false;
         isBehind = true;
         return true;
@@ -219,21 +192,10 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
             throw new NotSupportedException();
     }
 
-    void DictionaryChangedNotifierDictionaryChangedWithinCall(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
-    {
-        try
-        {
-            FollowDictionaryChange(e);
-        }
-        catch (ThreadInterruptedException ex) when (OweBehind(ex))
-        {
-        }
-    }
-
     void DictionaryChangedNotifierDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
         using var unrefused = StackRoom.RefuseNothing();
-        DictionaryChangedNotifierDictionaryChangedWithinCall(sender, e);
+        FollowDictionaryChange(e);
     }
 
     void FollowDictionaryChange(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
@@ -257,7 +219,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
                 keys.Add(keyValuePair.Key);
             Reconcile(keys, ref isMade);
         }
-        catch (Exception ex) when (FallsBehind(isMade, ex))
+        catch when (FallsBehind(isMade))
         {
             Reconcile();
             if (!mayHoldKeysOrderedAlike)
@@ -265,21 +227,10 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
         }
     }
 
-    void DictionaryChangedNotifierDictionaryChangedBoxedWithinCall(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e)
-    {
-        try
-        {
-            FollowBoxedChange(e);
-        }
-        catch (ThreadInterruptedException ex) when (OweBehind(ex))
-        {
-        }
-    }
-
     void DictionaryChangedNotifierDictionaryChangedBoxed(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e)
     {
         using var unrefused = StackRoom.RefuseNothing();
-        DictionaryChangedNotifierDictionaryChangedBoxedWithinCall(sender, e);
+        FollowBoxedChange(e);
     }
 
     void FollowBoxedChange(NotifyDictionaryChangedEventArgs<object?, object?> e)
@@ -301,7 +252,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
                 keys.Add((TKey)keyValuePair.Key!);
             Reconcile(keys, ref isMade);
         }
-        catch (Exception ex) when (FallsBehind(isMade, ex))
+        catch when (FallsBehind(isMade))
         {
             Reconcile();
             if (!mayHoldKeysOrderedAlike)
@@ -423,11 +374,11 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
     }
 
     /// <summary>
-    /// Notes that all of the dictionary is to be read again, its comparer having thrown, unless it was interrupted or a consumer's look-up had it compare, and whose code threw, always yielding <see langword="false"/>, so that it serves as an exception filter which catches nothing; the query shows the exception as its fault once the thread holds no lock of the library, unless all of the dictionary was read by then
+    /// Notes that all of the dictionary is to be read again, its comparer having thrown, unless a consumer's look-up had it compare, and whose code threw, always yielding <see langword="false"/>, so that it serves as an exception filter which catches nothing; the query shows the exception as its fault once the thread holds no lock of the library, unless all of the dictionary was read by then
     /// </summary>
     bool Note(Exception exception, int notedBefore)
     {
-        if (OwedInterrupts.IsFault(exception) && !KeyLookUp.IsUnderway)
+        if (!KeyLookUp.IsUnderway)
         {
             comparisonThrown = exception;
             isBehind = true;
@@ -560,8 +511,9 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
         }
     }
 
-    void PropertyChangedNotifierPropertyChangedWithinCall(object? sender, PropertyChangedEventArgs e)
+    void PropertyChangedNotifierPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        using var unrefused = StackRoom.RefuseNothing();
         if (e.PropertyName == nameof(IReadOnlyDictionary<,>.Count))
         {
             using var changeHold = HoldOwnChanges();
@@ -569,36 +521,13 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
         }
     }
 
-    void PropertyChangedNotifierPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    void PropertyChangingNotifierPropertyChanging(object? sender, PropertyChangingEventArgs e)
     {
         using var unrefused = StackRoom.RefuseNothing();
-        try
-        {
-            PropertyChangedNotifierPropertyChangedWithinCall(sender, e);
-        }
-        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-        {
-        }
-    }
-
-    void PropertyChangingNotifierPropertyChangingWithinCall(object? sender, PropertyChangingEventArgs e)
-    {
         if (e.PropertyName == nameof(IReadOnlyDictionary<,>.Count))
         {
             using var changeHold = HoldOwnChanges();
             OnPropertyChanging(e);
-        }
-    }
-
-    void PropertyChangingNotifierPropertyChanging(object? sender, PropertyChangingEventArgs e)
-    {
-        using var unrefused = StackRoom.RefuseNothing();
-        try
-        {
-            PropertyChangingNotifierPropertyChangingWithinCall(sender, e);
-        }
-        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-        {
         }
     }
 
@@ -728,7 +657,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
             if (fault is null)
                 copy = ConsumerKeyedTables.CopyKeyed(ReadOnlyDictionary, KeyComparer);
         }
-        catch (Exception ex) when (mayHoldKeysOrderedAlike && OwedInterrupts.IsFault(ex))
+        catch (Exception ex) when (mayHoldKeysOrderedAlike)
         {
             fault = ex;
         }
@@ -765,7 +694,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
         {
             return $"\"{key}\"";
         }
-        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        catch
         {
             return $"of the type {key.GetType()} whose text could not be made";
         }

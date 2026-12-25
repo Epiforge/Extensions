@@ -311,9 +311,7 @@ sealed class ObservableCollectionOfTypeQuery<TElement, TResult>(CollectionObserv
 
     private protected override void TearDown()
     {
-        if (!TryEnterToTearDown(access, out var entered))
-            return;
-        using (entered)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             released = true;
             source.UnsubscribeDependent(sourceSubscription);

@@ -29,7 +29,7 @@ sealed class ObservableConstantExpression(ExpressionObserver observer, ConstantE
         try
         {
             if (valueNotifies)
-                LetGo(LastingReporter);
+                Unhear();
         }
         finally
         {
@@ -43,14 +43,7 @@ sealed class ObservableConstantExpression(ExpressionObserver observer, ConstantE
         Evaluation = (null, value);
         if (!IsListenedTo(observer, value))
             return;
-        try
-        {
-            Hear();
-        }
-        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-        {
-            observer.Owed.Owe(this, HearAgain);
-        }
+        Hear();
         valueNotifies = true;
         if (observer.IsThreadSafe)
             Interlocked.MemoryBarrier();
@@ -70,42 +63,6 @@ sealed class ObservableConstantExpression(ExpressionObserver observer, ConstantE
         catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, value, noted))
         {
             throw;
-        }
-    }
-
-    /// <summary>
-    /// Listens to the value where an interrupt of the thread kept it from being listened to, taking the handler off first, since the value may have it all the same, and tells what reads it that it may have changed meanwhile
-    /// </summary>
-    void HearAgain()
-    {
-        try
-        {
-            Unhear();
-            Hear();
-        }
-        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-        {
-            observer.Owed.Owe(this, HearAgain);
-            return;
-        }
-        if (IsRetired)
-            LetGo(LastingReporter);
-        else
-            ValueChanged(this, EventArgs.Empty);
-    }
-
-    /// <summary>
-    /// Stops listening to the value, which is done again later where an interrupt of the thread kept it from being done
-    /// </summary>
-    void LetGo(IHousekeepingReporter reporter)
-    {
-        try
-        {
-            Unhear();
-        }
-        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-        {
-            observer.Owed.Owe(reporter, () => LetGo(reporter));
         }
     }
 

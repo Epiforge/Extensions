@@ -45,7 +45,7 @@ static class HousekeepingFaults
     /// Forgets every role noted for an exception which is thrown to the consumer, whom it tells of itself, so that nothing it is thrown by afterward is reported by them
     /// </summary>
     internal static void Forget(Exception exception) =>
-        OwedInterrupts.Leaf(exception, static exception => roles.Remove(exception));
+        roles.Remove(exception);
 
     /// <summary>
     /// Forgets the role noted for an exception as it is reported by it, so that the next throw of the exception is reported by its own, and one still to be reported by the one noted before
@@ -67,5 +67,5 @@ static class HousekeepingFaults
         roles.TryGetValue(exception, out var role) ? (role.Kind, role.Subject) : (otherwise, null);
 
     static void Set(Exception exception, Role role) =>
-        OwedInterrupts.Leaf((exception, role), static setting => roles.AddOrUpdate(setting.exception, setting.role));
+        roles.AddOrUpdate(exception, role);
 }

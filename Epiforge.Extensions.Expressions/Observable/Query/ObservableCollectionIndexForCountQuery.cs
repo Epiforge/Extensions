@@ -44,7 +44,7 @@ sealed class ObservableCollectionIndexForCountQuery<TElement>(CollectionObserver
                         Evaluation = (null, observableCollectionQuery.HasIndexerPenalty ? observableCollectionQuery.ElementAt(index) : observableCollectionQuery[index]);
                 }
             }
-            catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+            catch (Exception ex)
             {
                 Evaluation = (ex, default!);
             }

@@ -35,7 +35,7 @@ public sealed class EvaluationFaultException :
         {
             return $"Encountered exception while evaluating element: {element}";
         }
-        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        catch
         {
             return $"Encountered exception while evaluating element: {element!.GetType()}, the text of which could not be made";
         }

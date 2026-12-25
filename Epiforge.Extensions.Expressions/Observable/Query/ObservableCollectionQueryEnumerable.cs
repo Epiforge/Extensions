@@ -26,15 +26,10 @@ sealed class ObservableCollectionQueryEnumerable(CollectionObserver collectionOb
     internal override bool HasIndexerPenalty =>
         true;
 
-    void CollectionChangedNotifierCollectionChangedWithinCall(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        FollowChange(copy!, e);
-    }
-
     void CollectionChangedNotifierCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         using var unrefused = StackRoom.RefuseNothing();
-        CollectionChangedNotifierCollectionChangedWithinCall(sender, e);
+        FollowChange(copy!, e);
     }
 
     protected override bool Dispose(bool disposing)

@@ -111,7 +111,7 @@ static class EvaluationAnnouncement
         {
             return !announcer.ResultEquals(announcedResult, currentResult);
         }
-        catch (Exception ex) when (OwedInterrupts.IsFault(ex))
+        catch
         {
             return true;
         }

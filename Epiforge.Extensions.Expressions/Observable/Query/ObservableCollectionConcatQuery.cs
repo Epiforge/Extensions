@@ -177,7 +177,7 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
     }
 
     /// <summary>
-    /// Takes the query's handler off a second operand which is not a query of this library, going past what that throws, and owing it where an interrupt of the thread kept the operand from doing it
+    /// Takes the query's handler off a second operand which is not a query of this library, going past what that throws
     /// </summary>
     void StopHearingSecond(ref ExceptionDispatchInfo? thrown)
     {
@@ -185,10 +185,6 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
         try
         {
             Second.PropertyChanged -= SecondPropertyChanged;
-        }
-        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-        {
-            OweLettingGo(() => Second.PropertyChanged -= SecondPropertyChanged);
         }
         catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, Second, noted))
         {
@@ -201,9 +197,7 @@ sealed class ObservableCollectionConcatQuery<TElement>(CollectionObserver collec
 
     private protected override void TearDown()
     {
-        if (!TryEnterToTearDown(access, out var entered))
-            return;
-        using (entered)
+        using (ObservedLock.Enter(access, this, LockKind.Access))
         {
             released = true;
             first.UnsubscribeDependent(firstSubscription);

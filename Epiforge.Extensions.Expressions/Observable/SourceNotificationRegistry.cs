@@ -105,29 +105,9 @@ sealed class SourceNotificationOwner :
     }
 
     /// <summary>
-    /// Adds the handler an interrupt kept the source from taking, taking it off first, since the source may have it all the same
-    /// </summary>
-    internal void RegisterAgain()
-    {
-        Unregister();
-        Register();
-    }
-
-    /// <summary>
     /// Whether the source refused the handler and the list is a record of the refused object rather than a registration, in which case letting go of it removes nothing
     /// </summary>
     internal bool Refused = true;
-
-    /// <summary>
-    /// Whether it was an interrupt of the thread adding the handler which kept the source from taking it, so that the source may have it all the same, and it is taken off before it is added again
-    /// </summary>
-    internal bool Interrupted;
-
-    /// <summary>
-    /// Gets whether an attachment is to have the handler added which the source did not take, which is not so where an interrupt is what kept the source from taking it, since the engine then owes it and adds it under no lock
-    /// </summary>
-    internal bool IsToBeTriedAgain =>
-        Refused && !Interrupted;
 
     /// <summary>
     /// The registry's count of refusals as the source last refused the handler, by which a refusal recorded before an arrival is told from one the arrival itself met
@@ -228,34 +208,11 @@ sealed class SourceNotificationOwner :
         thrown?.Throw();
     }
 
-    /// <summary>
-    /// Takes the handler off the source, where it may have it, which is done again later where an interrupt of the thread kept the source from doing it
-    /// </summary>
-    internal void Release(OwedWork owed, IHousekeepingReporter reporter)
+    internal void Release()
     {
         if (!Refused)
-            LetGo(owed, reporter);
-        else if (Interrupted)
-            OweLetGo(owed, reporter);
-    }
-
-    /// <summary>
-    /// Takes the handler off the source, which is done again later where an interrupt of the thread kept the source from doing it, what that then throws being reported through the reporter specified
-    /// </summary>
-    internal void LetGo(OwedWork owed, IHousekeepingReporter reporter)
-    {
-        try
-        {
             Unregister();
-        }
-        catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
-        {
-            OweLetGo(owed, reporter);
-        }
     }
-
-    void OweLetGo(OwedWork owed, IHousekeepingReporter reporter) =>
-        owed.Owe(reporter, () => LetGo(owed, reporter));
 
     /// <summary>
     /// Gets what the first attachment which has not been let go of reports its faults through, which the registry asks only while holding its own lock and one is live
@@ -323,61 +280,10 @@ sealed class SourceNotificationRegistry
         this.fences = fences;
 
     /// <summary>
-    /// Records that a source did not take a record's handler, and where it was an interrupt of the thread which kept it from doing so, has the handler tried again by the next thread to use the engine, yielding whether it was
+    /// Records that a source did not take a record's handler
     /// </summary>
-    bool Refuse(SourceNotificationOwner owner, Exception refusal, IHousekeepingReporter reporter)
-    {
+    void Refuse(SourceNotificationOwner owner) =>
         owner.RefusedAt = Interlocked.Increment(ref refusals);
-        if (!OwedInterrupts.Owe(refusal))
-            return false;
-        owner.Interrupted = true;
-        Owed.Owe(reporter, () => TryInterrupted(owner, reporter));
-        return true;
-    }
-
-    /// <summary>
-    /// Adds the handler an interrupt kept a source from taking, with the registry's lock held only before and after, since adding it runs the source's code, and then has every node reading the source evaluated, as <see cref="TryAgain"/> does; where the record was let go of meanwhile, the handler is taken off again
-    /// </summary>
-    void TryInterrupted(SourceNotificationOwner owner, IHousekeepingReporter reporter)
-    {
-        using (ObservedLock.Enter(ownersAccess, null, LockKind.Registry))
-            if (owner.Live == 0)
-                return;
-        Exception? refusal = null;
-        try
-        {
-            owner.RegisterAgain();
-        }
-        catch (Exception ex) when (ex is not ThreadAbortException)
-        {
-            refusal = ex;
-        }
-        IHousekeepingReporter? reading = null;
-        using (ObservedLock.Enter(ownersAccess, null, LockKind.Registry))
-        {
-            if (owner.Live > 0)
-            {
-                reading = owner.Reading;
-                owner.Interrupted = false;
-                if (refusal is null)
-                    --refusedOwners;
-                else if (Refuse(owner, refusal, reading))
-                    return;
-            }
-        }
-        if (reading is null)
-        {
-            if (refusal is not null)
-                OwedInterrupts.Owe(refusal);
-            owner.LetGo(Owed, reporter);
-            return;
-        }
-        if (fences)
-            Interlocked.MemoryBarrier();
-        if (refusal is not null)
-            DirectSubscriptionRegistry.Report(refusal, reading);
-        owner.HeardAtLast(null);
-    }
 
     /// <summary>
     /// Whether an attachment fences once it is listed, before the node reads its source, so that a change the source made visible before raising it is either heard by the attachment or read by the node; an observer used on one thread need not pay for it
@@ -388,11 +294,6 @@ sealed class SourceNotificationRegistry
 #else
     readonly object ownersAccess = new();
 #endif
-    /// <summary>
-    /// What interrupts of threads kept sources from doing with a handler, which the next thread to use the engine has them do
-    /// </summary>
-    internal OwedWork Owed { get; init; } = new(new(null));
-
     readonly Dictionary<(object Source, SourceNotificationKind Kind), SourceNotificationOwner> owners = new(KeyComparer.Default);
     /// <summary>
     /// The records of sources of a value type, each boxing of which is another object, indexed by the hash code the source gave as it was first attached and found within that bucket by the source's own equality, both of which run there inside the evaluation attaching, so that what they throw faults that evaluation, and let go of by the record itself, so that letting go never runs the source's code; kept apart from the table, whose removal would hash the source again
@@ -437,7 +338,7 @@ sealed class SourceNotificationRegistry
         List<(SourceNotificationOwner Owner, Exception? Refusal, IHousekeepingReporter Reading)>? tried = null;
         using (ObservedLock.Enter(ownersAccess, null, LockKind.Registry))
             foreach (var owner in candidates)
-                if (owner.IsToBeTriedAgain && owner.RefusedAt <= before && owner.Live > 0)
+                if (owner.Refused && owner.RefusedAt <= before && owner.Live > 0)
                 {
                     Exception? refusal = null;
                     var reading = owner.Reading;
@@ -448,8 +349,7 @@ sealed class SourceNotificationRegistry
                     }
                     catch (Exception ex) when (ex is not ThreadAbortException)
                     {
-                        if (Refuse(owner, ex, reading))
-                            continue;
+                        Refuse(owner);
                         refusal = ex;
                     }
                     (tried ??= []).Add((owner, refusal, reading));
@@ -469,7 +369,6 @@ sealed class SourceNotificationRegistry
     /// </summary>
     internal SourceNotificationAttachment? Attach(object source, SourceNotificationKind kind, Action<object?, EventArgs> handler, ObservableExpression node)
     {
-        Owed.TryAgain();
         SourceNotificationAttachment attachment;
         SourceNotificationOwner? heardAtLast = null;
         using (ObservedLock.Enter(ownersAccess, null, LockKind.Registry))
@@ -500,9 +399,9 @@ sealed class SourceNotificationRegistry
                 {
                     owner.Register();
                 }
-                catch (Exception ex) when (ex is not ThreadAbortException && (OwedInterrupts.Owe(ex) || node.ReportsHousekeeping(ex)))
+                catch (Exception ex) when (ex is not ThreadAbortException && node.ReportsHousekeeping(ex))
                 {
-                    Refuse(owner, ex, node.LastingReporter);
+                    Refuse(owner);
                     ++refusedOwners;
                 }
                 if (valued is null)
@@ -518,16 +417,16 @@ sealed class SourceNotificationRegistry
             {
                 attachment = new SourceNotificationAttachment(handler, node);
                 owner.Attach(attachment);
-                if (owner.IsToBeTriedAgain)
+                if (owner.Refused)
                     try
                     {
                         owner.Register();
                         heardAtLast = owner;
                         --refusedOwners;
                     }
-                    catch (Exception ex) when (ex is not ThreadAbortException && (OwedInterrupts.Owe(ex) || node.ReportsHousekeeping(ex)))
+                    catch (Exception ex) when (ex is not ThreadAbortException && node.ReportsHousekeeping(ex))
                     {
-                        Refuse(owner, ex, node.LastingReporter);
+                        Refuse(owner);
                         heardAtLast = owner;
                     }
                     catch
@@ -549,7 +448,6 @@ sealed class SourceNotificationRegistry
             return;
         using (ObservedLock.Enter(ownersAccess, null, LockKind.Registry))
             DetachWithAccess(owner, attachment);
-        Owed.TryAgain();
     }
 
     void DetachWithAccess(SourceNotificationOwner owner, SourceNotificationAttachment attachment)
@@ -567,6 +465,6 @@ sealed class SourceNotificationRegistry
         }
         if (owner.Refused)
             --refusedOwners;
-        owner.Release(Owed, attachment.Node.LastingReporter);
+        owner.Release();
     }
 }

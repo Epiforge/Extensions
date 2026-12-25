@@ -12,10 +12,9 @@ sealed class DirectEngine
     {
         this.observer = observer;
         Values = new(observer);
-        Owed = new(Values);
         IsThreadSafe = observer.IsThreadSafe;
-        DirectSubscriptions = new(IsThreadSafe) { Owed = Owed };
-        SourceNotifications = new(IsThreadSafe) { Owed = Owed };
+        DirectSubscriptions = new(IsThreadSafe);
+        SourceNotifications = new(IsThreadSafe);
         ObservesElementsDirectly = observer.ObservesElementsDirectly;
         optimizer = observer.Optimizer;
         TraceLogger = observer.Logger is { } logger ? new GuardedLogger(logger) : null;
@@ -28,9 +27,8 @@ sealed class DirectEngine
     internal DirectEngine(IExpressionObserver policy)
     {
         Values = new(null);
-        Owed = new(Values);
-        DirectSubscriptions = new(policy.IsThreadSafe) { Owed = Owed };
-        SourceNotifications = new(policy.IsThreadSafe) { Owed = Owed };
+        DirectSubscriptions = new(policy.IsThreadSafe);
+        SourceNotifications = new(policy.IsThreadSafe);
         TraceLogger = policy.Logger is { } logger ? new GuardedLogger(logger) : null;
     }
 
@@ -57,10 +55,6 @@ sealed class DirectEngine
     /// The expression observer's optimizer, memoized as that observer holds it, so that a lambda compiled here is the expression that observer's graph would observe
     /// </summary>
     readonly Func<Expression, Expression>? optimizer;
-    /// <summary>
-    /// What interrupts of threads kept the observations this engine built, and the queries using it, from doing, which the next thread to use it does again
-    /// </summary>
-    internal readonly OwedWork Owed;
     internal readonly SourceNotificationRegistry SourceNotifications;
 
     /// <summary>
@@ -126,7 +120,7 @@ sealed class DirectEngine
             return evaluator;
         var observed = InvocationReducer.Reduce(optimizing ? (LambdaExpression)optimizer!(lambdaExpression) : lambdaExpression);
         evaluator = Compile<TArgument, TResult>(lambdaExpression, observed, null);
-        OwedInterrupts.Leaf((compiled, lambdaExpression, evaluator), static caching => caching.compiled.AddOrUpdate(caching.lambdaExpression, caching.evaluator));
+        compiled.AddOrUpdate(lambdaExpression, evaluator);
         return evaluator;
     }
 
@@ -444,8 +438,8 @@ sealed class DirectEngine
         return shared;
     }
 
-    static readonly MethodInfo compileTypedSharedMethod = OwedInterrupts.Once(static () => typeof(DirectEngine).GetMethod(nameof(CompileTypedSharedOf), BindingFlags.Instance | BindingFlags.NonPublic)!);
-    static readonly MethodInfo buildTypedSharedMethod = OwedInterrupts.Once(static () => typeof(DirectEngine).GetMethod(nameof(BuildTypedShared), BindingFlags.Instance | BindingFlags.NonPublic)!);
+    static readonly MethodInfo compileTypedSharedMethod = typeof(DirectEngine).GetMethod(nameof(CompileTypedSharedOf), BindingFlags.Instance | BindingFlags.NonPublic)!;
+    static readonly MethodInfo buildTypedSharedMethod = typeof(DirectEngine).GetMethod(nameof(BuildTypedShared), BindingFlags.Instance | BindingFlags.NonPublic)!;
 
     internal ObservableExpression BuildShared(DirectEvaluator evaluator, object?[] values)
     {

@@ -90,9 +90,6 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
     void DictionaryPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
         OnPropertyChanged(e);
 
-    private protected override bool IsSynchronizing =>
-        true;
-
     protected override bool Dispose(bool disposing)
     {
         if (disposing)
@@ -233,16 +230,8 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
                     {
                         recovered = next.Defects;
                         OperationFault = source.OperationFault;
-                        AnnounceWholeOwed();
                     }
                 }
-        }
-        catch (Exception ex) when (CutHearing(sourceSubscription, ex))
-        {
-            ShowOnlyWhatIsShown();
-            Interlocked.Increment(ref defects);
-            OweCopy(source, sourceSubscription!, ex);
-            return;
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
@@ -286,8 +275,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
-            if (!OweAgain(ex, PostDrain))
-                ReportSynchronizationRefused(ex, SynchronizationContext);
+            ReportSynchronizationRefused(ex, SynchronizationContext);
         }
     }
 
@@ -323,8 +311,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
             Volatile.Write(ref faultPending, 1);
-            if (!OweAgain(ex, PostDrain))
-                ReportSynchronizationRefused(ex, SynchronizationContext);
+            ReportSynchronizationRefused(ex, SynchronizationContext);
         }
     }
 

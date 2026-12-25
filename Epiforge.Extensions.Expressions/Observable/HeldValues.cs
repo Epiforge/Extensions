@@ -55,9 +55,9 @@ static class HeldValues
             return value;
         var stripe = StripeOf(value);
         bool isFirst;
-        using (OwedInterrupts.EnterLeaf(stripe.Access))
+        lock (stripe.Access)
         {
-            var holding = OwedInterrupts.LeafOf((stripe, value), static counting => counting.stripe.Holdings.GetOrCreateValue(counting.value));
+            var holding = stripe.Holdings.GetOrCreateValue(value);
             isFirst = holding is { Held: 0, LetGo: 0 };
             ++holding.Held;
         }
@@ -116,7 +116,7 @@ static class HeldValues
     static bool IsCounted(object value, bool holds)
     {
         var stripe = StripeOf(value);
-        using (OwedInterrupts.EnterLeaf(stripe.Access))
+        lock (stripe.Access)
         {
             if (!stripe.Holdings.TryGetValue(value, out var holding))
                 return false;
@@ -132,7 +132,7 @@ static class HeldValues
     internal static bool LetGo(object value)
     {
         var stripe = StripeOf(value);
-        using (OwedInterrupts.EnterLeaf(stripe.Access))
+        lock (stripe.Access)
         {
             if (!stripe.Holdings.TryGetValue(value, out var holding))
                 return false;
@@ -149,7 +149,7 @@ static class HeldValues
     internal static bool IsHeldNoLonger(object value, bool wasCounted)
     {
         var stripe = StripeOf(value);
-        using (OwedInterrupts.EnterLeaf(stripe.Access))
+        lock (stripe.Access)
         {
             if (!stripe.Holdings.TryGetValue(value, out var holding))
                 return true;
@@ -157,7 +157,7 @@ static class HeldValues
                 --holding.LetGo;
             if (holding.Held > 0 || holding.LetGo > 0)
                 return false;
-            OwedInterrupts.Leaf((stripe, value), static counted => counted.stripe.Holdings.Remove(counted.value));
+            stripe.Holdings.Remove(value);
         }
         if (value is ValueType)
             HeldStructures.Remove(value);
