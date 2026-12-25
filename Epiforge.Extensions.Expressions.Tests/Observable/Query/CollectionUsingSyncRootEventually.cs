@@ -85,7 +85,7 @@ public class CollectionUsingSyncRootEventually
                 Assert.AreEqual(0, collectionObserver.ExpressionObserver.CachedObservableExpressions);
                 break;
             }
-            catch when (attempts >= 0)
+            catch when (attempts > 0)
             {
                 continue;
             }
