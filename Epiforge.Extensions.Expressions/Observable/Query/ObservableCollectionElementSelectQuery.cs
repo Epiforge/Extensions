@@ -1039,6 +1039,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     void TakeRelease()
     {
         released = true;
+        evaluatedAtOnce = default;
         ExceptionDispatchInfo? thrown = null;
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
