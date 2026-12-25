@@ -579,7 +579,7 @@ public class CrossQueryDeadlocks
     /// Two threads whose handlers change each other's elements, which are observed directly, do not deadlock; one of them, still in its handler holding its filter's change lock, then waits for a third thread with no cycle, and nothing is reported
     /// </summary>
     [TestMethod]
-    public void AnInterruptedThreadLeavesNothingBehindToBeReported()
+    public void AWaitBehindNoDeadlockIsNotReported()
     {
         var log = new DeadlockLog();
         var observer = CreateObserver(log, true);
