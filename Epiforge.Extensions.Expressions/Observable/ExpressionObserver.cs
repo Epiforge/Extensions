@@ -44,7 +44,7 @@ public class ExpressionObserver :
     {
         StackRoom.Ensure();
         if (refusesByRefLike && expression is not null && expression.Type.IsByRefLike)
-            throw new NotSupportedException($"{expression} is of the by-ref-like type {expression.Type}, whose value no observation on the graph can hold; the shortcut, which observes a lambda of one argument, can observe an expression holding one where it can subscribe directly to the expression's change sources");
+            throw new NotSupportedException($"{TraceLogging.Described(expression)} is of the by-ref-like type {expression.Type}, whose value no observation on the graph can hold; the shortcut, which observes a lambda of one argument, can observe an expression holding one where it can subscribe directly to the expression's change sources");
         switch (expression)
         {
             case BinaryExpression binaryExpression:

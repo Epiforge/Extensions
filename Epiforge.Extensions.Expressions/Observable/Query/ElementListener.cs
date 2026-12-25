@@ -2778,7 +2778,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     /// </summary>
     internal Exception NeverSettled(TElement element)
     {
-        var fault = new InvalidOperationException($"{element} or something read through it announced a change to a member read during every evaluation, so its evaluation never settled");
+        var fault = new InvalidOperationException($"{TraceLogging.Described(element)} or something read through it announced a change to a member read during every evaluation, so its evaluation never settled");
         engine.TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_EvaluationNeverSettled, fault, "{Element} is held as faulted by {Lambda} because it or something read through it announced a change to a member read during each of {Evaluations} evaluations in a row on the thread evaluating it, so its evaluation never settled", element, lambda, ObservableExpression.UnsettledEvaluationLimit);
         return fault;
     }

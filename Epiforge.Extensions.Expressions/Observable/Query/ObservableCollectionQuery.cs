@@ -1693,8 +1693,8 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         }
         if (isBuiltCached)
         {
-            if (built.WhyElementsAreNotObservedDirectly is { } ineligibility)
-                collectionObserver.WarnElementsNotObservedDirectly($"ObserveOrderBy({string.Join(", ", key.Select(selectorAndDirection => selectorAndDirection.selector))})", ineligibility);
+            if (collectionObserver.TraceLogger is not null && built.WhyElementsAreNotObservedDirectly is { } ineligibility)
+                collectionObserver.WarnElementsNotObservedDirectly("ObserveOrderBy", ineligibility, [.. key.Select(static selectorAndDirection => selectorAndDirection.selector)]);
             return built.AsScoped();
         }
         return ObservableQuery.ReleaseLosingBuild(built, orderByQuery.AsScoped());
@@ -1797,8 +1797,8 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         }
         if (isBuiltCached)
         {
-            if (observesElementsDirectly && ineligibility is not null)
-                collectionObserver.WarnElementsNotObservedDirectly($"ObserveSelect({key})", ineligibility);
+            if (collectionObserver.TraceLogger is not null && observesElementsDirectly && ineligibility is not null)
+                collectionObserver.WarnElementsNotObservedDirectly("ObserveSelect", ineligibility, key);
             return built.AsScoped();
         }
         return ObservableQuery.ReleaseLosingBuild(built, ((ObservableCollectionQuery<TResult>)selectQuery).AsScoped());
@@ -2330,8 +2330,8 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         }
         if (isBuiltCached)
         {
-            if (observesElementsDirectly && ineligibility is not null)
-                collectionObserver.WarnElementsNotObservedDirectly($"ObserveWhere({key})", ineligibility);
+            if (collectionObserver.TraceLogger is not null && observesElementsDirectly && ineligibility is not null)
+                collectionObserver.WarnElementsNotObservedDirectly("ObserveWhere", ineligibility, key);
             return built.AsScoped();
         }
         return ObservableQuery.ReleaseLosingBuild(built, whereQuery.AsScoped());

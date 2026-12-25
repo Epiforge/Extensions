@@ -646,7 +646,7 @@ public class ObservableConcurrentDictionary<TKey, TValue> :
     protected virtual void OnCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        var eventArgs = Logger?.IsEnabled(LogLevel.Trace) ?? false ? e.ToStringForLogging() : null;
+        var eventArgs = Logger.WhenTracing() is not null ? e.ToStringForLogging() : null;
         Logger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Collections_RaisingCollectionChanged, "Raising CollectionChanged: {EventArgs}", eventArgs);
         CollectionChanged?.Invoke(this, e);
         Logger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Collections_RaisedCollectionChanged, "Raised CollectionChanged: {EventArgs}", eventArgs);

@@ -15,6 +15,11 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <Compile Include="..\Epiforge.Extensions.Components\GuardedLogger.cs" Link="GuardedLogger.cs" />
+        <Compile Include="..\Epiforge.Extensions.Components\TraceLogging.cs" Link="TraceLogging.cs" />
+    </ItemGroup>
+
+    <ItemGroup>
         <ProjectReference Include="..\Epiforge.Extensions.Components\Epiforge.Extensions.Components.csproj" />
     </ItemGroup>
 

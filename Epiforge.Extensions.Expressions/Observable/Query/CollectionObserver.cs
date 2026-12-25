@@ -123,12 +123,12 @@ public class CollectionObserver :
         var compiled = Engine.CompiledLambda(lambdaExpression, false);
         if (compiled is not DirectEvaluator<TArgument, TResult> { Sites: { } sites } evaluator)
         {
-            ineligibility = $"{lambdaExpression} cannot be observed by subscribing directly to its change sources";
+            ineligibility = $"{Named(lambdaExpression)} cannot be observed by subscribing directly to its change sources";
             return null;
         }
         if ((evaluator.KeepsFieldsOfItsTargets || evaluator.IgnoredSlots.Length != 0 || evaluator.DisposedHeldSlots.Length != 0) && Array.Exists(sites, site => site.SendsAUnitApart) || evaluator.RecordCanDrift && (evaluator.FixedSubexpressions.Length != 0 || evaluator.LinkCount != 0 || !Array.TrueForAll(sites, site => site.IsOfArgumentAlone)))
         {
-            ineligibility = $"{lambdaExpression} reads a value nothing announces a change to through its element, or makes a value it must hold, which each occurrence of an element would read or make again";
+            ineligibility = $"{Named(lambdaExpression)} reads a value nothing announces a change to through its element, or makes a value it must hold, which each occurrence of an element would read or make again";
             return null;
         }
         if (typeof(TArgument).IsValueType && typeof(INotifyPropertyChanged).IsAssignableFrom(typeof(TArgument)))
@@ -139,14 +139,14 @@ public class CollectionObserver :
         for (var i = 0; i < sites.Length; ++i)
             if (!sites[i].IsOfArgumentAlone && sites[i].Link < 0 && sites[i].DeferredGroup == 0 && !sites[i].IsContentsOfPin && !sites[i].IsContentsOfConstant)
             {
-                ineligibility = $"{lambdaExpression} reads something other than members of its element and subexpressions which read nothing of its element";
+                ineligibility = $"{Named(lambdaExpression)} reads something other than members of its element and subexpressions which read nothing of its element";
                 return null;
             }
         var fixedSubexpressions = evaluator.FixedSubexpressions;
         for (var i = 0; i < fixedSubexpressions.Length; ++i)
             if (fixedSubexpressions[i] is MemberExpression && ReadsParameter(fixedSubexpressions[i]))
             {
-                ineligibility = $"{lambdaExpression} reads a value nothing announces a change to through its element";
+                ineligibility = $"{Named(lambdaExpression)} reads a value nothing announces a change to through its element";
                 return null;
             }
         return evaluator;
@@ -469,10 +469,16 @@ public class CollectionObserver :
     }
 
     /// <summary>
+    /// Names a lambda in what is written to the observer's logger, which nothing is worked out for where there is none
+    /// </summary>
+    string Named(LambdaExpression lambdaExpression) =>
+        TraceLogger is null ? "it" : TraceLogging.Described(lambdaExpression);
+
+    /// <summary>
     /// Warns that a query built while <see cref="IExpressionObserver.ObservesElementsDirectly"/> is on builds an observation of each element instead, naming the query and why
     /// </summary>
-    internal void WarnElementsNotObservedDirectly(string query, string ineligibility) =>
-        TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_QueryNotObservingElementsDirectly, "{Query} builds an observation of each element rather than observing its elements itself, as its observer's ObservesElementsDirectly asks, because {Ineligibility}", query, ineligibility);
+    internal void WarnElementsNotObservedDirectly(string query, string ineligibility, params LambdaExpression[] lambdas) =>
+        TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_QueryNotObservingElementsDirectly, "{Query} builds an observation of each element rather than observing its elements itself, as its observer's ObservesElementsDirectly asks, because {Ineligibility}", $"{query}({string.Join(", ", lambdas.Select(TraceLogging.Described))})", ineligibility);
 
     /// <summary>
     /// Warns that a chain of changes a query took, each made by a handler of the change before it, has passed the library's bound on generations

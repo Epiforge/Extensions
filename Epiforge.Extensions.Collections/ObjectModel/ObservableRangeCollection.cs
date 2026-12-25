@@ -270,7 +270,7 @@ public class ObservableRangeCollection<T> :
     protected override void OnCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        var eventArgs = logger?.IsEnabled(LogLevel.Trace) ?? false ? e.ToStringForLogging() : null;
+        var eventArgs = logger.WhenTracing() is not null ? e.ToStringForLogging() : null;
         logger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Collections_RaisingCollectionChanged, "Raising CollectionChanged: {EventArgs}", eventArgs);
         base.OnCollectionChanged(e);
         logger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Collections_RaisedCollectionChanged, "Raised CollectionChanged: {EventArgs}", eventArgs);

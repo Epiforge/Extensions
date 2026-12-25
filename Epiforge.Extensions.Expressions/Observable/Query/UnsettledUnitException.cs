@@ -7,7 +7,7 @@ public sealed class UnsettledUnitException :
     Exception
 {
     internal UnsettledUnitException(object? element, Exception innerException) :
-        base($"A defect of the library left the evaluation of this element with no answer: {element}", innerException) =>
+        base($"A defect of the library left the evaluation of this element with no answer: {TraceLogging.Described(element)}", innerException) =>
         Element = element;
 
     /// <summary>

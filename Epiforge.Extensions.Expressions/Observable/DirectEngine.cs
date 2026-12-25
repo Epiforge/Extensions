@@ -17,7 +17,7 @@ sealed class DirectEngine
         SourceNotifications = new(IsThreadSafe);
         ObservesElementsDirectly = observer.ObservesElementsDirectly;
         optimizer = observer.Optimizer;
-        TraceLogger = observer.Logger is { } logger ? new GuardedLogger(logger) : null;
+        TraceLogger = observer.Logger.Guarded();
         UseObservationAcceleration = observer.UseObservationAcceleration;
     }
 
@@ -29,7 +29,7 @@ sealed class DirectEngine
         Values = new(null);
         DirectSubscriptions = new(policy.IsThreadSafe);
         SourceNotifications = new(policy.IsThreadSafe);
-        TraceLogger = policy.Logger is { } logger ? new GuardedLogger(logger) : null;
+        TraceLogger = policy.Logger.Guarded();
     }
 
     readonly ConditionalWeakTable<LambdaExpression, DirectEvaluator> compiledLambdas = [];
@@ -318,7 +318,7 @@ sealed class DirectEngine
     }
 
     static string Subexpressions(SharedSubexpression.Component[] components) =>
-        string.Join(", ", components.Select(component => component.Expression.ToString()));
+        string.Join(", ", components.Select(static component => TraceLogging.Described(component.Expression)));
 
     /// <summary>
     /// Compiles each shared observation as a lambda of a parameter it never reads, its value carried as an object so that one instantiation serves every type a subexpression can have, while what it is compared and defaulted by is its own type, yielding nothing where one of them cannot be observed directly

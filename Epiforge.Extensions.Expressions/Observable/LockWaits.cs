@@ -25,16 +25,7 @@ static class LockWaits
             };
             if (owner is null)
                 return $"a {lockName}";
-            string described;
-            try
-            {
-                described = owner.ToString() ?? string.Empty;
-            }
-            catch (Exception ex)
-            {
-                described = $"an object whose description threw {ex.GetType().Name}";
-            }
-            return $"the {lockName} of {described}";
+            return $"the {lockName} of {TraceLogging.Described(owner)}";
         }
 
         internal void Publish()

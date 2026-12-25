@@ -512,8 +512,22 @@ class DirectObservableExpression<TArgument, TResult> :
         thrown?.Throw();
     }
 
-    private protected override Expression Materialize() =>
-        ExpressionObserver.ReplaceParametersWithoutOptimization(evaluator.LambdaExpression, argument)!;
+    /// <summary>
+    /// Makes the expression observed of the lambda and its argument, which names the observation in what is written of it and in the fault of one which never settles: a shared one reads no argument, and the lambda itself names one whose argument cannot be put in its parameter's place, as where only an optimizer made it observable
+    /// </summary>
+    private protected override Expression Materialize()
+    {
+        if (evaluator.IsShared)
+            return evaluator.LambdaExpression.Body;
+        try
+        {
+            return ExpressionObserver.ReplaceParametersWithoutOptimization(evaluator.LambdaExpression, argument)!;
+        }
+        catch (Exception)
+        {
+            return evaluator.LambdaExpression;
+        }
+    }
 
     /// <summary>
     /// Takes, and subscribes to, each shared subexpression reached outside every deferred operand, before anything is evaluated, so that a change made while the observation is being built asks for an evaluation once it is built; one whose observation attached to nothing can never change and is not subscribed to

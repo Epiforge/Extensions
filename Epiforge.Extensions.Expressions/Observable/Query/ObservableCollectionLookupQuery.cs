@@ -81,7 +81,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
             {
                 if (groupingByKey.TryGetValue(key, out var existingGrouping))
                     return existingGrouping;
-                var collection = collectionObserver.ExpressionObserver.Logger is { } logger ? new GroupCollection<TElement>(logger) : new GroupCollection<TElement>();
+                var collection = collectionObserver.TraceLogger is { } logger ? new GroupCollection<TElement>(logger) : new GroupCollection<TElement>();
                 var grouping = new ObservableGrouping<TKey, TElement>(collectionObserver, key, collectionObserver.GetObservableCollectionQuery(collection, this), this);
                 grouping.InheritOwnerFault(OperationFault);
                 grouping.Initialize();
@@ -190,7 +190,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
             existing.collection.AddRange(elements);
             return;
         }
-        GroupCollection<TElement> collection = collectionObserver.ExpressionObserver.Logger is { } logger ? new(logger) : new();
+        GroupCollection<TElement> collection = collectionObserver.TraceLogger is { } logger ? new(logger) : new();
         collection.AddRange(elements);
         var grouping = new ObservableGrouping<TKey, TElement>(collectionObserver, key, collectionObserver.GetObservableCollectionQuery(collection, this), this);
         grouping.InheritOwnerFault(OperationFault);
@@ -206,7 +206,7 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         GroupCollection<TElement> collection;
         if (!collectionAndGroupingByKey.TryGetKeyed(key, out var collectionAndGrouping))
         {
-            collection = collectionObserver.ExpressionObserver.Logger is { } logger ? new(logger) : new();
+            collection = collectionObserver.TraceLogger is { } logger ? new(logger) : new();
             var grouping = new ObservableGrouping<TKey, TElement>(collectionObserver, key, collectionObserver.GetObservableCollectionQuery(collection, this), this);
             grouping.InheritOwnerFault(OperationFault);
             grouping.Initialize();

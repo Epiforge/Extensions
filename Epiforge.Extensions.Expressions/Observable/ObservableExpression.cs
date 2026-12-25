@@ -516,15 +516,7 @@ abstract class ObservableExpression :
     /// </summary>
     void HoldAsNeverSettled()
     {
-        string described;
-        try
-        {
-            described = Expression.ToString();
-        }
-        catch (NotSupportedException)
-        {
-            described = GetType().Name;
-        }
+        var described = TraceLogging.Described(this);
         var fault = new InvalidOperationException($"Something {described} reads announced a change to a member it read during every evaluation, so its evaluation never settled");
         Evaluation = (fault, defaultResult);
         observer.TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_EvaluationNeverSettled, fault, "{Expression} is held as faulted because something it reads announced a change to a member it read during each of {Evaluations} evaluations in a row on the thread evaluating it, so its evaluation never settled", described, UnsettledEvaluationLimit);

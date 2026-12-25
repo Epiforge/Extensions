@@ -90,7 +90,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
             existing.collection.AddRange(elements);
             return;
         }
-        GroupCollection<TElement> collection = collectionObserver.ExpressionObserver.Logger is { } logger ? new(logger) : new();
+        GroupCollection<TElement> collection = collectionObserver.TraceLogger is { } logger ? new(logger) : new();
         collection.AddRange(elements);
         var grouping = new ObservableGrouping<TKey, TElement>(collectionObserver, key, collectionObserver.GetObservableCollectionQuery(collection, this), this);
         grouping.InheritOwnerFault(OperationFault);
@@ -106,7 +106,7 @@ sealed class ObservableCollectionGroupByQuery<TKey, TElement> :
         GroupCollection<TElement> collection;
         if (!collectionAndGroupingByKey.TryGetKeyed(key, out var collectionAndGrouping))
         {
-            collection = collectionObserver.ExpressionObserver.Logger is { } logger ? new(logger) : new();
+            collection = collectionObserver.TraceLogger is { } logger ? new(logger) : new();
             var grouping = new ObservableGrouping<TKey, TElement>(collectionObserver, key, collectionObserver.GetObservableCollectionQuery(collection, this), this);
             grouping.InheritOwnerFault(OperationFault);
             grouping.Initialize();
