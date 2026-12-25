@@ -487,10 +487,14 @@ collectionObserver.UnhandledException += (sender, e) =>
 
 **A report which no handler marks as `Handled` is thrown on the thread pool, which ends your program.** So subscribe as you create the observer. A `CollectionObserver` reports for its queries, and an `ExpressionObserver` for the observations you make with it.
 
+Comparisons are a little different. When a comparer, or an `Equals`, `GetHashCode` or `CompareTo` of yours, throws as a query takes a change, the query shows it as its fault, or the observer reports it, or both. When one throws as you build a grouping, a lookup or a dictionary, the build throws.
+
 `Kind` says what threw, or what the library found:
 
 * `ConsumerHandler`, `ValueDisposal`, `EventAccessor` and `ConsumerSynchronization` are the four above. After the last, the view can show the old result until the next change.
 * `HandlerLoop` means handlers keep changing what they're being told about, 1,024 changes deep and counting. The changes go on. Only orderings, and queries which observe their elements directly, can tell you this; with any other, such a loop overflows the stack.
+* `ConsumerComparison` means a comparer, or an `Equals`, `GetHashCode` or `CompareTo`, of yours threw.
+* `LibraryDefect` means the library has a bug, unless your handlers change the dictionary they're being told about, or a comparison of yours threw earlier. If it's the library, please report it.
 * `OwnerOutOfStep` means that a collection of yours announced a change it didn't make, such as one at the wrong index, or that the library has a bug. If it's the library, please report it.
 
 Later releases may add kinds, so have your handler expect one it doesn't know.
@@ -557,6 +561,8 @@ These are the things we know we can't handle well, what you'd see, and what to d
 **A lambda which reads another query.** It can announce a result worked out before the other query caught up, and then the right one. Where you can, build the query being read first.
 
 **A query of one observer over a query of another.** The results are right once changes stop, but the two don't coordinate what they announce. Build related queries from one `CollectionObserver`.
+
+**A comparer, an `Equals`, a `GetHashCode` or a `CompareTo` which throws.** The query can be wrong afterward, often until its source resets. Have them return an answer for every value.
 
 #### Choosing a Library
 Three other .NET libraries keep a derived collection correct as your data changes: [DynamicData](https://github.com/reactivemarbles/DynamicData), [NMF Expressions](https://github.com/NMFCode/NMF) and [ObservableComputations](https://github.com/IgorBuchelnikov/ObservableComputations). All four filter, sort, group, project and aggregate, and all four update the result when an element's property changes rather than only when the collection does. They are all good at what they set out to do, and they set out to do different things. Everything this section says one of them does is asserted by a test in `Epiforge.Extensions.Comparisons.Tests`, which exercises all four the same way, so a statement here that stops being true fails a test; what each offers beyond that is taken from its own documentation and public API.
