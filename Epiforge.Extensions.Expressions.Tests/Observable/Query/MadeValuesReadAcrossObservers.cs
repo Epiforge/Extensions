@@ -558,16 +558,11 @@ public class MadeValuesReadAcrossObservers
             disposed.Enqueue(part.Label);
             if (part.Size == 2)
                 throw new InvalidOperationException(part.Label);
-            if (part.Size == 3)
-            {
-                Thread.CurrentThread.Interrupt();
-                Thread.Sleep(0);
-            }
         }
     }
 
     /// <summary>
-    /// What several observers let go of waits for one reader, and the disposal of some of it throws, or is interrupted, as that reader is busy no longer
+    /// What several observers let go of waits for one reader, and the disposal of some of it throws as that reader is busy no longer
     /// </summary>
     [TestMethod]
     public void ValuesOfSeveralWhoseDisposalThrowsWaitForOneReader()
@@ -603,19 +598,7 @@ public class MadeValuesReadAcrossObservers
             goOn.Wait(bound);
             return count;
         };
-        var isInterrupted = false;
-        var evaluating = Begun(() =>
-        {
-            Observer(world, "direct").ExpressionObserver.Observe(part => part.Size + Invoked(read), new Part(world, "own", 1));
-            try
-            {
-                Thread.Sleep(0);
-            }
-            catch (ThreadInterruptedException)
-            {
-                isInterrupted = true;
-            }
-        });
+        var evaluating = Begun(() => Observer(world, "direct").ExpressionObserver.Observe(part => part.Size + Invoked(read), new Part(world, "own", 1)));
         Assert.IsTrue(reading.Wait(bound));
         foreach (var (parts, _) in makers)
             parts.Clear();
@@ -624,7 +607,6 @@ public class MadeValuesReadAcrossObservers
         evaluating();
         Assert.AreEqual("00,01,02,03,10,11,12,13,20,21,22,23,30,31,32,33", string.Join(",", disposed.OrderBy(label => label, StringComparer.Ordinal)));
         Assert.AreEqual("02,11,20,33", string.Join(",", reported.OrderBy(label => label, StringComparer.Ordinal)), "what their disposal threw was not reported");
-        Assert.IsTrue(isInterrupted, "the interrupt was lost");
         foreach (var (_, made) in makers)
             made.Dispose();
     }

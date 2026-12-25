@@ -3,11 +3,11 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 using static MadeValuesHeldOutOfSight;
 
 /// <summary>
-/// Queries kept eventually consistent with their source by a thread of the pool, as threads which change their source are interrupted, and as they are disposed of while it changes
+/// Queries kept eventually consistent with their source by a thread of the pool, as it changes and as they are disposed of while it does
 /// </summary>
 [TestClass]
 [DoNotParallelize]
-public class EventualQueriesPastInterrupts
+public class EventualQueries
 {
     static readonly TimeSpan patience = TimeSpan.FromSeconds(5);
 
@@ -33,56 +33,6 @@ public class EventualQueriesPastInterrupts
             reports.Enqueue(e.Exception);
         };
         return observer;
-    }
-
-    /// <summary>
-    /// A thread changing the source is interrupted again and again, and the query shows what the source holds once it is changed without an interrupt
-    /// </summary>
-    [TestMethod]
-    [DataRow("a lock")]
-    [DataRow("a callback")]
-    public void InterruptsOfAThreadWhichChangesTheSourceNeverStopTheQuery(string kind)
-    {
-        for (var play = 0; play < 300; ++play)
-        {
-            var reports = new ConcurrentQueue<Exception>();
-            var source = new ObservableRangeCollection<int>([1]);
-            using var observed = Observer(reports).ObserveReadOnlyList(source);
-            var access = new object();
-            using var query = Eventually(observed, kind, access);
-            string held()
-            {
-                lock (access)
-                    return string.Join(",", query);
-            }
-            var isDone = false;
-            var changing = new Thread(() =>
-            {
-                for (var i = 0; i < 1000; ++i)
-                    try
-                    {
-                        if (i % 50 == 49)
-                            source.Reset([i]);
-                        else
-                            source.Add(i);
-                    }
-                    catch (ThreadInterruptedException)
-                    {
-                    }
-                Volatile.Write(ref isDone, true);
-            }) { IsBackground = true };
-            changing.Start();
-            while (!Volatile.Read(ref isDone))
-            {
-                changing.Interrupt();
-                Thread.SpinWait(play % 20 * 10);
-            }
-            Assert.IsTrue(changing.Join(patience), $"the thread changing the source never ended in play {play}");
-            Begun(() => source.Reset([7, 8]))();
-            Begun(() => source.Add(9))();
-            Assert.IsTrue(SpinWait.SpinUntil(() => held() == "7,8,9", patience), $"the query holds {held()} for 7,8,9 in play {play}");
-            Assert.AreEqual(0, reports.Count, $"play {play}: {(reports.TryPeek(out var reported) ? reported : null)}");
-        }
     }
 
     /// <summary>
@@ -169,5 +119,35 @@ public class EventualQueriesPastInterrupts
         source.Add(1);
         Assert.IsTrue(SpinWait.SpinUntil(() => query.Count == 2, patience));
         Assert.AreEqual("made", string.Join(",", found));
+    }
+
+    /// <summary>
+    /// A synchronization callback which throws an interrupt each time it is called, though no thread was interrupted, is reported, and is not called again while nothing changes
+    /// </summary>
+    [TestMethod]
+    public void ACallbackWhichAlwaysThrowsAnInterruptIsReportedRatherThanTriedForGood()
+    {
+        var reports = new ConcurrentQueue<ObserverFaultKind>();
+        var observer = CollectionObserverHelpers.Create();
+        observer.UnhandledException += (_, e) =>
+        {
+            e.Handled = true;
+            reports.Enqueue(e.Kind);
+        };
+        var source = new ObservableRangeCollection<int>([0]);
+        using var root = observer.ObserveReadOnlyList(source);
+        var calls = 0;
+        var query = root.ObserveUsingSynchronizationCallbackEventually(new object(), (_, _, _, _) =>
+        {
+            Interlocked.Increment(ref calls);
+            throw new ThreadInterruptedException("the consumer's own");
+        });
+        source.Add(1);
+        Assert.IsTrue(SpinWait.SpinUntil(() => !reports.IsEmpty, 5000), $"nothing was reported after {Volatile.Read(ref calls)} calls");
+        Thread.Sleep(200);
+        var settled = Volatile.Read(ref calls);
+        Thread.Sleep(200);
+        Assert.AreEqual(settled, Volatile.Read(ref calls), "the callback is still being called with nothing changed");
+        query.Dispose();
     }
 }

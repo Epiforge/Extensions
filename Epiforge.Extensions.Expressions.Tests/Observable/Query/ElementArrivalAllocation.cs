@@ -232,4 +232,35 @@ public class ElementArrivalAllocation
         var disposing = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.IsTrue(disposing < 65_536, $"a where holding many elements allocated {disposing} B to be disposed of");
     }
+
+#if NET10_0_OR_GREATER
+    static (ObservableRangeCollection<FaultsOfCarriedWork.Part> Source, FaultsOfCarriedWork.Part[] Items, CollectionObserver Observer) Begin()
+    {
+        var items = new[] { new FaultsOfCarriedWork.Part("a", 5), new FaultsOfCarriedWork.Part("b", 1), new FaultsOfCarriedWork.Part("c", 3) };
+        return (new(items), items, ElementObservation.Observer(true));
+    }
+
+    /// <summary>
+    /// Reading with nothing owed allocates nothing
+    /// </summary>
+    [TestMethod]
+    public void AReadWithNothingOwedAllocatesNothing()
+    {
+        var (source, _, observer) = Begin();
+        using var root = observer.ObserveReadOnlyList(source);
+        using var select = root.ObserveSelect(item => item.Rank);
+        using var sum = root.ObserveSum(item => item.Rank);
+        using var dictionary = root.ObserveToDictionary(item => item.Label, item => item.Rank);
+        var read = 0;
+        void reads()
+        {
+            for (var i = 0; i < 1000; ++i)
+                read += select.Count + select[1] + sum.Evaluation.Result + dictionary.Count + dictionary["a"];
+        }
+        reads();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        reads();
+        Assert.AreEqual(0, GC.GetAllocatedBytesForCurrentThread() - before, $"{read}");
+    }
+#endif
 }

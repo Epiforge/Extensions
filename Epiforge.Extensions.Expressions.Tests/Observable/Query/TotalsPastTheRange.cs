@@ -897,29 +897,12 @@ public class TotalsPastTheRange
     }
 
     /// <summary>
-    /// An amount of the consumer's own, whose addition refuses another currency, or waits where it is to
+    /// An amount of the consumer's own, whose addition refuses another currency
     /// </summary>
     readonly record struct Money(int Amount, string? Currency)
     {
-        [ThreadStatic]
-        static bool isToWait;
-
-        public static bool IsToWait
-        {
-            get => isToWait;
-            set => isToWait = value;
-        }
-
-        static string? Shared(Money left, Money right)
-        {
-            if (IsToWait)
-            {
-                IsToWait = false;
-                Thread.CurrentThread.Interrupt();
-                Thread.Sleep(Timeout.Infinite);
-            }
-            return left.Currency is null || right.Currency is null || left.Currency == right.Currency ? left.Currency ?? right.Currency : throw new NotSupportedException("the currencies differ");
-        }
+        static string? Shared(Money left, Money right) =>
+            left.Currency is null || right.Currency is null || left.Currency == right.Currency ? left.Currency ?? right.Currency : throw new NotSupportedException("the currencies differ");
 
         public static Money operator +(Money left, Money right) =>
             new(left.Amount + right.Amount, Shared(left, right));
@@ -945,37 +928,6 @@ public class TotalsPastTheRange
         Assert.IsInstanceOfType<NotSupportedException>(sum.Evaluation.Fault);
         values[1] = new(6, "EUR");
         Assert.AreEqual((null, new Money(11, "EUR")), sum.Evaluation);
-        Assert.AreEqual(0, reports);
-    }
-
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void AnInterruptOfTheConsumersOwnArithmeticIsNoFaultOfTheTotal(bool isReset)
-    {
-        var reports = 0;
-        var observer = CollectionObserverHelpers.Create();
-        observer.UnhandledException += (_, e) =>
-        {
-            ++reports;
-            e.Handled = true;
-        };
-        var values = new ObservableRangeCollection<Money>([new(1, "USD"), new(2, "USD")]);
-        using var query = observer.ObserveReadOnlyList(values);
-        using var sum = query.ObserveSum();
-        var (threw, met) = InterruptedPlays.OnAThread(() =>
-        {
-            Money.IsToWait = true;
-            if (isReset)
-                values.Reset([new(3, "USD"), new(4, "USD")]);
-            else
-                values[0] = new(5, "USD");
-        });
-        Assert.IsNull(threw);
-        Assert.IsTrue(met);
-        Assert.AreEqual((null, new Money(7, "USD")), sum.Evaluation);
-        values.Add(new(1, "USD"));
-        Assert.AreEqual((null, new Money(8, "USD")), sum.Evaluation);
         Assert.AreEqual(0, reports);
     }
 }

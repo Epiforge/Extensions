@@ -176,6 +176,54 @@ public class ThrowsShownAsTheFaultOfAQuery
         }
     }
 
+    /// <summary>
+    /// An element whose rank throws the same exception each time it is read while there is one to throw
+    /// </summary>
+    sealed class Throwing(int rank) :
+        INotifyPropertyChanged
+    {
+        int rank = rank;
+
+        public int Rank
+        {
+            get
+            {
+                ++Reads;
+                return Thrown is { } thrown ? throw thrown : rank;
+            }
+            set
+            {
+                rank = value;
+                PropertyChanged?.Invoke(this, new(nameof(Rank)));
+            }
+        }
+
+        public int Reads { get; private set; }
+
+        public ThrownException? Thrown { get; set; }
+
+        public ThrowingValue Value =>
+            new(this);
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+    }
+
+    /// <summary>
+    /// A value through which an element's rank is read
+    /// </summary>
+    readonly struct ThrowingValue(Throwing throwing) :
+        INotifyPropertyChanged
+    {
+        public int Rank =>
+            throwing.Rank;
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add => throwing.PropertyChanged += value;
+            remove => throwing.PropertyChanged -= value;
+        }
+    }
+
     static bool isPinnedThrowing;
 
     public static int Pinned =>
@@ -450,5 +498,68 @@ public class ThrowsShownAsTheFaultOfAQuery
         Assert.AreEqual("0, 1", $"{next.Heard}, {another.Heard}");
         first.Value = 5;
         Assert.AreEqual(8, observation.Evaluation.Result);
+    }
+
+    static IEnumerable<object[]> Reads =>
+        from kind in new[] { "Where, arriving", "Where", "Select, arriving", "Select", "OrderBy, arriving", "OrderBy", "an observation", "an observation through a value" }
+        from way in new[] { "accelerated", "directly", "on the graph" }
+        select new object[] { kind, way };
+
+    /// <summary>
+    /// What a getter throws each time it is read is itself the fault of what reads it, which reads it no more as the fault is read or another element changes, and is gone once the getter throws no longer
+    /// </summary>
+    [TestMethod]
+    [DynamicData(nameof(Reads))]
+    public void WhatAGetterThrowsEveryTimeIsShownWithoutReadingItAgain(string kind, string way)
+    {
+        var collections = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { ObservesElementsDirectly = way == "directly", UseObservationAcceleration = way != "on the graph" }));
+        var throwing = new Throwing(5);
+        var other = new Throwing(6);
+        var arrives = kind.EndsWith("arriving", StringComparison.Ordinal);
+        var source = new ObservableCollection<Throwing>(arrives ? [other] : [throwing, other]);
+        using var elements = collections.ObserveReadOnlyList(source);
+        Func<Exception?> fault;
+        IDisposable made;
+        switch (kind.Split(',')[0])
+        {
+            case "Where":
+                var filtered = elements.ObserveWhere(element => element.Rank > 0);
+                (made, fault) = (filtered, () => filtered.OperationFault);
+                break;
+            case "Select":
+                var ranks = elements.ObserveSelect(element => element.Rank);
+                (made, fault) = (ranks, () => ranks.OperationFault);
+                break;
+            case "OrderBy":
+                var ordered = elements.ObserveOrderBy(element => element.Rank);
+                (made, fault) = (ordered, () => ordered.OperationFault);
+                break;
+            default:
+                var observation = kind == "an observation" ? collections.ExpressionObserver.Observe(element => element.Rank, throwing) : collections.ExpressionObserver.Observe(element => element.Value.Rank, throwing);
+                (made, fault) = (observation, () => observation.Evaluation.Fault);
+                break;
+        }
+        using var disposedOf = made;
+        Exception? shown()
+        {
+            var each = fault();
+            while (each is { InnerException: { } inner })
+                each = inner;
+            return each;
+        }
+        throwing.Thrown = new();
+        if (arrives)
+            source.Add(throwing);
+        else
+            throwing.Rank = 7;
+        var reads = throwing.Reads;
+        Assert.AreSame(throwing.Thrown, shown());
+        Assert.AreSame(throwing.Thrown, shown());
+        other.Rank = 8;
+        Assert.AreSame(throwing.Thrown, shown());
+        Assert.AreEqual(reads, throwing.Reads);
+        throwing.Thrown = null;
+        throwing.Rank = 9;
+        Assert.IsNull(fault());
     }
 }

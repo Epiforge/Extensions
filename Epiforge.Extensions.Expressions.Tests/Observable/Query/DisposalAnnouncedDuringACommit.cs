@@ -28,8 +28,8 @@ public class DisposalAnnouncedDuringACommit
             lock (reports)
                 reports.Add(e.Exception);
         };
-        var items = new[] { new OwedWorkDoneAsQueriesAreRead.Item("a", 1), new OwedWorkDoneAsQueriesAreRead.Item("b", 5) };
-        using var root = observer.ObserveReadOnlyList(new ObservableRangeCollection<OwedWorkDoneAsQueriesAreRead.Item>(items));
+        var items = new[] { new FaultsOfCarriedWork.Part("a", 1), new FaultsOfCarriedWork.Part("b", 5) };
+        using var root = observer.ObserveReadOnlyList(new ObservableRangeCollection<FaultsOfCarriedWork.Part>(items));
         IObservableQuery query = kind switch
         {
             "Where" => root.ObserveWhere(item => item.Rank > 4),

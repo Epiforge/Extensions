@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Tests;
 
 /// <summary>
-/// A test method which runs on a thread of its own, for a row about an interrupt of a thread its consumer owns, since the test runner goes on to other rows on a thread of the thread pool once it has awaited one, where the library gives an interrupt back otherwise
+/// A test method which runs on a thread of its own, for a row which must not be run on a thread of the thread pool, on which the test runner goes on to other rows once it has awaited one
 /// </summary>
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class TestMethodOnItsOwnThreadAttribute :

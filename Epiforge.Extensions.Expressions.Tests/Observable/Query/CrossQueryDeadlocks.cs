@@ -95,7 +95,7 @@ public class CrossQueryDeadlocks
         new(ExpressionObserverHelpers.Create(new ExpressionObserverOptions { Logger = log, ObservesElementsDirectly = observesElementsDirectly }));
 
     /// <summary>
-    /// Runs each action on its own thread, named by its place, and waits for a report; then, while any thread is still alive, interrupts one, beginning at the one specified, and gives the others time to finish
+    /// Runs each action on its own thread, named by its place, and waits for a report; then, while any thread is still alive, interrupts one, beginning at the one specified, and gives the others time to finish, the report each interrupt makes being expected
     /// </summary>
     static Run RunMembers(DeadlockLog log, bool expectCycle, int interruptFirst, params Action[] actions)
     {
@@ -125,6 +125,7 @@ public class CrossQueryDeadlocks
                 thread.Join(reportLimit);
         var interrupts = 0;
         var next = interruptFirst;
+        using var letGo = UnhandledReports.Expect(report => report.Exception is ThreadInterruptedException);
         while (interrupts < actions.Length * 3 && Array.Exists(threads, thread => thread.IsAlive))
         {
             while (!threads[next].IsAlive)
@@ -575,15 +576,13 @@ public class CrossQueryDeadlocks
     }
 
     /// <summary>
-    /// A thread of a reported cycle is interrupted and leaves the table; the other thread, still in its handler holding its filter's change lock, then waits for a third thread with no cycle, and nothing more is reported; the setter the interrupted thread was in returns, and the thread meets the interrupt at its next wait
+    /// Two threads whose handlers change each other's elements, which are observed directly, do not deadlock; one of them, still in its handler holding its filter's change lock, then waits for a third thread with no cycle, and nothing is reported
     /// </summary>
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void AnInterruptedThreadLeavesNothingBehindToBeReported(bool observesElementsDirectly)
+    public void AnInterruptedThreadLeavesNothingBehindToBeReported()
     {
         var log = new DeadlockLog();
-        var observer = CreateObserver(log, observesElementsDirectly);
+        var observer = CreateObserver(log, true);
         var a = new Item("a");
         var b = new Item("b");
         var c = new Item("c");
@@ -634,30 +633,12 @@ public class CrossQueryDeadlocks
         })
         { IsBackground = true };
         holder.Start();
-        if (observesElementsDirectly)
-        {
-            AssertLive(RunMembers(log, false, 0, () => a.Rank = 1, () => b.Rank = 1));
-            Assert.IsTrue(holder.Join(reportLimit), "the holding thread was left waiting");
-            Assert.AreEqual(0, log.Reports.Count, string.Join(" | ", log.Reports));
-            AssertHolds(q1, "a", "c");
-            AssertHolds(q2, "b", "d");
-            AssertHolds(q3, "first", "late");
-            return;
-        }
-        var returned = false;
-        var run = RunMembers(log, true, 0, () =>
-        {
-            a.Rank = 1;
-            returned = true;
-            Thread.Sleep(reportLimit);
-        }, () => b.Rank = 1);
-        Assert.IsTrue(holder.Join(reportLimit));
-        AssertReported(run, Named(source1), Named(source2));
-        Assert.AreEqual(1, run.Interrupts);
-        Assert.IsTrue(returned, "the interrupt was thrown out of the setter");
-        Assert.IsInstanceOfType<ThreadInterruptedException>(run.Thrown[0], "the interrupt was not met at the thread's next wait");
-        Assert.IsNull(run.Thrown[1]);
-        Assert.AreEqual(1, log.Reports.Count, string.Join(" | ", log.Reports));
+        AssertLive(RunMembers(log, false, 0, () => a.Rank = 1, () => b.Rank = 1));
+        Assert.IsTrue(holder.Join(reportLimit), "the holding thread was left waiting");
+        Assert.AreEqual(0, log.Reports.Count, string.Join(" | ", log.Reports));
+        AssertHolds(q1, "a", "c");
+        AssertHolds(q2, "b", "d");
+        AssertHolds(q3, "first", "late");
     }
 
     /// <summary>
@@ -740,6 +721,7 @@ public class CrossQueryDeadlocks
                 return;
             }
             var firstReported = log.FirstReport.Wait(reportLimit);
+            using var letGo = UnhandledReports.Expect(report => report.Exception is ThreadInterruptedException);
             if (firstReported)
                 threads[0].Interrupt();
             var deadline = DateTime.UtcNow.AddMilliseconds(reportLimit);
@@ -762,141 +744,6 @@ public class CrossQueryDeadlocks
                 query.Dispose();
             foreach (var sourceQuery in sourceQueries)
                 sourceQuery.Dispose();
-        }
-    }
-
-    /// <summary>
-    /// Builds two filters on the ordinary path whose handlers, each on its own thread, change an element of the other's source, a cycle broken by interrupting the first member as it waits; the first member then waits once more
-    /// </summary>
-    static (Run Run, Func<bool> HoldsTheirSources) RunTheInterruptedCycle()
-    {
-        var log = new DeadlockLog();
-        var observer = CreateObserver(log, false);
-        var a = new Item("a");
-        var b = new Item("b");
-        var c = new Item("c");
-        var d = new Item("d");
-        var source1 = new NamedSource("source one") { a, c };
-        var source2 = new NamedSource("source two") { b, d };
-        var sourceQuery1 = observer.ObserveReadOnlyList(source1);
-        var q1 = sourceQuery1.ObserveWhere(e => e.Rank > 0);
-        var sourceQuery2 = observer.ObserveReadOnlyList(source2);
-        var q2 = sourceQuery2.ObserveWhere(e => e.Rank > 0);
-        using var meeting = new Barrier(2);
-        int once1 = 0, once2 = 0;
-        q1.CollectionChanged += (_, _) =>
-        {
-            if (Interlocked.Exchange(ref once1, 1) != 0)
-                return;
-            meeting.SignalAndWait();
-            Thread.Sleep(200);
-            d.Rank = 1;
-        };
-        q2.CollectionChanged += (_, _) =>
-        {
-            if (Interlocked.Exchange(ref once2, 1) != 0)
-                return;
-            meeting.SignalAndWait();
-            Thread.Sleep(200);
-            c.Rank = 1;
-        };
-        var run = RunMembers(log, true, 0, () =>
-        {
-            a.Rank = 1;
-            Thread.Sleep(1);
-        }, () => b.Rank = 1);
-        return (run, () => q1.OrderBy(item => item.Name).Select(item => item.Name).SequenceEqual(source1.Where(item => item.Rank > 0).OrderBy(item => item.Name).Select(item => item.Name)) && q2.OrderBy(item => item.Name).Select(item => item.Name).SequenceEqual(source2.Where(item => item.Rank > 0).OrderBy(item => item.Name).Select(item => item.Name)));
-    }
-
-    /// <summary>
-    /// A cycle on the ordinary path broken by interrupting a member as it waits to take a change leaves no change dropped: once the cycle has broken, every filter comes to hold what its source does
-    /// </summary>
-    [TestMethod]
-    public void ACycleBrokenByAnInterruptDropsNoChange()
-    {
-        var (run, holdsTheirSources) = RunTheInterruptedCycle();
-        Assert.IsTrue(run.Reported, "no cycle was found, so this row does not try what it is for");
-        Assert.IsTrue(run.AllJoined, "a member was left waiting");
-        Assert.IsTrue(SpinWait.SpinUntil(holdsTheirSources, TimeSpan.FromSeconds(10)), "a filter does not hold what its source does once the cycle has broken");
-    }
-
-    /// <summary>
-    /// A member of a cycle on the ordinary path, interrupted as it waits inside a filter's handler, sees the interrupt at its next interruptible wait after its change returns, and nothing reports it
-    /// </summary>
-    [TestMethod]
-    public void AMemberInterruptedInACycleSeesTheInterruptAtItsNextWait()
-    {
-        var (run, _) = RunTheInterruptedCycle();
-        Assert.IsTrue(run.Reported, "no cycle was found, so this row does not try what it is for");
-        Assert.IsTrue(run.AllJoined, "a member was left waiting");
-        Assert.IsInstanceOfType<ThreadInterruptedException>(run.Thrown[0], $"the interrupted member did not see the interrupt at its next wait: {run.Thrown[0]?.GetType().Name}");
-        Assert.IsNull(run.Thrown[1], $"the other member threw {run.Thrown[1]?.GetType().Name}: {run.Thrown[1]?.Message}");
-    }
-
-    /// <summary>
-    /// A consumer's handler of a filter is interrupted in its own wait; the filter's next handler is still called, and a thread of its own which made the change sees the interrupt at its next interruptible wait, nothing being reported, where on a thread of the pool the interrupt is reported once and the thread sees none
-    /// </summary>
-    [TestMethod]
-    [DataRow(false, KindsOfThread.ItsOwn)]
-    [DataRow(true, KindsOfThread.ItsOwn)]
-    [DataRow(false, KindsOfThread.ThePools)]
-    [DataRow(true, KindsOfThread.ThePools)]
-    public void AHandlerInterruptedInItsOwnWaitIsReportedOnThePoolAloneAndElsewhereItsThreadSeesTheInterrupt(bool observesElementsDirectly, string thread) =>
-        KindsOfThread.Run(thread, () => InterruptAHandlerInItsOwnWait(observesElementsDirectly, thread == KindsOfThread.ThePools));
-
-    static void InterruptAHandlerInItsOwnWait(bool observesElementsDirectly, bool isPools)
-    {
-        var reports = new ConcurrentQueue<Exception>();
-        var item = new Item("i");
-        var source = new NamedSource("source") { item };
-        var observer = ElementObservation.Observer(observesElementsDirectly);
-        observer.UnhandledException += (_, e) =>
-        {
-            if (e.Kind != ObserverFaultKind.Interrupt)
-                return;
-            e.Handled = true;
-            reports.Enqueue(e.Exception);
-        };
-        using var sourceQuery = observer.ObserveReadOnlyList(source);
-        using var query = sourceQuery.ObserveWhere(e => e.Rank > 0);
-        var interruptedInHandler = false;
-        var nextCalled = false;
-        query.CollectionChanged += (_, _) =>
-        {
-            Thread.CurrentThread.Interrupt();
-            try
-            {
-                Thread.Sleep(10);
-            }
-            catch (ThreadInterruptedException)
-            {
-                interruptedInHandler = true;
-                throw;
-            }
-        };
-        query.CollectionChanged += (_, _) => nextCalled = true;
-        Exception? sawInterrupt = null;
-        try
-        {
-            item.Rank = 1;
-            Thread.Sleep(1);
-        }
-        catch (ThreadInterruptedException ex)
-        {
-            sawInterrupt = ex;
-        }
-        Assert.IsTrue(interruptedInHandler, "the handler was not interrupted, so this row does not try what it is for");
-        Assert.IsTrue(nextCalled, "the filter's next handler was not called");
-        if (isPools)
-        {
-            Assert.IsNull(sawInterrupt, "the pool's thread which made the change saw the interrupt");
-            Assert.AreEqual(1, reports.Count, string.Join(Environment.NewLine, reports));
-            Assert.IsInstanceOfType<ThreadInterruptedException>(reports.Single().InnerException);
-        }
-        else
-        {
-            Assert.IsNotNull(sawInterrupt, "the thread which made the change did not see the interrupt at its next wait");
-            Assert.IsTrue(reports.IsEmpty, string.Join(Environment.NewLine, reports));
         }
     }
 }

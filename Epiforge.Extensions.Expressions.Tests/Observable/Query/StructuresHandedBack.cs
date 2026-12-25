@@ -304,7 +304,7 @@ public class StructuresHandedBack
     static Kept Between(in int first, Kept value, in int second) =>
         value;
 
-    static Expression<Func<InterruptedPlays.Item, int>> AmongPlaces(string shape, Place place) =>
+    static Expression<Func<FaultsOfCarriedWork.Part, int>> AmongPlaces(string shape, Place place) =>
         shape switch
         {
             "after a property" => item => After(place.Value, new Kept(Take(3, "value"))).Number + item.Rank,
@@ -332,7 +332,7 @@ public class StructuresHandedBack
     public void WhatACallIsGivenIsEvaluatedInOrderAmongPlaces(string shape, string inOrder)
     {
         steps.Clear();
-        var item = new InterruptedPlays.Item(2);
+        var item = new FaultsOfCarriedWork.Part("item", 2);
         var lambda = AmongPlaces(shape, new());
         (int Result, Type? Threw) expected;
         try

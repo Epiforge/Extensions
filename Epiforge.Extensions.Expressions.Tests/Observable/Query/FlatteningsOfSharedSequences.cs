@@ -529,38 +529,40 @@ public class FlatteningsOfSharedSequences
     }
 
     /// <summary>
-    /// Reading the sequence as it announces a change throws, at once or part way, or meets an interrupt of the thread, and the change is made from what it says of itself
+    /// Reading the sequence as it announces a change throws, at once or part way, and the change is made from what it says of itself
     /// </summary>
     [TestMethod]
     [DataRow("at once", false)]
     [DataRow("at once", true)]
     [DataRow("part way", false)]
     [DataRow("part way", true)]
-    [DataRow("interrupted", false)]
-    [DataRow("interrupted", true)]
     public void ASequenceWhichCannotBeReadAsItAnnouncesIsFollowed(string how, bool observesElementsDirectly)
     {
         var sequence = new Sequence<string>("a", "b");
         var (root, query, heard, mirror) = Follow<string>(observesElementsDirectly, sequence);
         sequence.Reading = index =>
         {
-            if (how == "interrupted" && index == 0)
-            {
-                Thread.CurrentThread.Interrupt();
-                Thread.Sleep(Timeout.Infinite);
-            }
             if (index == (how == "part way" ? 1 : 0))
                 throw new InvalidOperationException();
         };
-        var (threw, met) = InterruptedPlays.OnAThread(() =>
+        Exception? threw = null;
+        var changing = new Thread(() =>
         {
-            sequence.Insert(2, "c");
-            sequence.Insert(3, "d");
-            sequence.Insert(0, "e");
+            try
+            {
+                sequence.Insert(2, "c");
+                sequence.Insert(3, "d");
+                sequence.Insert(0, "e");
+            }
+            catch (Exception ex)
+            {
+                threw = ex;
+            }
         });
+        changing.Start();
+        changing.Join();
         sequence.Reading = null;
         Assert.IsNull(threw, $"the changes threw {threw}");
-        Assert.AreEqual(how == "interrupted", met);
         Assert.AreEqual("e,a,b,c,d", string.Join(",", query));
         Assert.AreEqual("e,a,b,c,d", string.Join(",", mirror));
         Assert.AreEqual("Add,Add,Add", string.Join(",", heard));

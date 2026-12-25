@@ -781,65 +781,6 @@ public class FirstReadsOfArms
     }
 
     /// <summary>
-    /// A collection which, as it is first listened to, interrupts the thread, and refuses to be listened to again
-    /// </summary>
-    public sealed class Interrupting :
-        INotifyCollectionChanged
-    {
-        int additions;
-
-        public int Additions =>
-            additions;
-
-        public InvalidOperationException Refusal { get; } = new("an accessor refuses");
-
-        public int Zero =>
-            0;
-
-        public event NotifyCollectionChangedEventHandler? CollectionChanged
-        {
-            add
-            {
-                if (++additions > 1)
-                    throw Refusal;
-                Thread.CurrentThread.Interrupt();
-                Thread.Sleep(Timeout.Infinite);
-            }
-            remove
-            {
-            }
-        }
-    }
-
-    /// <summary>
-    /// What a constant in an arm not taken throws as it is listened to again, an interrupt having kept it from being listened to, is reported naming the observation
-    /// </summary>
-    [TestMethodOnItsOwnThread]
-    public void WhatAConstantInAnArmNotTakenThrowsLaterIsReported()
-    {
-        var items = new Interrupting();
-        var parameter = Expression.Parameter(typeof(Subject));
-        var lambda = Expression.Lambda<Func<Subject, int>>(Expression.Condition(Expression.Property(parameter, nameof(Subject.Flag)), Expression.Property(Expression.Constant(items), nameof(Interrupting.Zero)), Expression.Constant(1)), parameter);
-        var observer = Graph();
-        var reports = new List<ObserverUnhandledExceptionEventArgs>();
-        observer.UnhandledException += (sender, e) =>
-        {
-            reports.Add(e);
-            e.Handled = true;
-        };
-        using (var observation = observer.Observe(lambda, new Subject()))
-        {
-            Assert.ThrowsExactly<ThreadInterruptedException>(() => Thread.Sleep(patience), "the thread was not given its interrupt back");
-            Assert.AreEqual(1, Read(observation));
-            Assert.AreEqual(2, items.Additions, "the constant was not listened to again");
-            Assert.AreEqual(1, reports.Count);
-            Assert.AreSame(items.Refusal, reports[0].Exception);
-            Assert.AreEqual(ObserverFaultKind.EventAccessor, reports[0].Kind);
-        }
-        Assert.AreEqual(0, observer.CachedObservableExpressions);
-    }
-
-    /// <summary>
     /// Two threads inside an arm's first read each make a value, one of which no observation comes to hold: each is disposed of once
     /// </summary>
     [TestMethod]
@@ -1106,65 +1047,6 @@ public class FirstReadsOfArms
             Assert.AreEqual(6, Read(observation));
             source.Slow = 7;
             CollectionAssert.AreEqual(new object?[] { 6, 7 }, announced);
-        }
-        Assert.AreEqual(0, observer.CachedObservableExpressions);
-        Assert.AreEqual(0, source.Handlers);
-    }
-
-    /// <summary>
-    /// An interrupt of the thread as an arm is first read in the course of a change is given back to the thread, and the arm is read again
-    /// </summary>
-    [TestMethodOnItsOwnThread]
-    public void AnArmWhoseFirstReadIsInterruptedIsReadAgain()
-    {
-        var source = new Source();
-        var subject = new Subject();
-        var observer = Graph();
-        using (var observation = observer.Observe(s => s.Flag ? source.Slow : 0, subject))
-        {
-            source.Intercept(() =>
-            {
-                Thread.CurrentThread.Interrupt();
-                Thread.Sleep(Timeout.Infinite);
-            });
-            subject.Flag = true;
-            Assert.ThrowsExactly<ThreadInterruptedException>(() => Thread.Sleep(patience), "the thread was not given its interrupt back");
-            Assert.AreEqual(5, Read(observation));
-            source.Slow = 6;
-            Assert.AreEqual(6, Read(observation));
-        }
-        Assert.AreEqual(0, observer.CachedObservableExpressions);
-        Assert.AreEqual(0, source.Handlers);
-    }
-
-    /// <summary>
-    /// An interrupt which ends the building of an arm rather than a read is given back to the thread, and the arm is built again
-    /// </summary>
-    [TestMethodOnItsOwnThread]
-    public void AnArmWhoseBuildingIsInterruptedIsBuiltAgain()
-    {
-        var source = new Source();
-        var moody = new Moody();
-        var subject = new Subject();
-        var observer = Graph();
-        using (var observation = observer.Observe(Moodily("conditional", source, moody), subject))
-        {
-            ThreadInterruptedException? interrupt = null;
-            try
-            {
-                Thread.CurrentThread.Interrupt();
-                Thread.Sleep(Timeout.Infinite);
-            }
-            catch (ThreadInterruptedException ex)
-            {
-                interrupt = ex;
-            }
-            moody.Throws = interrupt;
-            subject.Flag = true;
-            moody.Throws = null;
-            Assert.AreEqual(1, moody.Refused);
-            Assert.ThrowsExactly<ThreadInterruptedException>(() => Thread.Sleep(patience), "the thread was not given its interrupt back");
-            Assert.AreEqual(5, Read(observation));
         }
         Assert.AreEqual(0, observer.CachedObservableExpressions);
         Assert.AreEqual(0, source.Handlers);

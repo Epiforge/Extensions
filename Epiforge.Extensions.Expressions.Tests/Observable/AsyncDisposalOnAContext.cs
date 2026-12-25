@@ -123,4 +123,65 @@ public class AsyncDisposalOnAContext
             Assert.Fail("the change never finished");
         Assert.AreEqual(1, task.Result, "the replaced value was not disposed of by the time the change returned");
     }
+
+    sealed class InterruptedDisposal :
+        IAsyncDisposable
+    {
+        public static int Begun;
+
+        public ValueTask DisposeAsync()
+        {
+            Interlocked.Increment(ref Begun);
+            Thread.CurrentThread.Interrupt();
+            Thread.Sleep(1);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    /// <summary>
+    /// An observation made with a value disposed of asynchronously, and waited for, is disposed of by a thread with a synchronization context, so that the value's disposal begins on a thread of the pool, where an interrupt meets it at once; the disposal is reported once, as the value's, holding the interrupt, the disposal throws nothing, and the disposing thread is not interrupted
+    /// </summary>
+    [TestMethod]
+    public void AnInterruptAsAValuesAsyncDisposalBeginsOnThePoolIsReportedAsTheDisposals()
+    {
+        var reports = new ConcurrentQueue<(ObserverFaultKind Kind, Exception Exception)>();
+        var expressionObserver = new ExpressionObserver(new ExpressionObserverOptions { BlockOnAsyncDisposal = true });
+        expressionObserver.UnhandledException += (_, e) =>
+        {
+            e.Handled = true;
+            reports.Enqueue((e.Kind, e.Exception));
+        };
+        InterruptedDisposal.Begun = 0;
+        var observation = expressionObserver.Observe(() => new InterruptedDisposal());
+        Exception? disposerThrew = null;
+        var disposerInterrupted = false;
+        var disposer = new Thread(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new SynchronizationContext());
+            try
+            {
+                observation.Dispose();
+            }
+            catch (Exception ex)
+            {
+                disposerThrew = ex;
+            }
+            try
+            {
+                Thread.Sleep(0);
+            }
+            catch (ThreadInterruptedException)
+            {
+                disposerInterrupted = true;
+            }
+        });
+        disposer.Start();
+        Assert.IsTrue(disposer.Join(10000), "the disposal never ended");
+        Assert.AreEqual(1, InterruptedDisposal.Begun, "the value's disposal was not begun once, so this row proves nothing");
+        Assert.IsNull(disposerThrew, $"the disposal threw {disposerThrew}");
+        Assert.IsFalse(disposerInterrupted, "the disposing thread was interrupted");
+        Assert.AreEqual(1, reports.Count, $"reported: {string.Join("; ", reports.Select(report => $"{report.Kind}: {report.Exception.Message}"))}");
+        Assert.AreEqual(ObserverFaultKind.ValueDisposal, reports.Single().Kind);
+        Assert.IsTrue(reports.Single().Exception is ThreadInterruptedException || reports.Single().Exception.InnerException is ThreadInterruptedException || reports.Single().Exception is AggregateException { InnerException: ThreadInterruptedException }, $"reported {reports.Single().Exception}");
+    }
 }

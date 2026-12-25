@@ -462,47 +462,6 @@ public class OrderingTies
     }
 
     /// <summary>
-    /// A change whose delivery an interrupt ends is told again by having the ordering read everything, which leaves ties where they stand
-    /// </summary>
-    [TestMethod]
-    [DoNotParallelize]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void AnInterruptedDeliveryLeavesTiesWhereTheyStand(bool observesElementsDirectly)
-    {
-        var source = new ObservableRangeCollection<Ranked>([new("a", 5), new("b", 5), new("c", 5)]);
-        using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
-        using var ordering = sourceQuery.ObserveOrderBy(element => element.Rank);
-        source[0].Rank = 9;
-        source[0].Rank = 5;
-        Assert.AreEqual("b,c,a", Held(ordering));
-        var delivering = typeof(ExpressionObserver).Assembly.GetType("Epiforge.Extensions.Expressions.Observable.Query.ObservableQuerySeams", true)!.GetField("Delivering", BindingFlags.NonPublic | BindingFlags.Static)!;
-        var isCut = false;
-        InterruptedPlays.OnAThread(() =>
-        {
-            var changing = Environment.CurrentManagedThreadId;
-            delivering.SetValue(null, (Action<object>)(_ =>
-            {
-                if (isCut || Environment.CurrentManagedThreadId != changing)
-                    return;
-                isCut = true;
-                Thread.CurrentThread.Interrupt();
-                Thread.Sleep(Timeout.Infinite);
-            }));
-            try
-            {
-                source.Insert(0, new("d", 5));
-            }
-            finally
-            {
-                delivering.SetValue(null, null);
-            }
-        });
-        Assert.IsTrue(isCut, "nothing was delivered");
-        Assert.AreEqual("b,c,a,d", Held(ordering));
-    }
-
-    /// <summary>
     /// Puts an element where it belongs in an order kept by hand: after every element whose key does not follow its own
     /// </summary>
     static void Join(List<Ranked> order, Ranked element, Comparison<Ranked> comparison)

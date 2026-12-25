@@ -306,43 +306,6 @@ public class GroupingsTakeOneChangeAtATime
     }
 
     /// <summary>
-    /// An interrupt of the thread part way through a change, after a handler made another, has the grouping told everything its source holds, the change which waited included
-    /// </summary>
-    [TestMethodOnItsOwnThread]
-    [DataRow(grouping, false, false)]
-    [DataRow(grouping, true, false)]
-    [DataRow(lookup, false, false)]
-    [DataRow(lookup, true, false)]
-    [DataRow(grouping, false, true)]
-    [DataRow(grouping, true, true)]
-    [DataRow(lookup, false, true)]
-    [DataRow(lookup, true, true)]
-    public void AChangeWaitingAsTheOneBeforeItIsInterrupted(string kind, bool direct, bool ofAKey)
-    {
-        using var scene = new GroupingScene(kind, direct);
-        scene.Once(1, () =>
-        {
-            scene.Source.Remove(scene.B);
-            scene.D.Rank = 1;
-            scene.Keys.Next = () =>
-            {
-                Thread.CurrentThread.Interrupt();
-                Thread.Sleep(Timeout.Infinite);
-            };
-        });
-        if (ofAKey)
-            scene.A.Rank = 2;
-        else
-            scene.Source.AddRange([new("x", 1), new("y", 2)]);
-        Assert.ThrowsExactly<ThreadInterruptedException>(() => Thread.Sleep(1000));
-        scene.AssertAsAfresh("once the change which was interrupted was made up for");
-        scene.C.Rank = 1;
-        scene.Source.Remove(scene.D);
-        scene.AssertAsAfresh("once later changes were taken");
-        scene.AssertNothingIsLeft();
-    }
-
-    /// <summary>
     /// A handler which lets go of the grouping with a change of its own waiting leaves nothing of it behind, whatever change it was told of, nothing more being taken by it
     /// </summary>
     [TestMethod]
