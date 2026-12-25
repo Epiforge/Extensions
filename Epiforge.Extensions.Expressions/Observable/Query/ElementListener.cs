@@ -845,7 +845,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     {
         if (Volatile.Read(ref released) != 0)
             return;
-        using var call = OwedInterrupts.ThrowFree(collectionObserver, "a change of an element");
+        using var unrefused = StackRoom.RefuseNothing();
         try
         {
             Dispatch(kind, target, wanted);
@@ -854,7 +854,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         {
             OweChange(ex, kind, target, wanted);
         }
-        call.Done();
     }
 
     /// <summary>

@@ -70,7 +70,6 @@ class ScopedObservableCollectionQuery<TElement> :
     {
         add
         {
-            using var call = OwedInterrupts.ThrowFree(query, "adding a handler");
             query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
@@ -82,19 +81,14 @@ class ScopedObservableCollectionQuery<TElement> :
         }
         remove
         {
-            using var call = OwedInterrupts.MayThrow(query, "removing a handler");
             query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanged is null)
-                {
-                    call.Done();
                     return;
-                }
                 EventHandlers.Remove(ref propertyChanged, value);
                 StopListeningWithAccess();
             }
-            call.Done();
         }
     }
 
@@ -102,7 +96,6 @@ class ScopedObservableCollectionQuery<TElement> :
     {
         add
         {
-            using var call = OwedInterrupts.ThrowFree(query, "adding a handler");
             query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
@@ -114,19 +107,14 @@ class ScopedObservableCollectionQuery<TElement> :
         }
         remove
         {
-            using var call = OwedInterrupts.MayThrow(query, "removing a handler");
             query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanging is null)
-                {
-                    call.Done();
                     return;
-                }
                 EventHandlers.Remove(ref propertyChanging, value);
                 StopListeningWithAccess();
             }
-            call.Done();
         }
     }
 
@@ -134,7 +122,6 @@ class ScopedObservableCollectionQuery<TElement> :
     {
         add
         {
-            using var call = OwedInterrupts.ThrowFree(query, "adding a handler");
             query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
@@ -148,21 +135,16 @@ class ScopedObservableCollectionQuery<TElement> :
         }
         remove
         {
-            using var call = OwedInterrupts.MayThrow(query, "removing a handler");
             query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (collectionChanged is null)
-                {
-                    call.Done();
                     return;
-                }
                 EventHandlers.Remove(ref collectionChanged, value);
                 if (collectionChanged is null)
                     query.SetObservesChanges(querySubscription!, false);
                 StopListeningWithAccess();
             }
-            call.Done();
         }
     }
 
@@ -183,7 +165,7 @@ class ScopedObservableCollectionQuery<TElement> :
         Interlocked.CompareExchange(ref disposingThread, Environment.CurrentManagedThreadId, 0);
         if (Interlocked.Exchange(ref disposed, 1) != 0)
             return;
-        using var call = OwedInterrupts.ThrowFree(query, "a disposal");
+        using var unrefused = StackRoom.RefuseNothing();
         var e = EventArgs.Empty;
         EventHandlers.Raise(Volatile.Read(ref disposingHandlers), this, e, this);
         if (Volatile.Read(ref changeAccess) is not null)
@@ -205,7 +187,6 @@ class ScopedObservableCollectionQuery<TElement> :
                 query.ReportTeardownFault(ex);
             }
         EventHandlers.Raise(Volatile.Read(ref disposedHandlers), this, e, this);
-        call.Done();
     }
 
     /// <summary>
@@ -333,42 +314,40 @@ class ScopedObservableCollectionQuery<TElement> :
 
     public bool Contains(TElement item)
     {
-        using var call = OwedInterrupts.MayThrow(query, "a read");
-        return call.Done(Read.Contains(item));
+        using var unrefused = StackRoom.RefuseNothing();
+        return Read.Contains(item);
     }
 
     public void CopyTo(Array array, int index)
     {
-        using var call = OwedInterrupts.MayThrow(query, "a read");
+        using var unrefused = StackRoom.RefuseNothing();
         Read.CopyTo(array, index);
-        call.Done();
     }
 
     public void CopyTo(TElement[] array, int arrayIndex)
     {
-        using var call = OwedInterrupts.MayThrow(query, "a read");
+        using var unrefused = StackRoom.RefuseNothing();
         Read.CopyTo(array, arrayIndex);
-        call.Done();
     }
 
     public IEnumerator<TElement> GetEnumerator()
     {
-        using var call = OwedInterrupts.MayThrow(query, "a read");
-        return call.Done(Read.GetEnumerator());
+        using var unrefused = StackRoom.RefuseNothing();
+        return Read.GetEnumerator();
     }
 
     public int IndexOf(TElement item)
     {
-        using var call = OwedInterrupts.MayThrow(query, "a read");
-        return call.Done(Read.IndexOf(item));
+        using var unrefused = StackRoom.RefuseNothing();
+        return Read.IndexOf(item);
     }
 
     object? IList.this[int index]
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(query, "a read");
-            return call.Done(((IList)Read)[index]);
+            using var unrefused = StackRoom.RefuseNothing();
+            return ((IList)Read)[index];
         }
         set => ((IList)query)[index] = value;
     }
@@ -377,8 +356,8 @@ class ScopedObservableCollectionQuery<TElement> :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(query, "a read");
-            return call.Done(((IList<TElement>)Read)[index]);
+            using var unrefused = StackRoom.RefuseNothing();
+            return ((IList<TElement>)Read)[index];
         }
         set => ((IList<TElement>)query)[index] = value;
     }
@@ -387,8 +366,8 @@ class ScopedObservableCollectionQuery<TElement> :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(query, "a read");
-            return call.Done(Read.Count);
+            using var unrefused = StackRoom.RefuseNothing();
+            return Read.Count;
         }
     }
 
@@ -396,8 +375,8 @@ class ScopedObservableCollectionQuery<TElement> :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(query, "a read");
-            return call.Done(Read.Count);
+            using var unrefused = StackRoom.RefuseNothing();
+            return Read.Count;
         }
     }
 
@@ -412,20 +391,20 @@ class ScopedObservableCollectionQuery<TElement> :
 
     bool IList.Contains(object? value)
     {
-        using var call = OwedInterrupts.MayThrow(query, "a read");
-        return call.Done(((IList)Read).Contains(value));
+        using var unrefused = StackRoom.RefuseNothing();
+        return ((IList)Read).Contains(value);
     }
 
     IEnumerator IEnumerable.GetEnumerator()
     {
-        using var call = OwedInterrupts.MayThrow(query, "a read");
-        return call.Done(((IEnumerable)Read).GetEnumerator());
+        using var unrefused = StackRoom.RefuseNothing();
+        return ((IEnumerable)Read).GetEnumerator();
     }
 
     int IList.IndexOf(object? value)
     {
-        using var call = OwedInterrupts.MayThrow(query, "a read");
-        return call.Done(((IList)Read).IndexOf(value));
+        using var unrefused = StackRoom.RefuseNothing();
+        return ((IList)Read).IndexOf(value);
     }
 
     int IList.Add(object? value) =>
@@ -460,421 +439,421 @@ class ScopedObservableCollectionQuery<TElement> :
 
     public IObservableScalarQuery<TResult> ObserveAggregate<TAccumulate, TResult>(Func<TAccumulate> seedFactory, Func<TAccumulate, TElement, TAccumulate> func, Func<TAccumulate, TResult> resultSelector)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveAggregate<TAccumulate, TResult>(seedFactory, func, resultSelector);
     }
 
     public IObservableScalarQuery<bool> ObserveAll(Expression<Func<TElement, bool>> predicate)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveAll(predicate);
     }
 
     public IObservableScalarQuery<bool> ObserveAny()
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveAny();
     }
 
     public IObservableScalarQuery<bool> ObserveAny(Expression<Func<TElement, bool>> predicate)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveAny(predicate);
     }
 
     public IObservableCollectionQuery<TElement> ObserveAppend(TElement element)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveAppend(element);
     }
 
     public IObservableScalarQuery<TElement> ObserveAverage()
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveAverage();
     }
 
     public IObservableScalarQuery<TResult> ObserveAverage<TResult>(Expression<Func<TElement, TResult>> selector)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveAverage<TResult>(selector);
     }
 
     public IObservableCollectionQuery<TResult> ObserveCast<TResult>()
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveCast<TResult>();
     }
 
     public IObservableCollectionQuery<TElement> ObserveConcat(IObservableCollectionQuery<TElement> second)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveConcat(second);
     }
 
     public IObservableScalarQuery<int> ObserveCount()
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveCount();
     }
 
     public IObservableScalarQuery<int> ObserveCount(Expression<Func<TElement, bool>> predicate)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveCount(predicate);
     }
 
     public IObservableCollectionQuery<TElement> ObserveDistinct()
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveDistinct();
     }
 
     public IObservableCollectionQuery<TElement> ObserveDistinct(IEqualityComparer<TElement> comparer)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveDistinct(comparer);
     }
 
     public IObservableScalarQuery<TElement> ObserveElementAt(int index)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveElementAt(index);
     }
 
     public IObservableScalarQuery<TElement> ObserveElementAt(Func<int, int> indexForCount)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveElementAt(indexForCount);
     }
 
     public IObservableScalarQuery<TElement> ObserveElementAtOrDefault(int index)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveElementAtOrDefault(index);
     }
 
     public IObservableScalarQuery<TElement> ObserveFirst()
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveFirst();
     }
 
     public IObservableScalarQuery<TElement> ObserveFirst(Expression<Func<TElement, bool>> predicate)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveFirst(predicate);
     }
 
     public IObservableScalarQuery<TElement> ObserveFirstOrDefault()
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveFirstOrDefault();
     }
 
     public IObservableScalarQuery<TElement> ObserveFirstOrDefault(Expression<Func<TElement, bool>> predicate)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveFirstOrDefault(predicate);
     }
 
     public IObservableCollectionQuery<TElement> ObserveIndividualChanges()
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveIndividualChanges();
     }
 
     public IObservableCollectionQuery<IObservableGrouping<TKey, TElement>> ObserveGroupBy<TKey>(Expression<Func<TElement, TKey>> keySelector)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveGroupBy<TKey>(keySelector);
     }
 
     public IObservableCollectionQuery<IObservableGrouping<TKey, TElement>> ObserveGroupBy<TKey>(Expression<Func<TElement, TKey>> keySelector, IEqualityComparer<TKey> keyEqualityComparer)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveGroupBy<TKey>(keySelector, keyEqualityComparer);
     }
 
     public IObservableScalarQuery<TElement> ObserveLast()
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveLast();
     }
 
     public IObservableScalarQuery<TElement> ObserveLast(Expression<Func<TElement, bool>> predicate)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveLast(predicate);
     }
 
     public IObservableScalarQuery<TElement> ObserveLastOrDefault()
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveLastOrDefault();
     }
 
     public IObservableScalarQuery<TElement> ObserveLastOrDefault(Expression<Func<TElement, bool>> predicate)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveLastOrDefault(predicate);
     }
 
     public IObservableScalarQuery<TElement> ObserveMax()
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveMax();
     }
 
     public IObservableScalarQuery<TElement> ObserveMax(IComparer<TElement> comparer)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveMax(comparer);
     }
 
     public IObservableScalarQuery<TResult> ObserveMax<TResult>(Expression<Func<TElement, TResult>> selector)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveMax<TResult>(selector);
     }
 
     public IObservableScalarQuery<TResult> ObserveMax<TResult>(Expression<Func<TElement, TResult>> selector, IComparer<TResult> comparer)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveMax<TResult>(selector, comparer);
     }
 
     public IObservableScalarQuery<TElement> ObserveMaxBy<TKey>(Expression<Func<TElement, TKey>> keySelector)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveMaxBy<TKey>(keySelector);
     }
 
     public IObservableScalarQuery<TElement> ObserveMaxBy<TKey>(Expression<Func<TElement, TKey>> keySelector, IComparer<TKey> comparer)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveMaxBy<TKey>(keySelector, comparer);
     }
 
     public IObservableScalarQuery<TElement> ObserveMin()
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveMin();
     }
 
     public IObservableScalarQuery<TElement> ObserveMin(IComparer<TElement> comparer)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveMin(comparer);
     }
 
     public IObservableScalarQuery<TResult> ObserveMin<TResult>(Expression<Func<TElement, TResult>> selector)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveMin<TResult>(selector);
     }
 
     public IObservableScalarQuery<TResult> ObserveMin<TResult>(Expression<Func<TElement, TResult>> selector, IComparer<TResult> comparer)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveMin<TResult>(selector, comparer);
     }
 
     public IObservableScalarQuery<TElement> ObserveMinBy<TKey>(Expression<Func<TElement, TKey>> keySelector)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveMinBy<TKey>(keySelector);
     }
 
     public IObservableScalarQuery<TElement> ObserveMinBy<TKey>(Expression<Func<TElement, TKey>> keySelector, IComparer<TKey> comparer)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveMinBy<TKey>(keySelector, comparer);
     }
 
     public IObservableCollectionQuery<TResult> ObserveOfType<TResult>()
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveOfType<TResult>();
     }
 
     public IObservableCollectionQuery<TElement> ObserveOrderBy(Expression<Func<TElement, IComparable>> selector)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveOrderBy(selector);
     }
 
     public IObservableCollectionQuery<TElement> ObserveOrderBy(Expression<Func<TElement, IComparable>> selector, bool isDescending)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveOrderBy(selector, isDescending);
     }
 
     public IObservableCollectionQuery<TElement> ObserveOrderBy(params (Expression<Func<TElement, IComparable>> selector, bool isDescending)[] selectorsAndDirections)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveOrderBy(selectorsAndDirections);
     }
 
     public IObservableCollectionQuery<TElement> ObservePrepend(TElement element)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObservePrepend(element);
     }
 
     public IObservableScalarQuery<(int Ahead, int Tied)> ObserveRank(TElement element, Expression<Func<TElement, IComparable>> selector, bool isDescending)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveRank(element, selector, isDescending);
     }
 
     public IObservableScalarQuery<(int Ahead, int Tied)> ObserveRank(TElement element, params (Expression<Func<TElement, IComparable>> selector, bool isDescending)[] selectorsAndDirections)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveRank(element, selectorsAndDirections);
     }
 
     public IObservableCollectionQuery<TResult> ObserveSelect<TResult>(Expression<Func<TElement, TResult>> selector)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveSelect<TResult>(selector);
     }
 
     public IObservableCollectionQuery<TResult> ObserveSelectMany<TResult>(Expression<Func<TElement, IEnumerable<TResult>>> selector)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveSelectMany<TResult>(selector);
     }
 
     public IObservableScalarQuery<TElement> ObserveSingle()
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveSingle();
     }
 
     public IObservableScalarQuery<TElement> ObserveSingle(Expression<Func<TElement, bool>> predicate)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveSingle(predicate);
     }
 
     public IObservableScalarQuery<TElement> ObserveSingleOrDefault()
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveSingleOrDefault();
     }
 
     public IObservableScalarQuery<TElement> ObserveSingleOrDefault(Expression<Func<TElement, bool>> predicate)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveSingleOrDefault(predicate);
     }
 
     public IObservableCollectionQuery<TElement> ObserveSkip(int count)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveSkip(count);
     }
 
     public IObservableCollectionQuery<TElement> ObserveSlice(Range range)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveSlice(range);
     }
 
     public IObservableScalarQuery<TElement> ObserveSum()
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveSum();
     }
 
     public IObservableScalarQuery<TResult> ObserveSum<TResult>(Expression<Func<TElement, TResult>> selector)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveSum<TResult>(selector);
     }
 
     public IObservableCollectionQuery<TElement> ObserveTake(int count)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveTake(count);
     }
 
     public IObservableDictionaryQuery<TKey, TElement> ObserveToDictionary<TKey>(Expression<Func<TElement, TKey>> keySelector) where TKey : notnull
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveToDictionary<TKey>(keySelector);
     }
 
     public IObservableDictionaryQuery<TKey, TElement> ObserveToDictionary<TKey>(Expression<Func<TElement, TKey>> keySelector, IEqualityComparer<TKey> equalityComparer) where TKey : notnull
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveToDictionary<TKey>(keySelector, equalityComparer);
     }
 
     public IObservableDictionaryQuery<TKey, TValue> ObserveToDictionary<TKey, TValue>(Expression<Func<TElement, TKey>> keySelector, Expression<Func<TElement, TValue>> valueSelector) where TKey : notnull
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveToDictionary<TKey, TValue>(keySelector, valueSelector);
     }
 
     public IObservableDictionaryQuery<TKey, TValue> ObserveToDictionary<TKey, TValue>(Expression<Func<TElement, TKey>> keySelector, Expression<Func<TElement, TValue>> valueSelector, IEqualityComparer<TKey> equalityComparer) where TKey : notnull
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveToDictionary<TKey, TValue>(keySelector, valueSelector, equalityComparer);
     }
 
     public IObservableLookupQuery<TKey, TElement> ObserveToLookup<TKey>(Expression<Func<TElement, TKey>> keySelector) where TKey : notnull
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveToLookup<TKey>(keySelector);
     }
 
     public IObservableLookupQuery<TKey, TElement> ObserveToLookup<TKey>(Expression<Func<TElement, TKey>> keySelector, IEqualityComparer<TKey> keyEqualityComparer) where TKey : notnull
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveToLookup<TKey>(keySelector, keyEqualityComparer);
     }
 
     public IObservableCollectionQuery<TElement> ObserveUsingSynchronizationCallback(object context, CollectionSynchronizationCallback synchronizationCallback)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveUsingSynchronizationCallback(context, synchronizationCallback);
     }
 
     public IObservableCollectionQuery<TElement> ObserveUsingSynchronizationCallbackEventually(object context, CollectionSynchronizationCallback synchronizationCallback)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveUsingSynchronizationCallbackEventually(context, synchronizationCallback);
     }
 
     public IObservableCollectionQuery<TElement> ObserveUsingSynchronizationContext(SynchronizationContext synchronizationContext)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveUsingSynchronizationContext(synchronizationContext);
     }
 
     public IObservableCollectionQuery<TElement> ObserveUsingSynchronizationContextEventually(SynchronizationContext synchronizationContext)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveUsingSynchronizationContextEventually(synchronizationContext);
     }
 
     public IObservableCollectionQuery<TElement> ObserveUsingSyncRoot(object lockObject)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveUsingSyncRoot(lockObject);
     }
 
     public IObservableCollectionQuery<TElement> ObserveUsingSyncRootEventually(object lockObject)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveUsingSyncRootEventually(lockObject);
     }
 
     public IObservableCollectionQuery<TElement> ObserveWhere(Expression<Func<TElement, bool>> predicate)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveWhere(predicate);
     }
 
@@ -882,8 +861,8 @@ class ScopedObservableCollectionQuery<TElement> :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(query, "a read");
-            return call.Done(Read[index]);
+            using var unrefused = StackRoom.RefuseNothing();
+            return Read[index];
         }
     }
 
@@ -891,8 +870,8 @@ class ScopedObservableCollectionQuery<TElement> :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(query, "a read");
-            return call.Done(Read.Count);
+            using var unrefused = StackRoom.RefuseNothing();
+            return Read.Count;
         }
     }
 
@@ -900,15 +879,15 @@ class ScopedObservableCollectionQuery<TElement> :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(query, "a read");
-            return call.Done(Read.OperationFault);
+            using var unrefused = StackRoom.RefuseNothing();
+            return Read.OperationFault;
         }
     }
 
     public IReadOnlyList<TElement> GetRange(int index, int count)
     {
-        using var call = OwedInterrupts.MayThrow(query, "a read");
-        return call.Done(Read.GetRange(index, count));
+        using var unrefused = StackRoom.RefuseNothing();
+        return Read.GetRange(index, count);
     }
 
 }

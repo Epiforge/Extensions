@@ -1383,7 +1383,7 @@ public class ExpressionObserver :
     {
         ArgumentNullException.ThrowIfNull(lambdaExpression);
         ArgumentNullException.ThrowIfNull(arguments);
-        using var call = OwedInterrupts.ThrowFree(null, "a make");
+        using var walk = StackRoom.BeginMake();
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
         var parameterReplacedExpression = ReplaceParameters(lambdaExpression, arguments);
@@ -1396,7 +1396,7 @@ public class ExpressionObserver :
     {
         ArgumentNullException.ThrowIfNull(lambdaExpression);
         ArgumentNullException.ThrowIfNull(arguments);
-        using var call = OwedInterrupts.ThrowFree(null, "a make");
+        using var walk = StackRoom.BeginMake();
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
         var parameterReplacedExpression = ReplaceParametersOnTheGraph(lambdaExpression, arguments);
@@ -1418,7 +1418,7 @@ public class ExpressionObserver :
     public IObservableExpression<TArgument, TResult> Observe<TArgument, TResult>(Expression<Func<TArgument, TResult>> expression, TArgument argument)
     {
         ArgumentNullException.ThrowIfNull(expression);
-        using var call = OwedInterrupts.ThrowFree(null, "a make");
+        using var walk = StackRoom.BeginMake();
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
         if (Engine.DirectObservation<TArgument, TResult>(expression, argument, true) is { } direct)
@@ -1432,7 +1432,7 @@ public class ExpressionObserver :
     public IObservableExpression<TArgument, TResult> ObserveWithoutOptimization<TArgument, TResult>(Expression<Func<TArgument, TResult>> expression, TArgument argument)
     {
         ArgumentNullException.ThrowIfNull(expression);
-        using var call = OwedInterrupts.ThrowFree(null, "a make");
+        using var walk = StackRoom.BeginMake();
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
         if (Engine.DirectObservation<TArgument, TResult>(expression, argument, false) is { } direct)
@@ -1449,7 +1449,7 @@ public class ExpressionObserver :
     public IObservableExpression<TArgument1, TArgument2, TResult> Observe<TArgument1, TArgument2, TResult>(Expression<Func<TArgument1, TArgument2, TResult>> expression, TArgument1 argument1, TArgument2 argument2)
     {
         ArgumentNullException.ThrowIfNull(expression);
-        using var call = OwedInterrupts.ThrowFree(null, "a make");
+        using var walk = StackRoom.BeginMake();
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
         var parameterReplacedExpression = ReplaceParameters(expression, argument1, argument2);
@@ -1461,7 +1461,7 @@ public class ExpressionObserver :
     public IObservableExpression<TArgument1, TArgument2, TResult> ObserveWithoutOptimization<TArgument1, TArgument2, TResult>(Expression<Func<TArgument1, TArgument2, TResult>> expression, TArgument1 argument1, TArgument2 argument2)
     {
         ArgumentNullException.ThrowIfNull(expression);
-        using var call = OwedInterrupts.ThrowFree(null, "a make");
+        using var walk = StackRoom.BeginMake();
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
         var parameterReplacedExpression = ReplaceParametersOnTheGraph(expression, argument1, argument2);
@@ -1476,7 +1476,7 @@ public class ExpressionObserver :
     public IObservableExpression<TArgument1, TArgument2, TArgument3, TResult> Observe<TArgument1, TArgument2, TArgument3, TResult>(Expression<Func<TArgument1, TArgument2, TArgument3, TResult>> expression, TArgument1 argument1, TArgument2 argument2, TArgument3 argument3)
     {
         ArgumentNullException.ThrowIfNull(expression);
-        using var call = OwedInterrupts.ThrowFree(null, "a make");
+        using var walk = StackRoom.BeginMake();
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
         var parameterReplacedExpression = ReplaceParameters(expression, argument1, argument2, argument3);
@@ -1488,7 +1488,7 @@ public class ExpressionObserver :
     public IObservableExpression<TArgument1, TArgument2, TArgument3, TResult> ObserveWithoutOptimization<TArgument1, TArgument2, TArgument3, TResult>(Expression<Func<TArgument1, TArgument2, TArgument3, TResult>> expression, TArgument1 argument1, TArgument2 argument2, TArgument3 argument3)
     {
         ArgumentNullException.ThrowIfNull(expression);
-        using var call = OwedInterrupts.ThrowFree(null, "a make");
+        using var walk = StackRoom.BeginMake();
         Owed.TryAgainToRead();
         using var building = new BuildingObservation();
         var parameterReplacedExpression = ReplaceParametersOnTheGraph(expression, argument1, argument2, argument3);

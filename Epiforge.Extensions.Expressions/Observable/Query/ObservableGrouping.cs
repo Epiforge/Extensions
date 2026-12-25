@@ -36,9 +36,8 @@ sealed class ObservableGrouping<TKey, TElement>(CollectionObserver collectionObs
         /// </summary>
         void RaiseOfDisposal(EventHandler[]? handlers, EventArgs e)
         {
-            using var call = OwedInterrupts.ThrowFree(grouping, "a disposal");
+            using var unrefused = StackRoom.RefuseNothing();
             EventHandlers.Raise(handlers, grouping, e, grouping);
-            call.Done();
         }
 
         internal void RaisePropertyChanged(object? sender, PropertyChangedEventArgs e) =>
@@ -115,9 +114,9 @@ sealed class ObservableGrouping<TKey, TElement>(CollectionObserver collectionObs
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(this, "a read");
+            using var unrefused = StackRoom.RefuseNothing();
             BeginRead();
-            return call.Done(groupQuery[index]);
+            return groupQuery[index];
         }
     }
 
@@ -125,9 +124,9 @@ sealed class ObservableGrouping<TKey, TElement>(CollectionObserver collectionObs
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(this, "a read");
+            using var unrefused = StackRoom.RefuseNothing();
             BeginRead();
-            return call.Done(base.CountAsAnnounced);
+            return base.CountAsAnnounced;
         }
     }
 
@@ -176,9 +175,9 @@ sealed class ObservableGrouping<TKey, TElement>(CollectionObserver collectionObs
 
     public override IEnumerator<TElement> GetEnumerator()
     {
-        using var call = OwedInterrupts.MayThrow(this, "a read");
+        using var unrefused = StackRoom.RefuseNothing();
         BeginRead();
-        return call.Done(groupQuery.GetEnumerator());
+        return groupQuery.GetEnumerator();
     }
 
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e) =>

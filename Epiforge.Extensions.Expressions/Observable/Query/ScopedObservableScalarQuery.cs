@@ -58,8 +58,8 @@ sealed class ScopedObservableScalarQuery<TResult> :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(query, "a read");
-            return call.Done(Read.Evaluation);
+            using var unrefused = StackRoom.RefuseNothing();
+            return Read.Evaluation;
         }
     }
 
@@ -70,7 +70,6 @@ sealed class ScopedObservableScalarQuery<TResult> :
     {
         add
         {
-            using var call = OwedInterrupts.ThrowFree(query, "adding a handler");
             query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
@@ -82,19 +81,14 @@ sealed class ScopedObservableScalarQuery<TResult> :
         }
         remove
         {
-            using var call = OwedInterrupts.MayThrow(query, "removing a handler");
             query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanged is null)
-                {
-                    call.Done();
                     return;
-                }
                 EventHandlers.Remove(ref propertyChanged, value);
                 StopListeningWithAccess();
             }
-            call.Done();
         }
     }
 
@@ -102,7 +96,6 @@ sealed class ScopedObservableScalarQuery<TResult> :
     {
         add
         {
-            using var call = OwedInterrupts.ThrowFree(query, "adding a handler");
             query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
@@ -114,19 +107,14 @@ sealed class ScopedObservableScalarQuery<TResult> :
         }
         remove
         {
-            using var call = OwedInterrupts.MayThrow(query, "removing a handler");
             query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (propertyChanging is null)
-                {
-                    call.Done();
                     return;
-                }
                 EventHandlers.Remove(ref propertyChanging, value);
                 StopListeningWithAccess();
             }
-            call.Done();
         }
     }
 
@@ -146,7 +134,7 @@ sealed class ScopedObservableScalarQuery<TResult> :
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0)
             return;
-        using var call = OwedInterrupts.ThrowFree(query, "a disposal");
+        using var unrefused = StackRoom.RefuseNothing();
         var e = EventArgs.Empty;
         EventHandlers.Raise(Volatile.Read(ref disposingHandlers), this, e, this);
         if (Volatile.Read(ref changeAccess) is not null)
@@ -202,7 +190,7 @@ sealed class ScopedObservableScalarQuery<TResult> :
 
     public IObservableScalarQuery<TTransform> ObserveTransform<TTransform>(Expression<Func<TResult, TTransform>> transform)
     {
-        using var call = OwedInterrupts.ThrowFree(query, "a make");
+        using var walk = StackRoom.BeginMake();
         return query.ObserveTransform(transform);
     }
 

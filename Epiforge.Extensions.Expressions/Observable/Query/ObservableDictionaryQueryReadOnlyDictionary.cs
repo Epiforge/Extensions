@@ -131,9 +131,8 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
 
     void CollectionChangedNotifierCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
+        using var unrefused = StackRoom.RefuseNothing();
         CollectionChangedNotifierCollectionChangedWithinCall(sender, e);
-        call.Done();
     }
 
     void FollowCollectionChange(NotifyCollectionChangedEventArgs e)
@@ -233,9 +232,8 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
 
     void DictionaryChangedNotifierDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
-        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
+        using var unrefused = StackRoom.RefuseNothing();
         DictionaryChangedNotifierDictionaryChangedWithinCall(sender, e);
-        call.Done();
     }
 
     void FollowDictionaryChange(NotifyDictionaryChangedEventArgs<TKey, TValue> e)
@@ -280,9 +278,8 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
 
     void DictionaryChangedNotifierDictionaryChangedBoxed(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e)
     {
-        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
+        using var unrefused = StackRoom.RefuseNothing();
         DictionaryChangedNotifierDictionaryChangedBoxedWithinCall(sender, e);
-        call.Done();
     }
 
     void FollowBoxedChange(NotifyDictionaryChangedEventArgs<object?, object?> e)
@@ -574,7 +571,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
 
     void PropertyChangedNotifierPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
+        using var unrefused = StackRoom.RefuseNothing();
         try
         {
             PropertyChangedNotifierPropertyChangedWithinCall(sender, e);
@@ -582,7 +579,6 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
         catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
         {
         }
-        call.Done();
     }
 
     void PropertyChangingNotifierPropertyChangingWithinCall(object? sender, PropertyChangingEventArgs e)
@@ -596,7 +592,7 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
 
     void PropertyChangingNotifierPropertyChanging(object? sender, PropertyChangingEventArgs e)
     {
-        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
+        using var unrefused = StackRoom.RefuseNothing();
         try
         {
             PropertyChangingNotifierPropertyChangingWithinCall(sender, e);
@@ -604,7 +600,6 @@ sealed class ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(Collectio
         catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
         {
         }
-        call.Done();
     }
 
     /// <summary>

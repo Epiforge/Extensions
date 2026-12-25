@@ -75,9 +75,8 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
 
     void CollectionChangedNotifierCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
+        using var unrefused = StackRoom.RefuseNothing();
         CollectionChangedNotifierCollectionChangedWithinCall(sender, e);
-        call.Done();
     }
 
     void TakeInnerChange(object? sender, NotifyCollectionChangedEventArgs e)

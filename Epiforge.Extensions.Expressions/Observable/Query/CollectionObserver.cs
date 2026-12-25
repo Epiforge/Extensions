@@ -174,7 +174,6 @@ public class CollectionObserver :
     public IObservableCollectionQuery<object?> ObserveEnumerable(IEnumerable enumerable)
     {
         ArgumentNullException.ThrowIfNull(enumerable);
-        using var call = OwedInterrupts.ThrowFree(this, "a make");
         ObservableCollectionQueryEnumerable enumerableObservableCollection;
         using (ObservedLock.Enter(cachedEnumerableObservableCollectionsAccess, this, LockKind.Cache))
         {
@@ -207,7 +206,6 @@ public class CollectionObserver :
     public IObservableCollectionQuery<object?> ObserveList(IList list)
     {
         ArgumentNullException.ThrowIfNull(list);
-        using var call = OwedInterrupts.ThrowFree(this, "a make");
         ObservableCollectionQueryList listObservableCollection;
         using (ObservedLock.Enter(cachedListObservableCollectionsAccess, this, LockKind.Cache))
         {
@@ -240,7 +238,6 @@ public class CollectionObserver :
     public IObservableCollectionQuery<TElement> ObserveEnumerable<TElement>(IEnumerable<TElement> enumerable)
     {
         ArgumentNullException.ThrowIfNull(enumerable);
-        using var call = OwedInterrupts.ThrowFree(this, "a make");
         ObservableCollectionQueryGenericEnumerable<TElement> enumerableObservableCollection;
         using (ObservedLock.Enter(cachedGenericEnumerableObservableCollectionsAccess, this, LockKind.Cache))
         {
@@ -273,7 +270,6 @@ public class CollectionObserver :
     public IObservableCollectionQuery<TElement> ObserveList<TElement>(IList<TElement> list)
     {
         ArgumentNullException.ThrowIfNull(list);
-        using var call = OwedInterrupts.ThrowFree(this, "a make");
         ObservableCollectionQueryGenericList<TElement> listObservableCollection;
         using (ObservedLock.Enter(cachedGenericListObservableCollectionsAccess, this, LockKind.Cache))
         {
@@ -336,7 +332,6 @@ public class CollectionObserver :
     /// <inheritdoc/>
     public IObservableCollectionQuery<TElement> ObserveReadOnlyList<TElement>(IReadOnlyList<TElement> readOnlyList)
     {
-        using var call = OwedInterrupts.ThrowFree(this, "a make");
         return GetObservableCollectionQuery(readOnlyList).AsScoped();
     }
 
@@ -345,7 +340,6 @@ public class CollectionObserver :
         where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(dictionary);
-        using var call = OwedInterrupts.ThrowFree(this, "a make");
         ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue> readOnlyDictionaryObservableDictionary;
         using (ObservedLock.Enter(cachedReadOnlyDictionaryObservableDictionariesAccess, this, LockKind.Cache))
         {

@@ -35,9 +35,8 @@ sealed class ObservableCollectionQueryGenericList<TElement>(CollectionObserver c
 
     void CollectionChangedNotifierCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
+        using var unrefused = StackRoom.RefuseNothing();
         CollectionChangedNotifierCollectionChangedWithinCall(sender, e);
-        call.Done();
     }
 
     protected override bool Dispose(bool disposing)
@@ -125,7 +124,7 @@ sealed class ObservableCollectionQueryGenericList<TElement>(CollectionObserver c
 
     void PropertyChangedNotifierPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
+        using var unrefused = StackRoom.RefuseNothing();
         try
         {
             PropertyChangedNotifierPropertyChangedWithinCall(sender, e);
@@ -133,7 +132,6 @@ sealed class ObservableCollectionQueryGenericList<TElement>(CollectionObserver c
         catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
         {
         }
-        call.Done();
     }
 
     void PropertyChangingNotifierPropertyChangingWithinCall(object? sender, PropertyChangingEventArgs e)
@@ -147,7 +145,7 @@ sealed class ObservableCollectionQueryGenericList<TElement>(CollectionObserver c
 
     void PropertyChangingNotifierPropertyChanging(object? sender, PropertyChangingEventArgs e)
     {
-        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
+        using var unrefused = StackRoom.RefuseNothing();
         try
         {
             PropertyChangingNotifierPropertyChangingWithinCall(sender, e);
@@ -155,7 +153,6 @@ sealed class ObservableCollectionQueryGenericList<TElement>(CollectionObserver c
         catch (ThreadInterruptedException ex) when (OwedInterrupts.Owe(ex))
         {
         }
-        call.Done();
     }
 
     public override string ToString() =>

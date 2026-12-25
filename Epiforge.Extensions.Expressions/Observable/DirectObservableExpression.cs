@@ -370,10 +370,10 @@ class DirectObservableExpression<TArgument, TResult> :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(this, "a read");
+            using var unrefused = StackRoom.RefuseNothing();
             observer.Owed.TryAgainToRead();
             ObserverReports.Reads(observer.Engine.Values);
-            return call.Done(Evaluation);
+            return Evaluation;
         }
     }
 
@@ -381,11 +381,11 @@ class DirectObservableExpression<TArgument, TResult> :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(this, "a read");
+            using var unrefused = StackRoom.RefuseNothing();
             observer.Owed.TryAgainToRead();
             ObserverReports.Reads(observer.Engine.Values);
             var (fault, result) = Decode(Volatile.Read(ref announcedState));
-            return call.Done((fault, (TResult)result!));
+            return (fault, (TResult)result!);
         }
     }
 
@@ -399,16 +399,13 @@ class DirectObservableExpression<TArgument, TResult> :
     {
         add
         {
-            using var call = OwedInterrupts.ThrowFree(this, "adding a handler");
             observer.Owed.TryAgainToRead();
             EventHandlers.AddToLoneOrSeveral(ref propertyChanged, value);
         }
         remove
         {
-            using var call = OwedInterrupts.MayThrow(this, "removing a handler");
             observer.Owed.TryAgainToRead();
             EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanged, value);
-            call.Done();
         }
     }
 
@@ -416,16 +413,13 @@ class DirectObservableExpression<TArgument, TResult> :
     {
         add
         {
-            using var call = OwedInterrupts.ThrowFree(this, "adding a handler");
             observer.Owed.TryAgainToRead();
             EventHandlers.AddToLoneOrSeveral(ref propertyChanging, value);
         }
         remove
         {
-            using var call = OwedInterrupts.MayThrow(this, "removing a handler");
             observer.Owed.TryAgainToRead();
             EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanging, value);
-            call.Done();
         }
     }
 
@@ -644,7 +638,7 @@ class DirectObservableExpression<TArgument, TResult> :
     {
         if (Interlocked.Exchange(ref disposing, 1) != 0)
             return;
-        using var call = OwedInterrupts.ThrowFree(this, "a disposal");
+        using var unrefused = StackRoom.RefuseNothing();
         using var reports = new ObserverReports(observer.Engine.Values);
         var e = EventArgs.Empty;
         if (NeededRarely is { } before)
@@ -664,7 +658,6 @@ class DirectObservableExpression<TArgument, TResult> :
             }
         if (IsDisposed && NeededRarely is { } after)
             EventHandlers.Raise(Volatile.Read(ref after.Disposed), this, e, this);
-        call.Done();
     }
 
     protected override void Evaluate()

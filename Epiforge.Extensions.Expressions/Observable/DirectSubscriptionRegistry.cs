@@ -80,7 +80,7 @@ class DirectSubscriptionAttachment
     /// </summary>
     void NotifyInPropagation()
     {
-        using var call = OwedInterrupts.ThrowFree(Observation, "a change of a source");
+        using var unrefused = StackRoom.RefuseNothing();
         var propagation = new PropagationScope(Observation?.Engine.Values);
         ExceptionDispatchInfo? thrown = null;
         try
@@ -100,7 +100,6 @@ class DirectSubscriptionAttachment
             thrown ??= ExceptionDispatchInfo.Capture(ex);
         }
         thrown?.Throw();
-        call.Done();
     }
 
     void SourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -331,7 +330,7 @@ sealed class DirectSubscriptionSource
     /// </summary>
     static void NotifyAttachments(int last, DirectSubscriptionAttachment? current, string? reportedName, bool byName, DirectSubscriptionAttachment? ahead = null)
     {
-        using var call = OwedInterrupts.ThrowFree(current?.Observation, "a change of a source");
+        using var unrefused = StackRoom.RefuseNothing();
         var propagation = new PropagationScope(null);
         ExceptionDispatchInfo? thrown = null;
         while (current is not null && current.Place <= last && !ReferenceEquals(current, ahead))
@@ -365,7 +364,6 @@ sealed class DirectSubscriptionSource
             thrown ??= ExceptionDispatchInfo.Capture(ex);
         }
         thrown?.Throw();
-        call.Done();
     }
 
     internal void SourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>

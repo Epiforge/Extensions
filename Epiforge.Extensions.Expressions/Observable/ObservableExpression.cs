@@ -1087,10 +1087,10 @@ abstract class ScopedObservableExpression :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(this, "a read");
+            using var unrefused = StackRoom.RefuseNothing();
             observer.Owed.TryAgainToRead();
             ObserverReports.Reads(observer.Engine.Values);
-            return call.Done(observableExpression.Decode(Volatile.Read(ref evaluationState)));
+            return observableExpression.Decode(Volatile.Read(ref evaluationState));
         }
     }
 
@@ -1121,16 +1121,13 @@ abstract class ScopedObservableExpression :
     {
         add
         {
-            using var call = OwedInterrupts.ThrowFree(this, "adding a handler");
             observer.Owed.TryAgainToRead();
             EventHandlers.AddToLoneOrSeveral(ref propertyChanged, value);
         }
         remove
         {
-            using var call = OwedInterrupts.MayThrow(this, "removing a handler");
             observer.Owed.TryAgainToRead();
             EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanged, value);
-            call.Done();
         }
     }
 
@@ -1138,16 +1135,13 @@ abstract class ScopedObservableExpression :
     {
         add
         {
-            using var call = OwedInterrupts.ThrowFree(this, "adding a handler");
             observer.Owed.TryAgainToRead();
             EventHandlers.AddToLoneOrSeveral(ref propertyChanging, value);
         }
         remove
         {
-            using var call = OwedInterrupts.MayThrow(this, "removing a handler");
             observer.Owed.TryAgainToRead();
             EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanging, value);
-            call.Done();
         }
     }
 
@@ -1167,7 +1161,7 @@ abstract class ScopedObservableExpression :
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0)
             return;
-        using var call = OwedInterrupts.ThrowFree(this, "a disposal");
+        using var unrefused = StackRoom.RefuseNothing();
         var e = EventArgs.Empty;
         EventHandlers.Raise(Volatile.Read(ref disposingHandlers), this, e, this);
         try
@@ -1184,7 +1178,6 @@ abstract class ScopedObservableExpression :
         if (subscription is { } dependency)
             observableExpression.UnsubscribeDependent(dependency);
         EventHandlers.Raise(Volatile.Read(ref disposedHandlers), this, e, this);
-        call.Done();
     }
 
     void IEvaluationAnnouncer.ClearPendingNotification() =>

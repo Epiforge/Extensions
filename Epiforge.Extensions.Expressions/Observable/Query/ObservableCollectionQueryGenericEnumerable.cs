@@ -33,9 +33,8 @@ sealed class ObservableCollectionQueryGenericEnumerable<TElement>(CollectionObse
 
     void CollectionChangedNotifierCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
+        using var unrefused = StackRoom.RefuseNothing();
         CollectionChangedNotifierCollectionChangedWithinCall(sender, e);
-        call.Done();
     }
 
     protected override bool Dispose(bool disposing)

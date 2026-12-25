@@ -128,9 +128,8 @@ sealed class ObservableConstantExpression(ExpressionObserver observer, ConstantE
 
     void ValueChanged(object? sender, EventArgs e)
     {
-        using var call = OwedInterrupts.ThrowFree(this, "a change of a source");
+        using var unrefused = StackRoom.RefuseNothing();
         using (new PropagationScope(Engine.Values))
             NotifyDependentsOfValueContentsChanged();
-        call.Done();
     }
 }

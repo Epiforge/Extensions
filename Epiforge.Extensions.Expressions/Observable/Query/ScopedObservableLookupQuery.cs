@@ -33,7 +33,6 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
     {
         add
         {
-            using var call = OwedInterrupts.ThrowFree(lookup, "adding a handler");
             query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
@@ -47,21 +46,16 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
         }
         remove
         {
-            using var call = OwedInterrupts.MayThrow(lookup, "removing a handler");
             query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (dictionaryChanged is null)
-                {
-                    call.Done();
                     return;
-                }
                 EventHandlers.Remove(ref dictionaryChanged, value);
                 if (dictionaryChanged is null)
                     lookup.GroupingByKeyQuery.EndHandleObservation(ObservableDictionaryChangeObservation.Dictionary);
                 StopListeningToGroupingsWithAccess();
             }
-            call.Done();
         }
     }
 
@@ -69,7 +63,6 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
     {
         add
         {
-            using var call = OwedInterrupts.ThrowFree(lookup, "adding a handler");
             query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
@@ -83,21 +76,16 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
         }
         remove
         {
-            using var call = OwedInterrupts.MayThrow(lookup, "removing a handler");
             query.BeginUse();
             using (ObservedLock.Enter(ChangeAccess, query, LockKind.Subscription))
             {
                 if (boxedDictionaryChanged is null)
-                {
-                    call.Done();
                     return;
-                }
                 EventHandlers.Remove(ref boxedDictionaryChanged, value);
                 if (boxedDictionaryChanged is null)
                     lookup.GroupingByKeyQuery.EndHandleObservation(ObservableDictionaryChangeObservation.BoxedDictionary);
                 StopListeningToGroupingsWithAccess();
             }
-            call.Done();
         }
     }
 
@@ -144,8 +132,8 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(lookup, "a read");
-            return call.Done(Read[key]);
+            using var unrefused = StackRoom.RefuseNothing();
+            return Read[key];
         }
     }
 
@@ -153,8 +141,8 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(lookup, "a read");
-            return call.Done(((IDictionary<TKey, IObservableGrouping<TKey, TElement>>)Read)[key]);
+            using var unrefused = StackRoom.RefuseNothing();
+            return ((IDictionary<TKey, IObservableGrouping<TKey, TElement>>)Read)[key];
         }
         set => ((IDictionary<TKey, IObservableGrouping<TKey, TElement>>)lookup)[key] = value;
     }
@@ -166,8 +154,8 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(lookup, "a read");
-            return call.Done(Read.Keys);
+            using var unrefused = StackRoom.RefuseNothing();
+            return Read.Keys;
         }
     }
 
@@ -175,8 +163,8 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(lookup, "a read");
-            return call.Done(((IReadOnlyRangeDictionary<TKey, IObservableGrouping<TKey, TElement>>)Read).Keys);
+            using var unrefused = StackRoom.RefuseNothing();
+            return ((IReadOnlyRangeDictionary<TKey, IObservableGrouping<TKey, TElement>>)Read).Keys;
         }
     }
 
@@ -184,8 +172,8 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(lookup, "a read");
-            return call.Done(((IReadOnlyDictionary<TKey, IObservableGrouping<TKey, TElement>>)Read).Keys);
+            using var unrefused = StackRoom.RefuseNothing();
+            return ((IReadOnlyDictionary<TKey, IObservableGrouping<TKey, TElement>>)Read).Keys;
         }
     }
 
@@ -193,8 +181,8 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(lookup, "a read");
-            return call.Done(Read.Values);
+            using var unrefused = StackRoom.RefuseNothing();
+            return Read.Values;
         }
     }
 
@@ -202,8 +190,8 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(lookup, "a read");
-            return call.Done(((IReadOnlyRangeDictionary<TKey, IObservableGrouping<TKey, TElement>>)Read).Values);
+            using var unrefused = StackRoom.RefuseNothing();
+            return ((IReadOnlyRangeDictionary<TKey, IObservableGrouping<TKey, TElement>>)Read).Values;
         }
     }
 
@@ -211,40 +199,39 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
     {
         get
         {
-            using var call = OwedInterrupts.MayThrow(lookup, "a read");
-            return call.Done(((IReadOnlyDictionary<TKey, IObservableGrouping<TKey, TElement>>)Read).Values);
+            using var unrefused = StackRoom.RefuseNothing();
+            return ((IReadOnlyDictionary<TKey, IObservableGrouping<TKey, TElement>>)Read).Values;
         }
     }
 
     public bool ContainsKey(TKey key)
     {
-        using var call = OwedInterrupts.MayThrow(lookup, "a read");
-        return call.Done(Read.ContainsKey(key));
+        using var unrefused = StackRoom.RefuseNothing();
+        return Read.ContainsKey(key);
     }
 
     public void CopyTo(KeyValuePair<TKey, IObservableGrouping<TKey, TElement>>[] array, int arrayIndex)
     {
-        using var call = OwedInterrupts.MayThrow(lookup, "a read");
+        using var unrefused = StackRoom.RefuseNothing();
         Read.CopyTo(array, arrayIndex);
-        call.Done();
     }
 
     public IReadOnlyList<KeyValuePair<TKey, IObservableGrouping<TKey, TElement>>> GetRange(IEnumerable<TKey> keys)
     {
-        using var call = OwedInterrupts.MayThrow(lookup, "a read");
-        return call.Done(Read.GetRange(keys));
+        using var unrefused = StackRoom.RefuseNothing();
+        return Read.GetRange(keys);
     }
 
     public bool TryGetValue(TKey key, out IObservableGrouping<TKey, TElement> value)
     {
-        using var call = OwedInterrupts.MayThrow(lookup, "a read");
-        return call.Done(Read.TryGetValue(key, out value));
+        using var unrefused = StackRoom.RefuseNothing();
+        return Read.TryGetValue(key, out value);
     }
 
     IEnumerator<KeyValuePair<TKey, IObservableGrouping<TKey, TElement>>> IEnumerable<KeyValuePair<TKey, IObservableGrouping<TKey, TElement>>>.GetEnumerator()
     {
-        using var call = OwedInterrupts.MayThrow(lookup, "a read");
-        return call.Done(((IEnumerable<KeyValuePair<TKey, IObservableGrouping<TKey, TElement>>>)Read).GetEnumerator());
+        using var unrefused = StackRoom.RefuseNothing();
+        return ((IEnumerable<KeyValuePair<TKey, IObservableGrouping<TKey, TElement>>>)Read).GetEnumerator();
     }
 
     void IDictionary<TKey, IObservableGrouping<TKey, TElement>>.Add(TKey key, IObservableGrouping<TKey, TElement> value) =>
@@ -258,8 +245,8 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
 
     bool ICollection<KeyValuePair<TKey, IObservableGrouping<TKey, TElement>>>.Contains(KeyValuePair<TKey, IObservableGrouping<TKey, TElement>> item)
     {
-        using var call = OwedInterrupts.MayThrow(lookup, "a read");
-        return call.Done(((ICollection<KeyValuePair<TKey, IObservableGrouping<TKey, TElement>>>)Read).Contains(item));
+        using var unrefused = StackRoom.RefuseNothing();
+        return ((ICollection<KeyValuePair<TKey, IObservableGrouping<TKey, TElement>>>)Read).Contains(item);
     }
 
     bool IDictionary<TKey, IObservableGrouping<TKey, TElement>>.Remove(TKey key) =>

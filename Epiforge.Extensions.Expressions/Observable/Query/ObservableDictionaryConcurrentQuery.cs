@@ -67,9 +67,8 @@ sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserve
 
     void ObservableConcurrentDictionaryCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
+        using var unrefused = StackRoom.RefuseNothing();
         ObservableConcurrentDictionaryCollectionChangedWithinCall(sender, e);
-        call.Done();
     }
 
     void ObservableConcurrentDictionaryDictionaryChangedWithinCall(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e) =>
@@ -77,9 +76,8 @@ sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserve
 
     void ObservableConcurrentDictionaryDictionaryChanged(object? sender, NotifyDictionaryChangedEventArgs<TKey, TValue> e)
     {
-        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
+        using var unrefused = StackRoom.RefuseNothing();
         ObservableConcurrentDictionaryDictionaryChangedWithinCall(sender, e);
-        call.Done();
     }
 
     void ObservableDictionaryConcurrentQueryDictionaryChangedBoxedWithinCall(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e) =>
@@ -87,9 +85,8 @@ sealed class ObservableDictionaryConcurrentQuery<TKey, TValue>(CollectionObserve
 
     void ObservableDictionaryConcurrentQueryDictionaryChangedBoxed(object? sender, NotifyDictionaryChangedEventArgs<object?, object?> e)
     {
-        using var call = OwedInterrupts.ThrowFree(this, "a change of its source");
+        using var unrefused = StackRoom.RefuseNothing();
         ObservableDictionaryConcurrentQueryDictionaryChangedBoxedWithinCall(sender, e);
-        call.Done();
     }
 
     void IObservableQueryDependent.OnDependencyDictionaryChanged(ObservableQuerySubscription subscription, object e) =>

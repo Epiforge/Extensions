@@ -203,7 +203,7 @@ sealed class SourceNotificationOwner :
     /// </remarks>
     void NotifyAttachments(object? sender, EventArgs e, SourceNotificationAttachment? ahead = null)
     {
-        using var call = OwedInterrupts.ThrowFree(Node, "a change of a source");
+        using var unrefused = StackRoom.RefuseNothing();
         using var propagation = new PropagationScope(Node.Engine.Values);
         SourceNotificationAttachment? current = this;
         ExceptionDispatchInfo? thrown = null;
@@ -226,7 +226,6 @@ sealed class SourceNotificationOwner :
             current = following;
         }
         thrown?.Throw();
-        call.Done();
     }
 
     /// <summary>
