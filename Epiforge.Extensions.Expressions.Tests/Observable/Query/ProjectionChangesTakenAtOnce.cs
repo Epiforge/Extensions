@@ -4,10 +4,9 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 /// A projection whose selector reads nothing but members of its element, so that a change of an element occurring once may be taken at once on the thread which made it, given elements arriving again, leaving, faulting and changing on several threads, whether it observes its elements itself or builds an observation of each
 /// </summary>
 [TestClass]
-public class ProjectionChangesTakenAtOnce
+public partial class ProjectionChangesTakenAtOnce
 {
     static readonly TimeSpan patience = TimeSpan.FromSeconds(10);
-    const int rounds = 200;
 
     static IObservableCollectionQuery<int> Projected(IObservableCollectionQuery<ElementChangeClaims.Claimed> sourceQuery, string kind) =>
         kind switch
@@ -221,44 +220,5 @@ public class ProjectionChangesTakenAtOnce
             return string.Join(" ", log);
         }
         Assert.AreEqual(Projected(false), Projected(true), "observing its elements itself, the projection did not hold what one observing each element holds once a getter added an arriving element again and the element changed");
-    }
-
-    [TestMethod]
-    [DataRow("thread", true)]
-    [DataRow("thread", false)]
-    [DataRow("marks", true)]
-    [DataRow("marks", false)]
-    [Timeout(60000)]
-    public void ChangesOfElementsOnSeveralThreadsAsTheyArriveAndLeaveEndAsTheSourceIs(string kind, bool observesElementsDirectly)
-    {
-        var elements = Enumerable.Range(0, 8).Select(i => new ElementChangeClaims.Claimed(6 + i)).ToArray();
-        var source = new ObservableRangeCollection<ElementChangeClaims.Claimed>(elements);
-        using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
-        using var query = Projected(sourceQuery, kind);
-        ElementObservation.AssertObserves(query, observesElementsDirectly);
-        for (var round = 0; round < rounds; ++round)
-        {
-            using var ready = new Barrier(4);
-            var changers = Enumerable.Range(0, 3).Select(thread => OnAnotherThread(() =>
-            {
-                if (!ready.SignalAndWait(patience))
-                    return;
-                for (var i = 0; i < 20; ++i)
-                {
-                    var element = elements[(thread * 3 + i) % elements.Length];
-                    element.Rank = element.Rank == 5 ? 9 + thread : (i + thread) % 4 == 0 ? 5 : 6 + i % 7;
-                    if (kind == "marks" && i % 5 == 0)
-                        element.Other = element.Other == 0 ? 2 : 0;
-                }
-            })).ToArray();
-            Assert.IsTrue(ready.SignalAndWait(patience), "the changing threads never came to begin");
-            var arriving = elements[round % elements.Length];
-            source.Add(arriving);
-            source.RemoveAt(source.Count - 1);
-            source.Insert(0, arriving);
-            source.RemoveAt(0);
-            Assert.IsTrue(Task.WaitAll(changers, patience), "the changing threads never finished");
-            AssertHolds(source, query, kind, $"in round {round} the projection does not hold what its source does once its elements changed on several threads as one arrived and left");
-        }
     }
 }

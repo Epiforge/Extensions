@@ -3,7 +3,6 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable;
 /// <summary>
 /// What an observation was built for is found as ever while several threads add the first handlers of its disposal at once
 /// </summary>
-[TestClass]
 public class ReporterRace
 {
     sealed class Ranked :
@@ -22,7 +21,7 @@ public class ReporterRace
     /// <summary>
     /// Every handler added is told, and what the observation reports through is what it was built for, or itself where the consumer's own code built it
     /// </summary>
-    [TestMethod]
+    [Soak]
     [Timeout(60000)]
     [DataRow(true)]
     [DataRow(false)]

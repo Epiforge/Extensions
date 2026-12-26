@@ -3,7 +3,6 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 /// <summary>
 /// A filter whose predicate reads a value it shares, given changes of that value on one thread and of its elements on others while elements come and go and handlers change elements and throw, whether it observes its elements itself or builds an observation of each
 /// </summary>
-[TestClass]
 public class SoakWhereSharedComeAndGo
 {
     public sealed class Shared :
@@ -27,7 +26,7 @@ public class SoakWhereSharedComeAndGo
     [ThreadStatic]
     static int role;
 
-    [TestMethod]
+    [Soak]
     [DataRow(true)]
     [DataRow(false)]
     public void AFilterHoldsWhatItsElementsDoOnceQuietAfterElementsComeAndGoAsWhatItsPredicateSharesAndItsElementsChangeAndHandlersThrow(bool observesElementsDirectly) =>

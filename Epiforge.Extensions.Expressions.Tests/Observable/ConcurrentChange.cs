@@ -7,7 +7,7 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable;
 /// Each source here holds a read part way through, on a thread of the test's choosing, until the test has made its change from another thread, so every row forces the interleaving it names rather than waiting for a scheduler to produce it. A row which fails therefore fails every time, and one which passes has survived the interleaving rather than missed it
 /// </remarks>
 [TestClass]
-public class ConcurrentChange
+public partial class ConcurrentChange
 {
     static readonly TimeSpan patience = TimeSpan.FromSeconds(10);
 
@@ -297,23 +297,5 @@ public class ConcurrentChange
         foreach (var made in maker.Made)
             Assert.AreEqual(1, made.Disposals, $"what was made for {made.Value} was disposed of {made.Disposals} times");
         Assert.AreEqual(0, observer.CachedObservableExpressions, "the disposed observation left nodes cached");
-    }
-
-    /// <summary>
-    /// Observations sharing nodes, built and disposed of on many threads at once, leave nothing cached once all of them are disposed of
-    /// </summary>
-    /// <remarks>
-    /// This row is the one which cannot force its interleaving: a release is lost only when two meet inside a disposal, and nothing public can hold one there. It runs enough of them that on 6.1.0 the loss was seen in every run
-    /// </remarks>
-    [TestMethod]
-    public void ConcurrentReleasesOfSharedNodesAreNotLost()
-    {
-        var observer = ExpressionObserverHelpers.Create(false);
-        Parallel.For(0, 64000, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
-        {
-            var source = new Gated(i);
-            observer.Observe(() => source.Value == 3).Dispose();
-        });
-        Assert.AreEqual(0, observer.CachedObservableExpressions, "releases made at once by different observations of a shared node were lost");
     }
 }

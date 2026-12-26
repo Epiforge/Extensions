@@ -51,8 +51,8 @@ static class KeyedViewSoakReport
             yield return ("filter of a dictionary", $"mapped {actualMapping} where the collection maps {expectedMapping}");
         if (keptDictionary.OperationFault is not null != (anyFault || duplicated))
             yield return ("filter of a dictionary", anyFault || duplicated ? "reported no fault" : "reported a fault");
-        var expectedKeyedNames = string.Join(",", expectedKept.Select(entry => $"{entry.Key}{entry.Value}").Order(StringComparer.Ordinal));
-        var actualKeyedNames = string.Join(",", keptKeyedNames.Order(StringComparer.Ordinal));
+        var expectedKeyedNames = string.Join(",", expectedKept.Select(entry => $"{entry.Key}{entry.Value}").OrderBy(value => value, StringComparer.Ordinal));
+        var actualKeyedNames = string.Join(",", keptKeyedNames.OrderBy(value => value, StringComparer.Ordinal));
         if (actualKeyedNames != expectedKeyedNames)
             yield return ("collection of a filtered dictionary", $"held {actualKeyedNames} where the collection makes {expectedKeyedNames}");
         if (keptKeyedNames.OperationFault is not null != (anyFault || duplicated))
@@ -186,7 +186,7 @@ static class KeyedViewSoakReport
         string.Join(" ", groups.Where(group => group.Elements.Any()).OrderBy(group => group.Key).Select(group => $"{group.Key}:{Identities(group.Elements)}"));
 
     static string Identities(IEnumerable<BenchmarkPerson> elements) =>
-        string.Join(",", elements.Select(RuntimeHelpers.GetHashCode).Order());
+        string.Join(",", elements.Select(RuntimeHelpers.GetHashCode).OrderBy(value => value));
 
     /// <summary>
     /// Plays one round of the keyed views on one path, yielding each way a view then disagreed with what LINQ makes of the collection, what was thrown out of a change, and whether the observer held anything cached once every view was disposed of

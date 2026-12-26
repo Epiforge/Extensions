@@ -1,19 +1,15 @@
 namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 
 /// <summary>
-/// Chains of queries, each judged against its own input: plays of one writer judged at every announcement and after every step, some arming handlers that change a source and some reading what a captured holder shares, and plays of several writers on threads of their own judged once all have finished while a reader reads every query, on each subject
+/// Chains of queries, each judged against its own input: plays of one writer judged at every announcement and after every step, some arming handlers that change a source and some reading what a captured holder shares, on each subject
 /// </summary>
 [TestClass]
-public class QueryOracleChainRows
+public partial class QueryOracleChainRows
 {
     /// <summary>
     /// The first forty seeds whose one-writer plays the judges find nothing wrong with on either subject at 5b1da1a; the others fail on shapes the register holds or on what the soak report classifies
     /// </summary>
     static readonly int[] oneWriterSeeds = [1, 4, 6, 7, 9, 10, 12, 13, 15, 16, 17, 19, 20, 23, 25, 28, 29, 30, 31, 32, 33, 34, 38, 40, 42, 43, 45, 49, 51, 53, 55, 57, 58, 66, 67, 69, 70, 71, 72, 73];
-
-    static readonly int[] threadedSeeds = [.. Enumerable.Range(1, 200)];
-
-    const int writers = 3;
 
     [TestMethod]
     [Timeout(300000)]
@@ -42,27 +38,6 @@ public class QueryOracleChainRows
         }
         Assert.IsTrue(overLinks > 0 && overLinks < links, $"{overLinks} of {links} links are over another");
         Assert.IsTrue(arming > 0 && sharing > 0 && identifying > 0, $"{arming} plays arm a handler, {sharing} read what a captured holder shares and {identifying} have a projection naming its elements");
-    }
-
-    [TestMethod]
-    [Timeout(600000)]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void WritersOnThreadsOfTheirOwnFindNothingWrong(bool observesElementsDirectly)
-    {
-        var overlapping = 0;
-        var passes = 0;
-        foreach (var seed in threadedSeeds)
-        {
-            var plan = OracleChains.MakePlan(seed, writers);
-            var verdict = OracleChains.Play(plan, observesElementsDirectly);
-            Assert.IsTrue(verdict.Failures.Count == 0 && verdict.Thrown.Count == 0, $"{plan.Describe()}: {verdict}");
-            if (OracleChains.WritersAtOnce(verdict) > 1)
-                ++overlapping;
-            passes += OracleChains.ReaderPasses(verdict);
-        }
-        Assert.IsTrue(overlapping > 0, "no play had two writers making a change at once");
-        Assert.IsTrue(passes > 0, "the reader never read while the writers ran");
     }
 
     /// <summary>

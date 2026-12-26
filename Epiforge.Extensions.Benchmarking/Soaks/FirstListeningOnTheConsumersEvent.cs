@@ -1,6 +1,5 @@
 namespace Epiforge.Extensions.Expressions.Tests.Observable;
 
-[TestClass]
 public class FirstListeningOnTheConsumersEvent
 {
     public sealed class Cell :
@@ -22,7 +21,7 @@ public class FirstListeningOnTheConsumersEvent
         public event PropertyChangedEventHandler? PropertyChanged;
     }
 
-    [TestMethod]
+    [Soak]
     [DataRow(true)]
     [DataRow(false)]
     public void AnObservationFirstListeningToAnObjectAsAnotherThreadChangesItIsNotStaleAtRest(bool useDirectSubscription)

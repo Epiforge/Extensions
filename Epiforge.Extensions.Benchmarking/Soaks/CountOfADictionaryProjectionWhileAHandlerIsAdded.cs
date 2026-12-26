@@ -6,7 +6,6 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 /// <remarks>
 /// Whether anything listened for the projection's changes was read after a change was made, so that a handler added between the two left the count never announced
 /// </remarks>
-[TestClass]
 public class CountOfADictionaryProjectionWhileAHandlerIsAdded
 {
     public sealed class Ranked(int rank) :
@@ -29,7 +28,7 @@ public class CountOfADictionaryProjectionWhileAHandlerIsAdded
 
     const int changes = 500_000;
 
-    [TestMethod]
+    [Soak]
     [DataRow("source", "collection")]
     [DataRow("source", "dictionary")]
     [DataRow("source", "boxed dictionary")]

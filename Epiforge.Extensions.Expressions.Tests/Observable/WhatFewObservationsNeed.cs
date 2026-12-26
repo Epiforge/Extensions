@@ -6,10 +6,9 @@ using Node = ObservationAllocation.Node;
 /// An observation holds nothing for what few observations need, the arguments it was made with, handlers of its disposal and values to be made again, and has each of them all the same once it is needed, in whatever order and on whatever thread that comes about
 /// </summary>
 [TestClass]
-public class WhatFewObservationsNeed
+public partial class WhatFewObservationsNeed
 {
     const int observationCount = 1000;
-    static readonly TimeSpan bound = TimeSpan.FromSeconds(60);
 
     public sealed class Bag :
         ObservableCollection<int>
@@ -107,51 +106,5 @@ public class WhatFewObservationsNeed
         observation.Dispose();
         CollectionAssert.AreEqual(new[] { "disposing", "disposed" }, told);
         Assert.AreSame(arguments, observation.Arguments);
-    }
-
-    [TestMethod]
-    public void WhatTwoThreadsNeedFirstAtOnceIsKeptForBoth()
-    {
-        const int rounds = 20_000;
-        var observer = TallyingObserver();
-        IObservableExpression<Bag, int>? observation = null;
-        var disposals = 0;
-        using var barrier = new Barrier(2);
-        Exception? thrown = null;
-        var other = new Thread(() =>
-        {
-            try
-            {
-                for (var round = 0; round < rounds; ++round)
-                {
-                    if (!barrier.SignalAndWait(bound))
-                        throw new TimeoutException("the changing thread did not arrive");
-                    var current = Volatile.Read(ref observation)!;
-                    current.Disposing += (sender, e) => ++disposals;
-                    _ = current.Arguments;
-                    if (!barrier.SignalAndWait(bound))
-                        throw new TimeoutException("the changing thread did not finish");
-                }
-            }
-            catch (Exception ex)
-            {
-                thrown = ex;
-            }
-        })
-        { IsBackground = true };
-        other.Start();
-        for (var round = 0; round < rounds; ++round)
-        {
-            var bag = new Bag { 1 };
-            using var current = observer.ObserveWithoutOptimization((Bag given) => new Tally(given).Total, bag);
-            Volatile.Write(ref observation, current);
-            Assert.IsTrue(barrier.SignalAndWait(bound), $"the other thread did not arrive: {thrown}");
-            bag.Add(2);
-            Assert.AreEqual(3, current.Evaluation.Result, $"in round {round} the value was not made again");
-            Assert.IsTrue(barrier.SignalAndWait(bound), $"the other thread did not finish: {thrown}");
-        }
-        Assert.IsTrue(other.Join(bound));
-        Assert.IsNull(thrown);
-        Assert.AreEqual(rounds, disposals);
     }
 }

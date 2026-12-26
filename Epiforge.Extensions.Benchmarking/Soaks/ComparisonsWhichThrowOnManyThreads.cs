@@ -3,7 +3,6 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 /// <summary>
 /// Hashing and ordering which throw while one thread changes a source, another changes its elements and a third builds and reads queries leave a distinct query and a maximum holding every element they do not fault once all is quiet
 /// </summary>
-[TestClass]
 public class ComparisonsWhichThrowOnManyThreads
 {
     sealed class Trouble
@@ -64,7 +63,7 @@ public class ComparisonsWhichThrowOnManyThreads
             _ => [((EvaluationFaultException)fault).Element is Holder holder ? holder.Key : (Key)((EvaluationFaultException)fault).Element!]
         };
 
-    [TestMethod]
+    [Soak]
     [DataRow(false, true, false)]
     [DataRow(true, true, false)]
     [DataRow(false, false, true)]

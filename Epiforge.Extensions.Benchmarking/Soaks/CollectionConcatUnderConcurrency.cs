@@ -1,9 +1,8 @@
 namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 
-[TestClass]
 public class CollectionConcatUnderConcurrency
 {
-    [TestMethod]
+    [Soak]
     [Timeout(120000)]
     public void ConcurrentOperandChangesLeaveTheNotificationsConsistent()
     {

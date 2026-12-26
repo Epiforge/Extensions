@@ -5,7 +5,7 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 /// </summary>
 /// <remarks>
 /// <para>The seed decides what is built and the steps each thread draws, not how the threads interleave, so a seed which failed is replayed more than once. Set <c>EPIFORGE_THREADED_PLAYS</c> to the kind of play, the first seed, how many seeds, and how many times to play each, as in <c>changes 112 1 50</c>, or to <c>all 1 1000 1</c>, and run <see cref="AsManyPlaysAsAreAskedFor"/>, which counts what it finds by its kind and ends early at threads no interrupt frees.</para>
-/// <para>The suite plays only what the library promises and keeps: <c>answers</c>, <c>brief</c>, <c>builds</c> and <c>waits</c>. The others say which promise they play and how the library falls short of it.</para>
+/// <para><see cref="ThreadsLeaveEveryQueryRight"/> plays only what the library promises and keeps: <c>answers</c>, <c>brief</c>, <c>builds</c> and <c>waits</c>. The others say which promise they play and how the library falls short of it.</para>
 /// <para>The plays of <c>reads</c> are those of <c>answers</c> whose handlers also read what they changed, and are played only as they are asked for, since what a handler reads of a change another is still bringing is not promised. The plays of <c>waits</c> have threads wait far longer for a turn than they do elsewhere, so that a queue which outgrows the threads is a fault however slow the machine.</para>
 /// <para>What the library is known not to do is left out of what is drawn, rather than drawn and passed over:</para>
 /// <list type="bullet">
@@ -20,7 +20,6 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 /// <item>Faults, values the library makes and disposes of, sources changed by several threads at once, and sequences other than queries which change as a flattening first reads them. None is drawn.</item>
 /// </list>
 /// </remarks>
-[TestClass]
 [DoNotParallelize]
 public class ThreadedPlays
 {
@@ -934,7 +933,7 @@ public class ThreadedPlays
     /// <summary>
     /// Plays a few seconds' worth of each kind whose promises the library keeps, ending at the first few which fail, and failing where threads left waiting by a play before kept it from playing any
     /// </summary>
-    [TestMethod]
+    [Soak]
     [Timeout(300000)]
     [DataRow(answers, 160)]
     [DataRow(brief, 10)]
@@ -954,11 +953,15 @@ public class ThreadedPlays
         Assert.AreEqual("", string.Join(" ##### ", failed));
     }
 
-    [TestMethod]
+    [Soak]
+    [Timeout(86400000)]
     public void AsManyPlaysAsAreAskedFor()
     {
         if (Environment.GetEnvironmentVariable(variable) is not { Length: > 0 } asked)
+        {
+            Assert.Inconclusive($"{variable} doesn't say what to play");
             return;
+        }
         var words = asked.Split(' ');
         var found = new SortedDictionary<string, (int Count, string First)>(StringComparer.Ordinal);
         var (played, failed) = (0, 0);

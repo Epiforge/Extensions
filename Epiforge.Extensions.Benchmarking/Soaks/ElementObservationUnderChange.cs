@@ -6,7 +6,6 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 /// <remarks>
 /// Like the rows of <see cref="ConstructionDuringChange"/> and <see cref="ChangesFromSeveralThreads"/>, these cannot force the interleaving they are after and make the attempt many times, looking at the query each time the changing threads have stopped rather than now and then, since a result left stale lasts only until its element next changes. A row which passes has not met the fault rather than proved its absence
 /// </remarks>
-[TestClass]
 public class ElementObservationUnderChange
 {
     static readonly TimeSpan duration = TimeSpan.FromSeconds(1);
@@ -102,7 +101,7 @@ public class ElementObservationUnderChange
         }
     }
 
-    [TestMethod]
+    [Soak]
     [DataRow("where", true)]
     [DataRow("where", false)]
     [DataRow("select", true)]
@@ -136,7 +135,7 @@ public class ElementObservationUnderChange
 
     const int writersSeed = 300;
 
-    [TestMethod]
+    [Soak]
     [DataRow("where", true)]
     [DataRow("where", false)]
     [DataRow("select", true)]
@@ -168,7 +167,7 @@ public class ElementObservationUnderChange
     [ThreadStatic]
     static bool reentering;
 
-    [TestMethod]
+    [Soak]
     [DataRow("where", true, false)]
     [DataRow("where", false, false)]
     [DataRow("select", true, false)]

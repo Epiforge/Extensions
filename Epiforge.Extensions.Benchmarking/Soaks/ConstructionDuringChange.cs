@@ -6,7 +6,6 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable;
 /// <remarks>
 /// Unlike the rows of <see cref="ConcurrentChange"/>, these cannot force the interleaving they are after, since it lies between a store and the read which follows it on one thread. They make the attempt many times, and a row which passes has not met the fault rather than proved its absence
 /// </remarks>
-[TestClass]
 public class ConstructionDuringChange
 {
     static readonly TimeSpan duration = TimeSpan.FromSeconds(2);
@@ -28,7 +27,7 @@ public class ConstructionDuringChange
         }
     }
 
-    [TestMethod]
+    [Soak]
     [DataRow(true)]
     [DataRow(false)]
     public void AnObservationBuiltWhileItsSourceChangesHoldsWhatItsSourceHolds(bool useDirectSubscription)

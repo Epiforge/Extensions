@@ -4,7 +4,6 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 /// <summary>
 /// A filter observing its elements itself lets go of an element's place where the thread evaluating for a change of the element is aborted within the read, so that a later change of the element is still taken
 /// </summary>
-[TestClass]
 public class AbortedEvaluations
 {
     /// <summary>
@@ -58,7 +57,7 @@ public class AbortedEvaluations
     /// <summary>
     /// A change of an element, made after the thread evaluating for an earlier change of it was aborted within the read, is taken
     /// </summary>
-    [TestMethod]
+    [Soak]
     [Timeout(30000)]
     public void AChangeOfAnElementIsTakenThoughTheThreadEvaluatingForAnEarlierOneWasAborted()
     {

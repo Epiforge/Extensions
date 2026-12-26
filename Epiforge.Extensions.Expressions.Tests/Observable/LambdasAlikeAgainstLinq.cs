@@ -4,7 +4,7 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable;
 /// Lambdas made at random, in twos of one shape or nearly so, each of which has to yield what it yields compiled, to be refused where it is refused alone, and to let go of what it held, whatever was compiled before it
 /// </summary>
 [TestClass]
-public class LambdasAlikeAgainstLinq
+public partial class LambdasAlikeAgainstLinq
 {
     public abstract class Announcing :
         INotifyPropertyChanged
@@ -636,8 +636,6 @@ public class LambdasAlikeAgainstLinq
     [DataRow(true, 512, 1)]
     [DataRow(false, 2, 1)]
     [DataRow(true, 2, 1)]
-    [DataRow(false, 512, 4)]
-    [DataRow(true, 512, 4)]
     public void EachYieldsWhatItYieldsCompiled(bool observesElementsDirectly, int kept, int threadCount)
     {
         const int from = 1650;

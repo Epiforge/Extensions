@@ -6,7 +6,6 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable;
 /// <remarks>
 /// The element makes the value it stored visible to other threads before it raises its event, as a source which is not one of this library's must. Like the rows of <see cref="ConstructionDuringChange"/>, these cannot force the interleaving they are after and make the attempt many times, so a row which passes has not met the fault rather than proved its absence
 /// </remarks>
-[TestClass]
 public class ChangesFromSeveralThreads
 {
     static readonly TimeSpan duration = TimeSpan.FromSeconds(2);
@@ -36,7 +35,7 @@ public class ChangesFromSeveralThreads
         public event PropertyChangedEventHandler? PropertyChanged;
     }
 
-    [TestMethod]
+    [Soak]
     [DataRow(true)]
     [DataRow(false)]
     public void AnObservationOfAnElementSeveralThreadsChangeHoldsWhatTheElementHolds(bool useDirectSubscription)
@@ -152,7 +151,7 @@ public class ChangesFromSeveralThreads
     /// <remarks>
     /// The observation of the property nothing changes keeps the registration listed without being notified, so the raising thread reaches the new observation's place in the list with nothing of the library's between its store and that read. The thread changing the element waits a varying while before each change, so that over many rounds the change falls at every point of the observation's beginning, and another thread only reads the element, which keeps its value away from the thread changing it. A row which passes has not met the fault rather than proved its absence
     /// </remarks>
-    [TestMethod]
+    [Soak]
     [DataRow(true)]
     [DataRow(false)]
     public void AnObservationBegunAsAnotherThreadChangesTheElementHoldsWhatTheElementHolds(bool useDirectSubscription)
@@ -188,7 +187,7 @@ public class ChangesFromSeveralThreads
     /// <remarks>
     /// The registry is driven by itself, a round at a time: one thread attaches and then reads the member, the other stores it and raises, after a varying wait, and nothing else runs between. Another attachment to the object, for a member nothing changes, keeps its registration shared. Whether the attachment was told is seen by an observation of something else which counts its reads, which the attachment notifies. A row which passes has not met the fault rather than proved its absence
     /// </remarks>
-    [TestMethod]
+    [Soak]
     [Timeout(120000)]
     public void AnAttachmentListedAsAnotherThreadRaisesEitherHearsTheRaiseOrReadsTheStoredValue()
     {
@@ -273,7 +272,7 @@ public class ChangesFromSeveralThreads
     /// <remarks>
     /// Driven as the direct registry's row is: one thread attaches a handler and then reads the member, the other stores it and raises, after a varying wait, and nothing else runs between. The first attachment to the object owns its registration and stays, so each round's attachment is listed behind it. A row which passes has not met the fault rather than proved its absence
     /// </remarks>
-    [TestMethod]
+    [Soak]
     [Timeout(120000)]
     public void AGraphAttachmentListedAsAnotherThreadRaisesEitherHearsTheRaiseOrReadsTheStoredValue()
     {

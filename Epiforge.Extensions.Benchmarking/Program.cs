@@ -54,6 +54,16 @@ static class Program
             Console.WriteLine(Epiforge.Extensions.Expressions.Tests.Observable.Query.OracleChains.Replay(int.Parse(args[1], CultureInfo.InvariantCulture), args.Length > 2 && args[2] == "direct", args.Length > 3 && args[3] == "handlers"));
             return;
         }
+        if (args.Length > 0 && args[0] == "--soaks")
+        {
+            Environment.ExitCode = SoakReport.Run(args.Length > 1 ? args[1] : null);
+            return;
+        }
+        if (args.Length > 2 && args[0] == "--soak-row")
+        {
+            SoakReport.RunRow(int.Parse(args[1], CultureInfo.InvariantCulture), args.Length > 3 ? args[3] : null, args[2]);
+            return;
+        }
         if (args.Length > 1 && args[0] == "--oracle-replay")
         {
             Console.WriteLine(Epiforge.Extensions.Expressions.Tests.Observable.Query.OracleSoak.Replay(int.Parse(args[1], CultureInfo.InvariantCulture), args.Length > 2 && args[2] == "direct", args.Length > 3 && args[3] == "ends"));

@@ -6,7 +6,6 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 /// <remarks>
 /// Whether anything listens for the collection's changes was read once to make the change and again to announce its count, so that a handler added between the two left the count never announced; the source is large so that the two reads are apart
 /// </remarks>
-[TestClass]
 public class CountOfAFlipWhileAHandlerOfChangesIsAdded
 {
     public sealed class Ranked(int rank) :
@@ -30,7 +29,7 @@ public class CountOfAFlipWhileAHandlerOfChangesIsAdded
     const int elements = 200_000;
     const int flips = 20_000;
 
-    [TestMethod]
+    [Soak]
     [DataRow(true)]
     [DataRow(false)]
     public void ACountListenerSeesEveryFlipWhileAnotherThreadTogglesAHandlerOfChanges(bool observesElementsDirectly)

@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Blazor.Tests;
 
 [TestClass]
-public class ComponentRendering
+public partial class ComponentRendering
 {
     static ParameterView CellParameters(Person person, bool showAge = false) =>
         ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(NameCell.Person)] = person, [nameof(NameCell.ShowAge)] = showAge });
@@ -54,23 +54,6 @@ public class ComponentRendering
         person.Age = 36;
         await renderer.SettleAsync();
         Assert.AreEqual(1, cell.Renders);
-    }
-
-    [TestMethod]
-    public async Task ChangesFromAnotherThreadWhileTheDispatcherIsIdleRenderTheLastValueOnTheDispatcher()
-    {
-        using var renderer = new TestRenderer();
-        var person = new Person { Name = "Ada" };
-        var (cell, _) = await renderer.RenderAsync<NameCell>(CellParameters(person));
-        await Task.Run(() =>
-        {
-            for (var i = 0; i < 100; ++i)
-                person.Name = $"Name {i}";
-        });
-        await renderer.SettleUntilAsync(() => cell.LastName == "Name 99");
-        Assert.AreEqual("Name 99", cell.LastName);
-        Assert.IsTrue(cell.Renders is > 1 and <= 101);
-        Assert.IsFalse(cell.RenderedOffTheDispatcher);
     }
 
     [TestMethod]

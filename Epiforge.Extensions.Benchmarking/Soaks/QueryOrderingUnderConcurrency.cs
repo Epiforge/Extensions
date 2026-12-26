@@ -1,9 +1,8 @@
 namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 
-[TestClass]
 public class QueryOrderingUnderConcurrency
 {
-    [TestMethod]
+    [Soak]
     [Timeout(120000)]
     public void ConcurrentKeyChangesLeaveTheOrderingConsistent()
     {

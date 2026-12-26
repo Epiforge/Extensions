@@ -2,7 +2,6 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 
 using Made = MadeValuesHeldByBusyQueries.Made;
 using Part = MadeValuesHeldByBusyQueries.Part;
-using World = MadeValuesHeldByBusyQueries.World;
 
 /// <summary>
 /// What a query building an observation of each element holds for the occurrences of an element it holds more than once is let go of with each, whichever thread lets go of it
@@ -11,7 +10,7 @@ using World = MadeValuesHeldByBusyQueries.World;
 /// Everything a query keeps of the observations it holds is changed only under its lock
 /// </remarks>
 [TestClass]
-public class OccurrencesLetGoOf
+public partial class OccurrencesLetGoOf
 {
     static readonly TimeSpan bound = TimeSpan.FromSeconds(30);
     static readonly FieldInfo attaching = typeof(ExpressionObserver).Assembly.GetType("Epiforge.Extensions.Expressions.Observable.ObservationSeams")!.GetField("Attaching", BindingFlags.Static | BindingFlags.NonPublic)!;
@@ -243,67 +242,5 @@ public class OccurrencesLetGoOf
         });
         join();
         Assert.AreEqual(0, limit.Handlers);
-    }
-
-    /// <summary>
-    /// One thread changes a list elements of which occur several times as others build queries over it and let go of them; once all is at rest and every query is let go of, nothing listens to an element or to what the lambdas read beside it, as it would were an observation left undisposed
-    /// </summary>
-    [TestMethod]
-    [DoNotParallelize]
-    [DataRow("Where", "accelerated")]
-    [DataRow("Where", "graph")]
-    [DataRow("Select", "accelerated")]
-    [DataRow("Select", "graph")]
-    public void QueriesLetGoOfAsTheyChangeLeaveNoObservation(string kind, string mode)
-    {
-        var reports = new ConcurrentQueue<string>();
-        void reported(ObserverUnhandledExceptionEventArgs e)
-        {
-            e.Handled = true;
-            reports.Enqueue($"{e.Kind}: {e.Exception}");
-        }
-        var limit = new Item(2);
-        var items = new Item[] { new(8), new(7), new(6) };
-        var source = new ObservableRangeCollection<Item>([.. items, .. items]);
-        var root = Observer(mode, reported).ObserveReadOnlyList(source);
-        IDisposable? announced = null;
-        var isEnding = false;
-        var joins = Enumerable.Range(0, 2).Select(_ => MadeValuesHeldOutOfSight.Begun(() =>
-        {
-            while (!Volatile.Read(ref isEnding))
-                Interlocked.Exchange(ref announced, null)?.Dispose();
-        })).ToArray();
-        var random = new Random(17);
-        var end = Environment.TickCount64 + 3000;
-        while (Environment.TickCount64 < end)
-        {
-            var query = Over(kind, root, limit);
-            ((INotifyCollectionChanged)query).CollectionChanged += (_, _) => Interlocked.CompareExchange(ref announced, query, null);
-            switch (random.Next(4))
-            {
-                case 0:
-                    source.RemoveAt(source.Count - 1);
-                    break;
-                case 1:
-                    source[random.Next(source.Count)] = items[random.Next(items.Length)];
-                    break;
-                case 2:
-                    source.Reset([.. items, .. items]);
-                    break;
-                default:
-                    source.Insert(random.Next(source.Count + 1), items[random.Next(items.Length)]);
-                    break;
-            }
-            if (source.Count is < 4 or > 9)
-                source.Reset([.. items, .. items]);
-            query.Dispose();
-        }
-        Volatile.Write(ref isEnding, true);
-        foreach (var join in joins)
-            join();
-        announced?.Dispose();
-        root.Dispose();
-        Assert.AreEqual("", string.Join(Environment.NewLine, reports));
-        Assert.AreEqual("0,0,0,0", string.Join(",", items.Append(limit).Select(item => item.Handlers)), "handlers left");
     }
 }

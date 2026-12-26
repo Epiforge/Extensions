@@ -4,10 +4,10 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 /// Covers the caches through which a query shares one child among identical observations of it: that the second observation shares what the first made, that the child survives until its last observation is disposed, and that nothing of it stays cached afterward
 /// </summary>
 /// <remarks>
-/// Every operator a collection, dictionary or scalar query caches is observed here, because each keeps its own cache and each is released by its own path, and so is every operator which builds what it caches by, such as the reversal of a comparer. The concurrency test observes and disposes many kinds of child on one parent from many threads at once, and the retention test asks whether a long-lived observer keeps anything of a chain once every query in it has been disposed
+/// Every operator a collection, dictionary or scalar query caches is observed here, because each keeps its own cache and each is released by its own path, and so is every operator which builds what it caches by, such as the reversal of a comparer. The retention test asks whether a long-lived observer keeps anything of a chain once every query in it has been disposed
 /// </remarks>
 [TestClass]
-public class ChildQueryCaches
+public partial class ChildQueryCaches
 {
     static readonly Func<int, int> accumulate = accumulated => accumulated;
     static readonly Func<int, int, int> addElement = (accumulated, element) => accumulated + element;
@@ -187,32 +187,6 @@ public class ChildQueryCaches
     [TestMethod]
     public void CollectionWhere() =>
         ObserveCollection(source => source.ObserveWhere(n => n > 2));
-
-    [TestMethod]
-    public void ConcurrentObservationsOfOneParent()
-    {
-        var collectionObserver = CollectionObserverHelpers.Create();
-        using var second = collectionObserver.ObserveReadOnlyList(new ObservableRangeCollection<int>([6, 7]));
-        using var sourceQuery = collectionObserver.ObserveReadOnlyList(new ObservableRangeCollection<int>(Enumerable.Range(1, 5)));
-        Func<IDisposable>[] observations =
-        [
-            () => sourceQuery.ObserveAny(),
-            () => sourceQuery.ObserveConcat(second),
-            () => sourceQuery.ObserveCount(),
-            () => sourceQuery.ObserveFirst(),
-            () => sourceQuery.ObserveGroupBy(n => n % 2),
-            () => sourceQuery.ObserveOrderBy(n => n),
-            () => sourceQuery.ObserveSelect(n => n * 2),
-            () => sourceQuery.ObserveSelectMany(n => new[] { n, n }),
-            () => sourceQuery.ObserveSlice(1..3),
-            () => sourceQuery.ObserveWhere(n => n > 2)
-        ];
-        Parallel.For(0, 2000, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
-        {
-            using var observation = observations[i % observations.Length]();
-        });
-        Assert.AreEqual(0, sourceQuery.CachedObservableQueries);
-    }
 
     [TestMethod]
     public void DictionaryAggregate() =>

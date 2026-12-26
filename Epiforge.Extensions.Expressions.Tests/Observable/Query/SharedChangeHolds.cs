@@ -4,7 +4,7 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 /// A filter whose predicate compares a member of its element with a value it shares, given a change of that value, while other threads change its elements, its source and the value, and while handlers and getters change them on the same thread, whether it observes its elements itself or builds an observation of each
 /// </summary>
 [TestClass]
-public class SharedChangeHolds
+public partial class SharedChangeHolds
 {
     /// <summary>
     /// An element which announces every change, counts how many reads of its rank are under way at once, and can do something once as its rank is next read, having read the rank it will yield
@@ -565,44 +565,6 @@ public class SharedChangeHolds
         AssertHoldsWhatItsSourceDoes(source, query, shared);
     }
 
-    [TestMethod]
-    [DataRow(true, 20)]
-    [DataRow(false, 20)]
-    [DataRow(true, 70)]
-    [DataRow(false, 70)]
-    public void SharedFlipsOnOneThreadAndChangesOfPlacesOnAnotherLoseNothing(bool observesElementsDirectly, int count)
-    {
-        var shared = new ElementChangeClaims.Claimed(-4);
-        var elements = Enumerable.Range(0, count).Select(i => new Paced($"e{i}", i)).ToArray();
-        var source = new ObservableRangeCollection<Paced>(elements);
-        using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
-        using var query = sourceQuery.ObserveWhere(paced => paced.Rank > shared.Rank);
-        ElementObservation.AssertObserves(query, observesElementsDirectly);
-        var random = new Random(count);
-        using var start = new Barrier(2);
-        for (var round = 0; round < 1000; ++round)
-        {
-            var element = elements[random.Next(count)];
-            var rank = random.Next(2) == 0 ? -10 : count + 10;
-            var delay = random.NextDouble() * count;
-            var flipping = Task.Run(() =>
-            {
-                start.SignalAndWait(patience);
-                shared.Rank = shared.Rank < 0 ? count : -4;
-            });
-            var changing = Task.Run(() =>
-            {
-                start.SignalAndWait(patience);
-                var waited = System.Diagnostics.Stopwatch.StartNew();
-                while (waited.Elapsed.Ticks / 10.0 < delay)
-                    Thread.SpinWait(4);
-                element.Rank = rank;
-            });
-            Assert.IsTrue(Task.WaitAll([flipping, changing], patience), $"the threads of round {round} did not end");
-            AssertHoldsWhatItsSourceDoes(source, query, shared);
-        }
-    }
-
     static string Announcements(bool observesElementsDirectly, (string Label, int Rank)[] start, Func<ElementChangeClaims.Claimed, Expression<Func<Paced, bool>>> predicate, int from, int to, Action<ObservableRangeCollection<Paced>>? rearrange = null, Action<string, Dictionary<string, Paced>, ElementChangeClaims.Claimed>? onAnnounced = null, Action<Dictionary<string, Paced>, ElementChangeClaims.Claimed>? beforeChange = null, Action<ObservableRangeCollection<Paced>, Dictionary<string, Paced>, ElementChangeClaims.Claimed>? beforeChangeOfSource = null)
     {
         var shared = new ElementChangeClaims.Claimed(from);
@@ -767,42 +729,6 @@ public class SharedChangeHolds
             Assert.AreEqual(1, added.Reads - readsBefore, $"the element added as the shared value changed was not evaluated once for change {i} after");
         }
         AssertHoldsWhatItsSourceDoes(source, query, shared);
-    }
-
-    [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public void SharedChangesOnTwoThreadsAtOnceLoseNothing(bool observesElementsDirectly)
-    {
-        var shared = new ElementChangeClaims.Claimed(-4);
-        var elements = Enumerable.Range(0, 70).Select(i => new Paced($"e{i}", i)).ToArray();
-        var source = new ObservableRangeCollection<Paced>(elements);
-        using var sourceQuery = ElementObservation.Observer(observesElementsDirectly).ObserveReadOnlyList(source);
-        using var query = sourceQuery.ObserveWhere(paced => paced.Rank > shared.Rank);
-        ElementObservation.AssertObserves(query, observesElementsDirectly);
-        var random = new Random(70);
-        using var start = new Barrier(2);
-        for (var round = 0; round < 500; ++round)
-        {
-            var first = random.Next(-10, 80);
-            var second = random.Next(-10, 80);
-            var delay = random.NextDouble() * 40;
-            var one = Task.Run(() =>
-            {
-                start.SignalAndWait(patience);
-                shared.Rank = first;
-            });
-            var other = Task.Run(() =>
-            {
-                start.SignalAndWait(patience);
-                var waited = System.Diagnostics.Stopwatch.StartNew();
-                while (waited.Elapsed.Ticks / 10.0 < delay)
-                    Thread.SpinWait(4);
-                shared.Rank = second;
-            });
-            Assert.IsTrue(Task.WaitAll([one, other], patience), $"the threads of round {round} did not end");
-            AssertHoldsWhatItsSourceDoes(source, query, shared);
-        }
     }
 
     static void AssertAnnouncedAlike(Func<bool, string> announcements) =>

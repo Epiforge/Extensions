@@ -9,6 +9,16 @@
         <Nullable>enable</Nullable>
         <OutputType>Exe</OutputType>
         <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework Condition="'$(SoakFramework)' != ''">$(SoakFramework)</TargetFramework>
+    </PropertyGroup>
+
+    <PropertyGroup>
+        <DefineConstants Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net7.0'))">$(DefineConstants);IS_NET_7_0_OR_GREATER</DefineConstants>
+        <DefineConstants Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">$(DefineConstants);IS_NET_8_0_OR_GREATER</DefineConstants>
+        <DefineConstants Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net9.0'))">$(DefineConstants);IS_NET_9_0_OR_GREATER</DefineConstants>
+        <DefineConstants Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net10.0'))">$(DefineConstants);IS_NET_10_0_OR_GREATER</DefineConstants>
+        <CheckEolTargetFramework>false</CheckEolTargetFramework>
+        <SuppressTfmSupportBuildWarnings>true</SuppressTfmSupportBuildWarnings>
     </PropertyGroup>
 
     <PropertyGroup Condition="'$(ReleasedExpressions)' != ''">
@@ -16,19 +26,28 @@
     </PropertyGroup>
 
     <ItemGroup Condition="'$(ReleasedExpressions)' == ''">
-        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracle.cs" Link="Oracle\QueryOracle.cs" />
-        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracleChains.cs" Link="Oracle\QueryOracleChains.cs" />
-        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracleDriver.cs" Link="Oracle\QueryOracleDriver.cs" />
-        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracleEnds.cs" Link="Oracle\QueryOracleEnds.cs" />
-        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracleGenerator.cs" Link="Oracle\QueryOracleGenerator.cs" />
-        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracleModel.cs" Link="Oracle\QueryOracleModel.cs" />
-        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracleSoak.cs" Link="Oracle\QueryOracleSoak.cs" />
-        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Observable\Query\QueryOracleVocabulary.cs" Link="Oracle\QueryOracleVocabulary.cs" />
+        <Compile Include="..\Epiforge.Extensions.Blazor.Tests\**\*.cs" Exclude="..\Epiforge.Extensions.Blazor.Tests\bin\**;..\Epiforge.Extensions.Blazor.Tests\obj\**;..\Epiforge.Extensions.Blazor.Tests\Usings.cs" LinkBase="Tests\Blazor" />
+        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\**\*.cs" Exclude="..\Epiforge.Extensions.Expressions.Tests\bin\**;..\Epiforge.Extensions.Expressions.Tests\obj\**;..\Epiforge.Extensions.Expressions.Tests\Usings.cs" LinkBase="Tests\Expressions" />
+        <PackageReference Include="MSTest.TestFramework" Version="3.10.0" />
+        <PackageReference Include="NSubstitute" Version="5.3.0" />
     </ItemGroup>
 
     <ItemGroup Condition="'$(ReleasedExpressions)' != ''">
         <Compile Remove="DirectPathSoak.cs" />
         <Compile Remove="KeyedViewSoakReport.cs" />
+        <Compile Remove="SoakAttribute.cs" />
+        <Compile Remove="SoakContext.cs" />
+        <Compile Remove="SoakReport.cs" />
+        <Compile Remove="Soaks\**" />
+    </ItemGroup>
+
+    <ItemGroup Condition="!$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">
+        <Compile Remove="ConstructorInvocationBenchmarks.cs" />
+        <Compile Remove="EvaluationRouteBenchmarks.cs" />
+    </ItemGroup>
+
+    <ItemGroup Condition="!$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net9.0'))">
+        <Compile Remove="MonitorAcquisitionBenchmarks.cs" />
     </ItemGroup>
 
     <ItemGroup>
