@@ -121,7 +121,7 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
             case NotifyCollectionChangedAction.Move:
                 {
                     var movingCount = Math.Max(e.OldItems?.Count ?? 0, e.NewItems?.Count ?? 0);
-                    if (e.OldStartingIndex >= 0 && e.NewStartingIndex >= 0 && movingCount > 0 && arguments?.Count == 1 && arguments?[0].Evaluation.Result is int index && (index >= e.OldStartingIndex && index < e.OldStartingIndex + movingCount || index >= e.NewStartingIndex && index < e.NewStartingIndex + movingCount))
+                    if (e.OldStartingIndex >= 0 && e.NewStartingIndex >= 0 && movingCount > 0 && arguments?.Count == 1 && arguments?[0].Evaluation.Result is int index && index >= Math.Min(e.OldStartingIndex, e.NewStartingIndex) && index < Math.Max(e.OldStartingIndex, e.NewStartingIndex) + movingCount)
                         EvaluateOnce(true);
                 }
                 break;
