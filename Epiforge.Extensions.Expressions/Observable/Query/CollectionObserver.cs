@@ -40,7 +40,7 @@ public class CollectionObserver :
         TraceLogger;
 
     /// <summary>
-    /// Occurs when a query this observer made, or this observer, catches an exception rather than let it leave a change, or makes one to report a condition: a handler of the query's events which threw; the disposal of a value it let go of; an event accessor of an object it listens to; the synchronization context or callback a synchronizing query was given, which threw as the query delivered to it; a defect of the library; the query out of step with its source; or a chain of handlers' changes past the library's bound, each reported as its <see cref="ObserverFaultKind"/>; it is raised once for each exception, once the call into the library on which it arose has returned, and an exception no handler marks as handled is thrown on the thread pool
+    /// Occurs when a query this observer made, or this observer, catches an exception rather than let it leave a change, or makes one to report a condition: a handler of the query's events which threw; the disposal of a value it let go of; an event accessor of an object it listens to; the synchronization context or callback a synchronizing query was given, which threw as the query delivered to it; a defect of the library; the query out of step with its source; or a chain of handlers' changes past the library's bound, each reported as its <see cref="ObserverFaultKind"/>; it is raised once for each exception, while no lock of the library is held, though when and on which thread is not promised, and an exception no handler marks as handled is thrown on the thread pool
     /// </summary>
     public event EventHandler<CollectionObserverUnhandledExceptionEventArgs>? UnhandledException;
 

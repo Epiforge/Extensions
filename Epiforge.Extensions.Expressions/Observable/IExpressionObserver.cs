@@ -59,7 +59,7 @@ public interface IExpressionObserver
     bool MemberExpressionsListenToGeneratedTypesFieldValuesForDictionaryChanged { get; }
 
     /// <summary>
-    /// Gets whether a query which filters, projects or orders a collection observes its elements itself, without building an observation for each of them; the default is <c>false</c>. Only this library's own <see cref="ExpressionObserver"/> is acted on: a query whose observer is another implementation of this interface builds an observation for each element whatever this yields, and writes no warning
+    /// Gets whether a query which filters, projects or orders a collection observes its elements itself, without building an observation for each of them; the default is <c>false</c>. In this version, only this library's own <see cref="ExpressionObserver"/> is acted on: a query whose observer is another implementation of this interface builds an observation for each element whatever this yields, and writes no warning
     /// </summary>
     bool ObservesElementsDirectly { get; }
 

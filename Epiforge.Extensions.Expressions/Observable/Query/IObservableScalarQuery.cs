@@ -18,5 +18,6 @@ public interface IObservableScalarQuery<TResult> :
     /// <typeparam name="TTransform">The type returned by the transform function</typeparam>
     /// <param name="transform">The transform function</param>
     /// <returns>The transformation of the result of the query</returns>
+    /// <remarks>The function is applied again when the result of the query changes. A change of a property it reads isn't followed. To follow one, select it before you take the result: <c>people.ObserveSelect(p => p.Name).ObserveFirst()</c> rather than <c>people.ObserveFirst().ObserveTransform(p => p.Name)</c>. Dispose of both queries when you no longer need them</remarks>
     IObservableScalarQuery<TTransform> ObserveTransform<TTransform>(Expression<Func<TResult, TTransform>> transform);
 }

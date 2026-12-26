@@ -87,15 +87,15 @@ These are from the benchmarks in this repository, against Phork.Blazor.Reactivit
 
 | | This library | Phork.Blazor.Reactivity | `ComponentBase`, observing nothing | `ComponentBase`, building the trees |
 |---|---|---|---|---|
-| Re-rendering every cell, each observing what it observed last time | **603.1 μs**, **961.1 KB** | 191,914.2 μs, 21,853.2 KB | 175.8 μs, 0.1 KB | 549.3 μs, 1,039.2 KB |
-| Every row entering the table and leaving it again | **1,333.5 μs**, **2,661.8 KB** | 507,745.0 μs, 47,015.1 KB | 682.3 μs, 818.0 KB | 1,028.3 μs, 1,779.0 KB |
-| Every cell's value changing in one turn of the dispatcher, each change announcing two properties a cell observes | **897.4 μs**, **992.7 KB**, in 1 batch | 293,613.8 μs, 43,721.4 KB, in 2,000 batches | 184.4 μs, 31.4 KB, re-rendering the table once, in 1 batch | |
+| Re-rendering every cell, each observing what it observed last time | **602.4 μs**, **961.1 KB** | 179,647.6 μs, 21,775.3 KB | 173.1 μs, 0.1 KB | 505.9 μs, 961.1 KB |
+| Every row entering the table and leaving it again | **1,363.8 μs**, **2,661.8 KB** | 466,764.7 μs, 47,015.1 KB | 694.9 μs, 818.0 KB | 1,019.1 μs, 1,779.0 KB |
+| Every cell's value changing in one turn of the dispatcher, each change announcing two properties a cell observes | **990.0 μs**, **992.7 KB**, in 1 batch | 271,290.1 μs, 43,503.4 KB, in 2,000 batches | 203.0 μs, 31.4 KB, re-rendering the table once, in 1 batch | |
 
-**Re-rendering costs about what building the expression trees costs.** This library re-renders the table in 1.10x the time the cells take merely to build the trees they pass it, and allocates nothing beyond them; Phork takes 318x this library's time and 22.7x its allocation, because it compiles a lambda for every call to `Observed` on every render.
+**Most of what re-rendering costs is building the expression trees.** This library re-renders the table in 1.19x the time it takes to render it and merely build the trees the cells pass, and allocates nothing beyond them; Phork takes 298x this library's time and 22.7x its allocation, because it compiles a lambda for every call to `Observed` on every render.
 
-**Rows entering and leaving cost this library 883 KB per thousand cells above the trees**, which is what it remembers about three observations per cell and the subscriptions behind them, created and then released. Phork compiles delegates for every member of every chain in every new component, and takes 381x this library's time and 17.7x its allocation.
+**Rows entering and leaving cost this library 883 KB per thousand cells above the trees**, which is what it remembers about three observations per cell and the subscriptions behind them, created and then released. Phork compiles delegates for every member of every chain in every new component, and takes 342x this library's time and 17.7x its allocation.
 
-**When every value changes at once, this library renders each cell once, and all of them in one batch.** Phork renders a cell for each change announced, and outside an event handler each of those renders is a batch of its own: 2,000 batches for 1,000 cells, taking 327x this library's time. In a hybrid application or on Blazor Server a batch is a message to the web view or the browser, which this measurement, made with a renderer that sends nothing, does not price.
+**When every value changes at once, this library renders each cell once, and all of them in one batch.** Phork renders a cell for each change announced, and outside an event handler each of those renders is a batch of its own: 2,000 batches for 1,000 cells, taking about 276x this library's time. In a hybrid application or on Blazor Server a batch is a message to the web view or the browser, which this measurement, made with a renderer that sends nothing, does not price.
 
 # Coming From Phork.Blazor.Reactivity
 Replace the `Phork.Blazor` namespace with `Epiforge.Extensions.Blazor`.

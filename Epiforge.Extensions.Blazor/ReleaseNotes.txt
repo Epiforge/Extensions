@@ -1,0 +1,2 @@
+Reading a member of an empty nullable in what you pass to `Observed` now gives what C# gives: `HasValue` is false, and `Value` throws `InvalidOperationException`, where it threw `ArgumentException`. The same goes for `ObservedCollection` and `Binding`.
+A change made on another thread while a component handles an earlier one, or as it begins to observe the object, can no longer be left unrendered because a processor let one thread read before another could see what it wrote. This was found by reading the code.

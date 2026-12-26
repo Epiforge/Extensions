@@ -54,7 +54,7 @@ public interface ICollectionObserver
     /// <typeparam name="TKey">The type of keys in the dictionary</typeparam>
     /// <typeparam name="TValue">The type of values in the dictionary</typeparam>
     /// <param name="dictionary">The read-only dictionary to observe</param>
-    /// <exception cref="ArgumentException"><paramref name="dictionary"/> implements <see cref="ISortKeys{TKey}"/> and holds two keys which its comparer orders alike; where a change brings such keys later, or keys its comparer throws for, the query shows the exception as its <see cref="IObservableDictionaryQuery{TKey, TValue}.OperationFault"/> until they are gone, holding meanwhile what it held before; where its comparer throws as a query built over it takes a change of an element, both show the exception until the dictionary next changes</exception>
+    /// <exception cref="ArgumentException"><paramref name="dictionary"/> implements <see cref="ISortKeys{TKey}"/> and holds two keys which its comparer orders alike; where a change brings such keys later, or keys its comparer throws for, the query shows the exception as its <see cref="IObservableDictionaryQuery{TKey, TValue}.OperationFault"/> until they are gone, and what it holds meanwhile is not promised; where its comparer throws as a query built over it takes a change of an element, both show the exception until the dictionary next changes</exception>
     IObservableDictionaryQuery<TKey, TValue> ObserveReadOnlyDictionary<TKey, TValue>(IReadOnlyDictionary<TKey, TValue> dictionary)
         where TKey : notnull;
 }

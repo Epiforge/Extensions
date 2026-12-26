@@ -184,6 +184,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// Creates a collection that is kept consistent with this collection, translating batch collection change notifications into individual element change notifications
     /// </summary>
     /// <returns>A collection kept consistent with this collection which raises collection change notifications only for individual element changes</returns>
+    /// <remarks>It keeps a copy of the elements, and makes another as it is enumerated after a change</remarks>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveIndividualChanges();
 

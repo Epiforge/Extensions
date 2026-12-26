@@ -411,7 +411,7 @@ public class ExpressionObserver :
     readonly ImmutableHashSet<PropertyInfo> ignoredPropertyChangeNotifications;
 
     /// <summary>
-    /// Occurs when an observation this observer made catches an exception rather than let it leave a change: a handler of its events which threw, the disposal of a value it let go of, an event accessor of an object it listens to, or a defect of the library; it is raised once for each exception, once the call into the library on which it arose has returned and no lock of the library is held, naming the first observation handed out which the work was for, and an exception no handler marks as handled is thrown on the thread pool
+    /// Occurs when an observation this observer made catches an exception rather than let it leave a change: a handler of its events which threw, the disposal of a value it let go of, an event accessor of an object it listens to, or a defect of the library; it is raised once for each exception, while no lock of the library is held, though when and on which thread is not promised, naming the first observation handed out which the work was for, and an exception no handler marks as handled is thrown on the thread pool
     /// </summary>
     public event EventHandler<ExpressionObserverUnhandledExceptionEventArgs>? UnhandledException;
 

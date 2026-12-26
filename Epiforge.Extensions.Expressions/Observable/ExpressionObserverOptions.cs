@@ -69,7 +69,7 @@ public class ExpressionObserverOptions
     /// Gets/sets whether the expression observer will dispose of objects it has constructed when the objects are replaced or otherwise discarded; the default is <c>true</c>
     /// </summary>
     /// <remarks>
-    /// An object the observer is to dispose of, whether it constructed it or received it from a method or a property, is disposed of once no thread is changing, reading or handling a change of what this observer, or any other which reads what this one's observations and queries hold, observes. A handler which does not return therefore holds back what its own observer discards and what every observer that one reads discards, and so do threads which keep changing what any of them observe with no instant between at which none is, for as long as that goes on
+    /// An object the observer is to dispose of, whether it constructed it or received it from a method or a property, is disposed of once the observer has let go of it, and not while the thread which let go of it is in a handler of a change of a query or an observation. Disposal can come later, and other threads get no such protection
     /// </remarks>
     public bool DisposeConstructedObjects { get; set; } = true;
 
@@ -113,6 +113,7 @@ public class ExpressionObserverOptions
     /// <para>Which queries and expressions observe directly, how often and when an expression is evaluated, and the order of announcements within a change and between queries may change in any release</para>
     /// <para>Both ways hold the same results once changes stop, provided that everything the expression reads announces its changes, that nothing it reads throws, and that no handler changes a collection as that collection announces a change. They do not always announce alike. The readme describes the differences</para>
     /// <para>An element must raise <see cref="INotifyPropertyChanged.PropertyChanged"/> with itself as the sender, or with none, for a query which listens to it itself to hear the change. So must an element which is itself a collection or a dictionary raise <c>CollectionChanged</c> and <c>DictionaryChanged</c>. One which wraps another object should raise that object's events as its own</para>
+    /// <para>A change to an element which leaves what the query holds as it was takes longer with this on. In return, a plain query over many elements is quicker to build and lighter to hold. Leave it <c>false</c> where most changes leave the result as it was</para>
     /// <para>The default is <c>false</c>. From version 10, queries will always observe their elements directly, and this option will be removed</para>
     /// </remarks>
     public bool ObservesElementsDirectly { get; set; }
