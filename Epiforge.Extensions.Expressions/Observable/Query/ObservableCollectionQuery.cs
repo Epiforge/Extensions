@@ -1180,18 +1180,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     {
         ArgumentNullException.ThrowIfNull(selector);
         ArgumentNullException.ThrowIfNull(comparer);
-        var select = ObserveSelect(selector);
-        try
-        {
-            var comparison = ((ScopedObservableCollectionQuery<TResult>)select).query.ObserveComparison(soughtComparison, comparer);
-            comparison.Disposed += (_, _) => select.Dispose();
-            return comparison;
-        }
-        catch
-        {
-            select.Dispose();
-            throw;
-        }
+        return ObserveOver(ObserveSelect(selector), select => ((ScopedObservableCollectionQuery<TResult>)select).query.ObserveComparison(soughtComparison, comparer));
     }
 
     /// <summary>
@@ -1202,18 +1191,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     {
         ArgumentNullException.ThrowIfNull(keySelector);
         ArgumentNullException.ThrowIfNull(comparer);
-        var comparison = ObserveComparison(KeyPairings<TKey>.For(keySelector), soughtComparison, soughtComparison > 0 ? new ObservableCollectionKeyComparer<TElement, TKey>(comparer) : new ObservableCollectionLeastKeyComparer<TElement, TKey>(comparer));
-        try
-        {
-            var element = comparison.ObserveTransform(ObservableCollectionKeyComparer<TElement, TKey>.ElementOf);
-            element.Disposed += (_, _) => comparison.Dispose();
-            return element;
-        }
-        catch
-        {
-            comparison.Dispose();
-            throw;
-        }
+        return ObserveOver(ObserveComparison(KeyPairings<TKey>.For(keySelector), soughtComparison, soughtComparison > 0 ? new ObservableCollectionKeyComparer<TElement, TKey>(comparer) : new ObservableCollectionLeastKeyComparer<TElement, TKey>(comparer)), static comparison => comparison.ObserveTransform(ObservableCollectionKeyComparer<TElement, TKey>.ElementOf));
     }
 
     [return: DisposeWhenDiscarded]
@@ -1281,22 +1259,8 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     }
 
     [return: DisposeWhenDiscarded]
-    public IObservableScalarQuery<int> ObserveCount(Expression<Func<TElement, bool>> predicate)
-    {
-        ArgumentNullException.ThrowIfNull(predicate);
-        var where = ObserveWhere(predicate);
-        try
-        {
-            var count = where.ObserveCount();
-            count.Disposed += (_, _) => where.Dispose();
-            return count;
-        }
-        catch
-        {
-            where.Dispose();
-            throw;
-        }
-    }
+    public IObservableScalarQuery<int> ObserveCount(Expression<Func<TElement, bool>> predicate) =>
+        ObserveOver(ObserveWhere(predicate), static where => where.ObserveCount());
 
     [return: DisposeWhenDiscarded]
     public IObservableCollectionQuery<TElement> ObserveDistinct() =>
@@ -1381,44 +1345,16 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         ObserveIndex(0, false);
 
     [return: DisposeWhenDiscarded]
-    public IObservableScalarQuery<TElement> ObserveFirst(Expression<Func<TElement, bool>> predicate)
-    {
-        ArgumentNullException.ThrowIfNull(predicate);
-        var where = ObserveWhere(predicate);
-        try
-        {
-            var first = where.ObserveFirst();
-            first.Disposed += (_, _) => where.Dispose();
-            return first;
-        }
-        catch
-        {
-            where.Dispose();
-            throw;
-        }
-    }
+    public IObservableScalarQuery<TElement> ObserveFirst(Expression<Func<TElement, bool>> predicate) =>
+        ObserveOver(ObserveWhere(predicate), static where => where.ObserveFirst());
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TElement> ObserveFirstOrDefault() =>
         ObserveIndex(0, true);
 
     [return: DisposeWhenDiscarded]
-    public IObservableScalarQuery<TElement> ObserveFirstOrDefault(Expression<Func<TElement, bool>> predicate)
-    {
-        ArgumentNullException.ThrowIfNull(predicate);
-        var where = ObserveWhere(predicate);
-        try
-        {
-            var firstOrDefault = where.ObserveFirstOrDefault();
-            firstOrDefault.Disposed += (_, _) => where.Dispose();
-            return firstOrDefault;
-        }
-        catch
-        {
-            where.Dispose();
-            throw;
-        }
-    }
+    public IObservableScalarQuery<TElement> ObserveFirstOrDefault(Expression<Func<TElement, bool>> predicate) =>
+        ObserveOver(ObserveWhere(predicate), static where => where.ObserveFirstOrDefault());
 
     IObservableScalarQuery<TElement> ObserveIndex(Index? index, bool outOfRangeIsDefault)
     {
@@ -1530,44 +1466,16 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         ObserveIndex(^1, false);
 
     [return: DisposeWhenDiscarded]
-    public IObservableScalarQuery<TElement> ObserveLast(Expression<Func<TElement, bool>> predicate)
-    {
-        ArgumentNullException.ThrowIfNull(predicate);
-        var where = ObserveWhere(predicate);
-        try
-        {
-            var last = where.ObserveLast();
-            last.Disposed += (_, _) => where.Dispose();
-            return last;
-        }
-        catch
-        {
-            where.Dispose();
-            throw;
-        }
-    }
+    public IObservableScalarQuery<TElement> ObserveLast(Expression<Func<TElement, bool>> predicate) =>
+        ObserveOver(ObserveWhere(predicate), static where => where.ObserveLast());
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TElement> ObserveLastOrDefault() =>
         ObserveIndex(^1, true);
 
     [return: DisposeWhenDiscarded]
-    public IObservableScalarQuery<TElement> ObserveLastOrDefault(Expression<Func<TElement, bool>> predicate)
-    {
-        ArgumentNullException.ThrowIfNull(predicate);
-        var where = ObserveWhere(predicate);
-        try
-        {
-            var lastOrDefault = where.ObserveLastOrDefault();
-            lastOrDefault.Disposed += (_, _) => where.Dispose();
-            return lastOrDefault;
-        }
-        catch
-        {
-            where.Dispose();
-            throw;
-        }
-    }
+    public IObservableScalarQuery<TElement> ObserveLastOrDefault(Expression<Func<TElement, bool>> predicate) =>
+        ObserveOver(ObserveWhere(predicate), static where => where.ObserveLastOrDefault());
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TElement> ObserveMax() =>
@@ -1736,21 +1644,8 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         ObserveRank(element, (selector, isDescending));
 
     [return: DisposeWhenDiscarded]
-    public IObservableScalarQuery<(int Ahead, int Tied)> ObserveRank(TElement element, params (Expression<Func<TElement, IComparable>> selector, bool isDescending)[] selectorsAndDirections)
-    {
-        var orderBy = ObserveOrderBy(selectorsAndDirections);
-        try
-        {
-            var rank = ((ObservableCollectionOrderByQuery<TElement>)((ScopedObservableCollectionQuery<TElement>)orderBy).query).ObserveRank(element);
-            rank.Disposed += (_, _) => orderBy.Dispose();
-            return rank;
-        }
-        catch
-        {
-            orderBy.Dispose();
-            throw;
-        }
-    }
+    public IObservableScalarQuery<(int Ahead, int Tied)> ObserveRank(TElement element, params (Expression<Func<TElement, IComparable>> selector, bool isDescending)[] selectorsAndDirections) =>
+        ObserveOver(ObserveOrderBy(selectorsAndDirections), orderBy => ((ObservableCollectionOrderByQuery<TElement>)((ScopedObservableCollectionQuery<TElement>)orderBy).query).ObserveRank(element));
 
     [return: DisposeWhenDiscarded]
     public IObservableCollectionQuery<TResult> ObserveSelect<TResult>(Expression<Func<TElement, TResult>> selector)
@@ -1844,44 +1739,16 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         ObserveIndex(null, false);
 
     [return: DisposeWhenDiscarded]
-    public IObservableScalarQuery<TElement> ObserveSingle(Expression<Func<TElement, bool>> predicate)
-    {
-        ArgumentNullException.ThrowIfNull(predicate);
-        var where = ObserveWhere(predicate);
-        try
-        {
-            var single = where.ObserveSingle();
-            single.Disposed += (_, _) => where.Dispose();
-            return single;
-        }
-        catch
-        {
-            where.Dispose();
-            throw;
-        }
-    }
+    public IObservableScalarQuery<TElement> ObserveSingle(Expression<Func<TElement, bool>> predicate) =>
+        ObserveOver(ObserveWhere(predicate), static where => where.ObserveSingle());
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TElement> ObserveSingleOrDefault() =>
         ObserveIndex(null, true);
 
     [return: DisposeWhenDiscarded]
-    public IObservableScalarQuery<TElement> ObserveSingleOrDefault(Expression<Func<TElement, bool>> predicate)
-    {
-        ArgumentNullException.ThrowIfNull(predicate);
-        var where = ObserveWhere(predicate);
-        try
-        {
-            var singleOrDefault = where.ObserveSingleOrDefault();
-            singleOrDefault.Disposed += (_, _) => where.Dispose();
-            return singleOrDefault;
-        }
-        catch
-        {
-            where.Dispose();
-            throw;
-        }
-    }
+    public IObservableScalarQuery<TElement> ObserveSingleOrDefault(Expression<Func<TElement, bool>> predicate) =>
+        ObserveOver(ObserveWhere(predicate), static where => where.ObserveSingleOrDefault());
 
     [return: DisposeWhenDiscarded]
     public IObservableCollectionQuery<TElement> ObserveSkip(int count) =>
@@ -2359,204 +2226,144 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --aggregateQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (aggregateQuery.IsCached)
-                    childQueryCaches!.AggregateQueries!.Remove((aggregateQuery.SeedFactory, aggregateQuery.Func, aggregateQuery.ResultSelector));
-                return true;
-            }
+            if (!aggregateQuery.ReleaseObservation())
+                return false;
+            if (aggregateQuery.IsCached)
+                childQueryCaches!.AggregateQueries!.Remove((aggregateQuery.SeedFactory, aggregateQuery.Func, aggregateQuery.ResultSelector));
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionAllQuery<TElement> allQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --allQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (allQuery.IsCached)
-                    childQueryCaches!.AllQueries!.Remove(allQuery.Predicate);
-                return true;
-            }
+            if (!allQuery.ReleaseObservation())
+                return false;
+            if (allQuery.IsCached)
+                childQueryCaches!.AllQueries!.Remove(allQuery.Predicate);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionAnyQuery<TElement> anyQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --anyQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (anyQuery.IsCached)
-                    childQueryCaches!.AnyQueries!.Remove(anyQuery.Predicate);
-                return true;
-            }
+            if (!anyQuery.ReleaseObservation())
+                return false;
+            if (anyQuery.IsCached)
+                childQueryCaches!.AnyQueries!.Remove(anyQuery.Predicate);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionAppendQuery<TElement> appendQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --appendQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (appendQuery.IsCached)
-                    childQueryCaches!.AppendQueries!.RemoveKeptBy(appendQuery.Appended);
-                return true;
-            }
+            if (!appendQuery.ReleaseObservation())
+                return false;
+            if (appendQuery.IsCached)
+                childQueryCaches!.AppendQueries!.RemoveKeptBy(appendQuery.Appended);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed<TResult>(ObservableCollectionAverageQuery<TElement, TResult> averageQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --averageQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (averageQuery.IsCached)
-                    childQueryCaches!.AverageQueries!.Remove(averageQuery.Selector);
-                return true;
-            }
+            if (!averageQuery.ReleaseObservation())
+                return false;
+            if (averageQuery.IsCached)
+                childQueryCaches!.AverageQueries!.Remove(averageQuery.Selector);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionComparisonQuery<TElement> comparisonQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --comparisonQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (comparisonQuery.IsCached)
-                    childQueryCaches!.ComparisonQueries!.RemoveKeptBy((comparisonQuery.SoughtComparison, comparisonQuery.Comparer));
-                return true;
-            }
+            if (!comparisonQuery.ReleaseObservation())
+                return false;
+            if (comparisonQuery.IsCached)
+                childQueryCaches!.ComparisonQueries!.RemoveKeptBy((comparisonQuery.SoughtComparison, comparisonQuery.Comparer));
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionConcatQuery<TElement> concatQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --concatQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (concatQuery.IsCached)
-                    cachedConcatQueries!.Remove(concatQuery.Second);
-                return true;
-            }
+            if (!concatQuery.ReleaseObservation())
+                return false;
+            if (concatQuery.IsCached)
+                cachedConcatQueries!.Remove(concatQuery.Second);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed<TKey>(ObservableCollectionGroupByQuery<TKey, TElement> groupByQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --groupByQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (groupByQuery.IsCached)
-                    childQueryCaches!.GroupByQueries!.RemoveKeptBy((groupByQuery.KeySelector, groupByQuery.KeyEqualityComparer));
-                return true;
-            }
+            if (!groupByQuery.ReleaseObservation())
+                return false;
+            if (groupByQuery.IsCached)
+                childQueryCaches!.GroupByQueries!.RemoveKeptBy((groupByQuery.KeySelector, groupByQuery.KeyEqualityComparer));
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionCountQuery<TElement> countQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --countQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (countQuery.IsCached)
-                    childQueryCaches!.CountQuery = null;
-                return true;
-            }
+            if (!countQuery.ReleaseObservation())
+                return false;
+            if (countQuery.IsCached)
+                childQueryCaches!.CountQuery = null;
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionIndexForCountQuery<TElement> indexForCountQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --indexForCountQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (indexForCountQuery.IsCached)
-                    childQueryCaches!.IndexForCountQueries!.Remove(indexForCountQuery.IndexForCount);
-                return true;
-            }
+            if (!indexForCountQuery.ReleaseObservation())
+                return false;
+            if (indexForCountQuery.IsCached)
+                childQueryCaches!.IndexForCountQueries!.Remove(indexForCountQuery.IndexForCount);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionIndexQuery<TElement> indexQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --indexQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (indexQuery.IsCached)
-                    childQueryCaches!.IndexQueries!.Remove((indexQuery.Index, indexQuery.OutOfRangeIsDefault));
-                return true;
-            }
+            if (!indexQuery.ReleaseObservation())
+                return false;
+            if (indexQuery.IsCached)
+                childQueryCaches!.IndexQueries!.Remove((indexQuery.Index, indexQuery.OutOfRangeIsDefault));
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionIndividualChangesQuery<TElement> individualChangesQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --individualChangesQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (individualChangesQuery.IsCached)
-                    childQueryCaches!.IndividualChangeQuery = null;
-                return true;
-            }
+            if (!individualChangesQuery.ReleaseObservation())
+                return false;
+            if (individualChangesQuery.IsCached)
+                childQueryCaches!.IndividualChangeQuery = null;
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed<TKey>(ObservableCollectionLookupQuery<TKey, TElement> lookupQuery)
@@ -2564,187 +2371,132 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --lookupQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (lookupQuery.IsCached)
-                    childQueryCaches!.ToLookupQueries!.RemoveKeptBy((lookupQuery.KeySelector, lookupQuery.KeyEqualityComparer));
-                return true;
-            }
+            if (!lookupQuery.ReleaseObservation())
+                return false;
+            if (lookupQuery.IsCached)
+                childQueryCaches!.ToLookupQueries!.RemoveKeptBy((lookupQuery.KeySelector, lookupQuery.KeyEqualityComparer));
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed<TResult>(ObservableCollectionOfTypeQuery<TElement, TResult> ofTypeQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --ofTypeQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (ofTypeQuery.IsCached)
-                    childQueryCaches!.OfTypeQueries!.Remove(typeof(TResult));
-                return true;
-            }
+            if (!ofTypeQuery.ReleaseObservation())
+                return false;
+            if (ofTypeQuery.IsCached)
+                childQueryCaches!.OfTypeQueries!.Remove(typeof(TResult));
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionOrderByQuery<TElement> orderByQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --orderByQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (orderByQuery.IsCached)
-                    childQueryCaches!.OrderByQueries!.Remove(orderByQuery.SelectorsAndDirections);
-                return true;
-            }
+            if (!orderByQuery.ReleaseObservation())
+                return false;
+            if (orderByQuery.IsCached)
+                childQueryCaches!.OrderByQueries!.Remove(orderByQuery.SelectorsAndDirections);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionPrependQuery<TElement> prependQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --prependQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (prependQuery.IsCached)
-                    childQueryCaches!.PrependQueries!.RemoveKeptBy(prependQuery.Prepended);
-                return true;
-            }
+            if (!prependQuery.ReleaseObservation())
+                return false;
+            if (prependQuery.IsCached)
+                childQueryCaches!.PrependQueries!.RemoveKeptBy(prependQuery.Prepended);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionDistinctQuery<TElement> distinctQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --distinctQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (distinctQuery.IsCached)
-                    childQueryCaches!.DistinctQueries!.RemoveKeptBy(distinctQuery.Comparer);
-                return true;
-            }
+            if (!distinctQuery.ReleaseObservation())
+                return false;
+            if (distinctQuery.IsCached)
+                childQueryCaches!.DistinctQueries!.RemoveKeptBy(distinctQuery.Comparer);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed<TResult>(ObservableCollectionCastQuery<TElement, TResult> castQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --castQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (castQuery.IsCached)
-                    childQueryCaches!.CastQueries!.Remove(typeof(TResult));
-                return true;
-            }
+            if (!castQuery.ReleaseObservation())
+                return false;
+            if (castQuery.IsCached)
+                childQueryCaches!.CastQueries!.Remove(typeof(TResult));
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed<TResult>(ObservableCollectionElementSelectQuery<TElement, TResult> selectQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --selectQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (selectQuery.IsCached)
-                    cachedSelectQueries!.Remove(selectQuery.Selector);
-                return true;
-            }
+            if (!selectQuery.ReleaseObservation())
+                return false;
+            if (selectQuery.IsCached)
+                cachedSelectQueries!.Remove(selectQuery.Selector);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed<TResult>(ObservableCollectionSelectQuery<TElement, TResult> selectQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --selectQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (selectQuery.IsCached)
-                    cachedSelectQueries!.Remove(selectQuery.Selector);
-                return true;
-            }
+            if (!selectQuery.ReleaseObservation())
+                return false;
+            if (selectQuery.IsCached)
+                cachedSelectQueries!.Remove(selectQuery.Selector);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed<TResult>(ObservableCollectionSelectManyQuery<TElement, TResult> selectManyQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --selectManyQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (selectManyQuery.IsCached)
-                    cachedSelectManyQueries!.Remove(selectManyQuery.Selector);
-                return true;
-            }
+            if (!selectManyQuery.ReleaseObservation())
+                return false;
+            if (selectManyQuery.IsCached)
+                cachedSelectManyQueries!.Remove(selectManyQuery.Selector);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionSliceQuery<TElement> sliceQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --sliceQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (sliceQuery.IsCached)
-                    childQueryCaches!.SliceQueries!.Remove(sliceQuery.Range);
-                return true;
-            }
+            if (!sliceQuery.ReleaseObservation())
+                return false;
+            if (sliceQuery.IsCached)
+                childQueryCaches!.SliceQueries!.Remove(sliceQuery.Range);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed<TResult>(ObservableCollectionSumQuery<TElement, TResult> sumQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --sumQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (sumQuery.IsCached)
-                    childQueryCaches!.SumQueries!.Remove(sumQuery.Selector);
-                return true;
-            }
+            if (!sumQuery.ReleaseObservation())
+                return false;
+            if (sumQuery.IsCached)
+                childQueryCaches!.SumQueries!.Remove(sumQuery.Selector);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed<TKey, TValue>(ObservableCollectionToDictionaryQuery<TElement, TKey, TValue> toDictionaryQuery)
@@ -2752,153 +2504,108 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --toDictionaryQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (toDictionaryQuery.IsCached)
-                    childQueryCaches!.ToDictionaryQueries!.RemoveKeptBy((toDictionaryQuery.KeySelector, toDictionaryQuery.ValueSelector, toDictionaryQuery.EqualityComparer));
-                return true;
-            }
+            if (!toDictionaryQuery.ReleaseObservation())
+                return false;
+            if (toDictionaryQuery.IsCached)
+                childQueryCaches!.ToDictionaryQueries!.RemoveKeptBy((toDictionaryQuery.KeySelector, toDictionaryQuery.ValueSelector, toDictionaryQuery.EqualityComparer));
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionUsingSynchronizationCallbackEventuallyQuery<TElement> usingSynchronizationCallbackEventuallyQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --usingSynchronizationCallbackEventuallyQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (usingSynchronizationCallbackEventuallyQuery.IsCached)
-                    childQueryCaches!.UsingSynchronizationCallbackEventuallyQueries!.Remove((usingSynchronizationCallbackEventuallyQuery.Context, usingSynchronizationCallbackEventuallyQuery.SynchronizationCallback));
-                return true;
-            }
+            if (!usingSynchronizationCallbackEventuallyQuery.ReleaseObservation())
+                return false;
+            if (usingSynchronizationCallbackEventuallyQuery.IsCached)
+                childQueryCaches!.UsingSynchronizationCallbackEventuallyQueries!.Remove((usingSynchronizationCallbackEventuallyQuery.Context, usingSynchronizationCallbackEventuallyQuery.SynchronizationCallback));
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionUsingSynchronizationCallbackQuery<TElement> usingSynchronizationCallbackQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --usingSynchronizationCallbackQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (usingSynchronizationCallbackQuery.IsCached)
-                    childQueryCaches!.UsingSynchronizationCallbackQueries!.Remove((usingSynchronizationCallbackQuery.Context, usingSynchronizationCallbackQuery.SynchronizationCallback));
-                return true;
-            }
+            if (!usingSynchronizationCallbackQuery.ReleaseObservation())
+                return false;
+            if (usingSynchronizationCallbackQuery.IsCached)
+                childQueryCaches!.UsingSynchronizationCallbackQueries!.Remove((usingSynchronizationCallbackQuery.Context, usingSynchronizationCallbackQuery.SynchronizationCallback));
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionUsingSynchronizationContextEventuallyQuery<TElement> usingSynchronizationContextEventuallyQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --usingSynchronizationContextEventuallyQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (usingSynchronizationContextEventuallyQuery.IsCached)
-                    childQueryCaches!.UsingSynchronizationContextEventuallyQueries!.Remove(usingSynchronizationContextEventuallyQuery.SynchronizationContext);
-                return true;
-            }
+            if (!usingSynchronizationContextEventuallyQuery.ReleaseObservation())
+                return false;
+            if (usingSynchronizationContextEventuallyQuery.IsCached)
+                childQueryCaches!.UsingSynchronizationContextEventuallyQueries!.Remove(usingSynchronizationContextEventuallyQuery.SynchronizationContext);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionUsingSynchronizationContextQuery<TElement> usingSynchronizationContextQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --usingSynchronizationContextQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (usingSynchronizationContextQuery.IsCached)
-                    childQueryCaches!.UsingSynchronizationContextQueries!.Remove(usingSynchronizationContextQuery.SynchronizationContext);
-                return true;
-            }
+            if (!usingSynchronizationContextQuery.ReleaseObservation())
+                return false;
+            if (usingSynchronizationContextQuery.IsCached)
+                childQueryCaches!.UsingSynchronizationContextQueries!.Remove(usingSynchronizationContextQuery.SynchronizationContext);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionUsingSyncRootEventuallyQuery<TElement> usingSyncRootEventuallyQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --usingSyncRootEventuallyQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (usingSyncRootEventuallyQuery.IsCached)
-                    childQueryCaches!.UsingSyncRootEventuallyQueries!.Remove(usingSyncRootEventuallyQuery.SyncRoot);
-                return true;
-            }
+            if (!usingSyncRootEventuallyQuery.ReleaseObservation())
+                return false;
+            if (usingSyncRootEventuallyQuery.IsCached)
+                childQueryCaches!.UsingSyncRootEventuallyQueries!.Remove(usingSyncRootEventuallyQuery.SyncRoot);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionUsingSyncRootQuery<TElement> usingSyncRootQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --usingSyncRootQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (usingSyncRootQuery.IsCached)
-                    childQueryCaches!.UsingSyncRootQueries!.Remove(usingSyncRootQuery.SyncRoot);
-                return true;
-            }
+            if (!usingSyncRootQuery.ReleaseObservation())
+                return false;
+            if (usingSyncRootQuery.IsCached)
+                childQueryCaches!.UsingSyncRootQueries!.Remove(usingSyncRootQuery.SyncRoot);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionElementWhereQuery<TElement> elementWhereQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --elementWhereQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (elementWhereQuery.IsCached)
-                    cachedElementWhereQueries!.Remove(elementWhereQuery.Predicate);
-                return true;
-            }
+            if (!elementWhereQuery.ReleaseObservation())
+                return false;
+            if (elementWhereQuery.IsCached)
+                cachedElementWhereQueries!.Remove(elementWhereQuery.Predicate);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionWhereQuery<TElement> whereQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --whereQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (whereQuery.IsCached)
-                    cachedWhereQueries!.Remove(whereQuery.Predicate);
-                return true;
-            }
+            if (!whereQuery.ReleaseObservation())
+                return false;
+            if (whereQuery.IsCached)
+                cachedWhereQueries!.Remove(whereQuery.Predicate);
+            return true;
         }
-        return false;
     }
 
     #endregion Query Disposal Methods

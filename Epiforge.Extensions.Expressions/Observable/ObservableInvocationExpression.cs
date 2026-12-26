@@ -64,13 +64,8 @@ sealed class ObservableInvocationExpression(ExpressionObserver observer, Invocat
     MethodCallExpression InvocationOfNoDelegate(Type delegateType) =>
         Expression.Call(Expression.Constant(null, delegateType), delegateType.GetMethod(nameof(Action.Invoke))!, InvocationExpression.Arguments);
 
-    protected override bool DisposeCore()
-    {
-        var removedFromCache = observer.ExpressionDisposed(this);
-        if (removedFromCache)
-            Retire();
-        return removedFromCache;
-    }
+    protected override bool DisposeCore() =>
+        RetiredWhere(observer.ExpressionDisposed(this));
 
     internal override void GatherRefused(RefusedRecords gathered)
     {

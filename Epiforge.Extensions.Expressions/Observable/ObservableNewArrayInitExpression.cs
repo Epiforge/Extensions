@@ -10,13 +10,8 @@ sealed class ObservableNewArrayInitExpression(ExpressionObserver observer, NewAr
 
     internal readonly NewArrayExpression NewArrayExpression = newArrayExpression;
 
-    protected override bool DisposeCore()
-    {
-        var removedFromCache = observer.ExpressionDisposed(this);
-        if (removedFromCache)
-            Retire();
-        return removedFromCache;
-    }
+    protected override bool DisposeCore() =>
+        RetiredWhere(observer.ExpressionDisposed(this));
 
     internal override void GatherRefused(RefusedRecords gathered)
     {

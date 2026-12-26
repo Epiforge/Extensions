@@ -16,13 +16,8 @@ sealed class ObservableConstantExpression(ExpressionObserver observer, ConstantE
     internal override bool CanChange =>
         valueNotifies;
 
-    protected override bool DisposeCore()
-    {
-        var removedFromCache = observer.ExpressionDisposed(this);
-        if (removedFromCache)
-            Retire();
-        return removedFromCache;
-    }
+    protected override bool DisposeCore() =>
+        RetiredWhere(observer.ExpressionDisposed(this));
 
     private protected override void TearDown()
     {

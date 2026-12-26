@@ -38,12 +38,7 @@ public static class DisposalExtensions
     {
         ArgumentNullException.ThrowIfNull(dependent);
         ArgumentNullException.ThrowIfNull(dependencies);
-#if IS_NET_8_0_OR_GREATER
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(disposalDelay, TimeSpan.Zero);
-#else
-        if (disposalDelay <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(disposalDelay), disposalDelay, $"{nameof(disposalDelay)} must be greater than zero");
-#endif
+        ThrowIfNotPositive(disposalDelay);
         dependent.Disposed += (_, e) => Task.Run(async () =>
         {
             await Task.Delay(disposalDelay).ConfigureAwait(false);
@@ -112,12 +107,7 @@ public static class DisposalExtensions
     {
         ArgumentNullException.ThrowIfNull(dependency);
         ArgumentNullException.ThrowIfNull(dependentFactory);
-#if IS_NET_8_0_OR_GREATER
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(disposalDelay, TimeSpan.Zero);
-#else
-        if (disposalDelay <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(disposalDelay), disposalDelay, $"{nameof(disposalDelay)} must be greater than zero");
-#endif
+        ThrowIfNotPositive(disposalDelay);
         var dependent = dependentFactory();
         dependent.Disposed += (_, e) => Task.Run(async () =>
         {
@@ -163,12 +153,7 @@ public static class DisposalExtensions
     {
         ArgumentNullException.ThrowIfNull(dependency);
         ArgumentNullException.ThrowIfNull(dependentFactory);
-#if IS_NET_8_0_OR_GREATER
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(disposalDelay, TimeSpan.Zero);
-#else
-        if (disposalDelay <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(disposalDelay), disposalDelay, $"{nameof(disposalDelay)} must be greater than zero");
-#endif
+        ThrowIfNotPositive(disposalDelay);
         var dependent = dependentFactory(dependency);
         dependent.Disposed += (_, e) => Task.Run(async () =>
         {
@@ -214,12 +199,7 @@ public static class DisposalExtensions
     {
         ArgumentNullException.ThrowIfNull(dependency);
         ArgumentNullException.ThrowIfNull(asyncDependentFactory);
-#if IS_NET_8_0_OR_GREATER
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(disposalDelay, TimeSpan.Zero);
-#else
-        if (disposalDelay <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(disposalDelay), disposalDelay, $"{nameof(disposalDelay)} must be greater than zero");
-#endif
+        ThrowIfNotPositive(disposalDelay);
         var dependent = await asyncDependentFactory().ConfigureAwait(false);
         dependent.Disposed += (_, e) => Task.Run(async () =>
         {
@@ -265,12 +245,7 @@ public static class DisposalExtensions
     {
         ArgumentNullException.ThrowIfNull(dependency);
         ArgumentNullException.ThrowIfNull(asyncDependentFactory);
-#if IS_NET_8_0_OR_GREATER
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(disposalDelay, TimeSpan.Zero);
-#else
-        if (disposalDelay <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(disposalDelay), disposalDelay, $"{nameof(disposalDelay)} must be greater than zero");
-#endif
+        ThrowIfNotPositive(disposalDelay);
         var dependent = await asyncDependentFactory(dependency).ConfigureAwait(false);
         dependent.Disposed += (_, e) => Task.Run(async () =>
         {
@@ -313,12 +288,7 @@ public static class DisposalExtensions
     {
         ArgumentNullException.ThrowIfNull(dependent);
         ArgumentNullException.ThrowIfNull(dependencies);
-#if IS_NET_8_0_OR_GREATER
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(disposalDelay, TimeSpan.Zero);
-#else
-        if (disposalDelay <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(disposalDelay), disposalDelay, $"{nameof(disposalDelay)} must be greater than zero");
-#endif
+        ThrowIfNotPositive(disposalDelay);
         dependent.Disposed += async (_, e) =>
         {
             await Task.Delay(disposalDelay).ConfigureAwait(false);
@@ -387,12 +357,7 @@ public static class DisposalExtensions
     {
         ArgumentNullException.ThrowIfNull(dependency);
         ArgumentNullException.ThrowIfNull(dependentFactory);
-#if IS_NET_8_0_OR_GREATER
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(disposalDelay, TimeSpan.Zero);
-#else
-        if (disposalDelay <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(disposalDelay), disposalDelay, $"{nameof(disposalDelay)} must be greater than zero");
-#endif
+        ThrowIfNotPositive(disposalDelay);
         var dependent = dependentFactory();
         dependent.Disposed += (_, e) => Task.Run(async () =>
         {
@@ -438,12 +403,7 @@ public static class DisposalExtensions
     {
         ArgumentNullException.ThrowIfNull(dependency);
         ArgumentNullException.ThrowIfNull(dependentFactory);
-#if IS_NET_8_0_OR_GREATER
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(disposalDelay, TimeSpan.Zero);
-#else
-        if (disposalDelay <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(disposalDelay), disposalDelay, $"{nameof(disposalDelay)} must be greater than zero");
-#endif
+        ThrowIfNotPositive(disposalDelay);
         var dependent = dependentFactory(dependency);
         dependent.Disposed += (_, e) => Task.Run(async () =>
         {
@@ -489,12 +449,7 @@ public static class DisposalExtensions
     {
         ArgumentNullException.ThrowIfNull(dependency);
         ArgumentNullException.ThrowIfNull(asyncDependentFactory);
-#if IS_NET_8_0_OR_GREATER
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(disposalDelay, TimeSpan.Zero);
-#else
-        if (disposalDelay <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(disposalDelay), disposalDelay, $"{nameof(disposalDelay)} must be greater than zero");
-#endif
+        ThrowIfNotPositive(disposalDelay);
         var dependent = await asyncDependentFactory().ConfigureAwait(false);
         dependent.Disposed += (_, e) => Task.Run(async () =>
         {
@@ -540,12 +495,7 @@ public static class DisposalExtensions
     {
         ArgumentNullException.ThrowIfNull(dependency);
         ArgumentNullException.ThrowIfNull(asyncDependentFactory);
-#if IS_NET_8_0_OR_GREATER
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(disposalDelay, TimeSpan.Zero);
-#else
-        if (disposalDelay <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(disposalDelay), disposalDelay, $"{nameof(disposalDelay)} must be greater than zero");
-#endif
+        ThrowIfNotPositive(disposalDelay);
         var dependent = await asyncDependentFactory(dependency).ConfigureAwait(false);
         dependent.Disposed += (_, e) => Task.Run(async () =>
         {
@@ -553,5 +503,15 @@ public static class DisposalExtensions
             dependency.Dispose();
         });
         return dependent;
+    }
+
+    static void ThrowIfNotPositive(TimeSpan disposalDelay)
+    {
+#if IS_NET_8_0_OR_GREATER
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(disposalDelay, TimeSpan.Zero);
+#else
+        if (disposalDelay <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(disposalDelay), disposalDelay, $"{nameof(disposalDelay)} must be greater than zero");
+#endif
     }
 }

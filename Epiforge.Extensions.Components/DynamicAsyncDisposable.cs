@@ -95,7 +95,7 @@ public abstract class DynamicAsyncDisposable :
         if (disposed)
         {
             GC.SuppressFinalize(this);
-            MarkDisposed(ref thrown);
+            MarkDisposed(ref isDisposed, ref thrown);
             try
             {
                 OnDisposed(e);
@@ -125,32 +125,6 @@ public abstract class DynamicAsyncDisposable :
     /// </summary>
     /// <returns>true if this object was disposed; false to override disposal</returns>
     protected abstract ValueTask<bool> DisposeAsyncCore();
-
-    /// <summary>
-    /// Marks this object disposed, going past what a handler of the property's changing or changed throws, so that the object is marked disposed whatever its handlers do; the first exception is kept in the place specified
-    /// </summary>
-    void MarkDisposed(ref ExceptionDispatchInfo? thrown)
-    {
-        Logger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Components_SetBackingFieldTriggered, "{PropertyName} property is changing from {OldValue} to {NewValue}", nameof(IsDisposed), false, true);
-        try
-        {
-            OnPropertyChanging(Disposable.IsDisposedPropertyChanging);
-        }
-        catch (Exception ex)
-        {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
-        }
-        Volatile.Write(ref isDisposed, true);
-        Interlocked.MemoryBarrier();
-        try
-        {
-            OnPropertyChanged(Disposable.IsDisposedPropertyChanged);
-        }
-        catch (Exception ex)
-        {
-            thrown ??= ExceptionDispatchInfo.Capture(ex);
-        }
-    }
 
     void OnDisposalOverridden(EventArgs e)
     {

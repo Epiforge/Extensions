@@ -31,13 +31,8 @@ sealed class ObservableTypeBinaryExpression(ExpressionObserver observer, TypeBin
 
     internal readonly TypeBinaryExpression TypeBinaryExpression = typeBinaryExpression;
 
-    protected override bool DisposeCore()
-    {
-        var removedFromCache = observer.ExpressionDisposed(this);
-        if (removedFromCache)
-            Retire();
-        return removedFromCache;
-    }
+    protected override bool DisposeCore() =>
+        RetiredWhere(observer.ExpressionDisposed(this));
 
     internal override void GatherRefused(RefusedRecords gathered)
     {

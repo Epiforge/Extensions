@@ -39,13 +39,8 @@ class ObservableBinaryExpression(ExpressionObserver observer, BinaryExpression b
 
     internal readonly BinaryExpression BinaryExpression = binaryExpression;
 
-    protected override bool DisposeCore()
-    {
-        var removedFromCache = observer.ExpressionDisposed(this);
-        if (removedFromCache)
-            Retire();
-        return removedFromCache;
-    }
+    protected override bool DisposeCore() =>
+        RetiredWhere(observer.ExpressionDisposed(this));
 
     internal override void GatherRefused(RefusedRecords gathered)
     {

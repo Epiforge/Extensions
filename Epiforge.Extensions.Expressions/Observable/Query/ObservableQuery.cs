@@ -1887,6 +1887,27 @@ abstract class ObservableQuery :
     }
 
     /// <summary>
+    /// Observes something of a query made for just that, which is disposed of with what is observed, or at once where observing it throws
+    /// </summary>
+    [return: DisposeWhenDiscarded]
+    private protected static TQuery ObserveOver<TBeneath, TQuery>(TBeneath beneath, Func<TBeneath, TQuery> observe)
+        where TBeneath : IObservableQuery
+        where TQuery : IObservableQuery
+    {
+        try
+        {
+            var query = observe(beneath);
+            query.Disposed += (_, _) => beneath.Dispose();
+            return query;
+        }
+        catch
+        {
+            beneath.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Releases a query a thread built only to find the same query built and cached by another meanwhile, yielding the handle to the cached query the thread took instead; where releasing the one built throws, the handle taken is let go of before the exception is thrown, so that no observation of the cached query is left held by a handle nobody was given
     /// </summary>
     internal static THandle ReleaseLosingBuild<THandle>(ObservableQuery losing, THandle handle)
@@ -1905,6 +1926,17 @@ abstract class ObservableQuery :
             throw;
         }
         return handle;
+    }
+
+    /// <summary>
+    /// Releases one observation of this query, under the lock of what keeps it, and yields whether it was the last
+    /// </summary>
+    internal bool ReleaseObservation()
+    {
+        var remaining = --Observations;
+        if (remaining < 0)
+            throw new InvalidOperationException("an observation was released more times than it was acquired");
+        return remaining == 0;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

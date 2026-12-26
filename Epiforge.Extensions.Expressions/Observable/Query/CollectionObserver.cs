@@ -369,85 +369,60 @@ public class CollectionObserver :
     {
         using (ObservedLock.Enter(cachedEnumerableObservableCollectionsAccess, this, LockKind.Cache))
         {
-            var remaining = --enumerableObservableCollection.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (enumerableObservableCollection.IsCached)
-                    cachedEnumerableObservableCollections.Remove(enumerableObservableCollection.Enumerable);
-                return true;
-            }
+            if (!enumerableObservableCollection.ReleaseObservation())
+                return false;
+            if (enumerableObservableCollection.IsCached)
+                cachedEnumerableObservableCollections.Remove(enumerableObservableCollection.Enumerable);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableCollectionQueryList listObservableCollection)
     {
         using (ObservedLock.Enter(cachedListObservableCollectionsAccess, this, LockKind.Cache))
         {
-            var remaining = --listObservableCollection.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (listObservableCollection.IsCached)
-                    cachedListObservableCollections.Remove(listObservableCollection.List);
-                return true;
-            }
+            if (!listObservableCollection.ReleaseObservation())
+                return false;
+            if (listObservableCollection.IsCached)
+                cachedListObservableCollections.Remove(listObservableCollection.List);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed<TElement>(ObservableCollectionQueryGenericEnumerable<TElement> enumerableObservableCollection)
     {
         using (ObservedLock.Enter(cachedGenericEnumerableObservableCollectionsAccess, this, LockKind.Cache))
         {
-            var remaining = --enumerableObservableCollection.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (enumerableObservableCollection.IsCached)
-                    cachedGenericEnumerableObservableCollections.Remove(enumerableObservableCollection.Enumerable);
-                return true;
-            }
+            if (!enumerableObservableCollection.ReleaseObservation())
+                return false;
+            if (enumerableObservableCollection.IsCached)
+                cachedGenericEnumerableObservableCollections.Remove(enumerableObservableCollection.Enumerable);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed<TElement>(ObservableCollectionQueryGenericList<TElement> listObservableCollection)
     {
         using (ObservedLock.Enter(cachedGenericListObservableCollectionsAccess, this, LockKind.Cache))
         {
-            var remaining = --listObservableCollection.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (listObservableCollection.IsCached)
-                    cachedGenericListObservableCollections.Remove(listObservableCollection.List);
-                return true;
-            }
+            if (!listObservableCollection.ReleaseObservation())
+                return false;
+            if (listObservableCollection.IsCached)
+                cachedGenericListObservableCollections.Remove(listObservableCollection.List);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed<TElement>(ObservableCollectionQueryReadOnlyList<TElement> readOnlyListObservableCollection)
     {
         using (ObservedLock.Enter(cachedReadOnlyListObservableCollectionsAccess, this, LockKind.Cache))
         {
-            var remaining = --readOnlyListObservableCollection.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (readOnlyListObservableCollection.IsCached)
-                    cachedReadOnlyListObservableCollections.Remove(readOnlyListObservableCollection.ReadOnlyList);
-                return true;
-            }
+            if (!readOnlyListObservableCollection.ReleaseObservation())
+                return false;
+            if (readOnlyListObservableCollection.IsCached)
+                cachedReadOnlyListObservableCollections.Remove(readOnlyListObservableCollection.ReadOnlyList);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed<TKey, TValue>(ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue> readOnlyDictionaryObservableDictionary)
@@ -455,17 +430,12 @@ public class CollectionObserver :
     {
         using (ObservedLock.Enter(cachedReadOnlyDictionaryObservableDictionariesAccess, this, LockKind.Cache))
         {
-            var remaining = --readOnlyDictionaryObservableDictionary.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (readOnlyDictionaryObservableDictionary.IsCached)
-                    cachedReadOnlyDictionaryObservableDictionaries.Remove(readOnlyDictionaryObservableDictionary.ReadOnlyDictionary);
-                return true;
-            }
+            if (!readOnlyDictionaryObservableDictionary.ReleaseObservation())
+                return false;
+            if (readOnlyDictionaryObservableDictionary.IsCached)
+                cachedReadOnlyDictionaryObservableDictionaries.Remove(readOnlyDictionaryObservableDictionary.ReadOnlyDictionary);
+            return true;
         }
-        return false;
     }
 
     /// <summary>

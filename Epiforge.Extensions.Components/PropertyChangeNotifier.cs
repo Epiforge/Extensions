@@ -40,6 +40,32 @@ public abstract class PropertyChangeNotifier :
     }
 
     /// <summary>
+    /// Marks this object disposed, going past what a handler of the property's changing or changed throws, so that the object is marked disposed whatever its handlers do; the first exception is kept in the place specified
+    /// </summary>
+    private protected void MarkDisposed(ref bool isDisposed, ref ExceptionDispatchInfo? thrown)
+    {
+        Logger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Components_SetBackingFieldTriggered, "{PropertyName} property is changing from {OldValue} to {NewValue}", nameof(Disposable.IsDisposed), false, true);
+        try
+        {
+            OnPropertyChanging(Disposable.IsDisposedPropertyChanging);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+        Volatile.Write(ref isDisposed, true);
+        Interlocked.MemoryBarrier();
+        try
+        {
+            OnPropertyChanged(Disposable.IsDisposedPropertyChanged);
+        }
+        catch (Exception ex)
+        {
+            thrown ??= ExceptionDispatchInfo.Capture(ex);
+        }
+    }
+
+    /// <summary>
     /// Raises the <see cref="PropertyChanged"/> event
     /// </summary>
 	/// <param name="e">The arguments of the event</param>

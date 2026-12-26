@@ -1065,17 +1065,12 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     {
         using (ObservedLock.Enter(access, this, LockKind.Access))
         {
-            var remaining = --rankQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (rankQuery.IsCached)
-                    cachedRankQueries!.RemoveKeptBy(rankQuery.Element);
-                return true;
-            }
+            if (!rankQuery.ReleaseObservation())
+                return false;
+            if (rankQuery.IsCached)
+                cachedRankQueries!.RemoveKeptBy(rankQuery.Element);
+            return true;
         }
-        return false;
     }
 
     /// <summary>

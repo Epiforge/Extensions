@@ -144,28 +144,7 @@ public static class ReflectionExtensions
     public static EventInfo[] GetImplementationEvents(this Type type, BindingFlags bindingAttr = BindingFlags.Public | BindingFlags.Instance | BindingFlags.FlattenHierarchy)
     {
         ArgumentNullException.ThrowIfNull(type);
-        if (type.IsInterface)
-        {
-            var eventInfos = new List<EventInfo>();
-            var considered = new HashSet<Type>();
-            var queue = new Queue<Type>();
-            considered.Add(type);
-            queue.Enqueue(type);
-            while (queue.Count > 0)
-            {
-                var subType = queue.Dequeue();
-                foreach (var subInterface in subType.GetInterfaces())
-                {
-                    if (considered.Contains(subInterface))
-                        continue;
-                    considered.Add(subInterface);
-                    queue.Enqueue(subInterface);
-                }
-                eventInfos.InsertRange(0, subType.GetEvents(bindingAttr).Where(x => !eventInfos.Contains(x)));
-            }
-            return [..eventInfos];
-        }
-        return type.GetEvents(bindingAttr);
+        return ImplementationMembers(type, considered => considered.GetEvents(bindingAttr));
     }
 
     /// <summary>
@@ -177,28 +156,7 @@ public static class ReflectionExtensions
     public static MethodInfo[] GetImplementationMethods(this Type type, BindingFlags bindingAttr = BindingFlags.Public | BindingFlags.Instance | BindingFlags.FlattenHierarchy)
     {
         ArgumentNullException.ThrowIfNull(type);
-        if (type.IsInterface)
-        {
-            var methodInfos = new List<MethodInfo>();
-            var considered = new HashSet<Type>();
-            var queue = new Queue<Type>();
-            considered.Add(type);
-            queue.Enqueue(type);
-            while (queue.Count > 0)
-            {
-                var subType = queue.Dequeue();
-                foreach (var subInterface in subType.GetInterfaces())
-                {
-                    if (considered.Contains(subInterface))
-                        continue;
-                    considered.Add(subInterface);
-                    queue.Enqueue(subInterface);
-                }
-                methodInfos.InsertRange(0, subType.GetMethods(bindingAttr).Where(x => !methodInfos.Contains(x)));
-            }
-            return [..methodInfos];
-        }
-        return type.GetMethods(bindingAttr);
+        return ImplementationMembers(type, considered => considered.GetMethods(bindingAttr));
     }
 
     /// <summary>
@@ -210,28 +168,30 @@ public static class ReflectionExtensions
     public static PropertyInfo[] GetImplementationProperties(this Type type, BindingFlags bindingAttr = BindingFlags.Public | BindingFlags.Instance | BindingFlags.FlattenHierarchy)
     {
         ArgumentNullException.ThrowIfNull(type);
-        if (type.IsInterface)
+        return ImplementationMembers(type, considered => considered.GetProperties(bindingAttr));
+    }
+
+    /// <summary>
+    /// Gets the members of a type by the method specified, which for an interface are those of every interface it inherits as well, each once and those inherited ahead of its own
+    /// </summary>
+    [RequiresUnreferencedCode("Reflects over the interfaces the type implements and their members, which trimming can remove")]
+    static TMember[] ImplementationMembers<TMember>(Type type, Func<Type, TMember[]> membersOf)
+    {
+        if (!type.IsInterface)
+            return membersOf(type);
+        var members = new List<TMember>();
+        var considered = new HashSet<Type> { type };
+        var queue = new Queue<Type>();
+        queue.Enqueue(type);
+        while (queue.Count > 0)
         {
-            var propertyInfos = new List<PropertyInfo>();
-            var considered = new HashSet<Type>();
-            var queue = new Queue<Type>();
-            considered.Add(type);
-            queue.Enqueue(type);
-            while (queue.Count > 0)
-            {
-                var subType = queue.Dequeue();
-                foreach (var subInterface in subType.GetInterfaces())
-                {
-                    if (considered.Contains(subInterface))
-                        continue;
-                    considered.Add(subInterface);
+            var subType = queue.Dequeue();
+            foreach (var subInterface in subType.GetInterfaces())
+                if (considered.Add(subInterface))
                     queue.Enqueue(subInterface);
-                }
-                propertyInfos.InsertRange(0, subType.GetProperties(bindingAttr).Where(x => !propertyInfos.Contains(x)));
-            }
-            return [..propertyInfos];
+            members.InsertRange(0, membersOf(subType).Where(member => !members.Contains(member)));
         }
-        return type.GetProperties(bindingAttr);
+        return [..members];
     }
 
     /// <summary>

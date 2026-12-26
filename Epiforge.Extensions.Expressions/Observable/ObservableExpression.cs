@@ -719,6 +719,16 @@ abstract class ObservableExpression :
     }
 
     /// <summary>
+    /// Retires this node where its last observation was released, and yields whether it was
+    /// </summary>
+    private protected bool RetiredWhere(bool isLastReleased)
+    {
+        if (isLastReleased)
+            Retire();
+        return isLastReleased;
+    }
+
+    /// <summary>
     /// Releases what the node attached to, observes and made, once and on whichever thread <see cref="Retire"/> leaves it to
     /// </summary>
     private protected abstract void TearDown();

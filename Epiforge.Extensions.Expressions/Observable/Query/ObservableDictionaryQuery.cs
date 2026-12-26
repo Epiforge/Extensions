@@ -984,21 +984,8 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         ObserveAverage(ValueLambdas.Selector);
 
     [return: DisposeWhenDiscarded]
-    public IObservableScalarQuery<TResult> ObserveAverage<TResult>(Expression<Func<TKey, TValue, TResult>> selector)
-    {
-        var toCollectionQuery = ObserveToCollection(selector);
-        try
-        {
-            var averageQuery = toCollectionQuery.ObserveAverage();
-            averageQuery.Disposed += (_, _) => toCollectionQuery.Dispose();
-            return averageQuery;
-        }
-        catch
-        {
-            toCollectionQuery.Dispose();
-            throw;
-        }
-    }
+    public IObservableScalarQuery<TResult> ObserveAverage<TResult>(Expression<Func<TKey, TValue, TResult>> selector) =>
+        ObserveOver(ObserveToCollection(selector), static toCollectionQuery => toCollectionQuery.ObserveAverage());
 
     [return: DisposeWhenDiscarded]
     public IObservableDictionaryQuery<TKey, TResult> ObserveCast<TResult>() =>
@@ -1096,18 +1083,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     public IObservableScalarQuery<int> ObserveCount(Expression<Func<TKey, TValue, bool>> predicate)
     {
         ArgumentNullException.ThrowIfNull(predicate);
-        var where = ObserveWhere(predicate);
-        try
-        {
-            var count = where.ObserveCount();
-            count.Disposed += (_, _) => where.Dispose();
-            return count;
-        }
-        catch
-        {
-            where.Dispose();
-            throw;
-        }
+        return ObserveOver(ObserveWhere(predicate), static where => where.ObserveCount());
     }
 
     [return: DisposeWhenDiscarded]
@@ -1123,21 +1099,8 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         ObserveKeyed(comparer, false, false);
 
     [return: DisposeWhenDiscarded]
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirst(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer)
-    {
-        var where = ObserveWhere(predicate);
-        try
-        {
-            var first = where.ObserveFirst(comparer);
-            first.Disposed += (_, _) => where.Dispose();
-            return first;
-        }
-        catch
-        {
-            where.Dispose();
-            throw;
-        }
-    }
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirst(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer) =>
+        ObserveOver(ObserveWhere(predicate), where => where.ObserveFirst(comparer));
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault() =>
@@ -1152,21 +1115,8 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         ObserveKeyed(comparer, true, false);
 
     [return: DisposeWhenDiscarded]
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer)
-    {
-        var where = ObserveWhere(predicate);
-        try
-        {
-            var firstOrDefault = where.ObserveFirstOrDefault(comparer);
-            firstOrDefault.Disposed += (_, _) => where.Dispose();
-            return firstOrDefault;
-        }
-        catch
-        {
-            where.Dispose();
-            throw;
-        }
-    }
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveFirstOrDefault(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer) =>
+        ObserveOver(ObserveWhere(predicate), where => where.ObserveFirstOrDefault(comparer));
 
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveKeyed(IComparer<TKey>? keyComparer, bool notFoundIsDefault, bool isLastOfTied)
@@ -1213,21 +1163,8 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         ObserveKeyed(ReversedComparers.For(comparer), false, true);
 
     [return: DisposeWhenDiscarded]
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLast(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer)
-    {
-        var where = ObserveWhere(predicate);
-        try
-        {
-            var last = where.ObserveLast(comparer);
-            last.Disposed += (_, _) => where.Dispose();
-            return last;
-        }
-        catch
-        {
-            where.Dispose();
-            throw;
-        }
-    }
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLast(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer) =>
+        ObserveOver(ObserveWhere(predicate), where => where.ObserveLast(comparer));
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault() =>
@@ -1242,21 +1179,8 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         ObserveKeyed(ReversedComparers.For(comparer), true, true);
 
     [return: DisposeWhenDiscarded]
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer)
-    {
-        var where = ObserveWhere(predicate);
-        try
-        {
-            var lastOrDefault = where.ObserveLastOrDefault(comparer);
-            lastOrDefault.Disposed += (_, _) => where.Dispose();
-            return lastOrDefault;
-        }
-        catch
-        {
-            where.Dispose();
-            throw;
-        }
-    }
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveLastOrDefault(Expression<Func<TKey, TValue, bool>> predicate, IComparer<TKey> comparer) =>
+        ObserveOver(ObserveWhere(predicate), where => where.ObserveLastOrDefault(comparer));
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TValue> ObserveMax() =>
@@ -1266,18 +1190,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     public IObservableScalarQuery<TResult> ObserveMax<TResult>(Expression<Func<TKey, TValue, TResult>> selector)
     {
         var comparer = DefaultComparison<TResult>.Comparer;
-        var toCollectionQuery = ObserveToCollection(selector);
-        try
-        {
-            var maxQuery = toCollectionQuery.ObserveMax(comparer);
-            maxQuery.Disposed += (_, _) => toCollectionQuery.Dispose();
-            return maxQuery;
-        }
-        catch
-        {
-            toCollectionQuery.Dispose();
-            throw;
-        }
+        return ObserveOver(ObserveToCollection(selector), toCollectionQuery => toCollectionQuery.ObserveMax(comparer));
     }
 
     [return: DisposeWhenDiscarded]
@@ -1288,18 +1201,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     public IObservableScalarQuery<TResult> ObserveMin<TResult>(Expression<Func<TKey, TValue, TResult>> selector)
     {
         var comparer = DefaultComparison<TResult>.Comparer;
-        var toCollectionQuery = ObserveToCollection(selector);
-        try
-        {
-            var minQuery = toCollectionQuery.ObserveMin(comparer);
-            minQuery.Disposed += (_, _) => toCollectionQuery.Dispose();
-            return minQuery;
-        }
-        catch
-        {
-            toCollectionQuery.Dispose();
-            throw;
-        }
+        return ObserveOver(ObserveToCollection(selector), toCollectionQuery => toCollectionQuery.ObserveMin(comparer));
     }
 
     [return: DisposeWhenDiscarded]
@@ -1354,63 +1256,24 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         ObserveKeyed(null, false, false);
 
     [return: DisposeWhenDiscarded]
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveSingle(Expression<Func<TKey, TValue, bool>> predicate)
-    {
-        var where = ObserveWhere(predicate);
-        try
-        {
-            var single = where.ObserveSingle();
-            single.Disposed += (_, _) => where.Dispose();
-            return single;
-        }
-        catch
-        {
-            where.Dispose();
-            throw;
-        }
-    }
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveSingle(Expression<Func<TKey, TValue, bool>> predicate) =>
+        ObserveOver(ObserveWhere(predicate), static where => where.ObserveSingle());
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveSingleOrDefault() =>
         ObserveKeyed(null, true, false);
 
     [return: DisposeWhenDiscarded]
-    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveSingleOrDefault(Expression<Func<TKey, TValue, bool>> predicate)
-    {
-        var where = ObserveWhere(predicate);
-        try
-        {
-            var singleOrDefault = where.ObserveSingleOrDefault();
-            singleOrDefault.Disposed += (_, _) => where.Dispose();
-            return singleOrDefault;
-        }
-        catch
-        {
-            where.Dispose();
-            throw;
-        }
-    }
+    public IObservableScalarQuery<KeyValuePair<TKey, TValue>> ObserveSingleOrDefault(Expression<Func<TKey, TValue, bool>> predicate) =>
+        ObserveOver(ObserveWhere(predicate), static where => where.ObserveSingleOrDefault());
 
     [return: DisposeWhenDiscarded]
     public IObservableScalarQuery<TValue> ObserveSum() =>
         ObserveSum(ValueLambdas.Selector);
 
     [return: DisposeWhenDiscarded]
-    public IObservableScalarQuery<TResult> ObserveSum<TResult>(Expression<Func<TKey, TValue, TResult>> selector)
-    {
-        var toCollectionQuery = ObserveToCollection(selector);
-        try
-        {
-            var sumQuery = toCollectionQuery.ObserveSum();
-            sumQuery.Disposed += (_, _) => toCollectionQuery.Dispose();
-            return sumQuery;
-        }
-        catch
-        {
-            toCollectionQuery.Dispose();
-            throw;
-        }
-    }
+    public IObservableScalarQuery<TResult> ObserveSum<TResult>(Expression<Func<TKey, TValue, TResult>> selector) =>
+        ObserveOver(ObserveToCollection(selector), static toCollectionQuery => toCollectionQuery.ObserveSum());
 
     [return: DisposeWhenDiscarded]
     public IObservableCollectionQuery<TValue> ObserveToCollection() =>
@@ -1600,119 +1463,84 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --aggregateQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (aggregateQuery.IsCached)
-                    cachedAggregateQueries!.Remove((aggregateQuery.SeedFactory, aggregateQuery.Func, aggregateQuery.ResultSelector));
-                return true;
-            }
+            if (!aggregateQuery.ReleaseObservation())
+                return false;
+            if (aggregateQuery.IsCached)
+                cachedAggregateQueries!.Remove((aggregateQuery.SeedFactory, aggregateQuery.Func, aggregateQuery.ResultSelector));
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableDictionaryAllQuery<TKey, TValue> query)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --query.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (query.IsCached)
-                    cachedAllQueries!.Remove(query.Predicate);
-                return true;
-            }
+            if (!query.ReleaseObservation())
+                return false;
+            if (query.IsCached)
+                cachedAllQueries!.Remove(query.Predicate);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableDictionaryAnyQuery<TKey, TValue> query)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --query.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (query.IsCached)
-                    cachedAnyQueries!.Remove(query.Predicate);
-                return true;
-            }
+            if (!query.ReleaseObservation())
+                return false;
+            if (query.IsCached)
+                cachedAnyQueries!.Remove(query.Predicate);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableDictionaryConcurrentQuery<TKey, TValue> query)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --query.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (query.IsCached)
-                    cachedConcurrentQuery = null;
-                return true;
-            }
+            if (!query.ReleaseObservation())
+                return false;
+            if (query.IsCached)
+                cachedConcurrentQuery = null;
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed<TResult>(ObservableDictionaryConversionQuery<TKey, TValue, TResult> query)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --query.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (query.IsCached)
-                    cachedConversionQueries!.Remove((typeof(TResult), query.IsFilter));
-                return true;
-            }
+            if (!query.ReleaseObservation())
+                return false;
+            if (query.IsCached)
+                cachedConversionQueries!.Remove((typeof(TResult), query.IsFilter));
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableDictionaryCountQuery<TKey, TValue> query)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --query.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (query.IsCached)
-                    cachedCountQuery = null;
-                return true;
-            }
+            if (!query.ReleaseObservation())
+                return false;
+            if (query.IsCached)
+                cachedCountQuery = null;
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableDictionaryKeyedQuery<TKey, TValue> query)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --query.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (query.IsCached)
-                    cachedKeyedQueries!.Remove((query.KeyComparer, query.NotFoundIsDefault));
-                return true;
-            }
+            if (!query.ReleaseObservation())
+                return false;
+            if (query.IsCached)
+                cachedKeyedQueries!.Remove((query.KeyComparer, query.NotFoundIsDefault));
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed<TResultKey, TResultValue>(ObservableDictionarySelectQuery<TResultKey, TResultValue, TKey, TValue> query)
@@ -1720,102 +1548,72 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --query.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (query.IsCached)
-                    cachedSelectQueries!.Remove((query.KeyValuePairSelector, query.EqualityComparer));
-                return true;
-            }
+            if (!query.ReleaseObservation())
+                return false;
+            if (query.IsCached)
+                cachedSelectQueries!.Remove((query.KeyValuePairSelector, query.EqualityComparer));
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed<TElement>(ObservableDictionaryToCollectionQuery<TElement, TKey, TValue> query)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --query.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (query.IsCached)
-                    cachedToCollectionQueries!.Remove(query.Selector);
-                return true;
-            }
+            if (!query.ReleaseObservation())
+                return false;
+            if (query.IsCached)
+                cachedToCollectionQueries!.Remove(query.Selector);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey, TValue> usingSynchronizationContextEventuallyQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --usingSynchronizationContextEventuallyQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (usingSynchronizationContextEventuallyQuery.IsCached)
-                    cachedUsingSynchronizationContextEventuallyQueries!.Remove(usingSynchronizationContextEventuallyQuery.SynchronizationContext);
-                return true;
-            }
+            if (!usingSynchronizationContextEventuallyQuery.ReleaseObservation())
+                return false;
+            if (usingSynchronizationContextEventuallyQuery.IsCached)
+                cachedUsingSynchronizationContextEventuallyQueries!.Remove(usingSynchronizationContextEventuallyQuery.SynchronizationContext);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableDictionaryUsingSynchronizationContextQuery<TKey, TValue> usingSynchronizationContextQuery)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --usingSynchronizationContextQuery.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (usingSynchronizationContextQuery.IsCached)
-                    cachedUsingSynchronizationContextQueries!.Remove(usingSynchronizationContextQuery.SynchronizationContext);
-                return true;
-            }
+            if (!usingSynchronizationContextQuery.ReleaseObservation())
+                return false;
+            if (usingSynchronizationContextQuery.IsCached)
+                cachedUsingSynchronizationContextQueries!.Remove(usingSynchronizationContextQuery.SynchronizationContext);
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableDictionaryValueForQuery<TKey, TValue> query)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --query.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (query.IsCached)
-                    cachedValueForQueries!.Remove((query.Key, query.NotFoundIsDefault));
-                return true;
-            }
+            if (!query.ReleaseObservation())
+                return false;
+            if (query.IsCached)
+                cachedValueForQueries!.Remove((query.Key, query.NotFoundIsDefault));
+            return true;
         }
-        return false;
     }
 
     internal bool QueryDisposed(ObservableDictionaryWhereQuery<TKey, TValue> query)
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --query.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (query.IsCached)
-                    cachedWhereQueries!.Remove(query.Predicate);
-                return true;
-            }
+            if (!query.ReleaseObservation())
+                return false;
+            if (query.IsCached)
+                cachedWhereQueries!.Remove(query.Predicate);
+            return true;
         }
-        return false;
     }
 
     #endregion Query Disposal Methods

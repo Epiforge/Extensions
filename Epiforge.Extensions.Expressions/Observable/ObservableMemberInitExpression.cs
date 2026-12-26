@@ -11,13 +11,8 @@ sealed class ObservableMemberInitExpression(ExpressionObserver observer, MemberI
 
     internal readonly MemberInitExpression MemberInitExpression = memberInitExpression;
 
-    protected override bool DisposeCore()
-    {
-        var removedFromCache = observer.ExpressionDisposed(this);
-        if (removedFromCache)
-            Retire();
-        return removedFromCache;
-    }
+    protected override bool DisposeCore() =>
+        RetiredWhere(observer.ExpressionDisposed(this));
 
     internal override void GatherRefused(RefusedRecords gathered)
     {

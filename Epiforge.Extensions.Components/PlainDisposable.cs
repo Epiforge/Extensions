@@ -47,6 +47,40 @@ public abstract class PlainDisposable :
     }
 
     /// <summary>
+    /// Ends a disposal by either method: announces that this object was disposed, or that its disposal was overridden, which may then be tried again, and throws the first exception anything threw along the way
+    /// </summary>
+    void Conclude(bool disposed, EventArgs e, ExceptionDispatchInfo? thrown)
+    {
+        if (disposed)
+        {
+            GC.SuppressFinalize(this);
+            IsDisposed = true;
+            Interlocked.MemoryBarrier();
+            try
+            {
+                EventHandlers.Raise(Volatile.Read(ref disposedHandlers), this, e);
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
+        }
+        else
+        {
+            Interlocked.Exchange(ref disposalClaim, 0);
+            try
+            {
+                DisposalOverridden?.Invoke(this, e);
+            }
+            catch (Exception ex)
+            {
+                thrown ??= ExceptionDispatchInfo.Capture(ex);
+            }
+        }
+        thrown?.Throw();
+    }
+
+    /// <summary>
     /// Performs application-defined tasks associated with freeing, releasing, or resetting unmanaged resources
     /// </summary>
     public void Dispose()
@@ -75,33 +109,7 @@ public abstract class PlainDisposable :
             thrown.Throw();
             throw;
         }
-        if (disposed)
-        {
-            GC.SuppressFinalize(this);
-            IsDisposed = true;
-            Interlocked.MemoryBarrier();
-            try
-            {
-                EventHandlers.Raise(Volatile.Read(ref disposedHandlers), this, e);
-            }
-            catch (Exception ex)
-            {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
-            }
-        }
-        else
-        {
-            Interlocked.Exchange(ref disposalClaim, 0);
-            try
-            {
-                DisposalOverridden?.Invoke(this, e);
-            }
-            catch (Exception ex)
-            {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
-            }
-        }
-        thrown?.Throw();
+        Conclude(disposed, e, thrown);
     }
 
     /// <summary>
@@ -139,33 +147,7 @@ public abstract class PlainDisposable :
             thrown.Throw();
             throw;
         }
-        if (disposed)
-        {
-            GC.SuppressFinalize(this);
-            IsDisposed = true;
-            Interlocked.MemoryBarrier();
-            try
-            {
-                EventHandlers.Raise(Volatile.Read(ref disposedHandlers), this, e);
-            }
-            catch (Exception ex)
-            {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
-            }
-        }
-        else
-        {
-            Interlocked.Exchange(ref disposalClaim, 0);
-            try
-            {
-                DisposalOverridden?.Invoke(this, e);
-            }
-            catch (Exception ex)
-            {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
-            }
-        }
-        thrown?.Throw();
+        Conclude(disposed, e, thrown);
     }
 
     /// <summary>

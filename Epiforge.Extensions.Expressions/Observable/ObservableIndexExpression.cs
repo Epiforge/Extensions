@@ -23,13 +23,8 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
 
     internal readonly IndexExpression IndexExpression = indexExpression;
 
-    protected override bool DisposeCore()
-    {
-        var removedFromCache = observer.ExpressionDisposed(this);
-        if (removedFromCache)
-            Retire();
-        return removedFromCache;
-    }
+    protected override bool DisposeCore() =>
+        RetiredWhere(observer.ExpressionDisposed(this));
 
     internal override void GatherRefused(RefusedRecords gathered)
     {

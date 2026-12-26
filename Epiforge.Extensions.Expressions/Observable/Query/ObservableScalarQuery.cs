@@ -118,16 +118,11 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
     {
         using (ObservedLock.Enter(ChildrenAccess, this, LockKind.Children))
         {
-            var remaining = --query.Observations;
-            if (remaining < 0)
-                throw new InvalidOperationException("an observation was released more times than it was acquired");
-            if (remaining == 0)
-            {
-                if (query.IsCached)
-                    cachedTransformQueries!.Remove(query.Transform);
-                return true;
-            }
+            if (!query.ReleaseObservation())
+                return false;
+            if (query.IsCached)
+                cachedTransformQueries!.Remove(query.Transform);
+            return true;
         }
-        return false;
     }
 }

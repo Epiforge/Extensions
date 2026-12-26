@@ -25,13 +25,8 @@ sealed class ObservableNewExpression(ExpressionObserver observer, NewExpression 
     internal object? Construct() =>
         constructorInvoker is { } invoker ? Invoke(invoker, null, arguments) : Activator.CreateInstance(NewExpression.Type, arguments is { } evaluatedArguments ? EvaluationResults(evaluatedArguments) : []);
 
-    protected override bool DisposeCore()
-    {
-        var removedFromCache = observer.ExpressionDisposed(this);
-        if (removedFromCache)
-            Retire();
-        return removedFromCache;
-    }
+    protected override bool DisposeCore() =>
+        RetiredWhere(observer.ExpressionDisposed(this));
 
     internal override void GatherRefused(RefusedRecords gathered)
     {
