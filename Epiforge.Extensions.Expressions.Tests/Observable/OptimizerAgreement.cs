@@ -14,7 +14,7 @@ public class OptimizerAgreement
         if (optimizing)
             Assert.AreNotEqual(lambda.ToString(), ExpressionOptimizer.tryVisit(lambda).ToString(), $"the optimizer left {lambda} alone, so this comparison cannot say anything");
         var graphLog = new SubscriptionLog();
-        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { Optimizer = optimizing ? ExpressionOptimizer.tryVisit : null, UseDirectSubscription = false });
+        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { Optimizer = optimizing ? ExpressionOptimizer.tryVisit : null, UseObservationAcceleration = false });
         var fastLog = new SubscriptionLog();
         var fastObserver = new ExpressionObserver(new ExpressionObserverOptions { Optimizer = optimizing ? ExpressionOptimizer.tryVisit : null });
         using (var graphExpression = graphObserver.Observe(lambda, build(graphLog)))

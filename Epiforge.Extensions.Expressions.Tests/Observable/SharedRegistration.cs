@@ -8,7 +8,7 @@ public class SharedRegistration
     {
         var graphLog = new SubscriptionLog();
         var graphSubject = new Recorded(graphLog);
-        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         var fastLog = new SubscriptionLog();
         var fastSubject = new Recorded(fastLog);
         var fastObserver = new ExpressionObserver();

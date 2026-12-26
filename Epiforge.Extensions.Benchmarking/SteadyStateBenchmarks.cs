@@ -136,7 +136,7 @@ public class SteadyStateBenchmarks
     public void Setup()
     {
         aDefault = new CollectionObserver(new ExpressionObserver());
-        graph = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false }));
+        graph = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false }));
         people = BenchmarkPersonWithPartner.CreateCollection(elementCount);
         var cached = new List<BenchmarkPersonWithCachedEventArguments>(elementCount);
         for (var i = 0; i < elementCount; ++i)

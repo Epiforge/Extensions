@@ -16,7 +16,7 @@ static class ConcurrencyStressReport
 
     static async Task<Reading> MeasureAsync(bool useDirectSubscription, bool throughCondition, int iterations)
     {
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription });
         var late = new ConcurrentBag<TimeSpan>();
         var stuck = 0;
         var faults = new ConcurrentDictionary<string, int>();

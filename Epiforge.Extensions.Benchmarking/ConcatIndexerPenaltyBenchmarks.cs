@@ -55,7 +55,7 @@ public class ConcatIndexerPenaltyBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        collectionObserver = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true }));
+        collectionObserver = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true }));
         var firstPeople = BenchmarkPerson.CreateCollection(elementCount);
         var secondPeople = BenchmarkPerson.CreateCollection(elementCount);
         var firstRanks = new ObservableRangeCollection<int>(Enumerable.Range(0, elementCount));

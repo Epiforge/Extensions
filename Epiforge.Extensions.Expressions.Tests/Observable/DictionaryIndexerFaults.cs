@@ -7,7 +7,7 @@ public class DictionaryIndexerFaults
     {
         var perfectNumbers = new ObservableDictionary<int, int>(Enumerable.Range(1, 10).ToDictionary(i => i, i => i * i));
         var messages = new List<string>();
-        var observer = ExpressionObserverHelpers.Create(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription });
+        var observer = ExpressionObserverHelpers.Create(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription });
         using (var expr = observer.Observe(p1 => p1[5], perfectNumbers))
         {
             void propertyChanged(object? sender, PropertyChangedEventArgs e)

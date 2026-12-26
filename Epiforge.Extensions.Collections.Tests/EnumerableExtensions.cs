@@ -36,14 +36,12 @@ public class EnumerableExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void FindIndexWithNullSource() =>
-        ((IEnumerable<int>)null!).FindIndex(i => i == 3);
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((IEnumerable<int>)null!).FindIndex(i => i == 3));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void FindIndexWithNullPredicate() =>
-        Enumerable.Range(1, 5).FindIndex(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => Enumerable.Range(1, 5).FindIndex(null!));
 
     [TestMethod]
     public void FindLastIndexWithArray()
@@ -78,14 +76,12 @@ public class EnumerableExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void FindLastIndexWithNullSource() =>
-        ((IEnumerable<int>)null!).FindLastIndex(i => i == 3);
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((IEnumerable<int>)null!).FindLastIndex(i => i == 3));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void FindLastIndexWithNullPredicate() =>
-        Enumerable.Range(1, 5).FindLastIndex(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => Enumerable.Range(1, 5).FindLastIndex(null!));
 
     [TestMethod]
     public void FindIndiciesWithArray()
@@ -118,14 +114,12 @@ public class EnumerableExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void FindIndiciesWithNullSource() =>
-        ((IEnumerable<int>)null!).FindIndicies(i => i % 2 == 0);
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((IEnumerable<int>)null!).FindIndicies(i => i % 2 == 0));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void FindIndiciesWithNullPredicate() =>
-        Enumerable.Range(1, 5).FindIndicies(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => Enumerable.Range(1, 5).FindIndicies(null!));
 
     [TestMethod]
     public void IndexOfWithArray()
@@ -152,9 +146,8 @@ public class EnumerableExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void IndexOfWithNullSource() =>
-        ((IEnumerable<int>)null!).IndexOf(3);
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((IEnumerable<int>)null!).IndexOf(3));
 
     [TestMethod]
     public void LastIndexOfWithArray()
@@ -173,9 +166,8 @@ public class EnumerableExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void LastIndexOfWithNullSource() =>
-        ((IEnumerable<int>)null!).LastIndexOf(3);
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((IEnumerable<int>)null!).LastIndexOf(3));
 
     [TestMethod]
     public void IndiciesOfWithArray()
@@ -205,7 +197,6 @@ public class EnumerableExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void IndiciesOfWithNullSource() =>
-        ((IEnumerable<int>)null!).IndiciesOf(3);
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((IEnumerable<int>)null!).IndiciesOf(3));
 }

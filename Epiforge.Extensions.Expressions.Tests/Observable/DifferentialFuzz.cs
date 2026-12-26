@@ -132,7 +132,7 @@ public class DifferentialFuzz
         {
             MemberExpressionsListenToGeneratedTypesFieldValuesForCollectionChanged = rng.Next(4) != 0,
             MemberExpressionsListenToGeneratedTypesFieldValuesForDictionaryChanged = rng.Next(4) != 0,
-            UseDirectSubscription = useDirectSubscription
+            UseObservationAcceleration = useDirectSubscription
         };
         if (rng.Next(5) == 0)
             options.AddIgnoredPropertyChangeNotification(rank);

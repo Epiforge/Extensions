@@ -60,14 +60,14 @@ public class DynamicSyncDisposable
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ObjectDisposedException))]
-    public void ThrowIfDisposed()
-    {
-        var logger = Substitute.For<ILogger<Derivation>>();
-        Derivation derivation;
-        using (derivation = new Derivation(logger))
+    public void ThrowIfDisposed() =>
+        Assert.ThrowsExactly<ObjectDisposedException>(() =>
         {
-        }
-        derivation.AddReference();
-    }
+            var logger = Substitute.For<ILogger<Derivation>>();
+            Derivation derivation;
+            using (derivation = new Derivation(logger))
+            {
+            }
+            derivation.AddReference();
+        });
 }

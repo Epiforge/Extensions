@@ -37,7 +37,7 @@ public class InvocationLetConstructionBenchmarks
     public void Setup()
     {
         aDefault = new ExpressionObserver();
-        graph = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        graph = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         durations = new BenchmarkDuration[observationCount];
         for (var i = 0; i < observationCount; ++i)
             durations[i] = new(TimeSpan.FromSeconds(i * 37 - 5000));

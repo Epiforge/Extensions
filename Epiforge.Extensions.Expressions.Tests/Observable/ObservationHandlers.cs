@@ -16,7 +16,7 @@ public class ObservationHandlers
     }
 
     static ExpressionObserver Create(bool useDirectSubscription) =>
-        new(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription });
+        new(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription });
 
     static THandler Removal<THandler>(THandler? kept, THandler[] singles, Random random)
         where THandler : Delegate

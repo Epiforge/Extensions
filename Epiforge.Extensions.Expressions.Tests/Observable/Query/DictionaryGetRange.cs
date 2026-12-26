@@ -4,13 +4,13 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 public class DictionaryGetRange
 {
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
-    public void NonRangeDictionarySource()
-    {
-        var collectionObserver = CollectionObserverHelpers.Create();
-        using var sourceQuery = collectionObserver.ObserveReadOnlyDictionary(new Dictionary<string, string> { { "key", "value" } });
-        sourceQuery.GetRange(new[] { "key" });
-    }
+    public void NonRangeDictionarySource() =>
+        Assert.ThrowsExactly<NotSupportedException>(() =>
+        {
+            var collectionObserver = CollectionObserverHelpers.Create();
+            using var sourceQuery = collectionObserver.ObserveReadOnlyDictionary(new Dictionary<string, string> { { "key", "value" } });
+            sourceQuery.GetRange(new[] { "key" });
+        });
 
     [TestMethod]
     public void RangeDictionarySource()

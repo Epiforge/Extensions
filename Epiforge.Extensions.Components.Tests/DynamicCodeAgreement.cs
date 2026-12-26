@@ -311,9 +311,9 @@ public class DynamicCodeAgreement
     {
         var subject = new Subject { Total = 10 };
         var type = typeof(Subject);
-        Assert.ThrowsException<ArgumentException>(() => type.GetMethod(nameof(Subject.One))!.GetFastInvoker().Invoke(subject));
-        Assert.ThrowsException<ArgumentException>(() => type.GetMethod(nameof(Subject.None))!.GetFastInvoker().Invoke(subject, 1));
-        Assert.ThrowsException<ArgumentException>(() => type.GetMethod(nameof(Subject.Three))!.GetFastInvoker().Invoke(subject, 1, 2));
+        Assert.ThrowsExactly<ArgumentException>(() => type.GetMethod(nameof(Subject.One))!.GetFastInvoker().Invoke(subject));
+        Assert.ThrowsExactly<ArgumentException>(() => type.GetMethod(nameof(Subject.None))!.GetFastInvoker().Invoke(subject, 1));
+        Assert.ThrowsExactly<ArgumentException>(() => type.GetMethod(nameof(Subject.Three))!.GetFastInvoker().Invoke(subject, 1, 2));
     }
 
     [TestMethod]
@@ -321,22 +321,22 @@ public class DynamicCodeAgreement
     {
         var subject = new Subject { Total = 1 };
         var divide = typeof(Subject).GetMethod(nameof(Subject.Divide))!;
-        Assert.ThrowsException<DivideByZeroException>(() => divide.FastInvoke(subject, 0));
-        Assert.ThrowsException<DivideByZeroException>(() => divide.GetFastInvoker().Invoke(subject, 0));
+        Assert.ThrowsExactly<DivideByZeroException>(() => divide.FastInvoke(subject, 0));
+        Assert.ThrowsExactly<DivideByZeroException>(() => divide.GetFastInvoker().Invoke(subject, 0));
     }
 
     static void InvokingThrows<TException>(MethodInfo method, object? instance, params object?[] arguments)
         where TException : Exception
     {
-        Assert.ThrowsException<TException>(() => method.FastInvoke(instance, arguments));
+        Assert.ThrowsExactly<TException>(() => method.FastInvoke(instance, arguments));
         var invoker = method.GetFastInvoker();
-        Assert.ThrowsException<TException>(() => invoker.Invoke(instance, arguments));
+        Assert.ThrowsExactly<TException>(() => invoker.Invoke(instance, arguments));
         if (arguments.Length == 0)
-            Assert.ThrowsException<TException>(() => invoker.Invoke(instance));
+            Assert.ThrowsExactly<TException>(() => invoker.Invoke(instance));
         else if (arguments.Length == 1)
-            Assert.ThrowsException<TException>(() => invoker.Invoke(instance, arguments[0]));
+            Assert.ThrowsExactly<TException>(() => invoker.Invoke(instance, arguments[0]));
         else if (arguments.Length == 2)
-            Assert.ThrowsException<TException>(() => invoker.Invoke(instance, arguments[0], arguments[1]));
+            Assert.ThrowsExactly<TException>(() => invoker.Invoke(instance, arguments[0], arguments[1]));
     }
 
     static object? InvokingReturns(MethodInfo method, object? instance, params object?[] arguments)
@@ -374,8 +374,8 @@ public class DynamicCodeAgreement
         InvokingThrows<InvalidCastException>(ReceiverMethod(nameof(Receiver.Text)), receiver, 1);
         InvokingThrows<InvalidCastException>(ReceiverMethod(nameof(Receiver.Text)), receiver, new object());
         var constructor = typeof(Receiver).GetConstructor([typeof(int)])!;
-        Assert.ThrowsException<InvalidCastException>(() => constructor.FastInvoke(1L));
-        Assert.ThrowsException<InvalidCastException>(() => constructor.GetFastInvoker().Invoke(null, (short)1));
+        Assert.ThrowsExactly<InvalidCastException>(() => constructor.FastInvoke(1L));
+        Assert.ThrowsExactly<InvalidCastException>(() => constructor.GetFastInvoker().Invoke(null, (short)1));
     }
 
     [TestMethod]
@@ -400,8 +400,8 @@ public class DynamicCodeAgreement
         InvokingThrows<NullReferenceException>(ReceiverMethod(nameof(Receiver.Int)), receiver, [null]);
         InvokingThrows<NullReferenceException>(ReceiverMethod(nameof(Receiver.Shade)), receiver, [null]);
         var constructor = typeof(Receiver).GetConstructor([typeof(int)])!;
-        Assert.ThrowsException<NullReferenceException>(() => constructor.FastInvoke([null]));
-        Assert.ThrowsException<NullReferenceException>(() => constructor.GetFastInvoker().Invoke(null, (object?)null));
+        Assert.ThrowsExactly<NullReferenceException>(() => constructor.FastInvoke([null]));
+        Assert.ThrowsExactly<NullReferenceException>(() => constructor.GetFastInvoker().Invoke(null, (object?)null));
     }
 
     [TestMethod]
@@ -422,15 +422,15 @@ public class DynamicCodeAgreement
     {
         var receiver = new Receiver();
         var three = ReceiverMethod(nameof(Receiver.Three));
-        Assert.ThrowsException<ArgumentException>(() => three.FastInvoke(receiver, 1, 2));
-        Assert.ThrowsException<ArgumentException>(() => three.FastInvoke(receiver, 1, 2, 3, 4));
-        Assert.ThrowsException<ArgumentException>(() => ReceiverMethod(nameof(Receiver.Int)).FastInvoke(receiver, 1, 2));
-        Assert.ThrowsException<ArgumentException>(() => ReceiverMethod(nameof(Receiver.Int)).FastInvoke(receiver, null!));
-        Assert.ThrowsException<ArgumentException>(() => ReceiverMethod(nameof(Receiver.Count)).FastInvoke(receiver, 1));
+        Assert.ThrowsExactly<ArgumentException>(() => three.FastInvoke(receiver, 1, 2));
+        Assert.ThrowsExactly<ArgumentException>(() => three.FastInvoke(receiver, 1, 2, 3, 4));
+        Assert.ThrowsExactly<ArgumentException>(() => ReceiverMethod(nameof(Receiver.Int)).FastInvoke(receiver, 1, 2));
+        Assert.ThrowsExactly<ArgumentException>(() => ReceiverMethod(nameof(Receiver.Int)).FastInvoke(receiver, null!));
+        Assert.ThrowsExactly<ArgumentException>(() => ReceiverMethod(nameof(Receiver.Count)).FastInvoke(receiver, 1));
         Assert.AreEqual(3, ReceiverMethod(nameof(Receiver.Count)).FastInvoke(receiver, null!));
         var constructor = typeof(Receiver).GetConstructor([typeof(int)])!;
-        Assert.ThrowsException<ArgumentException>(() => constructor.FastInvoke());
-        Assert.ThrowsException<ArgumentException>(() => constructor.FastInvoke(1, 2));
+        Assert.ThrowsExactly<ArgumentException>(() => constructor.FastInvoke());
+        Assert.ThrowsExactly<ArgumentException>(() => constructor.FastInvoke(1, 2));
     }
 
     [TestMethod]
@@ -445,19 +445,19 @@ public class DynamicCodeAgreement
         InvokingThrows<NotSupportedException>(typeof(Buffer).GetMethods().Single(method => method.Name == nameof(Buffer.MemoryCopy) && method.GetParameters()[2].ParameterType == typeof(long)), null, null, null, 0L, 0L);
         InvokingThrows<NotSupportedException>(typeof(NativeMemory).GetMethod(nameof(NativeMemory.Alloc), [typeof(nuint)])!, null, (nuint)1);
         InvokingThrows<InvalidOperationException>(ReceiverMethod(nameof(Receiver.Echo)), receiver, 1);
-        Assert.ThrowsException<InvalidOperationException>(() => typeof(List<>).GetConstructor(Type.EmptyTypes)!.FastInvoke());
-        Assert.ThrowsException<InvalidOperationException>(() => typeof(Incomplete).GetConstructor(Type.EmptyTypes)!.FastInvoke());
-        Assert.ThrowsException<InvalidOperationException>(() => typeof(Incomplete).GetConstructor(Type.EmptyTypes)!.GetFastInvoker().Invoke(null));
+        Assert.ThrowsExactly<InvalidOperationException>(() => typeof(List<>).GetConstructor(Type.EmptyTypes)!.FastInvoke());
+        Assert.ThrowsExactly<InvalidOperationException>(() => typeof(Incomplete).GetConstructor(Type.EmptyTypes)!.FastInvoke());
+        Assert.ThrowsExactly<InvalidOperationException>(() => typeof(Incomplete).GetConstructor(Type.EmptyTypes)!.GetFastInvoker().Invoke(null));
         Assert.AreEqual(1, InvokingReturns(ReceiverMethod(nameof(Receiver.Echo)).MakeGenericMethod(typeof(int)), receiver, 1));
     }
 
     [TestMethod]
     public void DefaultsOfTypesWhichCannotBeBoxedAreRefused()
     {
-        Assert.ThrowsException<ArgumentException>(() => typeof(void).FastDefault());
-        Assert.ThrowsException<ArgumentException>(() => typeof(Span<int>).FastDefault());
-        Assert.ThrowsException<ArgumentException>(() => typeof(TypedReference).FastDefault());
-        Assert.ThrowsException<ArgumentException>(() => typeof(KeyValuePair<,>).FastDefault());
+        Assert.ThrowsExactly<ArgumentException>(() => typeof(void).FastDefault());
+        Assert.ThrowsExactly<ArgumentException>(() => typeof(Span<int>).FastDefault());
+        Assert.ThrowsExactly<ArgumentException>(() => typeof(TypedReference).FastDefault());
+        Assert.ThrowsExactly<ArgumentException>(() => typeof(KeyValuePair<,>).FastDefault());
         Assert.IsNull(typeof(int).MakePointerType().FastDefault());
         Assert.IsNull(typeof(int).MakeByRefType().FastDefault());
         Assert.IsNull(typeof(List<>).FastDefault());
@@ -467,15 +467,15 @@ public class DynamicCodeAgreement
     public void AComparerRefusesAValueWhereACastWouldRefuseIt()
     {
         var integers = Components.FastComparer.Get(typeof(int));
-        Assert.ThrowsException<InvalidCastException>(() => integers.Compare(1, "2"));
-        Assert.ThrowsException<InvalidCastException>(() => integers.Compare("1", 2));
-        Assert.ThrowsException<InvalidCastException>(() => integers.Compare(1, 2L));
-        Assert.ThrowsException<InvalidCastException>(() => integers.Compare(1, (short)2));
-        Assert.ThrowsException<NullReferenceException>(() => integers.Compare(null, 2));
-        Assert.ThrowsException<NullReferenceException>(() => integers.Compare(1, null));
+        Assert.ThrowsExactly<InvalidCastException>(() => integers.Compare(1, "2"));
+        Assert.ThrowsExactly<InvalidCastException>(() => integers.Compare("1", 2));
+        Assert.ThrowsExactly<InvalidCastException>(() => integers.Compare(1, 2L));
+        Assert.ThrowsExactly<InvalidCastException>(() => integers.Compare(1, (short)2));
+        Assert.ThrowsExactly<NullReferenceException>(() => integers.Compare(null, 2));
+        Assert.ThrowsExactly<NullReferenceException>(() => integers.Compare(1, null));
         var texts = Components.FastComparer.Get(typeof(string));
-        Assert.ThrowsException<InvalidCastException>(() => texts.Compare("a", 1));
-        Assert.ThrowsException<InvalidCastException>(() => texts.Compare(1, "a"));
+        Assert.ThrowsExactly<InvalidCastException>(() => texts.Compare("a", 1));
+        Assert.ThrowsExactly<InvalidCastException>(() => texts.Compare(1, "a"));
         Assert.AreEqual(0, integers.Compare(1, Shade.Light));
         Assert.AreEqual(0, Components.FastComparer.Get(typeof(Shade)).Compare(Shade.Light, 1));
         Assert.IsTrue(Components.FastComparer.Get(typeof(Shade)).Compare(Shade.Dark, Tone.Low) > 0);
@@ -485,18 +485,18 @@ public class DynamicCodeAgreement
     public void AnEqualityComparerRefusesAValueWhereACastWouldRefuseIt()
     {
         var integers = Components.FastEqualityComparer.Get(typeof(int));
-        Assert.ThrowsException<InvalidCastException>(() => integers.Equals(1, 1L));
-        Assert.ThrowsException<InvalidCastException>(() => integers.Equals(1, "1"));
-        Assert.ThrowsException<InvalidCastException>(() => integers.Equals("1", 1));
-        Assert.ThrowsException<NullReferenceException>(() => integers.Equals(1, null));
-        Assert.ThrowsException<NullReferenceException>(() => integers.Equals(null, 1));
-        Assert.ThrowsException<InvalidCastException>(() => integers.GetHashCode("1"));
-        Assert.ThrowsException<InvalidCastException>(() => integers.GetHashCode(1L));
-        Assert.ThrowsException<NullReferenceException>(() => integers.GetHashCode(null!));
+        Assert.ThrowsExactly<InvalidCastException>(() => integers.Equals(1, 1L));
+        Assert.ThrowsExactly<InvalidCastException>(() => integers.Equals(1, "1"));
+        Assert.ThrowsExactly<InvalidCastException>(() => integers.Equals("1", 1));
+        Assert.ThrowsExactly<NullReferenceException>(() => integers.Equals(1, null));
+        Assert.ThrowsExactly<NullReferenceException>(() => integers.Equals(null, 1));
+        Assert.ThrowsExactly<InvalidCastException>(() => integers.GetHashCode("1"));
+        Assert.ThrowsExactly<InvalidCastException>(() => integers.GetHashCode(1L));
+        Assert.ThrowsExactly<NullReferenceException>(() => integers.GetHashCode(null!));
         var texts = Components.FastEqualityComparer.Get(typeof(string));
-        Assert.ThrowsException<InvalidCastException>(() => texts.Equals("a", 1));
-        Assert.ThrowsException<InvalidCastException>(() => texts.Equals(1, "a"));
-        Assert.ThrowsException<InvalidCastException>(() => texts.GetHashCode(1));
+        Assert.ThrowsExactly<InvalidCastException>(() => texts.Equals("a", 1));
+        Assert.ThrowsExactly<InvalidCastException>(() => texts.Equals(1, "a"));
+        Assert.ThrowsExactly<InvalidCastException>(() => texts.GetHashCode(1));
         Assert.IsTrue(integers.Equals(1, Shade.Light));
         Assert.AreEqual(0, texts.GetHashCode(null!));
         Assert.AreEqual(0, Components.FastEqualityComparer.Get(typeof(object)).GetHashCode(null!));
@@ -522,8 +522,8 @@ public class DynamicCodeAgreement
         var total = typeof(Subject).GetProperty(nameof(Subject.Total))!;
         total.FastSetValue(subject, null);
         Assert.AreEqual(0, subject.Total);
-        Assert.ThrowsException<ArgumentException>(() => total.FastSetValue(subject, 1L));
-        Assert.ThrowsException<TargetException>(() => total.FastGetValue(null));
-        Assert.ThrowsException<TargetException>(() => total.FastSetValue(null, 1));
+        Assert.ThrowsExactly<ArgumentException>(() => total.FastSetValue(subject, 1L));
+        Assert.ThrowsExactly<TargetException>(() => total.FastGetValue(null));
+        Assert.ThrowsExactly<TargetException>(() => total.FastSetValue(null, 1));
     }
 }

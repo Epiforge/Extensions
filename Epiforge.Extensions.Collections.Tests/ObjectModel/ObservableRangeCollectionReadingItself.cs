@@ -118,7 +118,7 @@ public class ObservableRangeCollectionReadingItself
         var collection = new ObservableRangeCollection<int>([1, 2, 3, 4]);
         var announced = 0;
         collection.CollectionChanged += (_, _) => ++announced;
-        Assert.ThrowsException<DivideByZeroException>(() => collection.Reset(new[] { 1, 0 }.Select(item => 1 / item)));
+        Assert.ThrowsExactly<DivideByZeroException>(() => collection.Reset(new[] { 1, 0 }.Select(item => 1 / item)));
         CollectionAssert.AreEqual(new[] { 1, 2, 3, 4 }, collection.ToArray());
         Assert.AreEqual(0, announced);
     }
@@ -233,7 +233,7 @@ public class ObservableRangeCollectionReadingItself
         var log = new List<string>();
         collection.CollectionChanged += (_, e) => log.Add($"{e.Action} {(e.NewItems ?? e.OldItems)![0]}");
         if (throws)
-            Assert.ThrowsException<DivideByZeroException>(() => operations[operation](collection, Telling(log, true)));
+            Assert.ThrowsExactly<DivideByZeroException>(() => operations[operation](collection, Telling(log, true)));
         else
             operations[operation](collection, Telling(log, false));
         Assert.AreEqual(expectedLog, string.Join(", ", log));

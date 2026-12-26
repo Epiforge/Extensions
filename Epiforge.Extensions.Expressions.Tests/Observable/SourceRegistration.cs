@@ -7,7 +7,7 @@
 public class SourceRegistration
 {
     static ExpressionObserver Create(bool useDirectSubscription) =>
-        new(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription });
+        new(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription });
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     static WeakReference ObserveAndLeave(ExpressionObserver observer, Recorded subject, List<IDisposable> remaining)

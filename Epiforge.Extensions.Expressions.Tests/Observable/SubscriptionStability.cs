@@ -60,7 +60,7 @@ public class SubscriptionStability
         var first = new Watched { Rank = 1 };
         var second = new Watched { Rank = 2 };
         var subject = new Watched { Next = first };
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         using (var expr = observer.Observe(watched => watched.Next!.Rank, subject))
         {
             Assert.AreEqual(1, subject.Handlers);

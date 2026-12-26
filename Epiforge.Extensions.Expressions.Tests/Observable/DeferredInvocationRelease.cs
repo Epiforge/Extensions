@@ -10,7 +10,7 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable;
 public class DeferredInvocationRelease
 {
     static ExpressionObserver Graph() =>
-        new(new ExpressionObserverOptions { UseDirectSubscription = false });
+        new(new ExpressionObserverOptions { UseObservationAcceleration = false });
 
     static InvocationExpression Negated(Expression argument)
     {

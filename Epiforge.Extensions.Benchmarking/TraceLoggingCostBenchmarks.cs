@@ -92,7 +92,7 @@ public class TraceLoggingCostBenchmarks
 
     void SetUp(bool useDirectSubscription, bool withLogger)
     {
-        var options = new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription };
+        var options = new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription };
         if (withLogger)
         {
             loggerFactory = LoggerFactory.Create(builder => builder.SetMinimumLevel(LogLevel.Information).AddProvider(new DiscardingLoggerProvider()));

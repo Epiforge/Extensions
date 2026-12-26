@@ -124,7 +124,9 @@ public class MembersOfEmptyNullables
     static readonly (string Name, Func<ExpressionObserverOptions> Create)[] ways =
     [
         ("default options", () => new()),
+#pragma warning disable CS0618 // Type or member is obsolete
         ("direct subscription off", () => new() { UseDirectSubscription = false }),
+#pragma warning restore CS0618 // Type or member is obsolete
         ("acceleration off", () => new() { UseObservationAcceleration = false }),
         ("elements observed directly", () => new() { ObservesElementsDirectly = true })
     ];
@@ -289,7 +291,7 @@ public class MembersOfEmptyNullables
     [TestMethod]
     public void AskingItsTypeStillFaults()
     {
-        using var observation = new ExpressionObserver(new() { UseDirectSubscription = false }).Observe(o => o.Number!.GetType(), new Order());
+        using var observation = new ExpressionObserver(new() { UseObservationAcceleration = false }).Observe(o => o.Number!.GetType(), new Order());
         Assert.IsInstanceOfType<NullReferenceException>(observation.Evaluation.Fault);
     }
 

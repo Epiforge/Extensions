@@ -86,7 +86,7 @@ static class ProbeTiming
     internal static void Run(List<string> lines)
     {
         var raised = new ProbePerson { Name = "Raised", Rank = 1 };
-        var raisingObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true });
+        var raisingObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true });
         var raising = Enumerable.Range(0, elementCount).Select(_ => raisingObserver.Observe(rankIsPositive, raised)).ToList();
         lines.Add(Measure("direct raise", () => raised.Rank ^= 2));
         foreach (var observation in raising)
@@ -96,7 +96,7 @@ static class ProbeTiming
         foreach (var direct in new[] { true, false })
         {
             var people = People();
-            var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = direct });
+            var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = direct });
             var observations = people.Select(person => observer.Observe(rankIsPositive, person)).ToList();
             lines.Add(Measure(direct ? "direct change" : "graph change", () => ChangeEveryRank(people)));
             foreach (var observation in observations)

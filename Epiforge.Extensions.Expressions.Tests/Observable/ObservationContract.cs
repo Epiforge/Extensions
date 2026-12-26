@@ -7,7 +7,7 @@
 public class ObservationContract
 {
     static ExpressionObserver Create(bool useDirectSubscription) =>
-        new(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription });
+        new(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription });
 
     [TestMethod]
     [DataRow(false)]

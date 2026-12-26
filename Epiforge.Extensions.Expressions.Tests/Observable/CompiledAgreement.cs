@@ -110,7 +110,7 @@ public class CompiledAgreement
             var operands = new Operands();
             var pairList = pairs.ToList();
             operands.Set(pairList[0].Left, pairList[0].Right);
-            var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription });
+            var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription });
             using var observation = observer.Observe(lambda, operands);
             foreach (var (left, right) in pairList)
             {

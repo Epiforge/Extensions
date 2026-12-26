@@ -10,7 +10,7 @@ public class ObservableConstantExpression
     {
         var collection = new ObservableCollection<string>();
         var notifications = 0;
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription });
         using (var expr = observer.Observe(c => c, collection))
         {
             void propertyChanged(object? sender, PropertyChangedEventArgs e) => ++notifications;

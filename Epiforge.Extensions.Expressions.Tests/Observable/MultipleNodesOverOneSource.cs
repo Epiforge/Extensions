@@ -30,7 +30,7 @@ public class MultipleNodesOverOneSource
     {
         var pair = new Pair();
         var announced = new List<int>();
-        var observer = ExpressionObserverHelpers.Create(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var observer = ExpressionObserverHelpers.Create(new ExpressionObserverOptions { UseObservationAcceleration = false });
         using (var expr = observer.Observe(p => p.Rank + p.Score, pair))
         {
             void propertyChanged(object? sender, PropertyChangedEventArgs e)

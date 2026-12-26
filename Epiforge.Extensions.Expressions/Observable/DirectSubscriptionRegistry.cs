@@ -616,7 +616,7 @@ sealed class DirectSubscriptionRegistry
                     {
                         var record = new DirectSubscriptionSource(source, registration, handler) { Hash = hash };
                         record.Attach(attachment);
-                        Hold(valueSources, hash, valued).Add(record);
+                        Hold(valueSources!, hash, valued).Add(record);
                     }
                 }
                 catch (Exception ex) when (ex is not ThreadAbortException && observation.ReportsHousekeeping(ex))
@@ -627,7 +627,7 @@ sealed class DirectSubscriptionRegistry
                     if (valued is null)
                         registrations.Add(key, record);
                     else
-                        Hold(valueSources, hash, valued).Add(record);
+                        Hold(valueSources!, hash, valued).Add(record);
                     ++refusedSources;
                 }
             }
@@ -698,7 +698,7 @@ sealed class DirectSubscriptionRegistry
             shared.Release();
             return;
         }
-        var source = attachment.Source;
+        var source = attachment.Source!;
         attachment.IsRemoved = true;
         attachment.Observation = null;
         var registration = RegistrationOf(attachment.Kind);

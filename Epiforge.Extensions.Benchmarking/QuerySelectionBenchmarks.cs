@@ -113,7 +113,7 @@ public class QuerySelectionBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        collectionObserver = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true }));
+        collectionObserver = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true }));
         people = BenchmarkPerson.CreateCollection(elementCount);
         subject = people[elementCount / 2];
         source = Stand(collectionObserver.ObserveReadOnlyList(people));

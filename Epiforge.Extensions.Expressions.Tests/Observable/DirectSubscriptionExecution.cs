@@ -10,7 +10,7 @@ public class DirectSubscriptionExecution
     {
         var log = new SubscriptionLog();
         var subject = new Recorded(log) { Rank = 0 };
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription });
         var announcements = 0;
         using (var expr = observer.Observe(s => (s.Rank & 1) == 0, subject))
         {
@@ -34,7 +34,7 @@ public class DirectSubscriptionExecution
         var log = new SubscriptionLog();
         var items = new ObservableRangeCollection<Recorded>();
         var subject = new Recorded(log) { Rank = 1 };
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription });
         var announcements = 0;
         using (var expr = observer.Observe(s => items, subject))
         {
@@ -57,7 +57,7 @@ public class DirectSubscriptionExecution
         var log = new SubscriptionLog();
         var items = new ObservableRangeCollection<Recorded>();
         var subject = new Recorded(log) { Rank = 1 };
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription });
         var announcements = 0;
         using (var expr = observer.Observe(s => s.Rank + (items.Count > 0 ? 0 : 0), subject))
         {
@@ -114,8 +114,8 @@ public class DirectSubscriptionExecution
         var log = new SubscriptionLog();
         var subject = new Recorded(log) { Rank = 3 };
         var outer = new Recorded(log) { Rank = 1 };
-        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
-        var directObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true });
+        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
+        var directObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true });
         using (var graphExpression = graphObserver.Observe(s => outer.Linked!.Linked!.Rank + s.Rank, subject))
         using (var directExpression = directObserver.Observe(s => outer.Linked!.Linked!.Rank + s.Rank, subject))
         {
@@ -130,8 +130,8 @@ public class DirectSubscriptionExecution
     {
         var log = new SubscriptionLog();
         var subject = new Recorded(log) { Tag = null };
-        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
-        var directObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true });
+        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
+        var directObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true });
         using (var graphExpression = graphObserver.Observe(s => s.Tag!.Trim(), subject))
         using (var directExpression = directObserver.Observe(s => s.Tag!.Trim(), subject))
         {
@@ -147,8 +147,8 @@ public class DirectSubscriptionExecution
     {
         var log = new SubscriptionLog();
         var subject = new Recorded(log) { Tag = "s" };
-        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
-        var directObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true });
+        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
+        var directObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true });
         using (var graphExpression = graphObserver.Observe(s => s.Tag!.Substring(100), subject))
         using (var directExpression = directObserver.Observe(s => s.Tag!.Substring(100), subject))
         {
@@ -165,8 +165,8 @@ public class DirectSubscriptionExecution
         var log = new SubscriptionLog();
         var subject = new Recorded(log) { Rank = 3 };
         var outer = new Recorded(log) { Rank = 1 };
-        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
-        var directObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true });
+        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
+        var directObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true });
         using (var graphExpression = graphObserver.Observe(s => outer.Linked!.Linked!.Rank + s.Rank, subject))
         using (var directExpression = directObserver.Observe(s => outer.Linked!.Linked!.Rank + s.Rank, subject))
         {
@@ -183,8 +183,8 @@ public class DirectSubscriptionExecution
         var log = new SubscriptionLog();
         var subject = new Recorded(log) { Rank = 3 };
         var outer = new Recorded(log) { Rank = 1 };
-        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
-        var directObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true });
+        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
+        var directObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true });
         using (var graphExpression = graphObserver.Observe(s => outer.Linked!.Rank + s.Rank, subject))
         using (var directExpression = directObserver.Observe(s => outer.Linked!.Rank + s.Rank, subject))
         {
@@ -200,8 +200,8 @@ public class DirectSubscriptionExecution
     {
         var log = new SubscriptionLog();
         var subject = new Recorded(log) { Rank = 3 };
-        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
-        var directObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true });
+        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
+        var directObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true });
         using (var graphExpression = graphObserver.Observe(s => StaticFieldHolder.Held.Rank + s.Rank, subject))
         using (var directExpression = directObserver.Observe(s => StaticFieldHolder.Held.Rank + s.Rank, subject))
         {
@@ -226,8 +226,8 @@ public class DirectSubscriptionExecution
     {
         var log = new SubscriptionLog();
         var subject = new Recorded(log) { Rank = 3 };
-        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
-        var directObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true });
+        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
+        var directObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true });
         StaticPropertyHolder.Counter = 10;
         using (var graphExpression = graphObserver.Observe(s => StaticPropertyHolder.Counter + s.Rank, subject))
         using (var directExpression = directObserver.Observe(s => StaticPropertyHolder.Counter + s.Rank, subject))
@@ -247,7 +247,7 @@ public class DirectSubscriptionExecution
     {
         var log = new SubscriptionLog();
         var subject = new Recorded(log) { Tag = "s" };
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription });
         var announcements = 0;
         using (var expr = observer.Observe(s => s.Tag == "s", subject))
         {
@@ -289,7 +289,7 @@ public class DirectSubscriptionExecution
     public void DisablingTheOptionBuildsTheGraphInstead()
     {
         var subject = new Recorded(new SubscriptionLog()) { Rank = 3 };
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         using (var expr = observer.Observe(s => s.Rank * 2, subject))
         {
             Assert.AreEqual(6, expr.Evaluation.Result);
@@ -332,7 +332,7 @@ public class DirectSubscriptionExecution
     {
         var log = new SubscriptionLog();
         var subject = new Recorded(log) { Rank = 1, Score = 0 };
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription });
         var announcements = 0;
         using (var expr = observer.Observe(s => s.Rank / s.Score, subject))
         {

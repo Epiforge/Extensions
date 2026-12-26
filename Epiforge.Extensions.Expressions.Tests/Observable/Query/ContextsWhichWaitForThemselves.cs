@@ -396,7 +396,7 @@ public class ContextsWhichWaitForThemselves
             var before = context.Sent;
             for (var i = 0; i < 3; ++i)
                 Assert.AreEqual(3, query.Count);
-            Assert.ThrowsException<ArgumentOutOfRangeException>(() => query[3]);
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => query[3]);
             Assert.AreEqual(1, query[0]);
             Assert.AreEqual(5, context.Sent - before);
         });

@@ -226,7 +226,7 @@ public class DirectSubscriptionCeilingBenchmarks
     public void Setup()
     {
         fastObserver = new ExpressionObserver();
-        graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         threshold = new BenchmarkPerson("threshold", 4);
         var captured = threshold;
         comparisonLambda = person => person.Rank > captured.Rank;

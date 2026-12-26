@@ -72,7 +72,7 @@ public class CachedConstructionBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         var collectionObserver = new CollectionObserver(new ExpressionObserver());
         buildingSubjects = new BenchmarkPerson[Count];
         sharingSubjects = new BenchmarkPerson[Count];

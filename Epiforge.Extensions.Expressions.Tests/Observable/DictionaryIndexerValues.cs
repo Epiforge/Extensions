@@ -17,7 +17,7 @@ public class DictionaryIndexerValues
     public void AnAddedKeyIsReportedAsTheIndexerReadsIt()
     {
         var dictionary = new TenTimesDictionary();
-        var observer = ExpressionObserverHelpers.Create(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var observer = ExpressionObserverHelpers.Create(new ExpressionObserverOptions { UseObservationAcceleration = false });
         using (var expr = observer.Observe(p1 => p1[5], dictionary))
         {
             dictionary.Add(5, 4);
@@ -31,7 +31,7 @@ public class DictionaryIndexerValues
     {
         var dictionary = new TenTimesDictionary();
         dictionary.Add(5, 4);
-        var observer = ExpressionObserverHelpers.Create(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var observer = ExpressionObserverHelpers.Create(new ExpressionObserverOptions { UseObservationAcceleration = false });
         using (var expr = observer.Observe(p1 => p1[5], dictionary))
         {
             dictionary[5] = 7;

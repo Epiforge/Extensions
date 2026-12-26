@@ -22,8 +22,10 @@ sealed class HeardAnnouncements(ObservableQuery source, bool hearsEveryThread = 
     readonly int builder = Environment.CurrentManagedThreadId;
     long firstElements;
     int generation;
+#pragma warning disable CS9124 // Parameter is captured into the state of the enclosing type and its value is also used to initialize a field, property, or event.
     bool hearsObservations = hearsEveryThread;
     bool hearsOthers = hearsEveryThread;
+#pragma warning restore CS9124 // Parameter is captured into the state of the enclosing type and its value is also used to initialize a field, property, or event.
     long laterChanges;
     Queue<object>? observations;
     /// <summary>

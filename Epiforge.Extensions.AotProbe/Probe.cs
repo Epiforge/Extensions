@@ -22,7 +22,7 @@ public static class Probe
     {
         var mechanism = direct ? "direct" : "graph";
         ExpressionObserver Observer() =>
-            new(new ExpressionObserverOptions { UseDirectSubscription = direct });
+            new(new ExpressionObserverOptions { UseObservationAcceleration = direct });
         Check(lines, $"expression {mechanism} comparison", () => Follows(Observer(), direct, person => person.Rank > 1, person => person.Rank = 2, false, true));
         Check(lines, $"expression {mechanism} arithmetic", () => Follows(Observer(), direct, person => person.Rank * 2 + person.Score, person => person.Score = 10, 3, 12));
         Check(lines, $"expression {mechanism} chain", () => Follows(Observer(), direct, person => person.Name.Length, person => person.Name = "Beatrice", 3, 8));
@@ -47,7 +47,7 @@ public static class Probe
     {
         var mechanism = direct ? "direct" : "graph";
         CollectionObserver Observer() =>
-            new(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = direct }));
+            new(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = direct }));
         static ObservableRangeCollection<ProbePerson> People() =>
             new(Enumerable.Range(1, 5).Select(i => new ProbePerson { Name = $"P{i}", Rank = i, Score = i * 10 }));
         Check(lines, $"query {mechanism} where", () =>

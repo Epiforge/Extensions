@@ -58,7 +58,7 @@ public class InvocationLetChangeBenchmarks
     public void Setup()
     {
         var aDefault = new ExpressionObserver();
-        var graph = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var graph = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         step = TimeSpan.FromSeconds(61);
         handReducedDefault = Observed(aDefault, InvocationLetShapes.HandReduced);
         letDefault = Observed(aDefault, InvocationLetShapes.Let);

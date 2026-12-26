@@ -70,7 +70,7 @@ public class TryExpressionBenchmarks
     void Observe(bool useDirectSubscription, Expression<Func<BenchmarkPersonWithCachedEventArguments, bool>> lambda, int toggledRank)
     {
         people = new(Enumerable.Range(1, elementCount).Select(_ => new BenchmarkPersonWithCachedEventArguments(50)));
-        observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription });
+        observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription });
         observations = [.. people.Select(person => observer.Observe(lambda, person))];
         this.toggledRank = toggledRank;
     }
@@ -78,8 +78,8 @@ public class TryExpressionBenchmarks
     [GlobalSetup(Targets = [nameof(FallingBackFaultedDirect), nameof(FallingBackFaultedGraph)])]
     public void SetupFaulted()
     {
-        direct = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true }));
-        graph = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false }));
+        direct = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true }));
+        graph = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false }));
         people = new(Enumerable.Range(1, elementCount).Select(_ => new BenchmarkPersonWithCachedEventArguments(0)));
     }
 
@@ -110,8 +110,8 @@ public class TryExpressionBenchmarks
     [GlobalSetup(Targets = [nameof(BodyDirect), nameof(BodyGraph), nameof(FallingBackValuedDirect), nameof(FallingBackValuedGraph)])]
     public void SetupValued()
     {
-        direct = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true }));
-        graph = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false }));
+        direct = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true }));
+        graph = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false }));
         people = new(Enumerable.Range(1, elementCount).Select(rank => new BenchmarkPersonWithCachedEventArguments(rank)));
     }
 

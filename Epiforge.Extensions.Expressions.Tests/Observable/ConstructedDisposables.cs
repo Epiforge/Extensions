@@ -102,7 +102,7 @@ public class ConstructedDisposables
     public void ADisposedPropertyIsRefusedEvenWhereItsTargetCannotChange()
     {
         var holder = new CountedDisposableHolder();
-        var options = new ExpressionObserverOptions { UseDirectSubscription = true };
+        var options = new ExpressionObserverOptions { UseObservationAcceleration = true };
         Assert.IsTrue(options.AddPropertyValueDisposal(typeof(CountedDisposableHolder).GetProperty(nameof(CountedDisposableHolder.Held))!), "the property could not be registered for disposal, so this row proves nothing");
         var observer = new ExpressionObserver(options);
         using (var expression = observer.Observe(h => h.Held.Rank > 0, holder))

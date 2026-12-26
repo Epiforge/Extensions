@@ -145,7 +145,7 @@ public class NotificationFanOutBenchmarks
     public void Setup()
     {
         aDefaultObserver = new ExpressionObserver();
-        graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         aDefaultTicker = new BenchmarkTicker();
         graphTicker = new BenchmarkTicker();
         aDefaultDistinctTicker = new BenchmarkTicker();

@@ -233,7 +233,7 @@ public class ChangesWhichFailAsTheyAreRead
 
     static readonly Dictionary<string, (Func<IObservableCollectionQuery<Item>, IEnumerable> Query, Func<IReadOnlyList<Item>, IEnumerable> Model)> shapes = new()
     {
-        ["Append"] = (items => items.ObserveAppend(tail), items => items.Append(tail)),
+        ["Append"] = (items => items.ObserveAppend(tail!), items => items.Append(tail)),
         ["Cast"] = (items => items.ObserveCast<object>(), items => items),
         ["Concat"] = (items => items.ObserveConcat(items.ObserveWhere(item => item.Size > 4)), items => items.Concat(items.Where(item => item.Size > 4))),
         ["Distinct"] = (items => items.ObserveDistinct(), items => items),
@@ -242,7 +242,7 @@ public class ChangesWhichFailAsTheyAreRead
         ["itself"] = (items => items, items => items),
         ["OfType"] = (items => items.ObserveOfType<Item>(), items => items),
         ["OrderBy"] = (items => items.ObserveOrderBy(item => item.Size), items => items.OrderBy(item => item.Size)),
-        ["Prepend"] = (items => items.ObservePrepend(tail), items => items.Prepend(tail)),
+        ["Prepend"] = (items => items.ObservePrepend(tail!), items => items.Prepend(tail)),
         ["Select"] = (items => items.ObserveSelect(item => item.Size * 2), items => items.Select(item => item.Size * 2)),
         ["SelectMany"] = (items => items.ObserveSelectMany(item => item.Parts), items => items.SelectMany(item => item.Parts)),
         ["Slice"] = (items => items.ObserveSkip(1), items => items.Skip(1)),

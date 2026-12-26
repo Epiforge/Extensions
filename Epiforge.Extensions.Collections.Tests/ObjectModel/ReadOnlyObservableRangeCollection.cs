@@ -15,9 +15,8 @@ public class ReadOnlyObservableRangeCollection
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ConstructorNullCollection() =>
-        new ReadOnlyObservableRangeCollection<int>(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ReadOnlyObservableRangeCollection<int>(null!));
 
     [TestMethod]
     public void Contains() =>
@@ -82,14 +81,12 @@ public class ReadOnlyObservableRangeCollection
     }
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void ICollectionAdd() =>
-        ((ICollection<int>)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).Add(4);
+        Assert.ThrowsExactly<NotSupportedException>(() => ((ICollection<int>)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).Add(4));
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void ICollectionClear() =>
-        ((ICollection<int>)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).Clear();
+        Assert.ThrowsExactly<NotSupportedException>(() => ((ICollection<int>)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).Clear());
 
     [TestMethod]
     public void ICollectionCopyTo()
@@ -100,9 +97,8 @@ public class ReadOnlyObservableRangeCollection
     }
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void ICollectionRemove() =>
-        ((ICollection<int>)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).Remove(1);
+        Assert.ThrowsExactly<NotSupportedException>(() => ((ICollection<int>)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).Remove(1));
 
     [TestMethod]
     public void IEnumerableGetEnumerator()
@@ -113,14 +109,12 @@ public class ReadOnlyObservableRangeCollection
     }
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void IListAdd() =>
-        ((IList)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).Add(4);
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IList)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).Add(4));
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void IListClear() =>
-        ((IList)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).Clear();
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IList)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).Clear());
 
     [TestMethod]
     public void IListContains() =>
@@ -131,18 +125,16 @@ public class ReadOnlyObservableRangeCollection
         Assert.AreEqual(2, ((IList)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3))))[1]);
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void IListIndexerSetter() =>
-        ((IList)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3))))[1] = 4;
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IList)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3))))[1] = 4);
 
     [TestMethod]
     public void IListIndexOf() =>
         Assert.AreEqual(1, ((IList)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).IndexOf(2));
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void IListInsert() =>
-        ((IList)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).Insert(0, 4);
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IList)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).Insert(0, 4));
 
     [TestMethod]
     public void IListIsFixedSize() =>
@@ -153,29 +145,24 @@ public class ReadOnlyObservableRangeCollection
         Assert.IsTrue(((IList)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).IsReadOnly);
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void IListRemove() =>
-        ((IList)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).Remove(1);
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IList)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).Remove(1));
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void IListRemoveAt() =>
-        ((IList)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).RemoveAt(0);
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IList)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).RemoveAt(0));
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void IListGenericIndexerSetter() =>
-        ((IList<int>)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3))))[1] = 4;
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IList<int>)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3))))[1] = 4);
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void IListGenericInsert() =>
-        ((IList<int>)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).Insert(0, 4);
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IList<int>)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).Insert(0, 4));
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void IListGenericRemoveAt() =>
-        ((IList<int>)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).RemoveAt(0);
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IList<int>)new ReadOnlyObservableRangeCollection<int>(new ObservableRangeCollection<int>(Enumerable.Range(1, 3)))).RemoveAt(0));
 
     [TestMethod]
     public void Indexer() =>

@@ -89,7 +89,7 @@ public class Bindings
         var name = "Ada";
         var binding = manager.Binding(() => name);
         Assert.AreEqual("Ada", binding.Value);
-        Assert.ThrowsException<InvalidOperationException>(() => binding.Value = "Grace");
+        Assert.ThrowsExactly<InvalidOperationException>(() => binding.Value = "Grace");
     }
 
     [TestMethod]
@@ -99,6 +99,6 @@ public class Bindings
         var person = new Person { Age = 36 };
         var binding = manager.Binding(() => person.ReadOnlyAge);
         Assert.AreEqual(36, binding.Value);
-        Assert.ThrowsException<InvalidOperationException>(() => binding.Value = 85);
+        Assert.ThrowsExactly<InvalidOperationException>(() => binding.Value = 85);
     }
 }

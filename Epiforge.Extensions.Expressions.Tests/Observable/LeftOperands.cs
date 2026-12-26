@@ -44,7 +44,7 @@ public class LeftOperands
     [TestMethod]
     public void AChangeWithinAnOperandTheLastEvaluationLeftIsNotEvaluatedForAndOneWithinAnOperandEnteredAgainIs()
     {
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true });
         var subject = new Counted { Rank = 1, Score = 1 };
         using var observation = observer.ObserveWithoutOptimization(s => s.Rank > 0 && s.Score > 0, subject);
         Assert.AreEqual(0, observer.CachedObservableExpressions, "the fast path declined the lambda and fell back to the graph, which is not what this test measures");

@@ -21,7 +21,7 @@ static class IgnoredReadShapes
 
     internal static ExpressionObserver IgnoringGraph()
     {
-        var options = new ExpressionObserverOptions { UseDirectSubscription = false };
+        var options = new ExpressionObserverOptions { UseObservationAcceleration = false };
         options.AddIgnoredPropertyChangeNotification(rankProperty);
         return new(options);
     }

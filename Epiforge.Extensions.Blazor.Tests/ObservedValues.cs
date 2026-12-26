@@ -65,8 +65,8 @@ public class ObservedValues
     {
         var (manager, _) = Managers.CreateInitialized();
         var person = new Person { Name = "Ada" };
-        Assert.ThrowsException<ArgumentException>(() => manager.Observed(() => person.ToString()));
-        Assert.ThrowsException<ArgumentException>(() => manager.Observed(() => person.Name!.ToUpperInvariant().Length));
+        Assert.ThrowsExactly<ArgumentException>(() => manager.Observed(() => person.ToString()));
+        Assert.ThrowsExactly<ArgumentException>(() => manager.Observed(() => person.Name!.ToUpperInvariant().Length));
     }
 
     [TestMethod]
@@ -74,7 +74,7 @@ public class ObservedValues
     {
         var (manager, component) = Managers.CreateInitialized();
         var person = new Person();
-        var exception = Assert.ThrowsException<ArgumentException>(() => manager.Observed(() => person.Partner!.Name));
+        var exception = Assert.ThrowsExactly<ArgumentException>(() => manager.Observed(() => person.Partner!.Name));
         StringAssert.StartsWith(exception.Message, "Expression path is not resolvable due to some part of it being null.");
         Assert.AreEqual(1, person.PropertyChangedSubscribers);
         person.Partner = new Person();
@@ -96,7 +96,7 @@ public class ObservedValues
     {
         var (manager, _) = Managers.CreateInitialized();
         Person? nobody = null;
-        Assert.ThrowsException<ArgumentException>(() => manager.Observed(() => nobody!.Name));
+        Assert.ThrowsExactly<ArgumentException>(() => manager.Observed(() => nobody!.Name));
     }
 
     [TestMethod]
@@ -114,14 +114,14 @@ public class ObservedValues
     {
         var (manager, _) = Managers.CreateInitialized();
         var person = new Person { Age = 36 };
-        Assert.ThrowsException<ArgumentException>(() => manager.Observed(() => person.Age + 1));
+        Assert.ThrowsExactly<ArgumentException>(() => manager.Observed(() => person.Age + 1));
     }
 
     [TestMethod]
     public void AStaticRootIsRefused()
     {
         var (manager, _) = Managers.CreateInitialized();
-        Assert.ThrowsException<ArgumentException>(() => manager.Observed(() => StaticHolder.Person.Name));
+        Assert.ThrowsExactly<ArgumentException>(() => manager.Observed(() => StaticHolder.Person.Name));
     }
 
     [TestMethod]
@@ -145,7 +145,7 @@ public class ObservedValues
     {
         var (manager, _) = Managers.CreateInitialized();
         var person = new Person { Age = 36 };
-        Assert.ThrowsException<ArgumentException>(() => manager.Observed<object>(() => person.Age));
+        Assert.ThrowsExactly<ArgumentException>(() => manager.Observed<object>(() => person.Age));
     }
 
     [TestMethod]
@@ -164,7 +164,7 @@ public class ObservedValues
     {
         var (manager, _) = Managers.CreateInitialized();
         var person = new CountingPerson();
-        var exception = Assert.ThrowsException<InvalidOperationException>(() => manager.Observed(() => person.Throwing.Name));
+        var exception = Assert.ThrowsExactly<InvalidOperationException>(() => manager.Observed(() => person.Throwing.Name));
         Assert.AreEqual("thrown by a getter", exception.Message);
     }
 

@@ -235,14 +235,12 @@ public class DirectSubscriptionAnalyzer
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NullExpression() =>
-        Analyzer().Analyze(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => Analyzer().Analyze(null!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NullOptions() =>
-        new Epiforge.Extensions.Expressions.Observable.DirectSubscriptionAnalyzer(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new Epiforge.Extensions.Expressions.Observable.DirectSubscriptionAnalyzer(null!));
 
     [TestMethod]
     public void OrElseOverOneObjectIsEligible() =>

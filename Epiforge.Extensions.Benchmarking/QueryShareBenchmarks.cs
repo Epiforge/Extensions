@@ -42,7 +42,7 @@ public class QueryShareBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        direct = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true }));
+        direct = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true }));
         source = BenchmarkPersonWithPartner.CreateCollection(elementCount);
     }
 }

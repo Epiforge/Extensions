@@ -21,7 +21,7 @@ public class InvocationReduction
         var invokedSubject = new Recorded(invokedLog) { Rank = 0 };
         var reducedLog = new SubscriptionLog();
         var reducedSubject = new Recorded(reducedLog) { Rank = 0 };
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         var invokedAnnouncements = 0;
         var reducedAnnouncements = 0;
         using (var invoked = observer.Observe(invocationForm, invokedSubject))
@@ -54,7 +54,7 @@ public class InvocationReduction
         var graphSubject = new Recorded(graphLog) { Rank = 0 };
         var fastLog = new SubscriptionLog();
         var fastSubject = new Recorded(fastLog) { Rank = 0 };
-        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         var fastObserver = new ExpressionObserver();
         var graphAnnouncements = 0;
         var fastAnnouncements = 0;

@@ -54,9 +54,8 @@ public class ReflectionExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void DefaultNullType() =>
-        ((Type?)null!).FastDefault();
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((Type?)null!).FastDefault());
 
     [TestMethod]
     public void GetImplementationEvents()
@@ -66,9 +65,8 @@ public class ReflectionExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void GetImplementationEventsNullType() =>
-        ((Type?)null!).GetImplementationEvents();
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((Type?)null!).GetImplementationEvents());
 
     [TestMethod]
     public void GetImplementationMethods()
@@ -78,9 +76,8 @@ public class ReflectionExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void GetImplementationMethodsNullType() =>
-        ((Type?)null!).GetImplementationMethods();
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((Type?)null!).GetImplementationMethods());
 
     [TestMethod]
     public void GetImplementationProperties()
@@ -90,9 +87,8 @@ public class ReflectionExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void GetImplementationPropertiesNullType() =>
-        ((Type?)null!).GetImplementationProperties();
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((Type?)null!).GetImplementationProperties());
 
     [TestMethod]
     public void IndexerPropertyInfoFastGetValue()
@@ -122,24 +118,20 @@ public class ReflectionExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NullConstructorInfoFastInvoke() =>
-        ((ConstructorInfo?)null!).FastInvoke();
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((ConstructorInfo?)null!).FastInvoke());
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NullMethodInfoFastInvoke() =>
-        ((MethodInfo?)null!).FastInvoke(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((MethodInfo?)null!).FastInvoke(null!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NullPropertyInfoFastGetValue() =>
-        ((PropertyInfo?)null!).FastGetValue(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((PropertyInfo?)null!).FastGetValue(null!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NullPropertyInfoFastSetValue() =>
-        ((PropertyInfo?)null!).FastSetValue(null!, null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((PropertyInfo?)null!).FastSetValue(null!, null!));
 
     [TestMethod]
     public void PropertyInfoFastGetValue()

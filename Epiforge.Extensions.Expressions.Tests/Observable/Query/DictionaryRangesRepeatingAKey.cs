@@ -11,7 +11,7 @@ public class DictionaryRangesRepeatingAKey
     {
         var observer = CollectionObserverHelpers.Create();
         using var query = observer.ObserveReadOnlyDictionary(source);
-        Assert.ThrowsException<ArgumentException>(() => change(source));
+        Assert.ThrowsExactly<ArgumentException>(() => change(source));
         CollectionAssert.AreEquivalent(source.ToArray(), query.ToArray(), "the dictionary changed without the query hearing of it");
     }
 

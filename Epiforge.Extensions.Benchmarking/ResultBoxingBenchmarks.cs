@@ -39,7 +39,7 @@ public class ResultBoxingBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true });
+        observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true });
         arguments = new BenchmarkPerson[observationCount];
         for (var i = 0; i < observationCount; ++i)
             arguments[i] = new BenchmarkPerson($"P{i}", i);

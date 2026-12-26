@@ -107,7 +107,7 @@ public class PlainDisposal
         var derivation = new SyncDerivation();
         derivation.Disposed += (sender, e) =>
             throw new InvalidOperationException();
-        Assert.ThrowsException<InvalidOperationException>(derivation.Dispose);
+        Assert.ThrowsExactly<InvalidOperationException>(derivation.Dispose);
         Assert.IsTrue(derivation.IsDisposed);
         derivation.Dispose();
         Assert.AreEqual(1, derivation.disposals);
@@ -122,7 +122,7 @@ public class PlainDisposal
         derivation.Disposing += (sender, e) =>
             throw new InvalidOperationException();
         derivation.Disposed += (sender, e) => ++disposedRaised;
-        Assert.ThrowsException<InvalidOperationException>(derivation.Dispose);
+        Assert.ThrowsExactly<InvalidOperationException>(derivation.Dispose);
         Assert.IsTrue(derivation.IsDisposed);
         Assert.AreEqual(1, derivation.disposals);
         Assert.AreEqual(1, disposedRaised);

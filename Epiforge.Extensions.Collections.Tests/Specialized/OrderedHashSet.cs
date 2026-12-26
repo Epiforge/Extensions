@@ -144,9 +144,8 @@ public class OrderedHashSet
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentException))]
     public void CopyToWithArrayIndexAndCountArrayTooSmall() =>
-        new OrderedHashSet<int>(new[] { 1, 2, 3 }).CopyTo(new int[2], 0, 3);
+        Assert.ThrowsExactly<ArgumentException>(() => new OrderedHashSet<int>(new[] { 1, 2, 3 }).CopyTo(new int[2], 0, 3));
 
     [TestMethod]
     public void CopyToWithArrayIndexAndCountExceedingSetCount()
@@ -162,9 +161,8 @@ public class OrderedHashSet
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentOutOfRangeException))]
     public void CopyToWithArrayIndexAndCountNegativeArrayIndex() =>
-        new OrderedHashSet<int>(new[] { 1, 2, 3 }).CopyTo(new int[3], -1, 2);
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new OrderedHashSet<int>(new[] { 1, 2, 3 }).CopyTo(new int[3], -1, 2));
 
     [TestMethod]
     public void CopyToWithArrayIndexAndCountOfNegative()
@@ -189,14 +187,12 @@ public class OrderedHashSet
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentException))]
     public void CopyToWithArrayIndexAndCountOfZeroBeyondTheArray() =>
-        new OrderedHashSet<int>(new[] { 1, 2, 3 }).CopyTo(new int[3], 5, 0);
+        Assert.ThrowsExactly<ArgumentException>(() => new OrderedHashSet<int>(new[] { 1, 2, 3 }).CopyTo(new int[3], 5, 0));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void CopyToWithArrayIndexAndCountNullArray() =>
-        new OrderedHashSet<int>(new[] { 1, 2, 3 }).CopyTo(null!, 0, 2);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new OrderedHashSet<int>(new[] { 1, 2, 3 }).CopyTo(null!, 0, 2));
 
     [TestMethod]
     public void EnsureCapacity()
@@ -216,9 +212,8 @@ public class OrderedHashSet
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ExceptWithNull() =>
-        new OrderedHashSet<int>().ExceptWith(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new OrderedHashSet<int>().ExceptWith(null!));
 
     [TestMethod]
     public void First()
@@ -228,9 +223,8 @@ public class OrderedHashSet
     }
 
     [TestMethod]
-    [ExpectedException(typeof(InvalidOperationException))]
     public void FirstEmpty() =>
-        _ = new OrderedHashSet<int>().First;
+        Assert.ThrowsExactly<InvalidOperationException>(() => _ = new OrderedHashSet<int>().First);
 
     [TestMethod]
     public void GetEnumerator()
@@ -257,9 +251,8 @@ public class OrderedHashSet
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void IntersectWithNull() =>
-        new OrderedHashSet<int>().IntersectWith(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new OrderedHashSet<int>().IntersectWith(null!));
 
     [TestMethod]
     public void IsProperSubsetOf()
@@ -274,9 +267,8 @@ public class OrderedHashSet
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void IsProperSubsetOfNull() =>
-        new OrderedHashSet<int>().IsProperSubsetOf(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new OrderedHashSet<int>().IsProperSubsetOf(null!));
 
     [TestMethod]
     public void IsProperSupersetOf()
@@ -291,9 +283,8 @@ public class OrderedHashSet
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void IsProperSupersetOfNull() =>
-        new OrderedHashSet<int>().IsProperSupersetOf(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new OrderedHashSet<int>().IsProperSupersetOf(null!));
 
     [TestMethod]
     public void IsSubsetOf()
@@ -308,9 +299,8 @@ public class OrderedHashSet
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void IsSubsetOfNull() =>
-        new OrderedHashSet<int>().IsSubsetOf(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new OrderedHashSet<int>().IsSubsetOf(null!));
 
     [TestMethod]
     public void IsSupersetOf()
@@ -325,9 +315,8 @@ public class OrderedHashSet
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void IsSupersetOfNull() =>
-        new OrderedHashSet<int>().IsSupersetOf(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new OrderedHashSet<int>().IsSupersetOf(null!));
 
     [TestMethod]
     public void Last()
@@ -337,9 +326,8 @@ public class OrderedHashSet
     }
 
     [TestMethod]
-    [ExpectedException(typeof(InvalidOperationException))]
     public void LastEmpty() =>
-        _ = new OrderedHashSet<int>().Last;
+        Assert.ThrowsExactly<InvalidOperationException>(() => _ = new OrderedHashSet<int>().Last);
 
     [TestMethod]
     public void MoveToFirst()
@@ -401,9 +389,8 @@ public class OrderedHashSet
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void OverlapsNull() =>
-        new OrderedHashSet<int>().Overlaps(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new OrderedHashSet<int>().Overlaps(null!));
 
     [TestMethod]
     public void RemoveFirst()
@@ -450,9 +437,8 @@ public class OrderedHashSet
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void RemoveWhereNull() =>
-        new OrderedHashSet<int>().RemoveWhere(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new OrderedHashSet<int>().RemoveWhere(null!));
 
     [TestMethod]
     public void SetEquals()
@@ -467,9 +453,8 @@ public class OrderedHashSet
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void SetEqualsNull() =>
-        new OrderedHashSet<int>().SetEquals(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new OrderedHashSet<int>().SetEquals(null!));
 
     [TestMethod]
     public void SetIsOrdered()
@@ -492,9 +477,8 @@ public class OrderedHashSet
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void SymmetricExceptWithNull() =>
-        new OrderedHashSet<int>().SymmetricExceptWith(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new OrderedHashSet<int>().SymmetricExceptWith(null!));
 
     [TestMethod]
     public void TrimExcess()
@@ -532,7 +516,6 @@ public class OrderedHashSet
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void UnionWithNull() =>
-        new OrderedHashSet<int>().UnionWith(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new OrderedHashSet<int>().UnionWith(null!));
 }

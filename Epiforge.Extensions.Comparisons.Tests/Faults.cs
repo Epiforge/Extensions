@@ -49,7 +49,7 @@ public class Faults
     {
         var people = Person.Many(1, 2, 3);
         using var subscription = people.ToObservableChangeSet().AutoRefresh(person => person.Score).Filter(dividingDelegate).Bind(out var view).Subscribe();
-        Assert.ThrowsException<DivideByZeroException>(() => people[1].Score = 0);
+        Assert.ThrowsExactly<DivideByZeroException>(() => people[1].Score = 0);
     }
 
     [TestMethod]
@@ -87,7 +87,7 @@ public class Faults
         var people = Person.Many(1, 2, 3);
         using var view = ((IEnumerable<Person>)people).WithUpdates().Where(dividing);
         view.Successors.SetDummy();
-        Assert.ThrowsException<DivideByZeroException>(() => people[1].Score = 0);
+        Assert.ThrowsExactly<DivideByZeroException>(() => people[1].Score = 0);
         people[1].Score = 2;
         Add(people);
         Assert.AreEqual("P0,P1,P2,P3", Person.Names(view));
@@ -98,7 +98,7 @@ public class Faults
     {
         var people = Person.Many(1, 2, 3);
         people[1].Score = 0;
-        Assert.ThrowsException<DivideByZeroException>(() =>
+        Assert.ThrowsExactly<DivideByZeroException>(() =>
         {
             var view = ((IEnumerable<Person>)people).WithUpdates().Where(dividing);
             view.Successors.SetDummy();
@@ -111,7 +111,7 @@ public class Faults
         var people = Person.Many(1, 2, 3);
         using var consumer = new OcConsumer();
         var view = people.Filtering(dividing).For(consumer);
-        Assert.ThrowsException<DivideByZeroException>(() => people[1].Score = 0);
+        Assert.ThrowsExactly<DivideByZeroException>(() => people[1].Score = 0);
         people[1].Score = 2;
         Add(people);
         Assert.AreEqual("P0,P1,P2", Person.Names(view));
@@ -123,6 +123,6 @@ public class Faults
         var people = Person.Many(1, 2, 3);
         people[1].Score = 0;
         using var consumer = new OcConsumer();
-        Assert.ThrowsException<DivideByZeroException>(() => people.Filtering(dividing).For(consumer));
+        Assert.ThrowsExactly<DivideByZeroException>(() => people.Filtering(dividing).For(consumer));
     }
 }

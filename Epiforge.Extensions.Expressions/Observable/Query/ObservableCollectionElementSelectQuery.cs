@@ -219,6 +219,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     /// <summary>
     /// Commits what the selector yielded for a unit, given the projection which carries its word, to each of the unit's projections in turn where its result or its fault changed, each in a commit section of its own, the first of which takes the fault for every projection of the unit at once, the fault being the unit's; the result was compared with the one committed with no lock held and is not compared again, and where comparing them threw, what was thrown is the unit's fault where the selector threw none, and the unit publishes the default of the result's type, as a faulted unit does; where the evaluation decided against a branch the unit holds something in, the unit lets go of it within the section of the last projection committed, since that commit ends the publication of what it held, or, where none is committed, once the projections are as they were, keeping what they still publish
     /// </summary>
+    [SuppressMessage("Code Analysis", "CA1508: Avoid dead conditional code", Justification = "another thread can let go of the node before the lock is entered, and the analyzer cannot see that")]
     void Commit(Projection projection, TResult result, Exception? fault, bool equal, ExceptionDispatchInfo? comparingThrew, ElementListener<TElement, TResult>.Taking? releasing = null, object? unit = null)
     {
         if (comparingThrew is not null)

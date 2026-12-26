@@ -223,7 +223,7 @@ public class CallsOfConditionalLogicalOperators
             var expected = compiled(OperandsOf(plain, verdicts)).Name;
             var calls = new Calls();
             var operands = OperandsOf(calls, verdicts);
-            using (var expression = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription }).Observe(lambda, operands))
+            using (var expression = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription }).Observe(lambda, operands))
             {
                 Assert.AreEqual(expected, expression.Evaluation.Result!.Name, shape);
                 Assert.AreEqual(CallsOf(plain.Made), CallsOf(calls.Made), $"{shape}, {string.Join(",", verdicts)}");
@@ -246,7 +246,7 @@ public class CallsOfConditionalLogicalOperators
         {
             var calls = new Calls();
             var operands = OperandsOf(calls, verdicts);
-            using var expression = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription }).Observe(lambda, operands);
+            using var expression = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription }).Observe(lambda, operands);
             var step = 0;
             foreach (var state in new bool?[] { false, true, null, false, null, true, true, false })
             {

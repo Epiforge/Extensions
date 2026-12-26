@@ -51,7 +51,7 @@ public class GraphCallArityBenchmarks
     void Observe(Expression<Func<BenchmarkPerson, int>> call)
     {
         SetupPeople();
-        observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         observations = new IObservableExpression<BenchmarkPerson, int>[elementCount];
         for (var i = 0; i < elementCount; ++i)
             observations[i] = observer.ObserveWithoutOptimization(call, people[i]);

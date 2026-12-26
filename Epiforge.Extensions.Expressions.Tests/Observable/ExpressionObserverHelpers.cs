@@ -11,7 +11,7 @@ public static class ExpressionObserverHelpers
     public static ExpressionObserver Create(bool useDirectSubscription, ExpressionObserverOptions? options = null)
     {
         options ??= new ExpressionObserverOptions();
-        options.UseDirectSubscription = useDirectSubscription;
+        options.UseObservationAcceleration = useDirectSubscription;
         return Create(options);
     }
 

@@ -48,7 +48,7 @@ public class AsyncSynchronizationContext
         using (var synchronizationContext = new Components.Threading.AsyncSynchronizationContext())
         {
             synchronizationContext.Send(_ => list.Add(1), null);
-            Assert.ThrowsException<ArgumentOutOfRangeException>(() => synchronizationContext.Send(_ => list[1].ToString(), null));
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => synchronizationContext.Send(_ => list[1].ToString(), null));
         }
         Assert.AreEqual(1, list.Count);
     }

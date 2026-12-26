@@ -257,9 +257,8 @@ public class ExpressionExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void DuplicateNull() =>
-        ((Expression<Func<int, int, int>>)null!).Duplicate();
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((Expression<Func<int, int, int>>)null!).Duplicate());
 
     [TestMethod]
     public void DuplicateSwitch()
@@ -310,19 +309,16 @@ public class ExpressionExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentException))]
     public void InvalidSubstitutions() =>
-        ((Expression<Func<int, int, int>>)((a, b) => a + b)).SubstituteMethods((typeof(object).GetMethod(nameof(ToString), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)!, typeof(int).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance).Single(method => method.ReturnType == typeof(string) && method.Name == nameof(int.ToString) && method.GetParameters() is { } parameters && parameters.Length == 1 && parameters[0].ParameterType == typeof(string))));
+        Assert.ThrowsExactly<ArgumentException>(() => ((Expression<Func<int, int, int>>)((a, b) => a + b)).SubstituteMethods((typeof(object).GetMethod(nameof(ToString), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)!, typeof(int).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance).Single(method => method.ReturnType == typeof(string) && method.Name == nameof(int.ToString) && method.GetParameters() is { } parameters && parameters.Length == 1 && parameters[0].ParameterType == typeof(string)))));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NullExpression() =>
-        ((Expression<Func<int, int, int>>)null!).SubstituteMethods();
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((Expression<Func<int, int, int>>)null!).SubstituteMethods());
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NullSubstitutions() =>
-        ((Expression<Func<int, int, int>>)((a, b) => a + b)).SubstituteMethods(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((Expression<Func<int, int, int>>)((a, b) => a + b)).SubstituteMethods(null!));
 
     void SubstituteMethods(Expression expression) =>
         SubstituteMethods(expression, expression);

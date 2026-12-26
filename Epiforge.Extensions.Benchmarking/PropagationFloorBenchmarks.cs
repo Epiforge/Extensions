@@ -32,7 +32,7 @@ public class PropagationFloorBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        observer = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true }));
+        observer = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true }));
         source = BenchmarkPerson.CreateCollection(elementCount);
         sourceQuery = observer.ObserveReadOnlyList(source);
         noneThreshold = new BenchmarkPerson("noneThreshold", -1);

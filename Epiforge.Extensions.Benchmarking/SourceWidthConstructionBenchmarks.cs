@@ -62,7 +62,7 @@ public class SourceWidthConstructionBenchmarks
     public void Setup()
     {
         aDefaultObserver = new ExpressionObserver();
-        graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         slices = new BenchmarkSlice[sourceCount];
         for (var i = 0; i < sourceCount; ++i)
             slices[i] = new BenchmarkSlice();

@@ -207,12 +207,16 @@ public class ElementObservationFallbackWarnings
     public sealed class Fielded(int rank) :
         INotifyPropertyChanged
     {
+#pragma warning disable CS9124 // Parameter is captured into the state of the enclosing type and its value is also used to initialize a field, property, or event.
         public int Field = rank;
+#pragma warning restore CS9124 // Parameter is captured into the state of the enclosing type and its value is also used to initialize a field, property, or event.
 
         public int Rank =>
             rank;
 
+#pragma warning disable CS0067 // The event is never used
         public event PropertyChangedEventHandler? PropertyChanged;
+#pragma warning restore CS0067
     }
 
     /// <summary>

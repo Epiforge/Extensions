@@ -19,7 +19,7 @@ public class ConditionalConstruction
         var lambda = Expression.Lambda<Func<Recorded, int>>(Expression.Condition(Expression.GreaterThan(score, Expression.Constant(0)), Expression.Subtract(score, rank), Expression.Invoke(Expression.Lambda(Expression.Negate(v), v), rank)), s);
         var log = new SubscriptionLog();
         var subject = new Recorded(log) { Rank = 3, Score = 0 };
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         using (var expression = observer.Observe(lambda, subject))
         {
             Assert.IsNull(expression.Evaluation.Fault);

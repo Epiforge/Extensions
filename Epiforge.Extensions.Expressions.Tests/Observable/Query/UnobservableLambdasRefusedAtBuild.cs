@@ -444,7 +444,7 @@ public class UnobservableLambdasRefusedAtBuild
             Exception? buildRefusal = null;
             try
             {
-                new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false }).ObserveWithoutOptimization(lambda, new Holder { Flag = true, Number = 1 }).Dispose();
+                new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false }).ObserveWithoutOptimization(lambda, new Holder { Flag = true, Number = 1 }).Dispose();
             }
             catch (Exception ex)
             {

@@ -52,9 +52,8 @@ public class FastEqualityComparer
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NullType() =>
-        new Components.FastEqualityComparer(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new Components.FastEqualityComparer(null!));
 
     [TestMethod]
     public void TypePropertyIsCorrect()

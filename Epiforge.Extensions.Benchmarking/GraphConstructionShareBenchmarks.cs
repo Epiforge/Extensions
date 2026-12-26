@@ -33,6 +33,6 @@ public class GraphConstructionShareBenchmarks
     public void Setup()
     {
         subject = new BenchmarkPerson("subject", 4);
-        observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
     }
 }

@@ -415,7 +415,7 @@ sealed class SourceNotificationRegistry
                 else
                 {
                     owner.Hash = hash;
-                    Hold(valueOwners, hash, valued).Add(owner);
+                    Hold(valueOwners!, hash, valued).Add(owner);
                 }
                 attachment = owner;
             }

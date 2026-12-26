@@ -46,24 +46,20 @@ public class ObservableDictionary
     #endregion Derivations
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void AddNullKey() =>
-        new ObservableDictionary<string, string>().Add(null!, "value");
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableDictionary<string, string>().Add(null!, "value"));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentException))]
     public void AddRangeNullKey() =>
-        new ObservableDictionary<string, string>().AddRange(new KeyValuePair<string, string>[] { new KeyValuePair<string, string>(null!, "value") });
+        Assert.ThrowsExactly<ArgumentException>(() => new ObservableDictionary<string, string>().AddRange(new KeyValuePair<string, string>[] { new KeyValuePair<string, string>(null!, "value") }));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void AddRangeNullList() =>
-        new ObservableDictionary<string, string>().AddRange(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableDictionary<string, string>().AddRange(null!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentException))]
     public void CollectionAddNullKey() =>
-        ((ICollection<KeyValuePair<string, string>>)new ObservableDictionary<string, string>()).Add(new KeyValuePair<string, string>(null!, "value"));
+        Assert.ThrowsExactly<ArgumentException>(() => ((ICollection<KeyValuePair<string, string>>)new ObservableDictionary<string, string>()).Add(new KeyValuePair<string, string>(null!, "value")));
 
     [TestMethod]
     public void CollectionContains() =>
@@ -208,9 +204,8 @@ public class ObservableDictionary
         Assert.AreEqual(0, new ObservableDictionary<string, string>().Keys.Count);
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NonGenericAddNullKey() =>
-        ((IDictionary)new ObservableDictionary<string, string>()).Add(null!, "value");
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((IDictionary)new ObservableDictionary<string, string>()).Add(null!, "value"));
 
     [TestMethod]
     public void NonGenericCollectionCopyTo()
@@ -249,9 +244,8 @@ public class ObservableDictionary
         ((IDictionary)new ObservableDictionary<string, string> { { "key", "value" } }).Remove("key");
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NullOnChangedArgs() =>
-        new DerivationWithNullOnChangedArgs<string, string>().Add("key", "value");
+        Assert.ThrowsExactly<ArgumentNullException>(() => new DerivationWithNullOnChangedArgs<string, string>().Add("key", "value"));
 
     [TestMethod]
     public void ObservedAdd()
@@ -593,9 +587,8 @@ public class ObservableDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void RemoveAllNullPredicate() =>
-        new ObservableDictionary<string, string> { { "key", "value" } }.RemoveAll(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableDictionary<string, string> { { "key", "value" } }.RemoveAll(null!));
 
     [TestMethod]
     public void RemoveAndGetValue()
@@ -627,9 +620,8 @@ public class ObservableDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void RemoveRangeNullKeys() =>
-        new ObservableDictionary<string, string> { { "key", "value" } }.RemoveRange(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableDictionary<string, string> { { "key", "value" } }.RemoveRange(null!));
 
     [TestMethod]
     public void ReplaceRange()
@@ -641,14 +633,12 @@ public class ObservableDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentException))]
     public void ReplaceRangeKeyNotFound() =>
-        new ObservableDictionary<string, string> { { "key", "value" } }.ReplaceRange(new Dictionary<string, string> { { "other key", "other value" } });
+        Assert.ThrowsExactly<ArgumentException>(() => new ObservableDictionary<string, string> { { "key", "value" } }.ReplaceRange(new Dictionary<string, string> { { "other key", "other value" } }));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ReplaceRangeNullDictionary() =>
-        new ObservableDictionary<string, string> { { "key", "value" } }.ReplaceRange(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableDictionary<string, string> { { "key", "value" } }.ReplaceRange(null!));
 
     [TestMethod]
     public void ReplaceRangeWithKeys()
@@ -661,19 +651,16 @@ public class ObservableDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentException))]
     public void ReplaceRangeWithKeysKeyNotFound() =>
-        new ObservableDictionary<string, string> { { "key", "value" } }.ReplaceRange(new[] { "other key" }, new Dictionary<string, string> { { "key", "other value" } });
+        Assert.ThrowsExactly<ArgumentException>(() => new ObservableDictionary<string, string> { { "key", "value" } }.ReplaceRange(new[] { "other key" }, new Dictionary<string, string> { { "key", "other value" } }));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ReplaceRangeWithKeysNullReplaceKeys() =>
-        new ObservableDictionary<string, string> { { "key", "value" } }.ReplaceRange(null!, new Dictionary<string, string> { { "key", "other value" } });
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableDictionary<string, string> { { "key", "value" } }.ReplaceRange(null!, new Dictionary<string, string> { { "key", "other value" } }));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ReplaceRangeWithKeysNullReplaceValues() =>
-        new ObservableDictionary<string, string> { { "key", "value" } }.ReplaceRange(new[] { "key" }, null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableDictionary<string, string> { { "key", "value" } }.ReplaceRange(new[] { "key" }, null!));
 
     [TestMethod]
     public void Reset() =>
@@ -690,9 +677,8 @@ public class ObservableDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ResetWithDictionaryNullDictionary() =>
-        new ObservableDictionary<string, string> { { "key", "value" } }.Reset(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableDictionary<string, string> { { "key", "value" } }.Reset(null!));
 
     [TestMethod]
     public void SyncRoot() =>
@@ -727,9 +713,8 @@ public class ObservableDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void TryAddNullKey() =>
-        new ObservableDictionary<string, string>().TryAdd(null!, "value");
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableDictionary<string, string>().TryAdd(null!, "value"));
 
     [TestMethod]
     public void TryGetValue()
@@ -742,9 +727,8 @@ public class ObservableDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentOutOfRangeException))]
     public void UnsupportedNotifyDictionaryChangedAction() =>
-        new DerivationWithUnsupportedNotifyDictionaryChangedAction<string, string>().Add("key", "value");
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new DerivationWithUnsupportedNotifyDictionaryChangedAction<string, string>().Add("key", "value"));
 
     [TestMethod]
     public void Values()

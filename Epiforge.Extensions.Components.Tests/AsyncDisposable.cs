@@ -56,14 +56,14 @@ public class AsyncDisposable
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ObjectDisposedException))]
-    public async Task ThrowIfDisposedAsync()
-    {
-        var logger = Substitute.For<ILogger<Derivation>>();
-        Derivation derivation;
-        await using (derivation = new Derivation(logger))
+    public async Task ThrowIfDisposedAsync() =>
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(async () =>
         {
-        }
-        derivation.AddReference();
-    }
+            var logger = Substitute.For<ILogger<Derivation>>();
+            Derivation derivation;
+            await using (derivation = new Derivation(logger))
+            {
+            }
+            derivation.AddReference();
+        });
 }

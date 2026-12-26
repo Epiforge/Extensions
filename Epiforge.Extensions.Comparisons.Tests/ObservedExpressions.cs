@@ -86,7 +86,7 @@ public class ObservedExpressions
     public void ExpressionsRefusesAQueryWrittenInsideAnExpression()
     {
         var people = Person.Many(1, 2, -3);
-        Assert.ThrowsException<NotSupportedException>(() => Expressions(() => people.Count(person => person.Rank > 0), () => ChangeCount(people)));
+        Assert.ThrowsExactly<NotSupportedException>(() => Expressions(() => people.Count(person => person.Rank > 0), () => ChangeCount(people)));
     }
 
     static Expression<Func<int>> Guarded(Person person) =>
@@ -136,7 +136,7 @@ public class ObservedExpressions
     public void NmfRefusesAQueryWrittenInsideAnExpressionOverAPlainSequence()
     {
         var people = Person.Many(1, 2, -3);
-        var thrown = Assert.ThrowsException<TargetInvocationException>(() => Nmf(() => people.Count(person => person.Rank > 0), () => ChangeCount(people)));
+        var thrown = Assert.ThrowsExactly<TargetInvocationException>(() => Nmf(() => people.Count(person => person.Rank > 0), () => ChangeCount(people)));
         Assert.IsInstanceOfType<InvalidOperationException>(thrown.InnerException);
     }
 
@@ -144,7 +144,7 @@ public class ObservedExpressions
     public void NmfRefusesATry()
     {
         var person = new Person("A", 1) { Score = 5 };
-        Assert.ThrowsException<NotSupportedException>(() => Nmf(Guarded(person), () => Unguard(person)));
+        Assert.ThrowsExactly<NotSupportedException>(() => Nmf(Guarded(person), () => Unguard(person)));
     }
 
     static Record<T> ObservableComputations<T>(Expression<Func<T>> expression, Action change)

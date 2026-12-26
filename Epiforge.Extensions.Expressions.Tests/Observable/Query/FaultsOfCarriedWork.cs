@@ -202,7 +202,7 @@ public class FaultsOfCarriedWork
         Assert.AreEqual(made.ToString(), by);
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow(true, true)]
     [DataRow(true, false)]
     [DataRow(false, true)]

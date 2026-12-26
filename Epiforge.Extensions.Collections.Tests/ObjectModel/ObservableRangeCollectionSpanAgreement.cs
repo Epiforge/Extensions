@@ -16,7 +16,7 @@ public class ObservableRangeCollectionSpanAgreement
     {
         var collection = new ObservableRangeCollection<int>(Enumerable.Range(0, 5));
         var announcements = Announce(collection);
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() => operation(collection), context);
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => operation(collection), context);
         CollectionAssert.AreEqual(Enumerable.Range(0, 5).ToList(), collection.ToList(), $"{context} changed the collection");
         Assert.AreEqual(0, announcements.Count, $"{context} announced a change");
     }

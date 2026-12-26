@@ -4,9 +4,8 @@ namespace Epiforge.Extensions.Collections.Tests.ObjectModel;
 public class ObservableRangeCollection
 {
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void GetAndRemoveAllNullPredicate() =>
-        new ObservableRangeCollection<int>().GetAndRemoveAll(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableRangeCollection<int>().GetAndRemoveAll(null!));
 
     [TestMethod]
     public void GetRange()
@@ -20,9 +19,8 @@ public class ObservableRangeCollection
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void InsertRangeNullCollection() =>
-        new ObservableRangeCollection<int>().InsertRange(0, null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableRangeCollection<int>().InsertRange(0, null!));
 
     [TestMethod]
     public void ObservedAddRange()
@@ -477,19 +475,16 @@ public class ObservableRangeCollection
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void RemoveRangeWithNullItems() =>
-        new ObservableRangeCollection<int>(Enumerable.Range(1, 10)).RemoveRange(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableRangeCollection<int>(Enumerable.Range(1, 10)).RemoveRange(null!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ReplaceAllWithNullItems() =>
-        new ObservableRangeCollection<int>(Enumerable.Range(1, 10)).ReplaceAll(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableRangeCollection<int>(Enumerable.Range(1, 10)).ReplaceAll(null!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ResetWithNullCollection() =>
-        new ObservableRangeCollection<int>(Enumerable.Range(1, 10)).Reset(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableRangeCollection<int>(Enumerable.Range(1, 10)).Reset(null!));
 
     [TestMethod]
     [DataRow(false)]

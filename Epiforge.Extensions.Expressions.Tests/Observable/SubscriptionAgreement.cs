@@ -23,7 +23,7 @@ public class SubscriptionAgreement
         var observerOptions = options ?? new ExpressionObserverOptions();
         var plan = new Epiforge.Extensions.Expressions.Observable.DirectSubscriptionAnalyzer(observerOptions).Plan(normalized);
         Assert.IsTrue(plan.IsEligible, plan.ToString());
-        observerOptions.UseDirectSubscription = false;
+        observerOptions.UseObservationAcceleration = false;
         var observer = new ExpressionObserver(observerOptions);
         using (observer.Observe(lambda, subject))
         {
@@ -66,7 +66,7 @@ public class SubscriptionAgreement
         var log = new SubscriptionLog();
         var other = new Recorded(log);
         var subject = new Recorded(log);
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         using (observer.Observe(s => s.Rank > 0 ? other.Rank : s.Score, subject))
         {
             Assert.AreEqual(1, log.Attachments().Count);
@@ -83,7 +83,7 @@ public class SubscriptionAgreement
         var log = new SubscriptionLog();
         var other = new Recorded(log);
         var subject = new Recorded(log);
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         using (observer.Observe(s => s.Rank > 0 && other.Rank > 0, subject))
         {
             Assert.AreEqual(1, log.Attachments().Count, "the graph attached to the right operand before the left was true");
@@ -100,7 +100,7 @@ public class SubscriptionAgreement
         var log = new SubscriptionLog();
         var other = new Recorded(log);
         var subject = new Recorded(log);
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         using (observer.Observe(s => s.Rank > 0 && other.Rank > 0, subject))
         {
             subject.Rank = 1;
@@ -118,7 +118,7 @@ public class SubscriptionAgreement
     {
         var log = new SubscriptionLog();
         var subject = new Recorded(log);
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         using (var expr = observer.Observe(s => s.Rank > 0 && s.Score < 100, subject))
         {
             var notifications = 0;
@@ -150,7 +150,7 @@ public class SubscriptionAgreement
         var second = new Recorded(log) { Rank = 20 };
         var subject = new Recorded(log) { Rank = 1 };
         var other = first;
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription });
         using (var expr = observer.Observe(s => s.Rank + other.Rank, subject))
         {
             Assert.AreEqual(11, expr.Evaluation.Result);
@@ -174,7 +174,7 @@ public class SubscriptionAgreement
         var second = new Recorded(log) { Rank = 20 };
         var subject = new Recorded(log) { Rank = 1 };
         var other = first;
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         using (var earlier = observer.Observe(s => s.Rank + other.Rank, subject))
         {
             other = second;
@@ -195,7 +195,7 @@ public class SubscriptionAgreement
         var second = new Recorded(log) { Rank = 20 };
         var subject = new Recorded(log) { Rank = 1 };
         var other = first;
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true });
         using (var earlier = observer.Observe(s => s.Rank + other.Rank, subject))
         {
             other = second;
@@ -316,7 +316,7 @@ public class SubscriptionAgreement
 
     static IReadOnlyList<string> GraphAttachmentsFor<TResult>(Expression<Func<Recorded, TResult>> lambda, Recorded subject, SubscriptionLog log)
     {
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         List<string> attached;
         using (observer.Observe(lambda, subject))
             attached = log.Attachments().Distinct().ToList();

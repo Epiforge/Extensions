@@ -13,7 +13,7 @@ public class IgnoredNotifications
 
     static ExpressionObserverOptions Ignoring(bool useDirectSubscription)
     {
-        var options = new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription };
+        var options = new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription };
         options.AddIgnoredPropertyChangeNotification(rankProperty);
         return options;
     }

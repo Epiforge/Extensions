@@ -77,7 +77,7 @@ public class ElementObservationEligibility
         if (turnedOff == "the option")
             options.ObservesElementsDirectly = false;
         else
-            options.UseDirectSubscription = false;
+            options.UseObservationAcceleration = false;
         using var sourceQuery = new CollectionObserver(ExpressionObserverHelpers.Create(options)).ObserveReadOnlyList(source);
         using IDisposable query = kind switch
         {

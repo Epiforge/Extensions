@@ -722,6 +722,7 @@ abstract class ObservableQuery :
     /// <summary>
     /// Disposes of something a mutation let go of, with the query's lock held, going past what that throws, which is reported so that the mutation goes on to its end and the query goes on holding what its source does; during a mutation it is disposed of only once the outermost deferral scope has raised what it deferred, as is what it holds for an occurrence let go of
     /// </summary>
+    [SuppressMessage("Code Analysis", "CA1508: Avoid dead conditional code", Justification = "a mutation under way assigns the field, and the analyzer cannot see that")]
     private protected void DisposeWhileMutating(IDisposable disposable)
     {
         var state = Volatile.Read(ref deferralState) is { Depth: > 0 } deferring ? deferring : null;

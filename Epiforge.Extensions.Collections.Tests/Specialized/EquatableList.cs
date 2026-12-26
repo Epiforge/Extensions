@@ -88,19 +88,16 @@ public class EquatableList
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NullEqualityComparer() =>
-        new EquatableList<string>(new string[0], null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new EquatableList<string>(new string[0], null!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NullSequence() =>
-        new EquatableList<int>(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new EquatableList<int>(null!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NullSequence2() =>
-        new EquatableList<string>(null!, StringComparer.OrdinalIgnoreCase);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new EquatableList<string>(null!, StringComparer.OrdinalIgnoreCase));
 
     [TestMethod]
     public void ObjectEquals()

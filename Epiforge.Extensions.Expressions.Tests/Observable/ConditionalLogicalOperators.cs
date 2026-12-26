@@ -250,7 +250,7 @@ public class ConditionalLogicalOperators
         Expression.Property(source, nameof(Source<int>.Third));
 
     static ExpressionObserver Observer(string options) =>
-        new(new ExpressionObserverOptions { UseDirectSubscription = options != "graph", UseObservationAcceleration = options != "unaccelerated" });
+        new(new ExpressionObserverOptions { UseObservationAcceleration = options != "unaccelerated" });
 
     static IObservableExpression<TResult> Observe<T, TResult>(ExpressionObserver observer, int arguments, Source<T> source, Func<Expression, Expression, Expression> body)
     {

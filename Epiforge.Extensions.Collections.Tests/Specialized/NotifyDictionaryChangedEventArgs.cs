@@ -38,7 +38,7 @@ public class NotifyDictionaryChangedEventArgs
     {
         Assert.IsFalse(items is KeyValuePair<string, int>[]);
         if (items is IList<KeyValuePair<string, int>> writable)
-            Assert.ThrowsException<NotSupportedException>(() => writable[0] = Pair("z", 99));
+            Assert.ThrowsExactly<NotSupportedException>(() => writable[0] = Pair("z", 99));
     }
 
     [TestMethod]
@@ -58,24 +58,20 @@ public class NotifyDictionaryChangedEventArgs
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentOutOfRangeException))]
     public void NonAddRemoveWithItems() =>
-        new NotifyDictionaryChangedEventArgs<string, int>(NotifyDictionaryChangedAction.Reset, new[] { Pair("key", 3) });
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new NotifyDictionaryChangedEventArgs<string, int>(NotifyDictionaryChangedAction.Reset, new[] { Pair("key", 3) }));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentOutOfRangeException))]
     public void NonReplaceWithNewAndOldItems() =>
-        new NotifyDictionaryChangedEventArgs<string, int>(NotifyDictionaryChangedAction.Add, new[] { Pair("a", 1) }, new[] { Pair("b", 2) });
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new NotifyDictionaryChangedEventArgs<string, int>(NotifyDictionaryChangedAction.Add, new[] { Pair("a", 1) }, new[] { Pair("b", 2) }));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentOutOfRangeException))]
     public void NonResetWithNoItems() =>
-        new NotifyDictionaryChangedEventArgs<string, int>(NotifyDictionaryChangedAction.Add);
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new NotifyDictionaryChangedEventArgs<string, int>(NotifyDictionaryChangedAction.Add));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NullChangedItems() =>
-        new NotifyDictionaryChangedEventArgs<string, int>(NotifyDictionaryChangedAction.Add, (IEnumerable<KeyValuePair<string, int>>)null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new NotifyDictionaryChangedEventArgs<string, int>(NotifyDictionaryChangedAction.Add, (IEnumerable<KeyValuePair<string, int>>)null!));
 
     [TestMethod]
     public void RemoveOfManyItems()

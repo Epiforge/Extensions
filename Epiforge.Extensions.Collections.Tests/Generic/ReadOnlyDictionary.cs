@@ -4,9 +4,8 @@ namespace Epiforge.Extensions.Collections.Tests.Generic;
 public class ReadOnlyDictionary
 {
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ConstructionWithNullDictionary() =>
-        new ReadOnlyDictionary<string, string>(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ReadOnlyDictionary<string, string>(null!));
 
     [TestMethod]
     public void ContainsKey()
@@ -31,7 +30,7 @@ public class ReadOnlyDictionary
     {
         var readOnlyDictionary = new ReadOnlyDictionary<string, string>(new Dictionary<string, string> { { "key", "value" } });
         Assert.AreEqual("value", readOnlyDictionary["key"]);
-        Assert.ThrowsException<KeyNotFoundException>(() => readOnlyDictionary["other"]);
+        Assert.ThrowsExactly<KeyNotFoundException>(() => readOnlyDictionary["other"]);
     }
 
     [TestMethod]

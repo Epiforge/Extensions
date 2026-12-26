@@ -74,9 +74,9 @@ public class EmptyNullables
     {
         var (manager, component) = Managers.CreateInitialized();
         var order = new Order();
-        Assert.ThrowsException<InvalidOperationException>(() => manager.Observed(() => order.Shipped!.Value));
-        Assert.ThrowsException<InvalidOperationException>(() => manager.Observed(() => order.Shipped!.Value.Year));
-        Assert.ThrowsException<InvalidOperationException>(() => manager.Observed(() => order.Position!.Value.X));
+        Assert.ThrowsExactly<InvalidOperationException>(() => manager.Observed(() => order.Shipped!.Value));
+        Assert.ThrowsExactly<InvalidOperationException>(() => manager.Observed(() => order.Shipped!.Value.Year));
+        Assert.ThrowsExactly<InvalidOperationException>(() => manager.Observed(() => order.Position!.Value.X));
         order.Shipped = day;
         Assert.AreEqual(1, component.StateHasChangedCalls);
         Assert.AreEqual(day, manager.Observed(() => order.Shipped!.Value));
@@ -91,8 +91,8 @@ public class EmptyNullables
         Assert.IsFalse(manager.Observed(() => captured.HasValue));
         Assert.IsFalse(manager.ObservedCollection(() => captured.HasValue));
         Assert.IsFalse(manager.Binding(() => captured.HasValue).Value);
-        Assert.ThrowsException<InvalidOperationException>(() => manager.Observed(() => captured!.Value));
-        Assert.ThrowsException<InvalidOperationException>(() => manager.Observed(() => captured!.Value.Year));
+        Assert.ThrowsExactly<InvalidOperationException>(() => manager.Observed(() => captured!.Value));
+        Assert.ThrowsExactly<InvalidOperationException>(() => manager.Observed(() => captured!.Value.Year));
         captured = day;
         Assert.IsTrue(manager.Observed(() => captured.HasValue));
         Assert.AreEqual(day, manager.Observed(() => captured!.Value));
@@ -112,8 +112,8 @@ public class EmptyNullables
         Assert.AreEqual(2020, year.Value);
         order.Shipped = null;
         Assert.IsFalse(binding.Value);
-        Assert.ThrowsException<InvalidOperationException>(() => year.Value);
-        Assert.ThrowsException<InvalidOperationException>(() => binding.Value = true);
+        Assert.ThrowsExactly<InvalidOperationException>(() => year.Value);
+        Assert.ThrowsExactly<InvalidOperationException>(() => binding.Value = true);
     }
 
     [TestMethod]
@@ -122,10 +122,10 @@ public class EmptyNullables
         var (manager, _) = Managers.CreateInitialized();
         var order = new Order { Next = new Order() };
         var holder = new Holder();
-        Assert.ThrowsException<ArgumentException>(() => manager.Observed(() => holder.Order!.Shipped.HasValue));
-        Assert.ThrowsException<ArgumentException>(() => manager.Observed(() => order.Next.Next!.Shipped.HasValue));
+        Assert.ThrowsExactly<ArgumentException>(() => manager.Observed(() => holder.Order!.Shipped.HasValue));
+        Assert.ThrowsExactly<ArgumentException>(() => manager.Observed(() => order.Next.Next!.Shipped.HasValue));
         var binding = manager.Binding(() => order.Next!.Shipped.HasValue);
         order.Next = null;
-        Assert.ThrowsException<NullReferenceException>(() => binding.Value);
+        Assert.ThrowsExactly<NullReferenceException>(() => binding.Value);
     }
 }

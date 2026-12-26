@@ -97,26 +97,26 @@ public class DynamicDisposable
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ObjectDisposedException))]
-    public void ThrowIfDisposed()
-    {
-        var logger = Substitute.For<ILogger<Derivation>>();
-        Derivation derivation;
-        using (derivation = new Derivation(logger))
+    public void ThrowIfDisposed() =>
+        Assert.ThrowsExactly<ObjectDisposedException>(() =>
         {
-        }
-        derivation.AddReference();
-    }
+            var logger = Substitute.For<ILogger<Derivation>>();
+            Derivation derivation;
+            using (derivation = new Derivation(logger))
+            {
+            }
+            derivation.AddReference();
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ObjectDisposedException))]
-    public async Task ThrowIfDisposedAsync()
-    {
-        var logger = Substitute.For<ILogger<Derivation>>();
-        Derivation derivation;
-        await using (derivation = new Derivation(logger))
+    public async Task ThrowIfDisposedAsync() =>
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(async () =>
         {
-        }
-        derivation.AddReference();
-    }
+            var logger = Substitute.For<ILogger<Derivation>>();
+            Derivation derivation;
+            await using (derivation = new Derivation(logger))
+            {
+            }
+            derivation.AddReference();
+        });
 }

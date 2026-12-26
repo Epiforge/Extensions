@@ -4,7 +4,7 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable;
 public class BooleanResultIdentity
 {
     static ExpressionObserver Create(bool useDirectSubscription) =>
-        new(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription });
+        new(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription });
 
     [TestMethod]
     public void AConjunctionAgreesBetweenMechanisms()

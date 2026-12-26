@@ -522,7 +522,7 @@ public class RemadeValues
         var bags = new ObservableRangeCollection<Bag>([a, b]);
         Expression<Func<Bag, IComparable?>> keySelector = throughCondition ? x => x.Bonus >= 0 ? new Odd(x) : null : x => new Odd(x);
         using (var source = Source(bags))
-        using (var query = source.ObserveOrderBy(keySelector))
+        using (var query = source.ObserveOrderBy(keySelector!))
         {
             OrderingObservedDirectly.AssertObserves(query, true);
             a.Add(0);
@@ -1694,6 +1694,7 @@ public class RemadeValues
         const int changes = 4000;
         var referent = new object();
         long Measure<T>(Expression<Func<Stamped, T>> keySelector)
+            where T : notnull
         {
             var stamped = Enumerable.Range(0, 4).Select(_ => new Stamped()).ToList();
             var stamps = new ObservableRangeCollection<Stamped>(stamped);

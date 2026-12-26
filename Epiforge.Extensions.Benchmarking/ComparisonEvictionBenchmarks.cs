@@ -134,7 +134,7 @@ public class ComparisonEvictionBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        collectionObserver = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true }));
+        collectionObserver = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true }));
         max256 = Max(256, 1);
         max4096 = Max(4096, 2);
         ordering256 = Ordering(256, 1);

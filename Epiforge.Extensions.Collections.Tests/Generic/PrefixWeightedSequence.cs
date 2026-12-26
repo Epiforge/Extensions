@@ -187,9 +187,9 @@ public class PrefixWeightedSequence
         var sequence = new PrefixWeightedSequence<int>();
         var first = sequence.Insert(0, 1, 1);
         var second = sequence.Insert(1, 2, 1);
-        Assert.ThrowsException<ArgumentNullException>(() => sequence.Move(null!, 0));
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() => sequence.Move(first, -1));
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() => sequence.Move(first, 2));
+        Assert.ThrowsExactly<ArgumentNullException>(() => sequence.Move(null!, 0));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => sequence.Move(first, -1));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => sequence.Move(first, 2));
         sequence.Move(first, 1);
         Assert.AreSame(second, sequence.NodeAt(0));
         Assert.AreSame(first, sequence.NodeAt(1));
@@ -337,7 +337,7 @@ public class PrefixWeightedSequence
     public void APrefixWeightBeforeANullNodeIsRejected()
     {
         var sequence = new PrefixWeightedSequence<int>();
-        Assert.ThrowsException<ArgumentNullException>(() => _ = sequence.PrefixWeightBefore(null!));
+        Assert.ThrowsExactly<ArgumentNullException>(() => _ = sequence.PrefixWeightBefore(null!));
     }
 
     [TestMethod]
@@ -372,7 +372,7 @@ public class PrefixWeightedSequence
         var sequence = new PrefixWeightedSequence<int>();
         Assert.AreEqual(0, sequence.CountWhile(static (_, _) => true, 0));
         sequence.Insert(0, 42, 1);
-        Assert.ThrowsException<ArgumentNullException>(() => _ = sequence.CountWhile<int>(null!, 0));
+        Assert.ThrowsExactly<ArgumentNullException>(() => _ = sequence.CountWhile<int>(null!, 0));
         Assert.AreEqual(1, sequence.CountWhile(static (_, _) => true, 0));
         Assert.AreEqual(0, sequence.CountWhile(static (_, _) => false, 0));
     }
@@ -382,10 +382,10 @@ public class PrefixWeightedSequence
     {
         var sequence = new PrefixWeightedSequence<int>();
         var only = sequence.Insert(0, 42, 1);
-        Assert.ThrowsException<ArgumentNullException>(() => _ = sequence.NodeAtFrom(null!, 0, 0));
-        Assert.ThrowsException<ArgumentNullException>(() => _ = sequence.NodeAtWeightFrom(null!, 0, 0));
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() => _ = sequence.NodeAtFrom(only, 0, -1));
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() => _ = sequence.NodeAtFrom(only, 0, 1));
+        Assert.ThrowsExactly<ArgumentNullException>(() => _ = sequence.NodeAtFrom(null!, 0, 0));
+        Assert.ThrowsExactly<ArgumentNullException>(() => _ = sequence.NodeAtWeightFrom(null!, 0, 0));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => _ = sequence.NodeAtFrom(only, 0, -1));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => _ = sequence.NodeAtFrom(only, 0, 1));
         Assert.AreSame(only, sequence.NodeAtFrom(only, 0, 0));
         Assert.AreSame(only, sequence.NodeAtWeightFrom(only, 0, 0));
         Assert.IsNull(sequence.NodeAtWeightFrom(only, 0, -1));
@@ -471,12 +471,12 @@ public class PrefixWeightedSequence
     {
         var sequence = new PrefixWeightedSequence<int>();
         sequence.InsertRange(0, [(1, 1), (2, 1), (3, 1)]);
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() => sequence.InsertRange(4, [(4, 1)]));
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() => sequence.InsertRange(-1, [(4, 1)]));
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() => sequence.InsertRange(0, [(4, -1)]));
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() => sequence.RemoveRange(2, 2));
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() => sequence.RemoveRange(-1, 1));
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() => sequence.RemoveRange(0, 4));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => sequence.InsertRange(4, [(4, 1)]));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => sequence.InsertRange(-1, [(4, 1)]));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => sequence.InsertRange(0, [(4, -1)]));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => sequence.RemoveRange(2, 2));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => sequence.RemoveRange(-1, 1));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => sequence.RemoveRange(0, 4));
         Assert.AreEqual(0, sequence.RemoveRange(3, 0).Length);
         Assert.AreEqual(0, sequence.InsertRange(3, []).Length);
         Assert.AreEqual(3, sequence.Count);

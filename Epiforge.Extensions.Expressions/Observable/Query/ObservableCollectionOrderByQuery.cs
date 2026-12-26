@@ -1687,7 +1687,7 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
                 ++rounds;
                 continue;
             }
-            listener.End(entry, taking, ref change, ref comparable, ref fault);
+            listener.End(entry, taking, ref change, ref comparable!, ref fault);
             if (taking.Requested && !neverSettled && change.Built is null && change.Apart is null && !released && IsCurrent(entry))
                 continue;
             if (change.Apart is { } observed && !neverSettled)

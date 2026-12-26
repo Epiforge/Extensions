@@ -60,8 +60,8 @@ public class OptimizerOverheadBenchmarks
     {
         var source = BenchmarkPerson.CreateCollection(100);
         subject = new BenchmarkPerson("subject", 4);
-        plainGraphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
-        optimizedGraphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false, Optimizer = ExpressionOptimizer.tryVisit });
+        plainGraphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
+        optimizedGraphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false, Optimizer = ExpressionOptimizer.tryVisit });
         plainSource = new CollectionObserver(new ExpressionObserver()).ObserveReadOnlyList(source);
         optimizedSource = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { Optimizer = ExpressionOptimizer.tryVisit })).ObserveReadOnlyList(source);
         plainWhere = plainSource.ObserveWhere(predicate);

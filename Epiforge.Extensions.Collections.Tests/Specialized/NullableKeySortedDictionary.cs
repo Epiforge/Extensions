@@ -4,14 +4,14 @@ namespace Epiforge.Extensions.Collections.Tests.Specialized;
 public class NullableKeySortedDictionary
 {
     [TestMethod]
-    [ExpectedException(typeof(ArgumentException))]
-    public void AddDuplicateNullKey()
-    {
-#pragma warning disable IDE0028 // Simplify collection initialization
-        var dictionary = new NullableKeySortedDictionary<string?, int> { { null, 1 } };
-#pragma warning restore IDE0028 // Simplify collection initialization
-        dictionary.Add(null, 2);
-    }
+    public void AddDuplicateNullKey() =>
+        Assert.ThrowsExactly<ArgumentException>(() =>
+        {
+    #pragma warning disable IDE0028 // Simplify collection initialization
+            var dictionary = new NullableKeySortedDictionary<string?, int> { { null, 1 } };
+    #pragma warning restore IDE0028 // Simplify collection initialization
+            dictionary.Add(null, 2);
+        });
 
     [TestMethod]
     public void Clear()
@@ -94,14 +94,12 @@ public class NullableKeySortedDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ConstructionFromNullDictionary() =>
-        new NullableKeySortedDictionary<int, string>((IDictionary<int, string>)null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new NullableKeySortedDictionary<int, string>((IDictionary<int, string>)null!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ConstructionFromNullDictionaryWithComparer() =>
-        new NullableKeySortedDictionary<string, int>((IDictionary<string, int>)null!, StringComparer.OrdinalIgnoreCase);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new NullableKeySortedDictionary<string, int>((IDictionary<string, int>)null!, StringComparer.OrdinalIgnoreCase));
 
     [TestMethod]
     public void ContainsNonNullKey()
@@ -170,9 +168,8 @@ public class NullableKeySortedDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(KeyNotFoundException))]
     public void IndexerGetterNonNullKeyNotFound() =>
-        _ = new NullableKeySortedDictionary<string?, int>()["one"];
+        Assert.ThrowsExactly<KeyNotFoundException>(() => _ = new NullableKeySortedDictionary<string?, int>()["one"]);
 
     [TestMethod]
     public void IndexerGetterNullKey()
@@ -182,9 +179,8 @@ public class NullableKeySortedDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(KeyNotFoundException))]
     public void IndexerGetterNullKeyNotFound() =>
-        _ = new NullableKeySortedDictionary<string?, int>()[null];
+        Assert.ThrowsExactly<KeyNotFoundException>(() => _ = new NullableKeySortedDictionary<string?, int>()[null]);
 
     [TestMethod]
     public void IndexerSetterNonNullKey()

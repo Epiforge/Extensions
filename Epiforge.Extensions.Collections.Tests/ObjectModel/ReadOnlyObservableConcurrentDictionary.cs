@@ -16,14 +16,12 @@ public class ReadOnlyObservableConcurrentDictionary
         Assert.AreEqual(0, new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>()).Count);
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void GenericICollectionAdd() =>
-        ((ICollection<KeyValuePair<string, string>>)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).Add(new KeyValuePair<string, string>("key", "value"));
+        Assert.ThrowsExactly<NotSupportedException>(() => ((ICollection<KeyValuePair<string, string>>)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).Add(new KeyValuePair<string, string>("key", "value")));
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void GenericICollectionClear() =>
-        ((ICollection<KeyValuePair<string, string>>)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).Clear();
+        Assert.ThrowsExactly<NotSupportedException>(() => ((ICollection<KeyValuePair<string, string>>)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).Clear());
 
     [TestMethod]
     public void GenericICollectionContains() =>
@@ -44,28 +42,24 @@ public class ReadOnlyObservableConcurrentDictionary
         Assert.IsTrue(((ICollection<KeyValuePair<string, string>>)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).IsReadOnly);
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void GenericICollectionRemove() =>
-        ((ICollection<KeyValuePair<string, string>>)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).Remove(new KeyValuePair<string, string>("key", "value"));
+        Assert.ThrowsExactly<NotSupportedException>(() => ((ICollection<KeyValuePair<string, string>>)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).Remove(new KeyValuePair<string, string>("key", "value")));
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void GenericIDictionaryAdd() =>
-        ((IDictionary<string, string>)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).Add("key", "value");
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IDictionary<string, string>)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).Add("key", "value"));
 
     [TestMethod]
     public void GenericIDictionaryIndexerGetter() =>
         Assert.AreEqual("value", ((IDictionary<string, string>)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>(new Dictionary<string, string> { { "key", "value" } })))["key"]);
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void GenericIDictionaryIndexerSetter() =>
-        ((IDictionary<string, string>)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>(new Dictionary<string, string> { { "key", "value" } })))["key"] = "value";
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IDictionary<string, string>)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>(new Dictionary<string, string> { { "key", "value" } })))["key"] = "value");
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void GenericIDictionaryRemove() =>
-        ((IDictionary<string, string>)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).Remove("key");
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IDictionary<string, string>)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).Remove("key"));
 
     [TestMethod]
     public void GetEnumerator() =>
@@ -86,19 +80,16 @@ public class ReadOnlyObservableConcurrentDictionary
         Assert.IsFalse(((ICollection)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).IsSynchronized);
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void ICollectionSyncRoot() =>
-        _ = ((ICollection)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).SyncRoot;
+        Assert.ThrowsExactly<NotSupportedException>(() => _ = ((ICollection)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).SyncRoot);
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void IDictionaryAdd() =>
-        ((IDictionary)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).Add("key", "value");
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IDictionary)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).Add("key", "value"));
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void IDictionaryClear() =>
-        ((IDictionary)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).Clear();
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IDictionary)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).Clear());
 
     [TestMethod]
     public void IDictionaryContains() =>
@@ -113,9 +104,8 @@ public class ReadOnlyObservableConcurrentDictionary
         Assert.AreEqual("value", ((IDictionary)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>(new Dictionary<string, string> { { "key", "value" } })))["key"]);
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void IDictionaryIndexerSetter() =>
-        ((IDictionary)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>(new Dictionary<string, string> { { "key", "value" } })))["key"] = "value";
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IDictionary)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>(new Dictionary<string, string> { { "key", "value" } })))["key"] = "value");
 
     [TestMethod]
     public void IDictionaryIsFixedSize() =>
@@ -130,9 +120,8 @@ public class ReadOnlyObservableConcurrentDictionary
         Assert.AreEqual(0, ((IDictionary)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).Keys.Count);
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void IDictionaryRemove() =>
-        ((IDictionary)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).Remove(new KeyValuePair<string, string>("key", "value"));
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IDictionary)new ReadOnlyObservableConcurrentDictionary<string, string>(new ObservableConcurrentDictionary<string, string>())).Remove(new KeyValuePair<string, string>("key", "value")));
 
     [TestMethod]
     public void IDictionaryValues() =>

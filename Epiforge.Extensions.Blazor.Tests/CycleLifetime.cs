@@ -34,7 +34,7 @@ public class CycleLifetime
         manager.Observed(() => person.Partner.Partner.Name);
         manager.NotifyCycleEnded();
         second.Partner = null;
-        Assert.ThrowsException<ArgumentException>(() => manager.Observed(() => person.Partner.Partner!.Name));
+        Assert.ThrowsExactly<ArgumentException>(() => manager.Observed(() => person.Partner.Partner!.Name));
         manager.NotifyCycleEnded();
         Assert.AreEqual(0, third.PropertyChangedSubscribers);
         second.Partner = third;

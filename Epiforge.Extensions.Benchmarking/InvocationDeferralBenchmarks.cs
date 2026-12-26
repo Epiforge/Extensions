@@ -52,7 +52,7 @@ public class InvocationDeferralBenchmarks
     public void Setup()
     {
         aDefault = new CollectionObserver(new ExpressionObserver());
-        graph = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false }));
+        graph = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false }));
         people = new(Enumerable.Range(1, elementCount).Select(rank => new BenchmarkPersonWithCachedEventArguments(rank)));
     }
 }

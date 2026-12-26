@@ -31,7 +31,7 @@ public class OrderByKeyChangeScalingBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        observer = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true }));
+        observer = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true }));
         source = BenchmarkPerson.CreateCollection(ElementCount);
         flipped = new bool[ElementCount];
         ranks = new int[ElementCount];

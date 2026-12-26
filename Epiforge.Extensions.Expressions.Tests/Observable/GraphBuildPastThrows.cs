@@ -172,7 +172,7 @@ public class GraphBuildPastThrows
         (Expression<Func<Source, object>>)new Uncaptured().Visit(LambdaOf(kind, new Refusing()));
 
     static ExpressionObserver Observer(Microsoft.Extensions.Logging.ILogger? logger = null) =>
-        new(new ExpressionObserverOptions { Logger = logger, UseDirectSubscription = false });
+        new(new ExpressionObserverOptions { Logger = logger, UseObservationAcceleration = false });
 
     [TestMethod]
     [DataRow("binary")]

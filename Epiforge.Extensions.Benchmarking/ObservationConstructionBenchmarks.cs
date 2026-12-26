@@ -102,8 +102,8 @@ public class ObservationConstructionBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        direct = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true });
-        graph = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        direct = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true });
+        graph = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         held = new IObservableExpression<BenchmarkPersonWithPartner, bool>[elementCount];
         heldRanks = new IObservableExpression<BenchmarkPersonWithPartner, int>[elementCount];
         var collection = BenchmarkPersonWithPartner.CreateCollection(elementCount);

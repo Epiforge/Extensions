@@ -14,7 +14,7 @@ public class DefaultValues
 
     static ExpressionObserver Create(bool useDirectSubscription, bool optimize)
     {
-        var options = new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription };
+        var options = new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription };
         if (optimize)
             options.Optimizer = ExpressionOptimizer.tryVisit;
         return new(options);

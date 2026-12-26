@@ -130,7 +130,7 @@ public class ConstructedValues
     {
         var graphLog = new SubscriptionLog();
         var graphSubject = new Recorded(graphLog) { Rank = 1 };
-        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         var fastLog = new SubscriptionLog();
         var fastSubject = new Recorded(fastLog) { Rank = 1 };
         var fastObserver = new ExpressionObserver();

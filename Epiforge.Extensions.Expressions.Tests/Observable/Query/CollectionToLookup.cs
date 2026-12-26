@@ -19,14 +19,14 @@ public class CollectionToLookup
     }
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
-    public void DictionaryIndexerSetter()
-    {
-        var collectionObserver = CollectionObserverHelpers.Create();
-        using var sourceQuery = collectionObserver.ObserveReadOnlyList(new ObservableRangeCollection<TestPerson>());
-        using var lookupQuery = sourceQuery.ObserveToLookup(person => person.Name!.Length);
-        ((IDictionary<int, IObservableGrouping<int, TestPerson>>)lookupQuery)[3] = null!;
-    }
+    public void DictionaryIndexerSetter() =>
+        Assert.ThrowsExactly<NotSupportedException>(() =>
+        {
+            var collectionObserver = CollectionObserverHelpers.Create();
+            using var sourceQuery = collectionObserver.ObserveReadOnlyList(new ObservableRangeCollection<TestPerson>());
+            using var lookupQuery = sourceQuery.ObserveToLookup(person => person.Name!.Length);
+            ((IDictionary<int, IObservableGrouping<int, TestPerson>>)lookupQuery)[3] = null!;
+        });
 
     [TestMethod]
     public void RetainedGroupingsSurviveAReset()

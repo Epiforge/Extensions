@@ -50,8 +50,8 @@ public class OperatorEligibilityBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        direct = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true }));
-        graph = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false }));
+        direct = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true }));
+        graph = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false }));
         source = BenchmarkPerson.CreateCollection(elementCount);
     }
 }

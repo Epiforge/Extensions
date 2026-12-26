@@ -73,7 +73,7 @@ public class OrderByKeyChangeShareBenchmarks
 
     void SetupQuery(Expression<Func<BenchmarkPerson, IComparable>> keySelector)
     {
-        observer = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true }));
+        observer = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true }));
         nearNames = new string[elementCount];
         farNames = new string[elementCount];
         flipped = new bool[elementCount];

@@ -81,7 +81,7 @@ public class GraphResultBoxingBenchmarks
 
     void SetupPeople()
     {
-        observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         people = new BenchmarkPerson[elementCount];
         for (var i = 0; i < elementCount; ++i)
             people[i] = new BenchmarkPerson($"P{i}", i);

@@ -24,28 +24,24 @@ public class ReadOnlyRangeDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void ICollectionAdd() =>
-        ((ICollection<KeyValuePair<string, string>>)new ReadOnlyRangeDictionary<string, string>(new ObservableDictionary<string, string> { { "key", "value" } })).Add(new KeyValuePair<string, string>("other", "value"));
+        Assert.ThrowsExactly<NotSupportedException>(() => ((ICollection<KeyValuePair<string, string>>)new ReadOnlyRangeDictionary<string, string>(new ObservableDictionary<string, string> { { "key", "value" } })).Add(new KeyValuePair<string, string>("other", "value")));
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void ICollectionClear() =>
-        ((ICollection<KeyValuePair<string, string>>)new ReadOnlyRangeDictionary<string, string>(new ObservableDictionary<string, string> { { "key", "value" } })).Clear();
+        Assert.ThrowsExactly<NotSupportedException>(() => ((ICollection<KeyValuePair<string, string>>)new ReadOnlyRangeDictionary<string, string>(new ObservableDictionary<string, string> { { "key", "value" } })).Clear());
 
     [TestMethod]
     public void ICollectionIsReadOnly() =>
         Assert.IsTrue(((ICollection<KeyValuePair<string, string>>)new ReadOnlyRangeDictionary<string, string>(new ObservableDictionary<string, string> { { "key", "value" } })).IsReadOnly);
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void ICollectionRemove() =>
-        ((ICollection<KeyValuePair<string, string>>)new ReadOnlyRangeDictionary<string, string>(new ObservableDictionary<string, string> { { "key", "value" } })).Remove(new KeyValuePair<string, string>("key", "value"));
+        Assert.ThrowsExactly<NotSupportedException>(() => ((ICollection<KeyValuePair<string, string>>)new ReadOnlyRangeDictionary<string, string>(new ObservableDictionary<string, string> { { "key", "value" } })).Remove(new KeyValuePair<string, string>("key", "value")));
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void IDictionaryAdd() =>
-        ((IDictionary<string, string>)new ReadOnlyRangeDictionary<string, string>(new ObservableDictionary<string, string> { { "key", "value" } })).Add("other", "value");
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IDictionary<string, string>)new ReadOnlyRangeDictionary<string, string>(new ObservableDictionary<string, string> { { "key", "value" } })).Add("other", "value"));
 
     [TestMethod]
     public void IDictionaryKeys()
@@ -56,9 +52,8 @@ public class ReadOnlyRangeDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void IDictionaryRemove() =>
-        ((IDictionary<string, string>)new ReadOnlyRangeDictionary<string, string>(new ObservableDictionary<string, string> { { "key", "value" } })).Remove("key");
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IDictionary<string, string>)new ReadOnlyRangeDictionary<string, string>(new ObservableDictionary<string, string> { { "key", "value" } })).Remove("key"));
 
     [TestMethod]
     public void IDictionaryValues()
@@ -73,9 +68,8 @@ public class ReadOnlyRangeDictionary
         Assert.AreEqual("value", ((IDictionary<string, string>)new ReadOnlyRangeDictionary<string, string>(new ObservableDictionary<string, string> { { "key", "value" } }))["key"]);
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void IDictionaryIndexerSetter() =>
-        ((IDictionary<string, string>)new ReadOnlyRangeDictionary<string, string>(new ObservableDictionary<string, string> { { "key", "value" } }))["key"] = "other";
+        Assert.ThrowsExactly<NotSupportedException>(() => ((IDictionary<string, string>)new ReadOnlyRangeDictionary<string, string>(new ObservableDictionary<string, string> { { "key", "value" } }))["key"] = "other");
 
     [TestMethod]
     public void IReadOnlyRangeDictionaryIndexerGetter() =>

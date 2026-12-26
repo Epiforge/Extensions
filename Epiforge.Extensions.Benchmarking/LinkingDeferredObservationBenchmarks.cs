@@ -85,7 +85,7 @@ public class LinkingDeferredObservationBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        direct = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true });
+        direct = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true });
         step = -1;
         turn = 0;
         builtPeople = People();

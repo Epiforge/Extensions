@@ -7,7 +7,7 @@ public class NotifyingChainAttachment
         $"graph: [{string.Join(", ", log.Attachments())}]";
 
     static ExpressionObserver Graph() =>
-        new(new ExpressionObserverOptions { UseDirectSubscription = false });
+        new(new ExpressionObserverOptions { UseObservationAcceleration = false });
 
     [TestMethod]
     public void TheGraphAttachesToEveryLinkOfAChainItCanReach()
@@ -128,7 +128,7 @@ public class NotifyingChainAttachment
     {
         var graphLog = new SubscriptionLog();
         var (graphSubject, graphLambda) = build(graphLog);
-        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         var fastLog = new SubscriptionLog();
         var (fastSubject, fastLambda) = build(fastLog);
         var fastObserver = new ExpressionObserver();
@@ -307,7 +307,7 @@ public class NotifyingChainAttachment
     {
         var graphLog = new SubscriptionLog();
         var graphSubject = new Recorded(graphLog) { Next = new Recorded(graphLog) { Rank = 1, Score = 2 } };
-        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         var fastLog = new SubscriptionLog();
         var fastSubject = new Recorded(fastLog) { Next = new Recorded(fastLog) { Rank = 1, Score = 2 } };
         var fastObserver = new ExpressionObserver();

@@ -184,7 +184,7 @@ public class MembersWhichReadMadeValues
             Parts = [new(world, "a", 1), new(world, "b", 2), new(world, "c", 3)];
             Made = maker.ObserveReadOnlyList(Parts).ObserveSelect(part => new Made(part));
             Dictionary = Made.ObserveToDictionary(value => value.Size, value => value);
-            First = Made.ObserveFirstOrDefault();
+            First = Made.ObserveFirstOrDefault()!;
             Grouped = Made.ObserveGroupBy(value => value.Size % 2);
             Lookup = Made.ObserveToLookup(value => value.Size % 2);
             Observation = maker.ExpressionObserver.Observe(part => new Made(part), Parts[0]);

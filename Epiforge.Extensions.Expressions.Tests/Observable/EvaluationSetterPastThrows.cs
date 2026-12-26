@@ -324,7 +324,9 @@ public class EvaluationSetterPastThrows
 
         public DateTime Start { get; } = start;
 
+#pragma warning disable CS0067 // The event is never used
         public event PropertyChangedEventHandler? PropertyChanged;
+#pragma warning restore CS0067
     }
 
     public sealed class Windows

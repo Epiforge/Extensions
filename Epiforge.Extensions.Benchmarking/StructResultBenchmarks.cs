@@ -109,7 +109,7 @@ public class StructResultBenchmarks
     void SetupObserver()
     {
         SetupPeople();
-        expressionObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        expressionObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
     }
 
     [GlobalSetup(Target = nameof(ChangeEveryValueForOneField))]

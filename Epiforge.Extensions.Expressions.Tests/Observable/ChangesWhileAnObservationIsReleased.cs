@@ -283,7 +283,7 @@ public class ChangesWhileAnObservationIsReleased
     [TestMethod]
     public void AChangeWhileAFailedBuildLetsGoOfAnOperandThrowsNothingAndWhatItMeetsIsReported()
     {
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         var reports = Reports(observer);
         var l = Expression.Parameter(typeof(Linking), "l");
         var next = Expression.Property(l, nameof(Linking.Next));
@@ -306,7 +306,7 @@ public class ChangesWhileAnObservationIsReleased
     [TestMethod]
     public void AChangeWhileAnInvocationLetsGoOfItsBodyThrowsNothingAndWhatItMeetsIsReported()
     {
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         var reports = Reports(observer);
         var x = Expression.Parameter(typeof(Linking), "x");
         var xNext = Expression.Property(x, nameof(Linking.Next));
@@ -333,7 +333,7 @@ public class ChangesWhileAnObservationIsReleased
     [TestMethod]
     public void AnInvocationLettingGoOfABodyAnotherThreadEvaluatesThrowsNothingIntoThatThreadsChange()
     {
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         var reports = Reports(observer);
         var x = Expression.Parameter(typeof(Holder), "x");
         var invoked = Expression.Lambda<Func<Holder, int>>(Expression.Property(Expression.Property(x, nameof(Holder.Next)), nameof(Gate.Value)), x);
@@ -372,7 +372,7 @@ public class ChangesWhileAnObservationIsReleased
     [TestMethod]
     public void AnObservationLetGoOfWhileItTakesASharedSubexpressionReportsWhatLettingGoOfItMeets()
     {
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true });
         var reports = Reports(observer);
         var gate = new Gate();
         var holder = new Holder { Next = gate };
@@ -408,7 +408,7 @@ public class ChangesWhileAnObservationIsReleased
     [TestMethod]
     public void AnInvocationLettingGoOfABodyOnTheChangingThreadReportsWhatTearingItDownMeets()
     {
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         var reports = Reports(observer);
         var x = Expression.Parameter(typeof(Holder), "x");
         var invoked = Expression.Lambda<Func<Holder, int>>(Expression.Property(Expression.Property(x, nameof(Holder.Next)), nameof(Gate.Value)), x);

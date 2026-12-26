@@ -21,34 +21,28 @@ public class ObservableConcurrentDictionary
     #endregion Derivations
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void AddOrUpdateAddValueUpdateValueFactoryNullUpdateValueFactory() =>
-        new ObservableConcurrentDictionary<string, string>().AddOrUpdate("key", "value", null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableConcurrentDictionary<string, string>().AddOrUpdate("key", "value", null!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void AddOrUpdateAddValueFactoryUpdateValueFactoryNullAddValueFactory() =>
-        new ObservableConcurrentDictionary<string, string>().AddOrUpdate("key", (Func<string, string>)null!, (key, value) => "value");
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableConcurrentDictionary<string, string>().AddOrUpdate("key", (Func<string, string>)null!, (key, value) => "value"));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void AddOrUpdateAddValueFactoryUpdateValueFactoryNullUpdateValueFactory() =>
-        new ObservableConcurrentDictionary<string, string>().AddOrUpdate("key", key => "value", null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableConcurrentDictionary<string, string>().AddOrUpdate("key", key => "value", null!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void AddOrUpdateAddValueFactoryUpdateValueFactoryFactoryArgumentNullAddValueFactory() =>
-        new ObservableConcurrentDictionary<string, string>().AddOrUpdate("key", (Func<string, string, string>)null!, (key, value, arg) => "value", "value");
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableConcurrentDictionary<string, string>().AddOrUpdate("key", (Func<string, string, string>)null!, (key, value, arg) => "value", "value"));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void AddOrUpdateAddValueFactoryUpdateValueFactoryFactoryArgumentNullUpdateValueFactory() =>
-        new ObservableConcurrentDictionary<string, string>().AddOrUpdate("key", (key, arg) => "value", null!, "value");
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableConcurrentDictionary<string, string>().AddOrUpdate("key", (key, arg) => "value", null!, "value"));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentException))]
     public void CollectionAddDuplicateKey() =>
-        ((ICollection<KeyValuePair<string, string>>)new ObservableConcurrentDictionary<string, string>(new Dictionary<string, string> { { "key", "value" } })).Add(new KeyValuePair<string, string>("key", "value"));
+        Assert.ThrowsExactly<ArgumentException>(() => ((ICollection<KeyValuePair<string, string>>)new ObservableConcurrentDictionary<string, string>(new Dictionary<string, string> { { "key", "value" } })).Add(new KeyValuePair<string, string>("key", "value")));
 
     [TestMethod]
     public void CollectionContains() =>
@@ -101,14 +95,12 @@ public class ObservableConcurrentDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ConstructionWithCollectionAndNullComparer() =>
-        new ObservableConcurrentDictionary<string, string>(new Dictionary<string, string> { { "key", "value" } }, null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableConcurrentDictionary<string, string>(new Dictionary<string, string> { { "key", "value" } }, null!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ConstructionWithComparerAndNullCollection() =>
-        new ObservableConcurrentDictionary<string, string>((IEnumerable<KeyValuePair<string, string>>)null!, StringComparer.OrdinalIgnoreCase);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableConcurrentDictionary<string, string>((IEnumerable<KeyValuePair<string, string>>)null!, StringComparer.OrdinalIgnoreCase));
 
     [TestMethod]
     public void ConstructionWithComparer()
@@ -134,9 +126,8 @@ public class ObservableConcurrentDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ConstructionWithConcurrencyLevelCapacityAndNullComparer() =>
-        new ObservableConcurrentDictionary<string, string>(1, 1, null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableConcurrentDictionary<string, string>(1, 1, null!));
 
     [TestMethod]
     public void ConstructionWithConcurrencyLevelCollectionAndComparer()
@@ -147,28 +138,24 @@ public class ObservableConcurrentDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ConstructionWithConcurrencyLevelNullCollectionAndComparer() =>
-        new ObservableConcurrentDictionary<string, string>(1, null!, StringComparer.OrdinalIgnoreCase);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableConcurrentDictionary<string, string>(1, null!, StringComparer.OrdinalIgnoreCase));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ConstructionWithConcurrencyLevelCollectionAndNullComparer() =>
-        new ObservableConcurrentDictionary<string, string>(1, new Dictionary<string, string> { { "key", "value" } }, null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableConcurrentDictionary<string, string>(1, new Dictionary<string, string> { { "key", "value" } }, null!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ConstructionWithNullComparer() =>
-        new ObservableConcurrentDictionary<string, string>((IEqualityComparer<string>)null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableConcurrentDictionary<string, string>((IEqualityComparer<string>)null!));
 
     [TestMethod]
     public void ContainsKey() =>
         Assert.IsTrue(new ObservableConcurrentDictionary<string, string>(new Dictionary<string, string> { { "key", "value" } }).ContainsKey("key"));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void DictionaryAddNullKey() =>
-        ((IDictionary<string, string>)new ObservableConcurrentDictionary<string, string>()).Add(null!, "value");
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((IDictionary<string, string>)new ObservableConcurrentDictionary<string, string>()).Add(null!, "value"));
 
     [TestMethod]
     public void DictionaryContains() =>
@@ -200,14 +187,12 @@ public class ObservableConcurrentDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void DictionaryRemoveNullKey() =>
-        ((IDictionary)new ObservableConcurrentDictionary<string, string>()).Remove(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((IDictionary)new ObservableConcurrentDictionary<string, string>()).Remove(null!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentException))]
     public void DictionaryRemoveInvalidKey() =>
-        ((IDictionary)new ObservableConcurrentDictionary<string, string>()).Remove(3);
+        Assert.ThrowsExactly<ArgumentException>(() => ((IDictionary)new ObservableConcurrentDictionary<string, string>()).Remove(3));
 
     [TestMethod]
     public void DictionaryValues()
@@ -248,14 +233,12 @@ public class ObservableConcurrentDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void GetOrAddValueFactoryNullValueFactory() =>
-        new ObservableConcurrentDictionary<string, string>().GetOrAdd("key", (Func<string, string>)null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableConcurrentDictionary<string, string>().GetOrAdd("key", (Func<string, string>)null!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void GetOrAddValueFactoryNullValueFactoryFactoryArgument() =>
-        new ObservableConcurrentDictionary<string, string>().GetOrAdd("key", (Func<string, string, string>)null!, "value");
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableConcurrentDictionary<string, string>().GetOrAdd("key", (Func<string, string, string>)null!, "value"));
 
     [TestMethod]
     public void IndexerGetter()
@@ -289,19 +272,16 @@ public class ObservableConcurrentDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NonGenericAddNullKey() =>
-        ((IDictionary)new ObservableConcurrentDictionary<string, string>()).Add(null!, "value");
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((IDictionary)new ObservableConcurrentDictionary<string, string>()).Add(null!, "value"));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentException))]
     public void NonGenericAddInvalidKey() =>
-        ((IDictionary)new ObservableConcurrentDictionary<string, string>()).Add(1, "value");
+        Assert.ThrowsExactly<ArgumentException>(() => ((IDictionary)new ObservableConcurrentDictionary<string, string>()).Add(1, "value"));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentException))]
     public void NonGenericAddInvalidValue() =>
-        ((IDictionary)new ObservableConcurrentDictionary<string, string>()).Add("key", 1);
+        Assert.ThrowsExactly<ArgumentException>(() => ((IDictionary)new ObservableConcurrentDictionary<string, string>()).Add("key", 1));
 
     [TestMethod]
     public void NonGenericIndexerGetter()
@@ -319,24 +299,20 @@ public class ObservableConcurrentDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NonGenericIndexerSetterNullKey() =>
-        ((IDictionary)new ObservableConcurrentDictionary<string, string>())[null!] = "value";
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((IDictionary)new ObservableConcurrentDictionary<string, string>())[null!] = "value");
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentException))]
     public void NonGenericIndexerSetterInvalidKey() =>
-        ((IDictionary)new ObservableConcurrentDictionary<string, string>())[new object()] = "value";
+        Assert.ThrowsExactly<ArgumentException>(() => ((IDictionary)new ObservableConcurrentDictionary<string, string>())[new object()] = "value");
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentException))]
     public void NonGenericIndexerSetterInvalidValue() =>
-        ((IDictionary)new ObservableConcurrentDictionary<string, string>())["key"] = new object();
+        Assert.ThrowsExactly<ArgumentException>(() => ((IDictionary)new ObservableConcurrentDictionary<string, string>())["key"] = new object());
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NullOnChangedArgs() =>
-        new DerivationWithNullOnChangedArgs<string, string>().TryAdd("key", "value");
+        Assert.ThrowsExactly<ArgumentNullException>(() => new DerivationWithNullOnChangedArgs<string, string>().TryAdd("key", "value"));
 
     [TestMethod]
     public void ObservedAddOrUpdateAddValueUpdateValueFactoryAdd()
@@ -1287,9 +1263,8 @@ public class ObservableConcurrentDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void SyncRoot() =>
-        _ = ((ICollection)new ObservableConcurrentDictionary<string, string>()).SyncRoot;
+        Assert.ThrowsExactly<NotSupportedException>(() => _ = ((ICollection)new ObservableConcurrentDictionary<string, string>()).SyncRoot);
 
     [TestMethod]
     public void ToArray()

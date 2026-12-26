@@ -41,22 +41,20 @@ public class DisposalExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentOutOfRangeException))]
-    public void DisposeWhenDependentDisposedNoFactoryArgumentsDeferredInvalid()
-    {
-        var dependency = new Dependency();
-        dependency.DisposeWhenDependentDisposed(() => new Dependent(), TimeSpan.FromSeconds(-0.25));
-    }
+    public void DisposeWhenDependentDisposedNoFactoryArgumentsDeferredInvalid() =>
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+        {
+            var dependency = new Dependency();
+            dependency.DisposeWhenDependentDisposed(() => new Dependent(), TimeSpan.FromSeconds(-0.25));
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void DisposeWhenDependentDisposedNoFactoryArgumentsNullDependency() =>
-        default(Dependency)!.DisposeWhenDependentDisposed(() => new Dependent());
+        Assert.ThrowsExactly<ArgumentNullException>(() => default(Dependency)!.DisposeWhenDependentDisposed(() => new Dependent()));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void DisposeWhenDependentDisposedNoFactoryArgumentsNullFactory() =>
-        new Dependency().DisposeWhenDependentDisposed((Func<Dependent>)null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new Dependency().DisposeWhenDependentDisposed((Func<Dependent>)null!));
 
     [TestMethod]
     public void DisposeWhenDependentDisposed()
@@ -79,22 +77,20 @@ public class DisposalExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentOutOfRangeException))]
-    public void DisposeWhenDependentDisposedDeferredInvalid()
-    {
-        var dependency = new Dependency();
-        dependency.DisposeWhenDependentDisposed(_ => new Dependent(), TimeSpan.FromSeconds(-0.25));
-    }
+    public void DisposeWhenDependentDisposedDeferredInvalid() =>
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+        {
+            var dependency = new Dependency();
+            dependency.DisposeWhenDependentDisposed(_ => new Dependent(), TimeSpan.FromSeconds(-0.25));
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void DisposeWhenDependentDisposedNullDependency() =>
-        default(Dependency)!.DisposeWhenDependentDisposed(_ => new Dependent());
+        Assert.ThrowsExactly<ArgumentNullException>(() => default(Dependency)!.DisposeWhenDependentDisposed(_ => new Dependent()));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void DisposeWhenDependentDisposedNullFactory() =>
-        new Dependency().DisposeWhenDependentDisposed((Func<Dependency, Dependent>)null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new Dependency().DisposeWhenDependentDisposed((Func<Dependency, Dependent>)null!));
 
     [TestMethod]
     public async Task DisposeWhenDependentDisposedAsyncNoFactoryArgumentsAsync()
@@ -117,22 +113,20 @@ public class DisposalExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentOutOfRangeException))]
-    public async Task DisposeWhenDependentDisposedAsyncNoFactoryArgumentsInvalidDeferredAsync()
-    {
-        var dependency = new Dependency();
-        await dependency.DisposeWhenDependentDisposedAsync(() => Task.FromResult(new Dependent()), TimeSpan.FromSeconds(-0.25));
-    }
+    public async Task DisposeWhenDependentDisposedAsyncNoFactoryArgumentsInvalidDeferredAsync() =>
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(async () =>
+        {
+            var dependency = new Dependency();
+            await dependency.DisposeWhenDependentDisposedAsync(() => Task.FromResult(new Dependent()), TimeSpan.FromSeconds(-0.25));
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public async Task DisposeWhenDependentDisposedAsyncNoFactoryArgumentsNullDependency() =>
-        await default(Dependency)!.DisposeWhenDependentDisposedAsync(() => Task.FromResult(new Dependent()));
+        await Assert.ThrowsExactlyAsync<ArgumentNullException>(async () => await default(Dependency)!.DisposeWhenDependentDisposedAsync(() => Task.FromResult(new Dependent())));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public async Task DisposeWhenDependentDisposedAsyncNoFactoryArgumentsNullFactory() =>
-        await new Dependency().DisposeWhenDependentDisposedAsync((Func<Task<Dependent>>)null!);
+        await Assert.ThrowsExactlyAsync<ArgumentNullException>(async () => await new Dependency().DisposeWhenDependentDisposedAsync((Func<Task<Dependent>>)null!));
 
     [TestMethod]
     public async Task DisposeWhenDependentDisposedAsync()
@@ -155,22 +149,20 @@ public class DisposalExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentOutOfRangeException))]
-    public async Task DisposeWhenDependentDisposedAsyncInvalidDeferredAsync()
-    {
-        var dependency = new Dependency();
-        await dependency.DisposeWhenDependentDisposedAsync(_ => Task.FromResult(new Dependent()), TimeSpan.FromSeconds(-0.25));
-    }
+    public async Task DisposeWhenDependentDisposedAsyncInvalidDeferredAsync() =>
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(async () =>
+        {
+            var dependency = new Dependency();
+            await dependency.DisposeWhenDependentDisposedAsync(_ => Task.FromResult(new Dependent()), TimeSpan.FromSeconds(-0.25));
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public async Task DisposeWhenDependentDisposedAsyncNullDependency() =>
-        await default(Dependency)!.DisposeWhenDependentDisposedAsync(_ => Task.FromResult(new Dependent()));
+        await Assert.ThrowsExactlyAsync<ArgumentNullException>(async () => await default(Dependency)!.DisposeWhenDependentDisposedAsync(_ => Task.FromResult(new Dependent())));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public async Task DisposeWhenDependentDisposedAsyncNullFactory() =>
-        await new Dependency().DisposeWhenDependentDisposedAsync((Func<Dependency, Task<Dependent>>)null!);
+        await Assert.ThrowsExactlyAsync<ArgumentNullException>(async () => await new Dependency().DisposeWhenDependentDisposedAsync((Func<Dependency, Task<Dependent>>)null!));
 
     [TestMethod]
     public void DisposeAsyncWhenDependentDisposedNoFactoryArguments()
@@ -196,22 +188,20 @@ public class DisposalExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentOutOfRangeException))]
-    public async Task DisposeAsyncWhenDependentDisposedNoFactoryArgumentsInvalidDeferredAsync()
-    {
-        var dependency = new Dependency();
-        dependency.DisposeAsyncWhenDependentDisposed(() => new Dependent(), TimeSpan.FromSeconds(-0.25));
-    }
+    public async Task DisposeAsyncWhenDependentDisposedNoFactoryArgumentsInvalidDeferredAsync() =>
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(async () =>
+        {
+            var dependency = new Dependency();
+            dependency.DisposeAsyncWhenDependentDisposed(() => new Dependent(), TimeSpan.FromSeconds(-0.25));
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void DisposeAsyncWhenDependentDisposedNoFactoryArgumentsNullDependency() =>
-        default(Dependency)!.DisposeAsyncWhenDependentDisposed(() => new Dependent());
+        Assert.ThrowsExactly<ArgumentNullException>(() => default(Dependency)!.DisposeAsyncWhenDependentDisposed(() => new Dependent()));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void DisposeAsyncWhenDependentDisposedNoFactoryArgumentsNullFactory() =>
-        new Dependency().DisposeAsyncWhenDependentDisposed((Func<Dependent>)null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new Dependency().DisposeAsyncWhenDependentDisposed((Func<Dependent>)null!));
 
     [TestMethod]
     public void DisposeAsyncWhenDependentDisposed()
@@ -237,22 +227,20 @@ public class DisposalExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentOutOfRangeException))]
-    public async Task DisposeAsyncWhenDependentDisposedDeferredInvalidAsync()
-    {
-        var dependency = new Dependency();
-        dependency.DisposeAsyncWhenDependentDisposed(_ => new Dependent(), TimeSpan.FromSeconds(-0.25));
-    }
+    public async Task DisposeAsyncWhenDependentDisposedDeferredInvalidAsync() =>
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(async () =>
+        {
+            var dependency = new Dependency();
+            dependency.DisposeAsyncWhenDependentDisposed(_ => new Dependent(), TimeSpan.FromSeconds(-0.25));
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void DisposeAsyncWhenDependentDisposeNullDependency() =>
-        default(Dependency)!.DisposeAsyncWhenDependentDisposed(_ => new Dependent());
+        Assert.ThrowsExactly<ArgumentNullException>(() => default(Dependency)!.DisposeAsyncWhenDependentDisposed(_ => new Dependent()));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void DisposeAsyncWhenDependentDisposeNullFactory() =>
-        new Dependency().DisposeAsyncWhenDependentDisposed((Func<Dependency, Dependent>)null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new Dependency().DisposeAsyncWhenDependentDisposed((Func<Dependency, Dependent>)null!));
 
     [TestMethod]
     public async Task DisposeAsyncWhenDependentDisposedNoFactoryArgumentsAsync()
@@ -278,22 +266,20 @@ public class DisposalExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentOutOfRangeException))]
-    public async Task DisposeAsyncWhenDependentDisposedNoFactoryArgumentsInvalidDeferredAsync2()
-    {
-        var dependency = new Dependency();
-        await dependency.DisposeAsyncWhenDependentDisposedAsync(() => Task.FromResult(new Dependent()), TimeSpan.FromSeconds(-0.25));
-    }
+    public async Task DisposeAsyncWhenDependentDisposedNoFactoryArgumentsInvalidDeferredAsync2() =>
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(async () =>
+        {
+            var dependency = new Dependency();
+            await dependency.DisposeAsyncWhenDependentDisposedAsync(() => Task.FromResult(new Dependent()), TimeSpan.FromSeconds(-0.25));
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public async Task DisposeAsyncWhenDependentDisposedNoFactoryArgumentsNullDependencyAsync() =>
-        await default(Dependency)!.DisposeAsyncWhenDependentDisposedAsync(() => Task.FromResult(new Dependent()));
+        await Assert.ThrowsExactlyAsync<ArgumentNullException>(async () => await default(Dependency)!.DisposeAsyncWhenDependentDisposedAsync(() => Task.FromResult(new Dependent())));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public async Task DisposeAsyncWhenDependentDisposedNoFactoryArgumentsNullFactoryAsync() =>
-        await new Dependency().DisposeAsyncWhenDependentDisposedAsync((Func<Task<Dependent>>)null!);
+        await Assert.ThrowsExactlyAsync<ArgumentNullException>(async () => await new Dependency().DisposeAsyncWhenDependentDisposedAsync((Func<Task<Dependent>>)null!));
 
     [TestMethod]
     public async Task DisposeAsyncWhenDependentDisposedAsync()
@@ -319,22 +305,20 @@ public class DisposalExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentOutOfRangeException))]
-    public async Task DisposeAsyncWhenDependentDisposedInvalidDeferredAsync2()
-    {
-        var dependency = new Dependency();
-        await dependency.DisposeAsyncWhenDependentDisposedAsync(_ => Task.FromResult(new Dependent()), TimeSpan.FromSeconds(-0.25));
-    }
+    public async Task DisposeAsyncWhenDependentDisposedInvalidDeferredAsync2() =>
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(async () =>
+        {
+            var dependency = new Dependency();
+            await dependency.DisposeAsyncWhenDependentDisposedAsync(_ => Task.FromResult(new Dependent()), TimeSpan.FromSeconds(-0.25));
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public async Task DisposeAsyncWhenDependentDisposeNullDependencyAsync() =>
-        await default(Dependency)!.DisposeAsyncWhenDependentDisposedAsync(_ => Task.FromResult(new Dependent()));
+        await Assert.ThrowsExactlyAsync<ArgumentNullException>(async () => await default(Dependency)!.DisposeAsyncWhenDependentDisposedAsync(_ => Task.FromResult(new Dependent())));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public async Task DisposeAsyncWhenDependentDisposeNullFactoryAsync() =>
-        await new Dependency().DisposeAsyncWhenDependentDisposedAsync((Func<Dependency, Task<Dependent>>)null!);
+        await Assert.ThrowsExactlyAsync<ArgumentNullException>(async () => await new Dependency().DisposeAsyncWhenDependentDisposedAsync((Func<Dependency, Task<Dependent>>)null!));
 
     [TestMethod]
     public void DisposeDependenciesWhenDisposed()
@@ -362,23 +346,21 @@ public class DisposalExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentOutOfRangeException))]
-    public async Task DisposeDependenciesWhenDisposedInvalidDeferredAsync()
-    {
-        var dependency1 = new Dependency();
-        var dependency2 = new Dependency();
-        new Dependent().DisposeDependenciesWhenDisposed(TimeSpan.FromSeconds(-0.25), dependency1, dependency2);
-    }
+    public async Task DisposeDependenciesWhenDisposedInvalidDeferredAsync() =>
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(async () =>
+        {
+            var dependency1 = new Dependency();
+            var dependency2 = new Dependency();
+            new Dependent().DisposeDependenciesWhenDisposed(TimeSpan.FromSeconds(-0.25), dependency1, dependency2);
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void DisposeDependenciesWhenDisposedNullDependent() =>
-        default(Dependent)!.DisposeDependenciesWhenDisposed(default(Dependency)!, default(Dependency)!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => default(Dependent)!.DisposeDependenciesWhenDisposed(default(Dependency)!, default(Dependency)!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void DisposeDependenciesWhenDisposeNullDependencies() =>
-        new Dependent().DisposeDependenciesWhenDisposed(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new Dependent().DisposeDependenciesWhenDisposed(null!));
 
     [TestMethod]
     public void DisposeAsyncDependenciesWhenDisposed()
@@ -409,21 +391,19 @@ public class DisposalExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentOutOfRangeException))]
-    public async Task DisposeAsyncDependenciesWhenDisposedInvalidDeferred()
-    {
-        var dependency1 = new Dependency();
-        var dependency2 = new Dependency();
-        new Dependent().DisposeAsyncDependenciesWhenDisposed(TimeSpan.FromSeconds(-0.25), dependency1, dependency2);
-    }
+    public async Task DisposeAsyncDependenciesWhenDisposedInvalidDeferred() =>
+        await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(async () =>
+        {
+            var dependency1 = new Dependency();
+            var dependency2 = new Dependency();
+            new Dependent().DisposeAsyncDependenciesWhenDisposed(TimeSpan.FromSeconds(-0.25), dependency1, dependency2);
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void DisposeAsyncDependenciesWhenDisposedNullDependent() =>
-        default(Dependent)!.DisposeAsyncDependenciesWhenDisposed(default(Dependency)!, default(Dependency)!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => default(Dependent)!.DisposeAsyncDependenciesWhenDisposed(default(Dependency)!, default(Dependency)!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void DisposeAsyncDependenciesWhenDisposeNullDependencies() =>
-        new Dependent().DisposeAsyncDependenciesWhenDisposed(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new Dependent().DisposeAsyncDependenciesWhenDisposed(null!));
 }

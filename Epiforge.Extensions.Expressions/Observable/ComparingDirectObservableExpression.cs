@@ -56,6 +56,7 @@ sealed class ComparingDeferringDirectObservableExpression<TArgument, TResult> :
 /// <summary>
 /// A direct observation following one or more links whose consumer decides by a comparer of its own whether a result changed, which is why it is a type of its own: an observation of any other consumer does none of this
 /// </summary>
+[SuppressMessage("Maintainability", "CA1501: Avoid excessive inheritance", Justification = "each level keeps what it adds out of the observations which need none of it")]
 sealed class ComparingLinkingDirectObservableExpression<TArgument, TResult> :
     LinkingDirectObservableExpression<TArgument, TResult>,
     IEvaluationAnnouncer

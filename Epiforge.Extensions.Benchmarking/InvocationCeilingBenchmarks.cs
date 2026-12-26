@@ -98,8 +98,8 @@ public class InvocationCeilingBenchmarks
     public void Setup()
     {
         aDefault = new CollectionObserver(new ExpressionObserver());
-        direct = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true }));
-        graph = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false }));
+        direct = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true }));
+        graph = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false }));
         source = BenchmarkPersonWithPartner.CreateCollection(elementCount);
     }
 }

@@ -118,7 +118,7 @@ public class FieldsAfterAFault
     {
         var options = new ExpressionObserverOptions();
         if (arrangement is Arrangement.DirectSubscriptionOff)
-            options.UseDirectSubscription = false;
+            options.UseObservationAcceleration = false;
         if (arrangement is Arrangement.NotObservedDirectly)
             options.AddExpressionValueDisposal(() => new Item().Made);
         return new(options);
@@ -292,7 +292,7 @@ public class FieldsAfterAFault
     {
         var options = new ExpressionObserverOptions { ObservesElementsDirectly = observesElementsDirectly };
         if (arrangement is Arrangement.DirectSubscriptionOff)
-            options.UseDirectSubscription = false;
+            options.UseObservationAcceleration = false;
         if (arrangement is Arrangement.NotObservedDirectly)
             options.AddExpressionValueDisposal(() => new Item().Made);
         Item[] items = [new(), new() { Next = new("m") }];

@@ -22,14 +22,12 @@ public class DictionaryExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void GetOrAddWithNullDictionary() =>
-        ((IDictionary<string, string>)null!).GetOrAdd("key", key => "value");
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((IDictionary<string, string>)null!).GetOrAdd("key", key => "value"));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void GetOrAddWithNullValueFactory() =>
-        new Dictionary<string, string>().GetOrAdd("key", null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new Dictionary<string, string>().GetOrAdd("key", null!));
 
     [TestMethod]
     public void NonGenericGetOrAdd()
@@ -50,14 +48,12 @@ public class DictionaryExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NonGenericGetOrAddWithNullDictionary() =>
-        ((IDictionary)null!).GetOrAdd("key", key => "value");
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((IDictionary)null!).GetOrAdd("key", key => "value"));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NonGenericGetOrAddWithNullValueFactory() =>
-        ((IDictionary)new Dictionary<string, string>()).GetOrAdd("key", null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((IDictionary)new Dictionary<string, string>()).GetOrAdd("key", null!));
 
     [TestMethod]
     public void NonGenericTryRemove()
@@ -78,14 +74,12 @@ public class DictionaryExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NonGenericTryRemoveWithNullDictionary() =>
-        ((IDictionary)null!).TryRemove("key", out _);
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((IDictionary)null!).TryRemove("key", out _));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NonGenericTryRemoveWithNullKey() =>
-        ((IDictionary)new Dictionary<string, string>()).TryRemove(null!, out _);
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((IDictionary)new Dictionary<string, string>()).TryRemove(null!, out _));
 
     [TestMethod]
     public void TryRemove()
@@ -106,12 +100,10 @@ public class DictionaryExtensions
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void TryRemoveWithNullDictionary() =>
-        ((IDictionary<string, string>)null!).TryRemove("key", out _);
+        Assert.ThrowsExactly<ArgumentNullException>(() => ((IDictionary<string, string>)null!).TryRemove("key", out _));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void TryRemoveWithNullKey() =>
-        new Dictionary<string, string>().TryRemove(null!, out _);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new Dictionary<string, string>().TryRemove(null!, out _));
 }

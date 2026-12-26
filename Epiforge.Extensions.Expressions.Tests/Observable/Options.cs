@@ -221,9 +221,8 @@ public class Options
         Assert.IsFalse(new ExpressionObserverOptions().AddMethodReturnValueDisposal(typeof(object).GetMethod(nameof(GetHashCode))!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentException))]
     public void DisposeNonGenericMethodReturnValueAsGenericFails() =>
-        new ExpressionObserverOptions().AddExpressionValueDisposal(() => default(TestObject)!.GetPersonNamedAfterType(default!), true);
+        Assert.ThrowsExactly<ArgumentException>(() => new ExpressionObserverOptions().AddExpressionValueDisposal(() => default(TestObject)!.GetPersonNamedAfterType(default!), true));
 
     [TestMethod]
     public void DisposePropertyValueByExpression()
@@ -288,11 +287,15 @@ public class Options
     [TestMethod]
     public void UseDirectSubscriptionDefaultsToEnabled()
     {
+#pragma warning disable CS0618 // Type or member is obsolete
         Assert.IsTrue(new ExpressionObserverOptions().UseDirectSubscription);
         Assert.IsTrue(new ExpressionObserver().UseDirectSubscription);
+#pragma warning restore CS0618 // Type or member is obsolete
     }
 
     [TestMethod]
     public void UseDirectSubscriptionDisabled() =>
+#pragma warning disable CS0618 // Type or member is obsolete
         Assert.IsFalse(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false }).UseDirectSubscription);
+#pragma warning restore CS0618 // Type or member is obsolete
 }

@@ -115,7 +115,7 @@ sealed class ScopedObservableLookupQuery<TKey, TElement> :
     /// <summary>
     /// Gets the query for a consumer's read of it
     /// </summary>
-    new ObservableCollectionLookupQuery<TKey, TElement> Read
+    ObservableCollectionLookupQuery<TKey, TElement> Read
     {
         get
         {

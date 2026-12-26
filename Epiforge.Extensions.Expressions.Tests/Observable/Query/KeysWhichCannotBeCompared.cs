@@ -61,7 +61,7 @@ public class KeysWhichCannotBeCompared
         public Exception? Refusal { get; set; }
 
         public int CompareTo(object? obj) =>
-            Refusal is not null ? throw Refusal : ((Touchy)obj!).Refusal is { } refusal ? throw refusal : rank.CompareTo(((Touchy)obj).Rank);
+            Refusal is not null ? throw Refusal : ((Touchy)obj!).Refusal is { } refusal ? throw refusal : Rank.CompareTo(((Touchy)obj).Rank);
 
         public int Rank { get; } = rank;
     }

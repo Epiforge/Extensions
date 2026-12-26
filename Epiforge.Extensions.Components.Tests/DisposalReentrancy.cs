@@ -87,7 +87,7 @@ public class DisposalReentrancy
         derivation.Disposing += (sender, e) =>
             throw new InvalidOperationException();
         derivation.Disposed += (sender, e) => ++disposedRaised;
-        Assert.ThrowsException<InvalidOperationException>(derivation.Dispose);
+        Assert.ThrowsExactly<InvalidOperationException>(derivation.Dispose);
         Assert.IsTrue(derivation.IsDisposed);
         Assert.AreEqual(1, derivation.disposals);
         Assert.AreEqual(1, disposedRaised);
@@ -103,7 +103,7 @@ public class DisposalReentrancy
         var derivation = new MonitoredDerivation();
         derivation.Disposed += (sender, e) =>
             throw new InvalidOperationException();
-        Assert.ThrowsException<InvalidOperationException>(derivation.Dispose);
+        Assert.ThrowsExactly<InvalidOperationException>(derivation.Dispose);
         Assert.IsTrue(derivation.IsDisposed);
         derivation.Dispose();
         Assert.AreEqual(1, derivation.disposals);
@@ -119,7 +119,7 @@ public class DisposalReentrancy
             if (e.PropertyName == nameof(derivation.IsDisposed))
                 throw new InvalidOperationException();
         };
-        Assert.ThrowsException<InvalidOperationException>(derivation.Dispose);
+        Assert.ThrowsExactly<InvalidOperationException>(derivation.Dispose);
         Assert.IsTrue(derivation.IsDisposed);
         derivation.Dispose();
         Assert.AreEqual(1, derivation.disposals);

@@ -38,7 +38,7 @@ public class SourceCountBenchmarks
     ];
 
     static ExpressionObserver Observer(bool useDirectSubscription) =>
-        useDirectSubscription ? new ExpressionObserver() : new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        useDirectSubscription ? new ExpressionObserver() : new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
 
     IObservableExpression<BenchmarkSlice, bool>[] aDefaultObservations = null!;
     ExpressionObserver aDefaultObserver = null!;

@@ -200,9 +200,8 @@ public class DirectSubscriptionPlanning
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void NullExpression() =>
-        Analyzer().Plan(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => Analyzer().Plan(null!));
 
     [TestMethod]
     public void RepeatedMemberPlansOneSite()

@@ -54,8 +54,8 @@ public class NotifyingChainChangeBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        var direct = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true });
-        var graph = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var direct = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true });
+        var graph = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         step = -1;
         directPartners = Observed(direct);
         graphPartners = Observed(graph);

@@ -6,7 +6,7 @@ public class DeferredAttachment
     static readonly PropertyInfo rank = typeof(Recorded).GetProperty(nameof(Recorded.Rank))!;
 
     static ExpressionObserver Graph() =>
-        new(new ExpressionObserverOptions { UseDirectSubscription = false });
+        new(new ExpressionObserverOptions { UseObservationAcceleration = false });
 
     static string Describe(SubscriptionLog log) =>
         $"graph: [{string.Join(", ", log.Attachments())}]";
@@ -137,7 +137,7 @@ public class DeferredAttachment
         var log = new SubscriptionLog();
         var flag = new Recorded(log);
         var items = new RecordedCollection(log);
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { ConstantExpressionsListenForCollectionChanged = true, UseDirectSubscription = false });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { ConstantExpressionsListenForCollectionChanged = true, UseObservationAcceleration = false });
         using (observer.Observe(c => flag.Rank > 0 ? c.Count : 0, items))
         {
             CollectionAssert.Contains(log.Attachments().ToArray(), log.Describe(items, "CollectionChanged"), $"the graph deferred the contents subscription of a constant; {Describe(log)}");
@@ -155,7 +155,7 @@ public class DeferredAttachment
         var log = new SubscriptionLog();
         var items = new RecordedCollection(log);
         var subject = new Recorded(log);
-        var observer = new ExpressionObserver(new ExpressionObserverOptions { MemberExpressionsListenToGeneratedTypesFieldValuesForCollectionChanged = true, UseDirectSubscription = false });
+        var observer = new ExpressionObserver(new ExpressionObserverOptions { MemberExpressionsListenToGeneratedTypesFieldValuesForCollectionChanged = true, UseObservationAcceleration = false });
         using (observer.Observe(s => s.Rank > 0 ? items.Count : 0, subject))
         {
             CollectionAssert.DoesNotContain(log.Attachments().ToArray(), log.Describe(items, "CollectionChanged"), $"the graph attached the contents of a closure field before the branch reading it was taken; {Describe(log)}");
@@ -192,7 +192,7 @@ public class DeferredAttachment
     {
         var graphLog = new SubscriptionLog();
         var (graphSubject, graphLambda) = build(graphLog);
-        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        var graphObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         var fastLog = new SubscriptionLog();
         var (fastSubject, fastLambda) = build(fastLog);
         var fastObserver = new ExpressionObserver();

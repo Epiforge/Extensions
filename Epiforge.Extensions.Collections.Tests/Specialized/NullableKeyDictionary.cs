@@ -4,14 +4,14 @@ namespace Epiforge.Extensions.Collections.Tests.Specialized;
 public class NullableKeyDictionary
 {
     [TestMethod]
-    [ExpectedException(typeof(ArgumentException))]
-    public void AddDuplicateNullKey()
-    {
-#pragma warning disable IDE0028 // Simplify collection initialization
-        var dictionary = new NullableKeyDictionary<string?, int> { { null, 1 } };
-#pragma warning restore IDE0028 // Simplify collection initialization
-        dictionary.Add(null, 2);
-    }
+    public void AddDuplicateNullKey() =>
+        Assert.ThrowsExactly<ArgumentException>(() =>
+        {
+    #pragma warning disable IDE0028 // Simplify collection initialization
+            var dictionary = new NullableKeyDictionary<string?, int> { { null, 1 } };
+    #pragma warning restore IDE0028 // Simplify collection initialization
+            dictionary.Add(null, 2);
+        });
 
     [TestMethod]
     public void Clear()
@@ -94,14 +94,12 @@ public class NullableKeyDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ConstructionFromNullDictionary() =>
-        new NullableKeyDictionary<int, string>((IDictionary<int, string>)null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new NullableKeyDictionary<int, string>((IDictionary<int, string>)null!));
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ConstructionFromNullDictionaryWithComparer() =>
-        new NullableKeyDictionary<string, int>((IDictionary<string, int>)null!, StringComparer.OrdinalIgnoreCase);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new NullableKeyDictionary<string, int>((IDictionary<string, int>)null!, StringComparer.OrdinalIgnoreCase));
 
     [TestMethod]
     [SuppressMessage("Performance", "CA1806: Do not ignore method results")]
@@ -196,9 +194,8 @@ public class NullableKeyDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(KeyNotFoundException))]
     public void IndexerGetterNonNullKeyNotFound() =>
-        _ = new NullableKeyDictionary<string?, int>()["one"];
+        Assert.ThrowsExactly<KeyNotFoundException>(() => _ = new NullableKeyDictionary<string?, int>()["one"]);
 
     [TestMethod]
     public void IndexerGetterNullKey()
@@ -208,9 +205,8 @@ public class NullableKeyDictionary
     }
 
     [TestMethod]
-    [ExpectedException(typeof(KeyNotFoundException))]
     public void IndexerGetterNullKeyNotFound() =>
-        _ = new NullableKeyDictionary<string?, int>()[null];
+        Assert.ThrowsExactly<KeyNotFoundException>(() => _ = new NullableKeyDictionary<string?, int>()[null]);
 
     [TestMethod]
     public void IndexerSetterNonNullKey()

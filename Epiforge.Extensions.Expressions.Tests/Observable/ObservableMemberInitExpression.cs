@@ -130,9 +130,8 @@ public class ObservableMemberInitExpression
     }
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
     public void StructFields() =>
-        ExpressionObserverHelpers.Create().Observe(() => new StructyTestPerson { Name = TestPerson.CreateEmily().Name! });
+        Assert.ThrowsExactly<NotSupportedException>(() => ExpressionObserverHelpers.Create().Observe(() => new StructyTestPerson { Name = TestPerson.CreateEmily().Name! }));
 
     [TestMethod]
     public async Task ValueAsyncDisposalAsync()

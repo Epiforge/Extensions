@@ -68,11 +68,11 @@ public class DynamicCodeBenchmarks
 
     [GlobalSetup(Target = nameof(ChangeEveryRankThroughAFilteredView))]
     public void SetupFilteredView() =>
-        StandFilteredView(new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = true })));
+        StandFilteredView(new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true })));
 
     [GlobalSetup(Target = nameof(ChangeEveryRankThroughAFilteredViewOnTheGraph))]
     public void SetupFilteredViewOnTheGraph() =>
-        StandFilteredView(new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false })));
+        StandFilteredView(new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false })));
 
     [GlobalSetup(Target = nameof(RaiseUnderAThousandObservations))]
     public void SetupRaising()

@@ -32,7 +32,7 @@ public class ManagerState
     public void InitializingTwiceIsRefused()
     {
         var (manager, _) = Managers.CreateInitialized();
-        Assert.ThrowsException<InvalidOperationException>(() => manager.Initialize(new RecordingComponent()));
+        Assert.ThrowsExactly<InvalidOperationException>(() => manager.Initialize(new RecordingComponent()));
     }
 
     [TestMethod]
@@ -41,12 +41,12 @@ public class ManagerState
         var manager = Managers.Create();
         manager.Dispose();
         var person = new Person { Name = "Ada", Tags = [] };
-        Assert.ThrowsException<ObjectDisposedException>(() => manager.Initialize(new RecordingComponent()));
-        Assert.ThrowsException<ObjectDisposedException>(() => manager.Observed(() => person.Name));
-        Assert.ThrowsException<ObjectDisposedException>(() => manager.ObservedCollection(() => person.Tags));
-        Assert.ThrowsException<ObjectDisposedException>(() => manager.Binding(() => person.Name));
-        Assert.ThrowsException<ObjectDisposedException>(() => manager.Binding(() => person.Name, name => name, name => name));
-        Assert.ThrowsException<ObjectDisposedException>(manager.NotifyCycleEnded);
+        Assert.ThrowsExactly<ObjectDisposedException>(() => manager.Initialize(new RecordingComponent()));
+        Assert.ThrowsExactly<ObjectDisposedException>(() => manager.Observed(() => person.Name));
+        Assert.ThrowsExactly<ObjectDisposedException>(() => manager.ObservedCollection(() => person.Tags));
+        Assert.ThrowsExactly<ObjectDisposedException>(() => manager.Binding(() => person.Name));
+        Assert.ThrowsExactly<ObjectDisposedException>(() => manager.Binding(() => person.Name, name => name, name => name));
+        Assert.ThrowsExactly<ObjectDisposedException>(manager.NotifyCycleEnded);
     }
 
     [TestMethod]
@@ -54,10 +54,10 @@ public class ManagerState
     {
         var manager = Managers.Create();
         var person = new Person { Name = "Ada", Tags = [] };
-        Assert.ThrowsException<InvalidOperationException>(() => manager.Observed(() => person.Name));
-        Assert.ThrowsException<InvalidOperationException>(() => manager.ObservedCollection(() => person.Tags));
-        Assert.ThrowsException<InvalidOperationException>(() => manager.Binding(() => person.Name));
-        Assert.ThrowsException<InvalidOperationException>(() => manager.Binding(() => person.Name, name => name, name => name));
-        Assert.ThrowsException<InvalidOperationException>(manager.NotifyCycleEnded);
+        Assert.ThrowsExactly<InvalidOperationException>(() => manager.Observed(() => person.Name));
+        Assert.ThrowsExactly<InvalidOperationException>(() => manager.ObservedCollection(() => person.Tags));
+        Assert.ThrowsExactly<InvalidOperationException>(() => manager.Binding(() => person.Name));
+        Assert.ThrowsExactly<InvalidOperationException>(() => manager.Binding(() => person.Name, name => name, name => name));
+        Assert.ThrowsExactly<InvalidOperationException>(manager.NotifyCycleEnded);
     }
 }

@@ -82,7 +82,9 @@ public class InvocationsOfNullDelegates
     static ExpressionObserver Observer(string setting) =>
         ExpressionObserverHelpers.Create(setting switch
         {
+#pragma warning disable CS0618 // Type or member is obsolete
             "without direct subscription" => new() { UseDirectSubscription = false },
+#pragma warning restore CS0618 // Type or member is obsolete
             "without acceleration" => new() { UseObservationAcceleration = false },
             "elements directly" => new() { ObservesElementsDirectly = true },
             _ => new()

@@ -89,7 +89,7 @@ public class ThreadConfinementBenchmarks
         ConstructAndDispose();
 
     ExpressionObserver CreateObserver(bool useDirectSubscription) =>
-        new(new ExpressionObserverOptions { IsThreadSafe = IsThreadSafe, UseDirectSubscription = useDirectSubscription });
+        new(new ExpressionObserverOptions { IsThreadSafe = IsThreadSafe, UseObservationAcceleration = useDirectSubscription });
 
     void Raise()
     {

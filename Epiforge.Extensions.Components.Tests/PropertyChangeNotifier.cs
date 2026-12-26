@@ -116,32 +116,32 @@ public class PropertyChangeNotifier
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
-    public void NullEqualityComparer()
-    {
-        new Derivation(Substitute.For<ILogger<Derivation>>(), "text")
+    public void NullEqualityComparer() =>
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
         {
-            NullableTexttWithNullEqualityComparer = "bruh"
-        };
-    }
+            new Derivation(Substitute.For<ILogger<Derivation>>(), "text")
+            {
+                NullableTexttWithNullEqualityComparer = "bruh"
+            };
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
-    public void NullEqualityComparerWithoutIn()
-    {
-        new Derivation(Substitute.For<ILogger<Derivation>>(), "text")
+    public void NullEqualityComparerWithoutIn() =>
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
         {
-            TextWithoutInAndNullComparer = "bruh"
-        };
-    }
+            new Derivation(Substitute.For<ILogger<Derivation>>(), "text")
+            {
+                TextWithoutInAndNullComparer = "bruh"
+            };
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
-    public void NullPropertyChangedEventArgs()
-    {
-        var derivation = new Derivation(Substitute.For<ILogger<Derivation>>(), "text");
-        derivation.NullPropertyChangedEventArgs();
-    }
+    public void NullPropertyChangedEventArgs() =>
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
+        {
+            var derivation = new Derivation(Substitute.For<ILogger<Derivation>>(), "text");
+            derivation.NullPropertyChangedEventArgs();
+        });
 
     // Removed as some frameworks allow null or zero-length property names to denote a full object reset
 
@@ -154,12 +154,12 @@ public class PropertyChangeNotifier
     //}
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
-    public void NullPropertyChangingEventArgs()
-    {
-        var derivation = new Derivation(Substitute.For<ILogger<Derivation>>(), "text");
-        derivation.NullPropertyChangingEventArgs();
-    }
+    public void NullPropertyChangingEventArgs() =>
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
+        {
+            var derivation = new Derivation(Substitute.For<ILogger<Derivation>>(), "text");
+            derivation.NullPropertyChangingEventArgs();
+        });
 
     // Removed as some frameworks allow null or zero-length property names to denote a full object reset
 
@@ -313,64 +313,64 @@ public class PropertyChangeNotifier
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
-    public void PropertyChangesWithCachedChangedEventArgsOnly()
-    {
-        new Derivation(Substitute.For<ILogger<Derivation>>(), "text")
+    public void PropertyChangesWithCachedChangedEventArgsOnly() =>
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
         {
-            TextWithCachedChangedEventArgsOnly = "text"
-        };
-    }
+            new Derivation(Substitute.For<ILogger<Derivation>>(), "text")
+            {
+                TextWithCachedChangedEventArgsOnly = "text"
+            };
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
-    public void PropertyChangesWithCachedChangingEventArgsOnly()
-    {
-        new Derivation(Substitute.For<ILogger<Derivation>>(), "text")
+    public void PropertyChangesWithCachedChangingEventArgsOnly() =>
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
         {
-            TextWithCachedChangingEventArgsOnly = "text"
-        };
-    }
+            new Derivation(Substitute.For<ILogger<Derivation>>(), "text")
+            {
+                TextWithCachedChangingEventArgsOnly = "text"
+            };
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
-    public void PropertyChangesWithCachedEventArgsAndNullComparer()
-    {
-        new Derivation(Substitute.For<ILogger<Derivation>>(), "text")
+    public void PropertyChangesWithCachedEventArgsAndNullComparer() =>
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
         {
-            TextWithCachedEventArgsAndNullComparer = "text"
-        };
-    }
+            new Derivation(Substitute.For<ILogger<Derivation>>(), "text")
+            {
+                TextWithCachedEventArgsAndNullComparer = "text"
+            };
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
-    public void PropertyChangesWithoutInWithCachedChangedEventArgsOnly()
-    {
-        new Derivation(Substitute.For<ILogger<Derivation>>(), "text")
+    public void PropertyChangesWithoutInWithCachedChangedEventArgsOnly() =>
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
         {
-            TextWithoutInWithCachedChangedEventArgsOnly = "text"
-        };
-    }
+            new Derivation(Substitute.For<ILogger<Derivation>>(), "text")
+            {
+                TextWithoutInWithCachedChangedEventArgsOnly = "text"
+            };
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
-    public void PropertyChangesWithoutInWithCachedChangingEventArgsOnly()
-    {
-        new Derivation(Substitute.For<ILogger<Derivation>>(), "text")
+    public void PropertyChangesWithoutInWithCachedChangingEventArgsOnly() =>
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
         {
-            TextWithoutInWithCachedChangingEventArgsOnly = "text"
-        };
-    }
+            new Derivation(Substitute.For<ILogger<Derivation>>(), "text")
+            {
+                TextWithoutInWithCachedChangingEventArgsOnly = "text"
+            };
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
-    public void PropertyChangesWithoutInWithCachedEventArgsAndNullComparer()
-    {
-        new Derivation(Substitute.For<ILogger<Derivation>>(), "text")
+    public void PropertyChangesWithoutInWithCachedEventArgsAndNullComparer() =>
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
         {
-            TextWithoutInWithCachedEventArgsAndNullComparer = "text"
-        };
-    }
+            new Derivation(Substitute.For<ILogger<Derivation>>(), "text")
+            {
+                TextWithoutInWithCachedEventArgsAndNullComparer = "text"
+            };
+        });
 
     [TestMethod]
     public void PropertyChangesWithoutIn()

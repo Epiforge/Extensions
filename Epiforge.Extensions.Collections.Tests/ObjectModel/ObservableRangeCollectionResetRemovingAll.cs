@@ -23,9 +23,8 @@ public class ObservableRangeCollectionResetRemovingAll
     }
 
     [TestMethod]
-    [ExpectedException(typeof(ArgumentNullException))]
     public void ANullPredicateThrows() =>
-        new ObservableRangeCollection<int>().ResetRemovingAll(null!);
+        Assert.ThrowsExactly<ArgumentNullException>(() => new ObservableRangeCollection<int>().ResetRemovingAll(null!));
 
     [TestMethod]
     public void EveryMatchLeavesAndTheSurvivorsKeepTheirOrder()

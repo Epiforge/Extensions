@@ -59,7 +59,7 @@ public class PropertyKeyingBenchmarks
 
     void SetupObserver(bool useDirectSubscription)
     {
-        observer = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = useDirectSubscription }));
+        observer = new CollectionObserver(new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = useDirectSubscription }));
         source = BenchmarkPerson.CreateCollection(elementCount);
     }
 

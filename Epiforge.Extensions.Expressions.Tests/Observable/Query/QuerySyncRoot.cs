@@ -4,23 +4,23 @@ namespace Epiforge.Extensions.Expressions.Tests.Observable.Query;
 public class QuerySyncRoot
 {
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
-    public void DerivedQuerySyncRootThrows()
-    {
-        var collectionObserver = CollectionObserverHelpers.Create();
-        using var sourceQuery = collectionObserver.ObserveReadOnlyList(TestPerson.CreatePeopleCollection());
-        using var whereQuery = sourceQuery.ObserveWhere(person => person.Name!.Length == 4);
-        _ = whereQuery.SyncRoot;
-    }
+    public void DerivedQuerySyncRootThrows() =>
+        Assert.ThrowsExactly<NotSupportedException>(() =>
+        {
+            var collectionObserver = CollectionObserverHelpers.Create();
+            using var sourceQuery = collectionObserver.ObserveReadOnlyList(TestPerson.CreatePeopleCollection());
+            using var whereQuery = sourceQuery.ObserveWhere(person => person.Name!.Length == 4);
+            _ = whereQuery.SyncRoot;
+        });
 
     [TestMethod]
-    [ExpectedException(typeof(NotSupportedException))]
-    public void SyncRootThrows()
-    {
-        var collectionObserver = CollectionObserverHelpers.Create();
-        using var sourceQuery = collectionObserver.ObserveReadOnlyList(new ObservableRangeCollection<int>());
-        _ = sourceQuery.SyncRoot;
-    }
+    public void SyncRootThrows() =>
+        Assert.ThrowsExactly<NotSupportedException>(() =>
+        {
+            var collectionObserver = CollectionObserverHelpers.Create();
+            using var sourceQuery = collectionObserver.ObserveReadOnlyList(new ObservableRangeCollection<int>());
+            _ = sourceQuery.SyncRoot;
+        });
 
     [TestMethod]
     public void UsingSyncRootReturnsTheGivenObject()

@@ -45,7 +45,7 @@ public class GraphEvaluationBenchmarks
     void Observe(Expression<Func<BenchmarkPerson, bool>> predicate)
     {
         SetupPeople();
-        observer = new ExpressionObserver(new ExpressionObserverOptions { UseDirectSubscription = false });
+        observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = false });
         observations = new IObservableExpression<BenchmarkPerson, bool>[elementCount];
         for (var i = 0; i < elementCount; ++i)
             observations[i] = observer.ObserveWithoutOptimization(predicate, people[i]);
