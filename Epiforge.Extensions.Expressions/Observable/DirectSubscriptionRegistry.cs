@@ -462,7 +462,7 @@ sealed class DirectSubscriptionRegistry
     /// </summary>
     readonly Dictionary<(object Source, DirectSubscriptionRegistration Registration), object> registrations = new(KeyComparer.Default);
     /// <summary>
-    /// The records of sources of a value type, each boxing of which is another object, indexed by the hash code the source gave as it was first attached and found within that bucket by the source's own equality, both of which run there inside the evaluation attaching, so that what they throw faults that evaluation, and let go of by the record itself, so that letting go never runs the source's code; kept apart from the table, whose removal would hash the source again
+    /// The records of sources of a value type, each boxing of which is another object, indexed by the hash code the source gave as it was first attached and found within that bucket by the source's own equality and what its fields hold, the hash code and the equality running there inside the evaluation attaching, so that what they throw faults that evaluation, and let go of by the record itself, so that letting go never runs the source's code; kept apart from the table, whose removal would hash the source again
     /// </summary>
     Dictionary<int, List<DirectSubscriptionSource>>? valueSources;
     /// <summary>
@@ -496,13 +496,13 @@ sealed class DirectSubscriptionRegistry
     }
 
     /// <summary>
-    /// Asks a source of a value type whether it equals a source recorded, carrying what it throws in a <see cref="SourceIdentityException"/> for the observation attaching to fault with
+    /// Determines whether a source of a value type is a copy of a source recorded, which it is while it equals it and each of its fields holds the same, since an equality may leave out the very field its event is reached by; the source's own equality is asked first, and what it throws is carried in a <see cref="SourceIdentityException"/> for the observation attaching to fault with
     /// </summary>
     internal static bool IdentityEquals(object source, object recorded)
     {
         try
         {
-            return source.Equals(recorded);
+            return source.Equals(recorded) && MadeInstance.IsCopy(source, recorded);
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {

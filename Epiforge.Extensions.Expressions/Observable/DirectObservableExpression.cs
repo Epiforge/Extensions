@@ -888,7 +888,7 @@ class DirectObservableExpression<TArgument, TResult> :
     }
 
     /// <summary>
-    /// Takes a result where the consumer decides by a comparer of its own whether it changed: one the comparer holds equal to the result held is left, and any other is taken, whether or not the two are equal by default equality, as is the first, which is compared with nothing, and as is one replacing a result held slots made again let go of, which is retiring, compared by nothing
+    /// Takes a result where the consumer decides by a comparer of its own whether it changed: one the comparer holds equal to the result held is left, and any other is taken, whether or not the two are equal by default equality, as is the first, which is compared with nothing, and as is one replacing a result which was let go of to be disposed of, as one held slots made again is, which is retiring, compared by nothing
     /// </summary>
     private protected void TakeCompared(TResult value, IEqualityComparer<TResult> comparer)
     {
@@ -1205,7 +1205,7 @@ class LinkingDirectObservableExpression<TArgument, TResult> :
     {
         try
         {
-            return DirectSubscriptionRegistry.IdentityEquals(current, attached) && MadeInstance.IsCopy(current, attached);
+            return DirectSubscriptionRegistry.IdentityEquals(current, attached);
         }
         catch (SourceIdentityException identityThrew)
         {

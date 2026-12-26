@@ -96,6 +96,17 @@ public class ObservableRangeCollection<T> :
     public void AddRange(IList<T> items) =>
         AddRange((IEnumerable<T>)items);
 
+    /// <summary>
+    /// Copies a sequence, by enumerating it and nothing else, before this collection lets go of elements, since the sequence may read this collection, or a handler told of the elements let go of may change it
+    /// </summary>
+    static List<T> Copied(IEnumerable<T> items)
+    {
+        var copy = new List<T>();
+        foreach (var item in items)
+            copy.Add(item);
+        return copy;
+    }
+
     /// <inheritdoc/>
     public IReadOnlyList<T> GetAndRemoveAll(Func<T, bool> predicate)
     {
@@ -414,8 +425,9 @@ public class ObservableRangeCollection<T> :
         ArgumentNullException.ThrowIfNull(items);
         if (RaiseCollectionChangedEventsForIndividualElements)
         {
+            var copy = Copied(items);
             Clear();
-            AddRange(items);
+            AddRange(copy);
         }
         else
         {
@@ -435,9 +447,10 @@ public class ObservableRangeCollection<T> :
         if (RaiseCollectionChangedEventsForIndividualElements)
         {
             var oldItems = GetRange(index, count);
+            var copy = collection is null ? null : Copied(collection);
             RemoveRange(index, count);
-            if (collection is not null)
-                InsertRange(index, collection);
+            if (copy is not null)
+                InsertRange(index, copy);
             return oldItems;
         }
         else
@@ -460,15 +473,22 @@ public class ObservableRangeCollection<T> :
     {
         ArgumentNullException.ThrowIfNull(newCollection);
         CheckReentrancy();
+        var elements = ReadableOnceCleared(newCollection);
         var previousCount = Items.Count;
         Items.Clear();
-        foreach (var element in newCollection)
+        foreach (var element in elements)
             Items.Add(element);
         if (previousCount != Items.Count)
             NotifyCountChanged();
         NotifyIndexerChanged();
         OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
     }
+
+    /// <summary>
+    /// Yields what a reset reads once it has cleared this collection: the sequence specified where clearing cannot change it, as an array, or a list other than the one holding the elements, which no handler can change either, since a reset raises nothing before it has read; and otherwise a copy
+    /// </summary>
+    IEnumerable<T> ReadableOnceCleared(IEnumerable<T> items) =>
+        items is T[] || items.GetType() == typeof(List<T>) && !ReferenceEquals(items, Items) ? items : Copied(items);
 
     /// <inheritdoc/>
     public int ResetRemovingAll(Func<T, bool> predicate)

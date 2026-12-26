@@ -251,13 +251,18 @@ abstract class ObservableExpression :
         made is ValueType and (IDisposable or IAsyncDisposable) && ReferenceEquals(current, defaultResult) && !ReferenceEquals(made, defaultResult);
 
     /// <summary>
-    /// Disposes of a value this node no longer holds where it can be disposed of and ought to be, asking the cheaper question first, since most values cannot be disposed of and asking whether one ought to be takes lookups; the default of its type, which the node holds while it has made nothing, never is
+    /// Determines whether a value can be disposed of and ought to be, asking the cheaper question first, since most values cannot be disposed of and asking whether one ought to be takes lookups; the default of its type, which the node holds while it has made nothing, never is
+    /// </summary>
+    bool IsToBeDisposedWhereMade([NotNullWhen(true)] object? value) =>
+        value is IDisposable or IAsyncDisposable && !ReferenceEquals(value, defaultResult) && IsToBeDisposed(value);
+
+    /// <summary>
+    /// Disposes of a value this node no longer holds where it can be disposed of and ought to be
     /// </summary>
     void DisposeIfNecessaryAndPossible(object? value)
     {
-        if (value is not (IDisposable or IAsyncDisposable) || ReferenceEquals(value, defaultResult) || !IsToBeDisposed(value))
-            return;
-        observer.Engine.Values.LetGoOf(value, LastingReporter);
+        if (IsToBeDisposedWhereMade(value))
+            observer.Engine.Values.LetGoOf(value, LastingReporter);
     }
 
     /// <summary>
@@ -530,11 +535,14 @@ abstract class ObservableExpression :
     }
 
     /// <summary>
-    /// Tells the dependents the node took a new value and disposes of the value it replaced, going past what either throws; where this thread is evaluating or building the node, the first exception is kept for it to throw once the evaluation has ended, so that the node never takes it for its own fault and the new value stays, and otherwise it is thrown at once; the value replaced is disposed of once no query can hold it
+    /// Tells the dependents the node took a new value and disposes of the value it replaced, going past what either throws; where this thread is evaluating or building the node, the first exception is kept for it to throw once the evaluation has ended, so that the node never takes it for its own fault and the new value stays, and otherwise it is thrown at once; the value replaced is disposed of once no query can hold it, and where it is to be, is retiring from before the dependents are told until then, so that whoever compares it with the one taken takes that one, however the two compare
     /// </summary>
     void Took(object? replaced)
     {
         ExceptionDispatchInfo? thrown = null;
+        var isLetGoOf = IsToBeDisposedWhereMade(replaced);
+        if (isLetGoOf)
+            DirectRemake.Retiring(replaced!);
         try
         {
             NotifyDependentsChanged();
@@ -545,7 +553,8 @@ abstract class ObservableExpression :
         }
         try
         {
-            DisposeIfNecessaryAndPossible(replaced);
+            if (isLetGoOf)
+                observer.Engine.Values.LetGoOf(replaced, LastingReporter);
         }
         catch (Exception ex) when (ex is not ThreadAbortException && ReportsHousekeeping(ex))
         {

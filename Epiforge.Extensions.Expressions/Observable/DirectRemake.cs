@@ -449,7 +449,7 @@ sealed class DirectRemake(object? held)
     }
 
     /// <summary>
-    /// Determines whether a value kept is to be told apart from one taken in its place however the two compare, because it is a value a held slot made again let go of, which is retiring until it is disposed of, or a tuple a part of which holds one the same part of the one taken does not hold the very same: whoever compares the two takes the one taken, so that nothing keeps a value once it is disposed of; a value of a type which can hold nothing that could be disposed of is never retiring, and is neither boxed nor looked for
+    /// Determines whether a value kept is to be told apart from one taken in its place however the two compare, because it is a value a held slot made again, a node of the graph or a consumer let go of, which is retiring until it is disposed of, or a tuple a part of which holds one the same part of the one taken does not hold the very same: whoever compares the two takes the one taken, so that nothing keeps a value once it is disposed of; a value of a type which can hold nothing that could be disposed of is never retiring, and is neither boxed nor looked for
     /// </summary>
     internal static bool IsRetiring<T>(T kept, T taken) =>
         HoldingOf<T>.Kind switch
@@ -532,7 +532,7 @@ sealed class DirectRemake(object? held)
     }
 
     /// <summary>
-    /// Marks a value a consumer took over from an observation as retiring, as the consumer lets go of it to dispose of it once its letting go has been announced, so that whoever compares it with the instance taking its place takes that one, however the two compare
+    /// Marks a value a consumer took over from an observation, or one a node of the graph made, as retiring, as the consumer or the node lets go of it to dispose of it once its letting go has been announced, so that whoever compares it with the instance taking its place takes that one, however the two compare
     /// </summary>
     internal static void Retiring(object value)
     {
