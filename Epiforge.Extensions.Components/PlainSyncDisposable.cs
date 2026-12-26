@@ -80,6 +80,7 @@ public abstract class PlainSyncDisposable :
             try
             {
                 IsDisposed = true;
+                Interlocked.MemoryBarrier();
             }
             catch (Exception ex)
             {

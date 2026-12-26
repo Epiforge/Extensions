@@ -220,6 +220,7 @@ public class ObservableConcurrentDictionary<TKey, TValue> :
                 oldValue = v;
                 return value;
             });
+            Interlocked.MemoryBarrier();
             if (updated)
             {
                 NotifyIndexerChanged();
@@ -388,6 +389,7 @@ public class ObservableConcurrentDictionary<TKey, TValue> :
             oldValue = v;
             return updateValueFactory(k, v);
         });
+        Interlocked.MemoryBarrier();
         if (updated)
         {
             NotifyIndexerChanged();
@@ -429,6 +431,7 @@ public class ObservableConcurrentDictionary<TKey, TValue> :
             oldValue = v;
             return updateValueFactory(k, v);
         });
+        Interlocked.MemoryBarrier();
         if (updated)
         {
             NotifyIndexerChanged();
@@ -472,6 +475,7 @@ public class ObservableConcurrentDictionary<TKey, TValue> :
             oldValue = v;
             return updateValueFactory(k, v, a);
         }, factoryArgument);
+        Interlocked.MemoryBarrier();
         if (updated)
         {
             NotifyIndexerChanged();
@@ -585,6 +589,7 @@ public class ObservableConcurrentDictionary<TKey, TValue> :
         {
             if (Cd.TryAdd(key, value))
             {
+                Interlocked.MemoryBarrier();
                 NotifyCountChanged();
                 NotifyIndexerChanged();
                 if (IsChangeObserved)
@@ -729,6 +734,7 @@ public class ObservableConcurrentDictionary<TKey, TValue> :
     {
         if (Cd.TryAdd(key, value))
         {
+            Interlocked.MemoryBarrier();
             NotifyCountChanged();
             NotifyIndexerChanged();
             if (IsChangeObserved)
@@ -759,6 +765,7 @@ public class ObservableConcurrentDictionary<TKey, TValue> :
     {
         if (Cd.TryRemove(key, out value!))
         {
+            Interlocked.MemoryBarrier();
             NotifyCountChanged();
             NotifyIndexerChanged();
             if (IsChangeObserved)
@@ -784,6 +791,7 @@ public class ObservableConcurrentDictionary<TKey, TValue> :
                 return false;
             if (currentCd.TryUpdate(key, newValue, oldValue))
             {
+                Interlocked.MemoryBarrier();
                 NotifyIndexerChanged();
                 if (IsChangeObserved)
                     OnChanged(new NotifyDictionaryChangedEventArgs<TKey, TValue>(NotifyDictionaryChangedAction.Replace, key, newValue, oldValue));

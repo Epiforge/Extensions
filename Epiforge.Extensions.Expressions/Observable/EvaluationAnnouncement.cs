@@ -121,7 +121,7 @@ static class EvaluationAnnouncement
     /// Announces the node's evaluation if it differs from the one last announced
     /// </summary>
     /// <remarks>
-    /// Where observations are shared between threads, two threads can announce at once having read the node at different moments, and the one writing last may write the older evaluation. So after announcing, or finding nothing to announce, a thread reads the node again behind a full fence and goes around again if it has moved, which leaves the last to write holding what the node holds. Where they are not, a handler of the changing notice may move the node, even away and back to the same evaluation, so the announcer reads the node again after announcing too
+    /// Where observations are shared between threads, two threads can announce at once having read the node at different moments, and the one writing last may write the older evaluation. So after announcing, or finding nothing to announce, a thread reads the node again behind a full fence and goes around again if it has moved, which leaves the last to write holding what the node holds; and where it found nothing to announce, it goes around again too if the contents were changed meanwhile, which after announcing it need not, as the changed notice is raised behind the fence. Where they are not, a handler of the changing notice may move the node, even away and back to the same evaluation, so the announcer reads the node again after announcing too
     /// </remarks>
     internal static void RaiseIfEvaluationChanged(IEvaluationAnnouncer announcer, ExpressionObserver observer, ObservableExpression node, ref object? announcedState, ref bool notificationForced)
     {
@@ -154,7 +154,11 @@ static class EvaluationAnnouncement
             else if (IsAnnounceable(announcer, node, announced, currentState, notificationForced))
                 Announce(announcer, ref announcedState, ref notificationForced, currentState, true);
             else
+            {
                 Interlocked.MemoryBarrier();
+                if (Volatile.Read(ref notificationForced))
+                    continue;
+            }
             var latestState = node.CurrentState;
             if (ReferenceEquals(latestState, currentState))
                 break;

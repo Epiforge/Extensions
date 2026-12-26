@@ -596,6 +596,7 @@ abstract class ObservableDictionaryQuery<TKey, TValue>(CollectionObserver collec
         finally
         {
             Volatile.Write(ref announcedCount, count);
+            Interlocked.MemoryBarrier();
         }
         try
         {

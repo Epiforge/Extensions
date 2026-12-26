@@ -32,6 +32,7 @@ sealed class ObservedSource(ReactivityManager manager, object target)
             propertyChangedHandler = PropertyChanged;
             ((INotifyPropertyChanged)Target).PropertyChanged += propertyChangedHandler;
         }
+        Interlocked.MemoryBarrier();
         return slot;
     }
 
@@ -84,6 +85,7 @@ sealed class ObservedSource(ReactivityManager manager, object target)
     {
         collectionChangedHandler = CollectionChanged;
         ((INotifyCollectionChanged)Target).CollectionChanged += collectionChangedHandler;
+        Interlocked.MemoryBarrier();
     }
 
     /// <summary>

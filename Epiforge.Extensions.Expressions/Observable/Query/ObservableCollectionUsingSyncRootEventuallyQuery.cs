@@ -72,6 +72,7 @@ sealed class ObservableCollectionUsingSyncRootEventuallyQuery<TElement>(Collecti
                     ((INotifyPropertyChanged)elements).PropertyChanged -= ElementsPropertyChanged;
                 }
                 Volatile.Write(ref ended, true);
+                Interlocked.MemoryBarrier();
                 Volatile.Read(ref shown)?.End();
                 RemovedFromCache();
             }

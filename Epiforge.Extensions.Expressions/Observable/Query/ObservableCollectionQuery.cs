@@ -789,6 +789,7 @@ abstract class ObservableCollectionQuery<TElement>(CollectionObserver collection
         finally
         {
             Volatile.Write(ref announcedCount, count);
+            Interlocked.MemoryBarrier();
         }
         try
         {

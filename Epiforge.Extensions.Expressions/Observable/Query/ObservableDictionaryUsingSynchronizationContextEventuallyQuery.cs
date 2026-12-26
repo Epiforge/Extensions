@@ -106,6 +106,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
                     dictionary.PropertyChanged -= DictionaryPropertyChanged;
                 }
                 Volatile.Write(ref ended, true);
+                Interlocked.MemoryBarrier();
                 Volatile.Read(ref shown)?.End();
                 RemovedFromCache();
             }
@@ -257,7 +258,7 @@ sealed class ObservableDictionaryUsingSynchronizationContextEventuallyQuery<TKey
             }
             finally
             {
-                Volatile.Write(ref draining, 0);
+                Interlocked.Exchange(ref draining, 0);
             }
             if (pending.IsEmpty)
                 return;

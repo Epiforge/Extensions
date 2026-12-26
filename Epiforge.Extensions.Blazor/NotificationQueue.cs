@@ -49,7 +49,7 @@ sealed class NotificationQueue
 
     void Flush()
     {
-        Volatile.Write(ref scheduled, 0);
+        Interlocked.Exchange(ref scheduled, 0);
         Drain();
     }
 

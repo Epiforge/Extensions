@@ -77,6 +77,7 @@ sealed class ObservableCollectionUsingSynchronizationContextEventuallyQuery<TEle
                     ((INotifyPropertyChanged)elements).PropertyChanged -= ElementsPropertyChanged;
                 }
                 Volatile.Write(ref ended, true);
+                Interlocked.MemoryBarrier();
                 Volatile.Read(ref shown)?.End();
                 RemovedFromCache();
             }
@@ -210,7 +211,7 @@ sealed class ObservableCollectionUsingSynchronizationContextEventuallyQuery<TEle
             }
             finally
             {
-                Volatile.Write(ref draining, 0);
+                Interlocked.Exchange(ref draining, 0);
             }
             if (pending.IsEmpty)
                 return;

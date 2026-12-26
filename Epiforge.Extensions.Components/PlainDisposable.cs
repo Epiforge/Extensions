@@ -81,6 +81,7 @@ public abstract class PlainDisposable :
             try
             {
                 IsDisposed = true;
+                Interlocked.MemoryBarrier();
             }
             catch (Exception ex)
             {
@@ -151,6 +152,7 @@ public abstract class PlainDisposable :
             try
             {
                 IsDisposed = true;
+                Interlocked.MemoryBarrier();
             }
             catch (Exception ex)
             {

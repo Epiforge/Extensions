@@ -186,7 +186,7 @@ public abstract class ReactiveComponentBase :
 
     internal void FlushNotifications()
     {
-        Volatile.Write(ref notificationPending, 0);
+        Interlocked.Exchange(ref notificationPending, 0);
         if (!isBuilding)
             StateHasChanged();
     }
