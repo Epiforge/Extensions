@@ -1,7 +1,5 @@
 namespace Epiforge.Extensions.Collections.Specialized;
 
-// TODO: dotnet8 Frozen
-
 /// <summary>
 /// Represents a strongly typed list of objects that can be compared to other lists
 /// </summary>

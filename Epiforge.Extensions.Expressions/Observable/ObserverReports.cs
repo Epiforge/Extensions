@@ -249,7 +249,7 @@ readonly ref struct ObserverReports
     }
 
     /// <summary>
-    /// Raises every report kept on the thread where it holds no lock of the library, as a chain of handlers' changes is reported at the loop rather than once the outermost call ends; where it holds one, they are raised once it holds none, since a report runs consumer code (R2-1)
+    /// Raises every report kept on the thread where it holds no lock of the library, as a chain of handlers' changes is reported at the loop rather than once the outermost call ends; where it holds one, they are raised once it holds none, since a report runs consumer code
     /// </summary>
     internal static void RaiseKeptAtTheLoop()
     {

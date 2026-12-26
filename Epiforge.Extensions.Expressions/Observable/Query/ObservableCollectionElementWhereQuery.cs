@@ -281,9 +281,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     void IElementListenerOwner.ElementChanged(object element, long wanted) =>
         EnterElementChange(element, wanted);
 
-    void IElementListenerOwner.ElementReheard(object element) =>
-        turn.Enter(new(elementReheard, element, heededAlways));
-
     void EnumerationEnded() =>
         Interlocked.Decrement(ref liveEnumerations);
 
@@ -395,10 +392,10 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     /// <summary>
     /// Marks a place taken out of the memberships as having left them, taking its fault out of the operation fault and gathering its element where it was a member, with the lock held
     /// </summary>
-    void Leave(PrefixWeightedSequenceNode<Place> node, ref ChangedElements<TElement> oldItems, ref FaultList? faultList, ref ExceptionDispatchInfo? thrown)
+    void Leave(PrefixWeightedSequenceNode<Place> node, ref ChangedElements<TElement> oldItems, ref FaultList? faultList)
     {
         Interlocked.Or(ref WordOf(node), left);
-        if (faults is { } known && known.Remove(node, out var fault))
+        if (faults is { } known && known.Remove(node))
         {
             faultList ??= new FaultList(OwnOperationFault);
             faultList.RemoveOccurrence(node);
@@ -773,7 +770,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
             refused?.Throw();
             using (ObservedLock.Enter(access, this, LockKind.Access))
             {
-                count = CommitArrivals(first, copy.Count, null);
+                count = CommitArrivals(first, copy.Count);
                 OperationFault = faultList?.Fault;
                 InheritOperationFault(sourceFault);
             }
@@ -807,9 +804,9 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     }
 
     /// <summary>
-    /// Makes the places of occurrences which have arrived members where their evaluations yielded membership, and patches what the specified changed elements gather, with the lock held; yields how many became members
+    /// Makes the places of occurrences which have arrived members where their evaluations yielded membership, with the lock held; yields how many became members
     /// </summary>
-    int CommitArrivals(PrefixWeightedSequenceNode<Place>? first, int arrivals, List<TElement>? added)
+    int CommitArrivals(PrefixWeightedSequenceNode<Place>? first, int arrivals)
     {
         var members = 0;
         var node = first;
@@ -820,7 +817,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
                 continue;
             Interlocked.And(ref word, ~arrivingMember);
             memberships.SetWeight(node, 1);
-            added?.Add(node.Item.Element);
             ++members;
         }
         return members;
@@ -1035,7 +1031,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
                     }
                     enumerationSnapshot = null;
                     enumerationSnapshotShared = false;
-                    count = CommitArrivals(first, copy.Length, null);
+                    count = CommitArrivals(first, copy.Length);
                     OperationFault = faultList?.Fault;
                     OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
                 }
@@ -1066,13 +1062,13 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
                     if (oldCount == 1)
                     {
                         leavingOne = memberships.RemoveAt(oldStart);
-                        Leave(leavingOne, ref oldItems, ref faultList, ref thrown);
+                        Leave(leavingOne, ref oldItems, ref faultList);
                     }
                     else if (oldCount > 1)
                     {
                         leaving = memberships.RemoveRange(oldStart, oldCount);
                         foreach (var leftNode in leaving)
-                            Leave(leftNode, ref oldItems, ref faultList, ref thrown);
+                            Leave(leftNode, ref oldItems, ref faultList);
                     }
                     var newItems = new ChangedElements<TElement>();
                     var node = first;
@@ -1217,7 +1213,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     {
         if (listenedTo is not { } elements)
             return;
-        var evaluating = Listener;
         List<object>? taken = null;
         for (int i = 0, ii = Math.Min(oldItems.Count, newItems.Count); i < ii && !released; ++i)
         {
@@ -1235,9 +1230,6 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
         }
     }
 
-    /// <summary>
-    /// Evaluates the predicate for a unit with no lock held, given the place which carries its word, and commits what it yields to each of its places in turn where their membership or fault changed: a change the evaluation causes of the unit's own element is taken as one it asked for itself, for which it is evaluated again, until it settles as an observation's evaluation would, the unit being held as faulted where it never does; an evaluation which reaches beyond the element builds an observation, by which the unit is observed apart from then on
-    /// </summary>
     /// <summary>
     /// Records that a defect ended a unit's evaluation for a change with no answer, showing it in the query's own fault in a commit section of its own; nothing of the evaluation is committed, and the unit keeps what it last committed
     /// </summary>
@@ -1297,6 +1289,9 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
         }
     }
 
+    /// <summary>
+    /// Evaluates the predicate for a unit with no lock held, given the place which carries its word, and commits what it yields to each of its places in turn where their membership or fault changed: a change the evaluation causes of the unit's own element is taken as one it asked for itself, for which it is evaluated again, until it settles as an observation's evaluation would, the unit being held as faulted where it never does; an evaluation which reaches beyond the element builds an observation, by which the unit is observed apart from then on
+    /// </summary>
     void TakeUnit(PrefixWeightedSequenceNode<Place> node, bool isEvaluated = false)
     {
         var evaluating = Listener;
@@ -1466,7 +1461,7 @@ sealed class ObservableCollectionElementWhereQuery<TElement> :
     {
         Exception? oldFault = null;
         faults?.TryGetValue(node, out oldFault);
-        if (oldFault is null ? newFault is null : newFault is not null && oldFault.GetType() == newFault.GetType() && oldFault.Message == newFault.Message)
+        if (IsSameFault(oldFault, newFault))
             return;
         var faultList = new FaultList(OwnOperationFault);
         if (oldFault is not null)

@@ -351,24 +351,6 @@ class ScopedObservableCollectionQuery<TElement> :
         set => ((IList<TElement>)query)[index] = value;
     }
 
-    int ICollection.Count
-    {
-        get
-        {
-            using var unrefused = StackRoom.RefuseNothing();
-            return Read.Count;
-        }
-    }
-
-    int IReadOnlyCollection<TElement>.Count
-    {
-        get
-        {
-            using var unrefused = StackRoom.RefuseNothing();
-            return Read.Count;
-        }
-    }
-
     bool IList.IsFixedSize =>
         ((IList)query).IsFixedSize;
 

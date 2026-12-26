@@ -114,12 +114,12 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     public bool IsReadOnly =>
         true;
 
-    /// <summary>
-    /// Yields the one handler this query attaches to every key it observes, since a method group converts to a new delegate at each conversion
-    /// </summary>
     bool ObservedElementKeys<TElement, TKey>.IOwner.IsReleased =>
         released;
 
+    /// <summary>
+    /// Yields the one handler this query attaches to every key it observes, since a method group converts to a new delegate at each conversion
+    /// </summary>
     PropertyChangedEventHandler ObservedElementKeys<TElement, TKey>.IOwner.KeyEvaluationChangedHandler =>
         keyEvaluationChangedHandler ??= KeyEvaluationChanged;
 
@@ -293,9 +293,6 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
     static bool StandsOn(TKey standing, TKey replaced, TKey key) =>
         DirectRemake.KeepsApart<TKey>() && DirectRemake.IsSameInstance(standing, replaced);
 
-    /// <summary>
-    /// Stands a group on another instance of its key
-    /// </summary>
     void ObservedElementKeys<TElement, TKey>.IOwner.LetGoOf(IObservableExpression observation, TKey key, bool observedKey)
     {
         if (observedKey && key is not null && DirectRemake.HandsOver<TKey>() && collectionAndGroupingByKey.TryGetKeyed(key, out var collectionAndGrouping) && DirectRemake.IsSameInstance(collectionAndGrouping.grouping.Key, key) && observation is IRelinquishesMade relinquishing && relinquishing.Relinquish(key) is { } kept)
@@ -303,6 +300,9 @@ sealed class ObservableCollectionLookupQuery<TKey, TElement> :
         DisposeWhileMutating(observation);
     }
 
+    /// <summary>
+    /// Stands a group on another instance of its key
+    /// </summary>
     void StandOnWithAccess(TKey key, (GroupCollection<TElement> collection, IObservableGrouping<TKey, TElement> grouping) collectionAndGrouping)
     {
         RelinquishedValues? kept = null;

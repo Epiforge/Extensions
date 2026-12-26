@@ -20,7 +20,6 @@ public static class ReflectionExtensions
             '\\' => "\\\\",
             '\'' => "\\'",
             '\"' => "\\\"",
-            var nonPrintable when IsNonPrintableAsciiCharacter(nonPrintable) => $"\\x{(int)nonPrintable:x2}",
             _ => throw new ArgumentException($"Invalid character: {c}")
         };
     }

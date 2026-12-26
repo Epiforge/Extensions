@@ -543,10 +543,8 @@ public sealed class DirectSubscriptionAnalyzer
         return Resolved(expression, new Planner());
     }
 
-    DirectSubscriptionAnalysis AnalyzeConditional(ConditionalExpression conditionalExpression, Planner? planner)
+    DirectSubscriptionAnalysis AnalyzeConditional(ConditionalExpression conditionalExpression, Planner planner)
     {
-        if (planner is null)
-            return new(conditionalExpression, DirectSubscriptionIneligibility.DeferredBranch);
         var testAnalysis = AnalyzeNode(conditionalExpression.Test, planner);
         if (!testAnalysis.IsEligible)
             return testAnalysis;
@@ -554,10 +552,9 @@ public sealed class DirectSubscriptionAnalyzer
         return ifTrueAnalysis.IsEligible ? AnalyzeDeferredOperand(conditionalExpression.IfFalse, planner) : ifTrueAnalysis;
     }
 
-    DirectSubscriptionAnalysis AnalyzeConstant(ConstantExpression constantExpression, Planner? planner)
+    DirectSubscriptionAnalysis AnalyzeConstant(ConstantExpression constantExpression, Planner planner)
     {
-        if (planner is not null)
-            AddContentsSubscription(planner, constantExpression, constantExpression, constantsListenForDictionaryChanged, constantsListenForCollectionChanged);
+        AddContentsSubscription(planner, constantExpression, constantExpression, constantsListenForDictionaryChanged, constantsListenForCollectionChanged);
         return DirectSubscriptionAnalysis.Eligible;
     }
 
@@ -570,7 +567,7 @@ public sealed class DirectSubscriptionAnalyzer
         return analysis;
     }
 
-    DirectSubscriptionAnalysis AnalyzeIndex(IndexExpression indexExpression, Planner? planner)
+    DirectSubscriptionAnalysis AnalyzeIndex(IndexExpression indexExpression, Planner planner)
     {
         if (indexExpression.Indexer is not { } indexer)
             return new(indexExpression, DirectSubscriptionIneligibility.UnsupportedExpressionKind);
@@ -589,15 +586,12 @@ public sealed class DirectSubscriptionAnalyzer
             if (!argumentAnalysis.IsEligible)
                 return argumentAnalysis;
         }
-        if (planner is not null)
-        {
-            AddContentsSubscription(planner, indexExpression, target, true, true);
-            AddPropertyChangedSubscription(planner, indexExpression, target, DirectSubscriptionKind.IndexerPropertyChanged, indexer.Name);
-        }
+        AddContentsSubscription(planner, indexExpression, target, true, true);
+        AddPropertyChangedSubscription(planner, indexExpression, target, DirectSubscriptionKind.IndexerPropertyChanged, indexer.Name);
         return DirectSubscriptionAnalysis.Eligible;
     }
 
-    DirectSubscriptionAnalysis AnalyzeLet(BlockExpression blockExpression, Planner? planner)
+    DirectSubscriptionAnalysis AnalyzeLet(BlockExpression blockExpression, Planner planner)
     {
         var expressions = blockExpression.Expressions;
         var following = false;
@@ -607,7 +601,7 @@ public sealed class DirectSubscriptionAnalyzer
             var argumentAnalysis = AnalyzeNode(assignment.Right, planner);
             if (!argumentAnalysis.IsEligible)
                 return argumentAnalysis;
-            if (planner is not null && InvocationReducer.IsReadLetVariable((ParameterExpression)assignment.Left) && ContentsCanBeWatched(assignment.Left.Type))
+            if (InvocationReducer.IsReadLetVariable((ParameterExpression)assignment.Left) && ContentsCanBeWatched(assignment.Left.Type))
             {
                 planner.Reached(assignment);
                 planner.AddLink(assignment);
@@ -615,8 +609,6 @@ public sealed class DirectSubscriptionAnalyzer
                 following = true;
             }
         }
-        if (planner is null)
-            return AnalyzeNode(expressions[^1], planner);
         var subscriptions = planner.Subscriptions.Count;
         var deferredGroups = planner.DeferredGroups.Count;
         var bodyAnalysis = AnalyzeNode(expressions[^1], planner);
@@ -634,7 +626,7 @@ public sealed class DirectSubscriptionAnalyzer
     /// <remarks>
     /// A field read through a target which can change is read once for each target, kept for as long as the target is the same object and read again when an evaluation reaches it through another, as a field nothing announces is pinned at its first read; a field read through a value type is read at every evaluation, since a value read again is never the same object. A read of a property whose change notifications are ignored is treated as a static property is, as something nothing announces a change to, and so is captured and kept rather than followed. Where nothing it is read through can change, it is held: the observation reads it when an evaluation first reaches it and keeps what it read, which is what the graph's node for it does, and it plans no subscription of its own, which is what the graph's node attaches. Where what it is read through can change, it is held for as long as that is the same object and read again when an evaluation reaches it through another, the subscriptions of what it is read through being planned as they would be for any read. The graph re-reads it when its node for what it is read through announces, which can be at a different moment, but a moment of capture is not promised by either mechanism for a value nothing announces, and the two never differ about a value which announced. A read through a value type is refused, because a value read again is never the same object
     /// </remarks>
-    DirectSubscriptionAnalysis AnalyzeMember(MemberExpression memberExpression, Planner? planner)
+    DirectSubscriptionAnalysis AnalyzeMember(MemberExpression memberExpression, Planner planner)
     {
         if (memberExpression.Member is PropertyInfo disposedProperty && isPropertyValueDisposed(disposedProperty) && !ExpressionObserverOptions.CannotBeDisposed(disposedProperty.PropertyType))
             return new(memberExpression, DirectSubscriptionIneligibility.ValueRequiresDisposal);
@@ -644,10 +636,10 @@ public sealed class DirectSubscriptionAnalyzer
             {
                 if (memberExpression.Expression!.Type.IsValueType)
                     return new(memberExpression, DirectSubscriptionIneligibility.IgnoredChangeNotification);
-                planner?.AddRecaptured(memberExpression);
+                planner.AddRecaptured(memberExpression);
                 return AnalyzeNode(memberExpression.Expression, planner);
             }
-            planner?.AddHeld(memberExpression, false);
+            planner.AddHeld(memberExpression, false);
             return memberExpression.Expression is { } ignoredTarget ? AnalyzeNode(ignoredTarget, planner) : DirectSubscriptionAnalysis.Eligible;
         }
         if (memberExpression.Expression is not { } target)
@@ -658,15 +650,15 @@ public sealed class DirectSubscriptionAnalyzer
                 return new(memberExpression, DirectSubscriptionIneligibility.ChangeableMemberTarget);
             var linkAnalysis = AnalyzeNode(target, planner);
             if (linkAnalysis.IsEligible && memberExpression.Member is FieldInfo && !target.Type.IsValueType)
-                planner?.AddRecaptured(memberExpression);
-            if (!linkAnalysis.IsEligible || planner is null || CannotNotify(target.Type))
+                planner.AddRecaptured(memberExpression);
+            if (!linkAnalysis.IsEligible || CannotNotify(target.Type))
                 return linkAnalysis;
             if (memberExpression.Member is PropertyInfo linkedProperty)
                 planner.AddLinked(memberExpression, target, linkedProperty.Name);
             return linkAnalysis;
         }
         var targetAnalysis = AnalyzeNode(target, planner);
-        if (!targetAnalysis.IsEligible || planner is null)
+        if (!targetAnalysis.IsEligible)
             return targetAnalysis;
         if (memberExpression.Member is PropertyInfo property)
             AddPropertyChangedSubscription(planner, memberExpression, target, DirectSubscriptionKind.MemberPropertyChanged, property.Name);
@@ -684,7 +676,7 @@ public sealed class DirectSubscriptionAnalyzer
     /// <remarks>
     /// The construction and its assignments make one value, decided by the arguments and by what is assigned alike, so that where its type is disposable it is admitted, and then held, on the terms <see cref="AnalyzeNew"/> has for a construction alone, asked of all of them together; the construction within it is never held apart from it
     /// </remarks>
-    DirectSubscriptionAnalysis AnalyzeMemberInit(MemberInitExpression memberInitExpression, Planner? planner)
+    DirectSubscriptionAnalysis AnalyzeMemberInit(MemberInitExpression memberInitExpression, Planner planner)
     {
         if (memberInitExpression.Type.IsValueType)
             return new(memberInitExpression, DirectSubscriptionIneligibility.UnsupportedExpressionKind);
@@ -712,13 +704,13 @@ public sealed class DirectSubscriptionAnalyzer
     /// <remarks>
     /// A call whose value is disposed of is admitted when nothing it reads can change, because the observation then holds what the call produced instead of making it again, which is what the graph's node for that call does, and disposes of that one value when it is discarded. What stays refused is a call whose value is disposed of and whose operands can change, since matching the graph there means disposing of each value as the next replaces it, which holding alone does not do
     /// </remarks>
-    DirectSubscriptionAnalysis AnalyzeMethodCall(MethodCallExpression methodCallExpression, Planner? planner)
+    DirectSubscriptionAnalysis AnalyzeMethodCall(MethodCallExpression methodCallExpression, Planner planner)
     {
         if (!ExpressionObserverOptions.CannotBeDisposed(methodCallExpression.Method.ReturnType) && isMethodReturnValueDisposed(methodCallExpression.Method))
         {
             if (!IsInvariant(methodCallExpression))
                 return new(methodCallExpression, DirectSubscriptionIneligibility.ValueRequiresDisposal);
-            planner?.AddHeld(methodCallExpression, true);
+            planner.AddHeld(methodCallExpression, true);
         }
         if (methodCallExpression.Object is { } target)
         {
@@ -747,19 +739,19 @@ public sealed class DirectSubscriptionAnalyzer
     /// <remarks>
     /// What the options say is not to be disposed of is held on the same terms, and is left to the consumer as the graph leaves it
     /// </remarks>
-    DirectSubscriptionAnalysis AnalyzeNew(NewExpression newExpression, Planner? planner) =>
+    DirectSubscriptionAnalysis AnalyzeNew(NewExpression newExpression, Planner planner) =>
         AnalyzeConstruction(newExpression, newExpression, planner);
 
     /// <summary>
     /// Analyzes a construction for the expression whose value it makes, which is the construction itself or what assigns members of what it constructs
     /// </summary>
-    DirectSubscriptionAnalysis AnalyzeConstruction(Expression making, NewExpression newExpression, Planner? planner)
+    DirectSubscriptionAnalysis AnalyzeConstruction(Expression making, NewExpression newExpression, Planner planner)
     {
         if (ExpressionObserverOptions.IsDisposable(newExpression.Type))
         {
             if (!IsInvariant(making))
                 return new(making, DirectSubscriptionIneligibility.ValueRequiresDisposal);
-            planner?.AddHeld(making, isConstructedTypeDisposed(newExpression.Type, [.. newExpression.Arguments.Select(argument => argument.Type)]));
+            planner.AddHeld(making, isConstructedTypeDisposed(newExpression.Type, [.. newExpression.Arguments.Select(argument => argument.Type)]));
         }
         for (int i = 0, ii = newExpression.Arguments.Count; i < ii; ++i)
         {
@@ -776,7 +768,7 @@ public sealed class DirectSubscriptionAnalyzer
     /// <remarks>
     /// An array built from bounds rather than from elements is left ineligible, because the graph names its node for initialization alone and a shape neither mechanism is known to share is not parity
     /// </remarks>
-    DirectSubscriptionAnalysis AnalyzeNewArray(NewArrayExpression newArrayExpression, Planner? planner)
+    DirectSubscriptionAnalysis AnalyzeNewArray(NewArrayExpression newArrayExpression, Planner planner)
     {
         if (newArrayExpression.NodeType is not ExpressionType.NewArrayInit)
             return new(newArrayExpression, DirectSubscriptionIneligibility.UnsupportedExpressionKind);
@@ -790,9 +782,9 @@ public sealed class DirectSubscriptionAnalyzer
         return DirectSubscriptionAnalysis.Eligible;
     }
 
-    DirectSubscriptionAnalysis AnalyzeParameter(ParameterExpression parameterExpression, Planner? planner)
+    DirectSubscriptionAnalysis AnalyzeParameter(ParameterExpression parameterExpression, Planner planner)
     {
-        if (planner is not null && !InvocationReducer.IsLetVariable(parameterExpression))
+        if (!InvocationReducer.IsLetVariable(parameterExpression))
             AddContentsSubscription(planner, parameterExpression, parameterExpression, constantsListenForDictionaryChanged, constantsListenForCollectionChanged);
         return DirectSubscriptionAnalysis.Eligible;
     }
@@ -800,28 +792,24 @@ public sealed class DirectSubscriptionAnalyzer
     /// <summary>
     /// Admits the reading of a shared subexpression, which plans no subscription of its own, the shared observation taking the subscriptions of what it reads, and which is never invariant, since what is shared is shared because it can change
     /// </summary>
-    static DirectSubscriptionAnalysis AnalyzeShared(MethodCallExpression sharedRead, Planner? planner)
+    static DirectSubscriptionAnalysis AnalyzeShared(MethodCallExpression sharedRead, Planner planner)
     {
-        planner?.Shared.Add(sharedRead);
+        planner.Shared.Add(sharedRead);
         return DirectSubscriptionAnalysis.Eligible;
     }
 
-    DirectSubscriptionAnalysis AnalyzeShortCircuiting(BinaryExpression binaryExpression, Planner? planner)
+    DirectSubscriptionAnalysis AnalyzeShortCircuiting(BinaryExpression binaryExpression, Planner planner)
     {
         if (binaryExpression.Conversion is not null)
             return new(binaryExpression, DirectSubscriptionIneligibility.UnsupportedExpressionKind);
-        if (planner is null)
-            return new(binaryExpression, DirectSubscriptionIneligibility.DeferredBranch);
         var leftAnalysis = AnalyzeNode(binaryExpression.Left, planner);
         return leftAnalysis.IsEligible ? AnalyzeDeferredOperand(binaryExpression.Right, planner) : leftAnalysis;
     }
 
-    DirectSubscriptionAnalysis AnalyzeTry(TryExpression tryExpression, Planner? planner)
+    DirectSubscriptionAnalysis AnalyzeTry(TryExpression tryExpression, Planner planner)
     {
         if (!ExpressionObserver.IsObservable(tryExpression))
             return new(tryExpression, DirectSubscriptionIneligibility.UnsupportedExpressionKind);
-        if (planner is null)
-            return new(tryExpression, DirectSubscriptionIneligibility.DeferredBranch);
         var bodyAnalysis = AnalyzeNode(tryExpression.Body, planner);
         if (!bodyAnalysis.IsEligible)
             return bodyAnalysis;
@@ -837,10 +825,10 @@ public sealed class DirectSubscriptionAnalyzer
         return DirectSubscriptionAnalysis.Eligible;
     }
 
-    DirectSubscriptionAnalysis AnalyzeNode(Expression expression, Planner? planner)
+    DirectSubscriptionAnalysis AnalyzeNode(Expression expression, Planner planner)
     {
         StackRoom.Ensure();
-        return planner is not null && planner.Reached(expression) ? DirectSubscriptionAnalysis.Eligible : expression switch
+        return planner.Reached(expression) ? DirectSubscriptionAnalysis.Eligible : expression switch
         {
             ConstantExpression constantExpression => AnalyzeConstant(constantExpression, planner),
             ParameterExpression parameterExpression => AnalyzeParameter(parameterExpression, planner),

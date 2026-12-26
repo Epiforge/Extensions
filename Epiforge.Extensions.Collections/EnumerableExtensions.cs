@@ -5,8 +5,6 @@ namespace Epiforge.Extensions.Collections;
 /// </summary>
 public static class EnumerableExtensions
 {
-    #region Indicies
-
     /// <summary>
     /// Finds the index of the first element in the source that satisfies the specified predicate
     /// </summary>
@@ -177,6 +175,4 @@ public static class EnumerableExtensions
         var equalityComparer = EqualityComparer<TSource>.Default;
         return FindIndicies(source, element => equalityComparer.Equals(element, item));
     }
-
-    #endregion Indicies
 }

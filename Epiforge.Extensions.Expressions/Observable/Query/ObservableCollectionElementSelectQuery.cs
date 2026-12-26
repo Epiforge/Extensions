@@ -323,9 +323,6 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     void IElementListenerOwner.ElementChanged(object element, long wanted) =>
         EnterElementChange(element, wanted);
 
-    void IElementListenerOwner.ElementReheard(object element) =>
-        turn.Enter(new(elementReheard, element, heededAlways));
-
     void EnumerationEnded() =>
         Interlocked.Decrement(ref liveEnumerations);
 
@@ -1185,7 +1182,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
                 var unchanged = equalAt is not null && Array.TrueForAll(equalAt, static equal => equal);
                 if (equalAt is not null && !unchanged)
                 {
-                    leaving = TakeReplacementInRuns(e.OldStartingIndex, projected!, equalAt, faultList, ref thrown);
+                    leaving = TakeReplacementInRuns(e.OldStartingIndex, projected!, equalAt, faultList);
                     break;
                 }
                 using (BeginCommit())
@@ -1198,13 +1195,13 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
                     if (oldCount == 1)
                     {
                         leavingOne = positions.RemoveAt(e.OldStartingIndex);
-                        Leave(leavingOne, ref oldItems, ref faultList, ref thrown);
+                        Leave(leavingOne, ref oldItems, ref faultList);
                     }
                     else if (oldCount > 1)
                     {
                         leaving = positions.RemoveRange(e.OldStartingIndex, oldCount);
                         foreach (var leftNode in leaving)
-                            Leave(leftNode, ref oldItems, ref faultList, ref thrown);
+                            Leave(leftNode, ref oldItems, ref faultList);
                     }
                     var newItems = new ChangedElements<TResult>();
                     if (projectedOne is not null)
@@ -1217,12 +1214,9 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
                     if (faultList is not null)
                         OperationFault = faultList.Fault;
                     NotifyCollectionChangedEventArgs? eventArgs = null;
-                    if (unchanged)
-                    {
-                    }
-                    else if (oldItems.Count > 0)
+                    if (!unchanged && oldItems.Count > 0)
                         eventArgs = newItems.Count > 0 ? newItems.ToReplacementOf(oldItems, e.OldStartingIndex) : oldItems.ToRemoval(e.OldStartingIndex);
-                    else if (newItems.Count > 0)
+                    else if (!unchanged && newItems.Count > 0)
                         eventArgs = newItems.ToAddition(e.NewStartingIndex);
                     if (eventArgs is not null)
                     {
@@ -1313,7 +1307,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     }
 
     /// <summary>
-    /// Determines whether an element arriving at one index of a batch arrives at another of its indices as well, so that a fault its comparison met at one faults every occurrence once the batch is committed (R2-6)
+    /// Determines whether an element arriving at one index of a batch arrives at another of its indices as well, so that a fault its comparison met at one faults every occurrence once the batch is committed
     /// </summary>
     static bool ArrivesAgain(object element, List<(Projection Item, int Weight)> projected, int at)
     {
@@ -1326,7 +1320,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     /// <summary>
     /// Takes a replacement some of whose indices publish an equal result and some not, a run of unequal indices at a time, each a step of its own which replaces its projections and those of the equal indices before it, and announces a replacement of the run alone; the last step takes the equal indices after the last run as well. The first step takes every fault the replacement takes away and gives at once. Yields the projections which left, to be let go of
     /// </summary>
-    PrefixWeightedSequenceNode<Projection>[] TakeReplacementInRuns(int index, List<(Projection Item, int Weight)> projected, bool[] equalAt, FaultList? faultList, ref ExceptionDispatchInfo? thrown)
+    PrefixWeightedSequenceNode<Projection>[] TakeReplacementInRuns(int index, List<(Projection Item, int Weight)> projected, bool[] equalAt, FaultList? faultList)
     {
         var left = new List<PrefixWeightedSequenceNode<Projection>>(equalAt.Length);
         var faultsTaken = false;
@@ -1353,7 +1347,7 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
                 {
                     var leavingNode = positions.NodeAt(index);
                     for (var i = 0; i < equalAt.Length && leavingNode is not null; ++i, leavingNode = positions.Next(leavingNode))
-                        TakeOutFaultWithAccess(leavingNode.Item, ref faultList, ref thrown);
+                        TakeOutFaultWithAccess(leavingNode.Item, ref faultList);
                     if (faultList is not null)
                         OperationFault = faultList.Fault;
                     faultsTaken = true;
@@ -1367,9 +1361,9 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
                     left.Add(leftNode);
                     var inRun = i >= runStart && i < runEnd;
                     if (inRun)
-                        Leave(leftNode, ref oldItems, ref faultList, ref thrown);
+                        Leave(leftNode, ref oldItems, ref faultList);
                     else
-                        Leave(leftNode, ref passedOver, ref faultList, ref thrown);
+                        Leave(leftNode, ref passedOver, ref faultList);
                     var arriving = projected[i].Item;
                     RecordPlaceWithAccess(positions.Insert(index + i, arriving, 1));
                     if (inRun)
@@ -1464,28 +1458,25 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     /// <summary>
     /// Takes a projection out of the positions as having left them, taking its fault out of the operation fault and gathering its result, with the lock held
     /// </summary>
-    void Leave(PrefixWeightedSequenceNode<Projection> node, ref ChangedElements<TResult> oldItems, ref FaultList? faultList, ref ExceptionDispatchInfo? thrown)
+    void Leave(PrefixWeightedSequenceNode<Projection> node, ref ChangedElements<TResult> oldItems, ref FaultList? faultList)
     {
         var projection = node.Item;
         projection.Node = null;
         oldItems.Add(projection.CommittedResult);
-        TakeOutFaultWithAccess(projection, ref faultList, ref thrown);
+        TakeOutFaultWithAccess(projection, ref faultList);
     }
 
     /// <summary>
     /// Takes the fault of a projection which is leaving the positions out of the operation fault, with the lock held, where it has one
     /// </summary>
-    void TakeOutFaultWithAccess(Projection projection, ref FaultList? faultList, ref ExceptionDispatchInfo? thrown)
+    void TakeOutFaultWithAccess(Projection projection, ref FaultList? faultList)
     {
-        if (faults is not { } known || !known.Remove(projection, out var fault))
+        if (faults is not { } known || !known.Remove(projection))
             return;
         faultList ??= new FaultList(OwnOperationFault);
         faultList.RemoveOccurrence(projection);
     }
 
-    /// <summary>
-    /// Evaluates the selector for a unit with no lock held, given the projection which carries its word, compares what it yields with the result committed, and commits it to each of the unit's projections in turn where the result or the fault changed: a change the evaluation causes of the unit's own element is taken as one it asked for itself, for which it is evaluated again, until it settles as an observation's evaluation would, the unit being held as faulted where it never does; an evaluation which reaches beyond the element builds an observation, by which the unit is observed apart from then on
-    /// </summary>
     /// <summary>
     /// Records that a defect ended a unit's evaluation for a change with no answer, showing it in the query's own fault in a commit section of its own; nothing of the evaluation is committed, and the unit keeps what it last committed
     /// </summary>
@@ -1545,6 +1536,9 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         }
     }
 
+    /// <summary>
+    /// Evaluates the selector for a unit with no lock held, given the projection which carries its word, compares what it yields with the result committed, and commits it to each of the unit's projections in turn where the result or the fault changed: a change the evaluation causes of the unit's own element is taken as one it asked for itself, for which it is evaluated again, until it settles as an observation's evaluation would, the unit being held as faulted where it never does; an evaluation which reaches beyond the element builds an observation, by which the unit is observed apart from then on
+    /// </summary>
     void TakeUnit(Projection projection, bool isEvaluated = false)
     {
         var taking = changeTaking ??= listener.BeginRun();
@@ -1647,9 +1641,6 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
     }
 
     /// <summary>
-    /// Takes what the observation of a unit observed apart now evaluates to, as the observation announces it, committing it to each of the unit's projections in turn
-    /// </summary>
-    /// <summary>
     /// Takes a change of something the units read through their links by evaluating again each unit reading it through a link the change concerns, as they stand when the change is taken
     /// </summary>
     void TakeTargetChange(object target, long links)
@@ -1666,6 +1657,9 @@ sealed class ObservableCollectionElementSelectQuery<TElement, TResult> :
         }
     }
 
+    /// <summary>
+    /// Takes what the observation of a unit observed apart now evaluates to, as the observation announces it, committing it to each of the unit's projections in turn
+    /// </summary>
     void TakeUnitChanged(object unit)
     {
         var projection = unit as Projection;

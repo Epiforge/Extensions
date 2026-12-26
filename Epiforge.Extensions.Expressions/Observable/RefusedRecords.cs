@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Observable;
 
 /// <summary>
-/// The records of the objects which refused a handler of an observation, gathered from what the observation and every node it reads are attached to, so that the observation tries again what it is itself attached to rather than the registries being searched for an object (13.3(d))
+/// The records of the objects which refused a handler of an observation, gathered from what the observation and every node it reads are attached to, so that the observation tries again what it is itself attached to rather than the registries being searched for an object
 /// </summary>
 sealed class RefusedRecords
 {

@@ -696,7 +696,6 @@ sealed class ObservableCollectionSelectQuery<TElement, TResult>(CollectionObserv
         return new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
     }
 
-    [SuppressMessage("Maintainability", "CA1502: Avoid excessive complexity", Justification = @"Splitting this up into more methods is ¯\_(ツ)_/¯")]
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         if (PlaceSourceChange(source, DeliveringNumber, ref heardNumber, ref e))

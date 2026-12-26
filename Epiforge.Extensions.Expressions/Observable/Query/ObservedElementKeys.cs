@@ -33,7 +33,7 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
         void ElementKeyReplaced(TElement element, TKey replaced, TKey key);
 
         /// <summary>
-        /// Tries again what the objects an observation of a key is attached to refused before, as another occurrence of its element arrives (13.3(d))
+        /// Tries again what the objects an observation of a key is attached to refused before, as another occurrence of its element arrives
         /// </summary>
         void TryAgainRefusedBy(IObservableExpression observation);
     }
@@ -101,10 +101,7 @@ sealed class ObservedElementKeys<TElement, TKey>(ObservedElementKeys<TElement, T
     }
 
     /// <summary>
-    /// Stops observing every element without telling the owner, which is how the owner starts over or stops altogether
-    /// </summary>
-    /// <summary>
-    /// Keeps an exception in the place specified where none is kept there, and otherwise reports it, by the role noted for it, through the owner, so that past the first one kept to be thrown, none is lost (R2-4)
+    /// Keeps an exception in the place specified where none is kept there, and otherwise reports it, by the role noted for it, through the owner, so that past the first one kept to be thrown, none is lost
     /// </summary>
     void Keep(ref ExceptionDispatchInfo? thrown, Exception exception)
     {

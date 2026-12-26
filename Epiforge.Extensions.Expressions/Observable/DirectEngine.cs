@@ -1,7 +1,7 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable;
 
 /// <summary>
-/// Observes lambdas by subscribing directly to their change sources, for an expression observer's single observations and for the queries of every collection observer using it: compiles each lambda once, sharing across its observations the subexpressions which read none of its parameters, builds its observations, and holds the registrations with change sources those observations make and the listeners of the queries observing their elements themselves, so that what one of them compiled or registered serves the others and a change one of them hears past what a handler throws reaches the rest
+/// Observes lambdas by subscribing directly to their change sources, for an expression observer's single observations and for the queries of every collection observer using it: compiles each lambda once, sharing across its observations the subexpressions which read none of its parameters, builds its observations, and holds the registrations with change sources those observations make, so that what one of them compiled or registered serves the others
 /// </summary>
 sealed class DirectEngine
 {
@@ -43,9 +43,6 @@ sealed class DirectEngine
     ConcurrentDictionary<Expression, LambdaExpression>? stableKeySelectors;
 
     internal readonly DirectSubscriptionRegistry DirectSubscriptions;
-    /// <summary>
-    /// The listeners of the queries using this engine which observe their elements themselves and have listened to one, each held weakly so that a query let go of without being disposed is not kept alive by its engine
-    /// </summary>
     /// <summary>
     /// The expression observer which owns the observations this engine builds, which is none for an engine reading the policy of an expression observer of another kind, since such an engine builds none
     /// </summary>
@@ -424,9 +421,6 @@ sealed class DirectEngine
         return state;
     }
 
-    /// <summary>
-    /// Builds the one observation of a shared subexpression for the inputs the observation taking it pinned
-    /// </summary>
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Reached only where the runtime generates code")]
     [UnconditionalSuppressMessage("Trimming", "IL2060", Justification = "The generic methods are this type's own and kept by the references below")]
     DirectEvaluator? CompileTypedShared(SharedSubexpression shared)
@@ -443,6 +437,9 @@ sealed class DirectEngine
         return Compile<object?, TResult>(lambdaExpression, lambdaExpression, shared);
     }
 
+    /// <summary>
+    /// Builds the one observation of a shared subexpression for the inputs the observation taking it pinned
+    /// </summary>
     ObservableExpression BuildTypedShared<TResult>(DirectEvaluator evaluator, object?[] values)
     {
         var shared = Build<object?, TResult>(evaluator, null, SharedState(evaluator, values));

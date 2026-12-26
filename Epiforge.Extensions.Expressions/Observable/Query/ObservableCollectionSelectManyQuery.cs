@@ -6,9 +6,6 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
 {
     readonly object access = new();
     /// <summary>
-    /// What this query was told each sequence which announces its changes holds, and how far into those changes that is
-    /// </summary>
-    /// <summary>
     /// What is kept of each sequence which announces its changes, whether a change was not made to it since the sequence could not be read again, so that the sequence is to be read for the next, and whether no change has been made to it since the sequence was read, so that the next may be one it holds already
     /// </summary>
     Dictionary<IEnumerable<TResult>, (List<TResult> Elements, TakenUpSequence TakenUp, bool IsBehind, bool IsAsRead)>? copies;
@@ -386,7 +383,6 @@ sealed class ObservableCollectionSelectManyQuery<TElement, TResult>(CollectionOb
         }
     }
 
-    [SuppressMessage("Maintainability", "CA1502: Avoid excessive complexity", Justification = @"Splitting this up into more methods is ¯\_(ツ)_/¯")]
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         if (PlaceSourceChange(Unscoped(select!), DeliveringNumber, ref heardNumber, ref e))

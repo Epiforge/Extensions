@@ -51,7 +51,7 @@ public class FastComparer :
     }
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="FastEqualityComparer"/> class
+    /// Initializes a new instance of the <see cref="FastComparer"/> class
     /// </summary>
     /// <param name="type">The type</param>
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The code which needs dynamic code runs only where RuntimeFeature.IsDynamicCodeSupported is true, which the analyzer recognizes as a guard from .NET 9 on")]

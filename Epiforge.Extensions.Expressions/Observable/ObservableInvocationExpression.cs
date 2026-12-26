@@ -137,7 +137,7 @@ sealed class ObservableInvocationExpression(ExpressionObserver observer, Invocat
     }
 
     /// <summary>
-    /// Rebuilds the body for what changed, yielding whether the evaluation which found the change should go on to evaluate, which it should not while evaluation is deferred; the body before is let go of and then unsubscribed from, and what letting go of it throws is reported once the new body is built, so that it neither keeps the body from being rebuilt nor becomes the node's fault; the body is let go of with this invocation as what reports for it, so that a teardown left to another thread evaluating the body reports what it meets rather than throwing it into that thread's change (R5b)
+    /// Rebuilds the body for what changed, yielding whether the evaluation which found the change should go on to evaluate, which it should not while evaluation is deferred; the body before is let go of and then unsubscribed from, and what letting go of it throws is reported once the new body is built, so that it neither keeps the body from being rebuilt nor becomes the node's fault; the body is let go of with this invocation as what reports for it, so that a teardown left to another thread evaluating the body reports what it meets rather than throwing it into that thread's change
     /// </summary>
     bool Rebuild(int rebuild)
     {
@@ -157,7 +157,7 @@ sealed class ObservableInvocationExpression(ExpressionObserver observer, Invocat
     }
 
     /// <summary>
-    /// Reports what tearing down a body this invocation let go of met, through the invocation's own dependents, where another thread evaluating the body was left to tear it down, so that it is reported rather than thrown into that thread's change (R5b); where nothing takes the report it is thrown, as it was before
+    /// Reports what tearing down a body this invocation let go of met, through the invocation's own dependents, where another thread evaluating the body was left to tear it down, so that it is reported rather than thrown into that thread's change; where nothing takes the report it is thrown, as it was before
     /// </summary>
     void IHousekeepingReporter.ReportHousekeeping(Exception exception, ObserverFaultKind kind, object? subject)
     {

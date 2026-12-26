@@ -205,7 +205,7 @@ sealed class DirectSubscriptionSource
     internal int Attachments;
 
     /// <summary>
-    /// Whether the source refused the handler and this is a record of the refused object rather than a registration, in which case letting go of it removes nothing (13.3)
+    /// Whether the source refused the handler and this is a record of the refused object rather than a registration, in which case letting go of it removes nothing
     /// </summary>
     internal bool Refused;
 
@@ -219,9 +219,6 @@ sealed class DirectSubscriptionSource
     /// </summary>
     internal int Hash;
 
-    internal Delegate Handler =>
-        handler;
-
     internal DirectSubscriptionAttachment? First =>
         Volatile.Read(ref firstAttachment);
 
@@ -232,7 +229,7 @@ sealed class DirectSubscriptionSource
         (source, registration);
 
     /// <summary>
-    /// Tells every attachment listed ahead of the one specified that the source may have changed in every respect, as the handler a later attachment added is on at last, so that every observation which reads the refused object is evaluated once it is heard (13.3(d))
+    /// Tells every attachment listed ahead of the one specified that the source may have changed in every respect, as the handler a later attachment added is on at last, so that every observation which reads the refused object is evaluated once it is heard
     /// </summary>
     internal void HeardAtLast(DirectSubscriptionAttachment? ahead) =>
         NotifyAttachments(Volatile.Read(ref lastPlace), Volatile.Read(ref firstAttachment), null, false, ahead);
@@ -530,7 +527,7 @@ sealed class DirectSubscriptionRegistry
         Interlocked.Read(ref refusals);
 
     /// <summary>
-    /// Tries again the handlers the records specified were refused before the specified mark, as an occurrence of an element arrives at an observation attached to them (13.3(d)): where the add succeeds, the record is heard; where it is refused again, that is reported for the record's first observation; either way every observation reading the source is evaluated, since the arrival is the only notice of such an element the query is given. The records are those the observation is attached to, found by reference, so that no code of the source's runs to find them and no other record is visited
+    /// Tries again the handlers the records specified were refused before the specified mark, as an occurrence of an element arrives at an observation attached to them: where the add succeeds, the record is heard; where it is refused again, that is reported for the record's first observation; either way every observation reading the source is evaluated, since the arrival is the only notice of such an element the query is given. The records are those the observation is attached to, found by reference, so that no code of the source's runs to find them and no other record is visited
     /// </summary>
     internal void TryAgain(List<DirectSubscriptionSource> candidates, long before)
     {
@@ -569,7 +566,7 @@ sealed class DirectSubscriptionRegistry
 #endif
 
     /// <summary>
-    /// Attaches an observation to an object's notifications of a kind. Where the object refuses the handler and the refusal is reported for the observation, the attachment is listed in a record of the refused object and hears nothing, and the handler is tried again as the next observation attaches to the object, every observation listed ahead of it being told once the handler is on (13.3(d)); a refusal nothing takes a report of is thrown as before
+    /// Attaches an observation to an object's notifications of a kind. Where the object refuses the handler and the refusal is reported for the observation, the attachment is listed in a record of the refused object and hears nothing, and the handler is tried again as the next observation attaches to the object, every observation listed ahead of it being told once the handler is on; a refusal nothing takes a report of is thrown as before
     /// </summary>
     internal DirectSubscriptionAttachment Attach(object source, DirectSubscriptionKind kind, string? propertyName, DirectObservableExpression observation, bool forcesNotification, byte group) =>
         AttachRemaking(source, kind, propertyName, observation, forcesNotification, group, 0);

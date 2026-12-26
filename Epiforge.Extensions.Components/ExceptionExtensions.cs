@@ -58,7 +58,7 @@ public static class ExceptionExtensions
         $"{method.Name}({string.Join(", ", method.GetParameters().Select(p => $"{p.ParameterType.FullName} {p.Name}"))})";
 
     /// <summary>
-    /// Gets/sets the default <see cref="ExceptionFullDetailsFormat"/> used by <see cref="GetFullDetails"/>
+    /// Gets the default <see cref="ExceptionFullDetailsFormat"/> used by <see cref="GetFullDetails"/>
     /// </summary>
     public static ExceptionFullDetailsFormat DefaultExceptionFullDetailsFormat { get; } = ExceptionFullDetailsFormat.PlainText;
 
@@ -101,7 +101,7 @@ public static class ExceptionExtensions
                     {
                         xml.WriteStartDocument();
                         xml.WriteStartElement("exception");
-                        GetFullDetailsInXml(ex ?? throw new ArgumentNullException(nameof(ex)), xml);
+                        GetFullDetailsInXml(ex, xml);
                         xml.WriteEndDocument();
                     }
                     return str.ToString();

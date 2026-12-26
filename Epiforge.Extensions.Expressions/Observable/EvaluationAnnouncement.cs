@@ -31,7 +31,7 @@ static class EvaluationAnnouncement
     /// Announces an evaluation, a write which is a full fence where observations are shared between threads so that the node read after it is read no earlier than the write
     /// </summary>
     /// <remarks>
-    /// What a handler of either notice throws keeps neither the evaluation from being recorded as announced nor the other notice from being raised; what either step throws is reported to the announcer, and nothing is thrown (R2-4, T2). Where observations are shared between threads the evaluation is always recorded, as the thread writing last reads the node again and announces what it finds; where they are not, the evaluation is recorded only where nothing announced another since the changing notice began, as a handler of that notice may have changed the node and had the newer evaluation announced already, and the announcer then reads the node again
+    /// What a handler of either notice throws keeps neither the evaluation from being recorded as announced nor the other notice from being raised; what either step throws is reported to the announcer, and nothing is thrown. Where observations are shared between threads the evaluation is always recorded, as the thread writing last reads the node again and announces what it finds; where they are not, the evaluation is recorded only where nothing announced another since the changing notice began, as a handler of that notice may have changed the node and had the newer evaluation announced already, and the announcer then reads the node again
     /// </remarks>
     static void Announce(IEvaluationAnnouncer announcer, ref object? announcedState, ref bool notificationForced, object? state, bool isFenced)
     {
@@ -62,7 +62,7 @@ static class EvaluationAnnouncement
     }
 
     /// <summary>
-    /// Reports what announcing met to the announcer, by the role noted for it, since nothing on the stack of an announcement is sure to take it: the announcement may be the last step of a propagation ending inside an object's raise (R2-4, T2)
+    /// Reports what announcing met to the announcer, by the role noted for it, since nothing on the stack of an announcement is sure to take it: the announcement may be the last step of a propagation ending inside an object's raise
     /// </summary>
     internal static void Report(IHousekeepingReporter announcer, Exception exception)
     {

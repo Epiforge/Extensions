@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Observable;
 
 /// <summary>
-/// What builds observations for its own work, to which an observation it built reports the housekeeping it meets rather than to its expression observer, each observer class owning the reports of what it builds (R2-3)
+/// What builds observations for its own work, to which an observation it built reports the housekeeping it meets rather than to its expression observer, each observer class owning the reports of what it builds
 /// </summary>
 interface IHousekeepingReporter
 {

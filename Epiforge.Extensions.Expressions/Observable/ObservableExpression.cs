@@ -139,7 +139,7 @@ abstract class ObservableExpression :
     protected readonly object? defaultResult;
     int deferringEvaluation;
     /// <summary>
-    /// The thread evaluating or building this node, shifted clear of four flags: that an evaluation was asked for while it did, that it is building rather than evaluating, that the node's last observation has been released, and that the thread evaluating is to tear the node down when it lets go
+    /// The thread evaluating or building this node, shifted clear of five flags: that an evaluation was asked for while it did, that it is building rather than evaluating, that the node's last observation has been released, that the thread evaluating is to tear the node down when it lets go, and that the thread evaluating asked for one more evaluation itself
     /// </summary>
     int evaluating;
     Expression? expression;
@@ -292,7 +292,7 @@ abstract class ObservableExpression :
     /// Evaluates unless this observation is already evaluating or being built, declining when that is on this thread and leaving it to evaluate once more when that is on another
     /// </summary>
     /// <remarks>
-    /// Reading a deferred observation's evaluation both resolves it and announces that its value changed, and the thing which read it is often a dependent part way through its own evaluation, on the line which reads it. Left alone, that announcement re-enters the dependent's evaluation, which completes against the now resolved dependency, after which the outer evaluation carries on and does the same work a second time. Both produce the same value, which is why nothing has reported it, and for a node producing something the observer disposes of it makes and discards one more of them than the expression requires.
+    /// Reading a deferred observation's evaluation both resolves it and announces that its value changed, and the thing which read it is often a dependent part way through its own evaluation, on the line which reads it. Left alone, that announcement re-enters the dependent's evaluation, which completes against the now resolved dependency, after which the outer evaluation carries on and does the same work a second time. Both produce the same value, but for a node producing something the observer disposes of it makes and discards one more of them than the expression requires.
     /// An evaluation in progress on this thread has not yet finished reading what it depends on, so it will read what the announcement was telling it, which is what makes declining safe rather than a dropped notification; a source announcing during the evaluation which reads it is the exception, and asks to be read again instead. An evaluation in progress on another thread may already have read what changed, so a request from elsewhere is never declined: the thread evaluating evaluates again once it has finished, and before it lets go, so the last evaluation always begins after the last change it was told of. An evaluation another request has already asked for may be about to begin, having been asked for before this change was made, so where observations are shared between threads a request from another thread which finds one asked for looks again behind a full fence, as the thread evaluating takes the request up behind one of its own before it reads anything; either the request is seen taken up and is made again, or the evaluation it leaves standing reads what this change wrote. A node being built is treated the same way, so that nothing evaluates a node another thread has not finished building
     /// </remarks>
     private protected void EvaluateOnce() =>
@@ -321,7 +321,7 @@ abstract class ObservableExpression :
             }
             if ((state & evaluationRequested) != 0)
             {
-                if ((state & ~flags) == owner || !observer.IsThreadSafe)
+                if (!observer.IsThreadSafe)
                     return;
                 Interlocked.MemoryBarrier();
                 if ((Volatile.Read(ref evaluating) & evaluationRequested) != 0)
@@ -436,9 +436,6 @@ abstract class ObservableExpression :
         else
             EvaluateOnce();
     }
-
-    void Relinquish(int owner) =>
-        Relinquish(owner, null);
 
     /// <summary>
     /// Lets go of evaluating, first evaluating again for as long as something asked for an evaluation while this thread held it; where each of <see cref="UnsettledEvaluationLimit"/> evaluations in a row was asked for again from within itself and by nothing else, the node is held as faulted instead of being evaluated again, since what it reads announces a change every time it is read
@@ -601,7 +598,7 @@ abstract class ObservableExpression :
     }
 
     /// <summary>
-    /// Keeps an exception in the place specified where none is kept there, and otherwise reports it as <see cref="ReportsHousekeeping(Exception)"/> does, so that past the first one kept to be thrown, none is lost where anything takes reports (R2-4), nor without a trace in the observer's log where nothing does
+    /// Keeps an exception in the place specified where none is kept there, and otherwise reports it as <see cref="ReportsHousekeeping(Exception)"/> does, so that past the first one kept to be thrown, none is lost where anything takes reports, nor without a trace in the observer's log where nothing does
     /// </summary>
     private protected void Keep(ref ExceptionDispatchInfo? thrown, Exception exception)
     {
@@ -935,19 +932,8 @@ abstract class ObservableExpression :
     public override string ToString() =>
         Expression.ToString();
 
-    protected bool TryGetUndeferredResult(out object? result)
-    {
-        if (Volatile.Read(ref deferringEvaluation) != 0)
-        {
-            result = null;
-            return false;
-        }
-        result = CurrentEvaluation.Result;
-        return true;
-    }
-
     /// <summary>
-    /// Gathers the records of the objects which refused a handler of this node or of a node it reads, so that an observation tries again what it is itself attached to rather than the registries being searched for an object (13.3(d)); a node which attaches to nothing and reads no other node gathers nothing
+    /// Gathers the records of the objects which refused a handler of this node or of a node it reads, so that an observation tries again what it is itself attached to rather than the registries being searched for an object; a node which attaches to nothing and reads no other node gathers nothing
     /// </summary>
     internal virtual void GatherRefused(RefusedRecords gathered)
     {

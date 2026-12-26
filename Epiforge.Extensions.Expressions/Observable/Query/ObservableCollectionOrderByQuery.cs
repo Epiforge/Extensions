@@ -72,9 +72,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         void IElementListenerOwner.ElementChanged(object element, long wanted) =>
             query.EnterKeyChange(element, keyIndex, wanted);
 
-        void IElementListenerOwner.ElementReheard(object element) =>
-            query.turn.Enter(new(elementReheard, element, keyIndex, heededAlways));
-
         void IElementListenerOwner.SharedChanged(long wanted) =>
             query.turn.Enter(new(sharedChanged, null, keyIndex, wanted));
 
@@ -228,9 +225,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     readonly List<TElement> singleOccurrence = [default!];
     readonly ObservableCollectionQuery<TElement> source;
     ObservableQuerySubscription? sourceSubscription;
-    /// <summary>
-    /// The first thing the take under way kept to throw once it has ended: what listening, observing, evaluating or letting go threw
-    /// </summary>
     readonly QueryTurn<TurnChange> turn;
     /// <summary>
     /// The elements to which listening by a key threw, which are listened to by none of the keys, listened to again as an occurrence of one next arrives, and not stopped listening to, as nothing is listening; where the query builds an observation of each key instead, the elements an observation of a key of which could not be built, whose keys are held by an <see cref="UnheardObservation{TArgument, TResult}"/> each, hearing what the key reads for the element but the element itself, until an occurrence of one arrives whose observations can be built
@@ -627,9 +621,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     }
 
     /// <summary>
-    /// Lets go of the keys of the entries the commits of the take let go of, stopping listening to their elements or disposing of the observations of their keys, past what any of them throws, which is kept
-    /// </summary>
-    /// <summary>
     /// Lets go of the keys of each entry the take observed and never recorded, where the query was let go of from within the take, past what any of them throws, which is kept; whichever it is, the take's observed entries are forgotten
     /// </summary>
     void LetGoOfUnrecorded()
@@ -649,6 +640,9 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         observedInTake.Clear();
     }
 
+    /// <summary>
+    /// Lets go of the keys of the entries the commits of the take let go of, stopping listening to their elements or disposing of the observations of their keys, past what any of them throws, which is kept
+    /// </summary>
     void LetGoOfLeaving()
     {
         for (var e = 0; e < leaving.Count; ++e)
@@ -1571,9 +1565,6 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
     }
 
     /// <summary>
-    /// Evaluates one key of an element with no lock held and commits what it yields: a change the evaluation causes of the same key of the same element is taken as one it asked for itself, for which the key is evaluated again without committing, until it settles or is held as never settling, as an observation evaluates again before it announces
-    /// </summary>
-    /// <summary>
     /// Records that a defect ended the evaluation of an element's key for a change with no answer, showing it in the query's fault in a commit section of its own; nothing of the evaluation is committed, and the element keeps its keys and its place
     /// </summary>
     void Owe(ObservableCollectionOrderingComparer<TElement>.Entry entry, Exception defect)
@@ -1643,6 +1634,9 @@ sealed class ObservableCollectionOrderByQuery<TElement> :
         }
     }
 
+    /// <summary>
+    /// Evaluates one key of an element with no lock held and commits what it yields: a change the evaluation causes of the same key of the same element is taken as one it asked for itself, for which the key is evaluated again without committing, until it settles or is held as never settling, as an observation evaluates again before it announces
+    /// </summary>
     void TakeKey(ObservableCollectionOrderingComparer<TElement>.Entry entry, int keyIndex)
     {
         var listener = keyListeners![keyIndex];

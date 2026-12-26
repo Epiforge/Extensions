@@ -77,7 +77,7 @@ sealed class SourceNotificationOwner :
     }
 
     /// <summary>
-    /// Adds the handler to the source's event, which marks the list as heard; where the source refuses it, what it threw is noted as the accessor's and thrown, and the list stays a record of the refused object, whose attachments hear nothing until a later attachment adds the handler (13.3)
+    /// Adds the handler to the source's event, which marks the list as heard; where the source refuses it, what it threw is noted as the accessor's and thrown, and the list stays a record of the refused object, whose attachments hear nothing until a later attachment adds the handler
     /// </summary>
     internal void Register()
     {
@@ -123,7 +123,7 @@ sealed class SourceNotificationOwner :
         source;
 
     /// <summary>
-    /// Tells every attachment listed ahead of the one specified that the source may have changed in every respect, as the handler a later attachment added is on at last, so that every node which reads the refused object is evaluated once it is heard (13.3(d))
+    /// Tells every attachment listed ahead of the one specified that the source may have changed in every respect, as the handler a later attachment added is on at last, so that every node which reads the refused object is evaluated once it is heard
     /// </summary>
     internal void HeardAtLast(SourceNotificationAttachment? ahead)
     {
@@ -331,7 +331,7 @@ sealed class SourceNotificationRegistry
         Volatile.Read(ref refusedOwners) != 0;
 
     /// <summary>
-    /// Tries again the handlers the records specified were refused before the specified mark, as an occurrence of an element arrives at an observation attached to them (13.3(d)): where the add succeeds, the record is heard and every node reading the source is evaluated, as when a later attachment adds it; where it is refused again, that is reported for the record's node and every node reading the source is evaluated all the same, since what it announced meanwhile was heard by none. The records are those the observation is attached to, found by reference, so that no code of the source's runs to find them and no other record is visited
+    /// Tries again the handlers the records specified were refused before the specified mark, as an occurrence of an element arrives at an observation attached to them: where the add succeeds, the record is heard and every node reading the source is evaluated, as when a later attachment adds it; where it is refused again, that is reported for the record's node and every node reading the source is evaluated all the same, since what it announced meanwhile was heard by none. The records are those the observation is attached to, found by reference, so that no code of the source's runs to find them and no other record is visited
     /// </summary>
     internal void TryAgain(List<SourceNotificationOwner> candidates, long before)
     {
@@ -365,7 +365,7 @@ sealed class SourceNotificationRegistry
     }
 
     /// <summary>
-    /// Attaches a node to an object's notifications of a kind. Where the object refuses the handler and the refusal is reported for the node, the attachment is listed in a record of the refused object and hears nothing, and the handler is tried again as the next node attaches to the object, every node listed ahead of it being told once the handler is on (13.3(d)); a refusal nothing takes a report of is thrown as before
+    /// Attaches a node to an object's notifications of a kind. Where the object refuses the handler and the refusal is reported for the node, the attachment is listed in a record of the refused object and hears nothing, and the handler is tried again as the next node attaches to the object, every node listed ahead of it being told once the handler is on; a refusal nothing takes a report of is thrown as before
     /// </summary>
     internal SourceNotificationAttachment? Attach(object source, SourceNotificationKind kind, Action<object?, EventArgs> handler, ObservableExpression node)
     {

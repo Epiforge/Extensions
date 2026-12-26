@@ -168,7 +168,7 @@ sealed class DirectRemake(object? held)
     internal static object FaultLeaving(Exception fault, object? left)
     {
         var slotFault = DirectSlotFault.Of(fault);
-        if (left is not null && slotFault is DirectSlotFault)
+        if (left is not null)
         {
             HeldValues.Hold(left);
             leftByFaults.Add(slotFault, left);

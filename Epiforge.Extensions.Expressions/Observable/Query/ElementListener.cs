@@ -12,12 +12,6 @@ interface IElementListenerOwner :
     void ElementChanged(object element, long wanted);
 
     /// <summary>
-    /// Listening to an element succeeded after having thrown, so that every unit of it is to be evaluated again as a change of every member it has would have it evaluated, a change made while nothing listened having been announced to no one
-    /// </summary>
-    void ElementReheard(object element) =>
-        ElementChanged(element, -1);
-
-    /// <summary>
     /// A subexpression which reads nothing of an element changed, once the propagation of that change has ended, or the contents of a value every unit shares which the lambda reads inside an operand not always evaluated changed; the change asks of the units what <paramref name="wanted"/> says, as an element's change does
     /// </summary>
     void SharedChanged(long wanted);
@@ -320,7 +314,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
 
     const long always = -1;
     const int elementChanged = 0;
-    const int elementReheard = 3;
     /// <summary>
     /// Where the marks of the operands a unit's last evaluation entered begin in the unit's own word, above the two bits by which it is claimed
     /// </summary>
@@ -683,12 +676,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
         Volatile.Write(ref reevaluationPending, false);
 
     /// <summary>
-    /// Keeps what a thread took to evaluate with for the next, or lets go of what its state shares, where the thread is done with it and holds no unit with it
-    /// </summary>
-    internal void GiveBackTaking(Taking taking) =>
-        GiveBack(taking);
-
-    /// <summary>
     /// Begins what the thread which has the owning query's turn evaluates for changes with: one state, which it keeps between evaluations and gives back with <see cref="EndRun"/>
     /// </summary>
     internal Taking BeginRun()
@@ -749,9 +736,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
             case targetChanged:
                 owner.TargetChanged(target!, wanted);
                 break;
-            case elementReheard:
-                owner.ElementReheard(target!);
-                break;
             default:
                 owner.SharedChanged(wanted);
                 break;
@@ -795,15 +779,6 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     {
         if (evaluating && sender is not null && ReferenceEquals(sender, arriving))
             arrivingChanged = true;
-    }
-
-    /// <summary>
-    /// Evaluates every unit of an element again, as a change of every member it has would, which the owning query asks for once listening to the element succeeds after having thrown, since a change made while nothing listened was announced to no one
-    /// </summary>
-    internal void Reheard(TElement element)
-    {
-        if (element is not null)
-            Enter(elementReheard, element, always);
     }
 
     /// <summary>
@@ -2819,10 +2794,7 @@ sealed class ElementListener<TElement, TResult>(CollectionObserver collectionObs
     }
 
     /// <summary>
-    /// Lets go of what a state holds of each shared subexpression; one whose letting go throws does not keep the others from being let go of, and what it threw is thrown again once they have been
-    /// </summary>
-    /// <summary>
-    /// Keeps an exception in the place specified where none is kept there, and otherwise reports it, by the role noted for it, through the owner, so that past the first one kept to be thrown, none is lost (R2-4)
+    /// Keeps an exception in the place specified where none is kept there, and otherwise reports it, by the role noted for it, through the owner, so that past the first one kept to be thrown, none is lost
     /// </summary>
     void Keep(ref ExceptionDispatchInfo? thrown, Exception exception)
     {

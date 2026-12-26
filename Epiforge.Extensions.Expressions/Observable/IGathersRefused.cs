@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Observable;
 
 /// <summary>
-/// An observation which gathers the records of the objects which refused a handler of what it is attached to, so that a query holding it tries again what it is attached to as another occurrence of its element arrives (13.3(d))
+/// An observation which gathers the records of the objects which refused a handler of what it is attached to, so that a query holding it tries again what it is attached to as another occurrence of its element arrives
 /// </summary>
 interface IGathersRefused
 {

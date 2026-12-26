@@ -78,15 +78,8 @@ public abstract class PlainDisposable :
         if (disposed)
         {
             GC.SuppressFinalize(this);
-            try
-            {
-                IsDisposed = true;
-                Interlocked.MemoryBarrier();
-            }
-            catch (Exception ex)
-            {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
-            }
+            IsDisposed = true;
+            Interlocked.MemoryBarrier();
             try
             {
                 EventHandlers.Raise(Volatile.Read(ref disposedHandlers), this, e);
@@ -149,15 +142,8 @@ public abstract class PlainDisposable :
         if (disposed)
         {
             GC.SuppressFinalize(this);
-            try
-            {
-                IsDisposed = true;
-                Interlocked.MemoryBarrier();
-            }
-            catch (Exception ex)
-            {
-                thrown ??= ExceptionDispatchInfo.Capture(ex);
-            }
+            IsDisposed = true;
+            Interlocked.MemoryBarrier();
             try
             {
                 EventHandlers.Raise(Volatile.Read(ref disposedHandlers), this, e);

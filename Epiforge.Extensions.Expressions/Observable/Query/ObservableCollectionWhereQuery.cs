@@ -314,9 +314,6 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     }
 
     /// <summary>
-    /// Observes an element, subscribing to the first observation of it before reading it, so that a change made on another thread in between is taken up once the lock is released rather than lost
-    /// </summary>
-    /// <summary>
     /// Observes an element, subscribing to the observation before reading it, and records it to be placed in the memberships by <see cref="PlaceObservedWithAccess"/> together with those observed beside it
     /// </summary>
     void ObserveElementWithAccess(TElement element, Observed observed, ref FaultList? faultList, ref int runningCount)
@@ -548,12 +545,6 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
     }
 
     /// <summary>
-    /// Places observations made by <see cref="ObserveElementWithAccess"/> into the memberships at once and records what the query keeps of each, letting go of a second subscription where two of them were one observation
-    /// </summary>
-    /// <summary>
-    /// Observes every element of the source in order, placing them at the end in runs short enough that no array made to place them is large enough for the large object heap
-    /// </summary>
-    /// <summary>
     /// Observes every element of the source; where observing one throws, the observations of the run not yet placed are let go of before the exception is thrown again, so that the caller need let go only of those placed
     /// </summary>
     void ObserveSourceWithAccess(ref FaultList? faultList, ref int runningCount)
@@ -581,6 +572,9 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         }
     }
 
+    /// <summary>
+    /// Observes every element held in order, placing them at the end in runs short enough that no array made to place them is large enough for the large object heap
+    /// </summary>
     void ObserveHeldWithAccess(HeldElements<TElement> held, Observed observed, ref FaultList? faultList, ref int runningCount)
     {
         heardNumber = held.Number;
@@ -596,6 +590,9 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         PlaceObservedWithAccess(memberships.Count, observed);
     }
 
+    /// <summary>
+    /// Places observations made by <see cref="ObserveElementWithAccess"/> into the memberships at once and records what the query keeps of each, letting go of a second subscription where two of them were one observation
+    /// </summary>
     void PlaceObservedWithAccess(int index, Observed observed)
     {
         if (observed.Count == 0)
@@ -736,7 +733,6 @@ sealed class ObservableCollectionWhereQuery<TElement>(CollectionObserver collect
         return false;
     }
 
-    [SuppressMessage("Maintainability", "CA1502: Avoid excessive complexity", Justification = @"Splitting this up into more methods is ¯\_(ツ)_/¯")]
     void IObservableQueryDependent.OnDependencyCollectionChanged(ObservableQuerySubscription subscription, NotifyCollectionChangedEventArgs e)
     {
         if (PlaceSourceChange(source, DeliveringNumber, ref heardNumber, ref e))

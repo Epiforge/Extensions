@@ -55,7 +55,7 @@ abstract class ObservableScalarQuery<TResult>(CollectionObserver collectionObser
         {
             if (value.Fault is AggregateException && FaultList.DescribeTheSame(evaluation.Fault, value.Fault))
                 value = (evaluation.Fault, value.Result);
-            if (SetBackedPropertyByComparerPastAThrow(ref evaluation, value, EvaluationComparer.Instance, ObservableExpression.EvaluationPropertyChangingEventArgs, ObservableExpression.EvaluationPropertyChangedEventArgs) && Logger is { } logger && logger.IsEnabled(LogLevel.Trace))
+            if (SetBackedPropertyPastAThrow(ref evaluation, value, EvaluationComparer.Instance, ObservableExpression.EvaluationPropertyChangingEventArgs, ObservableExpression.EvaluationPropertyChangedEventArgs) && Logger is { } logger && logger.IsEnabled(LogLevel.Trace))
             {
                 if (value.Fault is { } fault)
                     logger.LogTrace(EventIds.Epiforge_Extensions_Expressions_QueryFaulted, fault, "{ScalarQuery} faulted: {Fault}", this, fault);

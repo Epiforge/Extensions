@@ -57,8 +57,8 @@ class DirectEvaluator
         DefersShared = Array.Exists(shared, subexpressions => !subexpressions.Eager);
         LambdaExpression = lambdaExpression;
         FixedSubexpressions = fixedSubexpressions;
-        HeldCount = held.Count + 2 * recapturedCount;
-        RecordCount = HeldCount + unitPinCount + (remakeSlots.Length == 0 ? 0 : 1);
+        var heldCount = held.Count + 2 * recapturedCount;
+        RecordCount = heldCount + unitPinCount + (remakeSlots.Length == 0 ? 0 : 1);
         RemakeSlots = remakeSlots;
         WaitingSlot = remakeSlots.Length == 0 ? -1 : RecordCount;
         RecordCanDrift = recordCanDrift;
@@ -140,7 +140,6 @@ class DirectEvaluator
     /// Whether a shared subexpression is reached only inside an operand whose evaluation is deferred, so that an observation takes it when an evaluation first reaches it
     /// </summary>
     internal readonly bool DefersShared;
-    internal readonly int HeldCount;
     /// <summary>
     /// How many slots the record of one unit has after <see cref="RecordSlot"/>: the held slots, then the values nothing announces which the lambda reads through its parameter, each pinned for the unit when an evaluation of the unit first reaches it
     /// </summary>

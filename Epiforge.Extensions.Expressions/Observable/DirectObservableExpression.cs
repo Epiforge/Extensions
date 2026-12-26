@@ -204,14 +204,11 @@ abstract class DirectObservableExpression(ExpressionObserver observer, Type type
         attachments = index switch
         {
             0 => null,
-            1 when attached!.Length > 1 => attached[0],
+            1 => attached![0],
             _ when index < attached!.Length => attached[..index],
             _ => attached
         };
     }
-
-    internal void ClearDeferred() =>
-        Volatile.Write(ref deferred, false);
 
     /// <summary>
     /// Evaluates the observation as the propagation which recorded it ends, no longer recorded from before the evaluation reads anything, so that a change made after that is recorded again
@@ -628,7 +625,7 @@ class DirectObservableExpression<TArgument, TResult> :
     }
 
     /// <remarks>
-    /// What a handler of <see cref="INotifyDisposing.Disposing"/> or <see cref="INotifyDisposed.Disposed"/> throws is reported, as what a handler of the evaluation's change throws is, and so is what tearing down throws, which disposal never throws (R2-7)
+    /// What a handler of <see cref="INotifyDisposing.Disposing"/> or <see cref="INotifyDisposed.Disposed"/> throws is reported, as what a handler of the evaluation's change throws is, and so is what tearing down throws, which disposal never throws
     /// </remarks>
     void IDisposable.Dispose()
     {
@@ -805,7 +802,7 @@ class DirectObservableExpression<TArgument, TResult> :
     }
 
     /// <summary>
-    /// Lets go of a shared subexpression an evaluation took after the observation was let go of, as what reports for it, so that a teardown of the subexpression left to yet another thread reports what it meets to this observation, and what tearing it down here throws is reported as the housekeeping it is rather than becoming the fault of an observation no one holds (R5b's class at the observation's own release of what it shares)
+    /// Lets go of a shared subexpression an evaluation took after the observation was let go of, as what reports for it, so that a teardown of the subexpression left to yet another thread reports what it meets to this observation, and what tearing it down here throws is reported as the housekeeping it is rather than becoming the fault of an observation no one holds
     /// </summary>
     void ReleaseSharedTakenAfterRelease(SharedSubexpression part)
     {

@@ -805,7 +805,7 @@ abstract class ObservableQuery :
     }
 
     /// <summary>
-    /// Reports a chain of changes, each made by a handler of the change before it, which passed the bound on generations, warns the observer's logger, and raises what is kept where the thread holds no lock (R2-1); describing the query throws nothing here, so that the turn loses no change and nothing leaves it (R2-5)
+    /// Reports a chain of changes, each made by a handler of the change before it, which passed the bound on generations, warns the observer's logger, and raises what is kept where the thread holds no lock; describing the query throws nothing here, so that the turn loses no change and nothing leaves it
     /// </summary>
     private protected void ReportHandlerLoop(int generations)
     {
@@ -816,7 +816,7 @@ abstract class ObservableQuery :
     }
 
     /// <summary>
-    /// Describes this query for a report or a warning, by the name of its type where describing it throws, as describing it can run consumer code (an appended element's <see cref="object.ToString"/>); what that throws is passed over, as what the observer's logger throws is (R2-5)
+    /// Describes this query for a report or a warning, by the name of its type where describing it throws, as describing it can run consumer code (an appended element's <see cref="object.ToString"/>); what that throws is passed over, as what the observer's logger throws is
     /// </summary>
     string Described()
     {
@@ -849,7 +849,7 @@ abstract class ObservableQuery :
         collectionObserver.Report(exception, kind, subject, MakeReportHandle(), true);
 
     /// <summary>
-    /// Observes an expression for this query, so that the observation, and anything built for it meanwhile, reports its housekeeping through this query on its collection observer; where the argument refused a handler before it arrived this time, as an element of which another occurrence arrives, its refusal is tried again (13.3(d)), since an observation of it the observer already holds is shared rather than built again
+    /// Observes an expression for this query, so that the observation, and anything built for it meanwhile, reports its housekeeping through this query on its collection observer; where the argument refused a handler before it arrived this time, as an element of which another occurrence arrives, its refusal is tried again, since an observation of it the observer already holds is shared rather than built again
     /// </summary>
     [return: DisposeWhenDiscarded]
     private protected IObservableExpression<TArgument, TResult> ObserveForThis<TArgument, TResult>(Expression<Func<TArgument, TResult>> expression, TArgument argument)
@@ -904,7 +904,7 @@ abstract class ObservableQuery :
     }
 
     /// <summary>
-    /// Tries again what the objects an observation the query holds is attached to refused before, as another occurrence of its element arrives at a query which already holds the observation and so builds nothing for this occurrence (13.3(d))
+    /// Tries again what the objects an observation the query holds is attached to refused before, as another occurrence of its element arrives at a query which already holds the observation and so builds nothing for this occurrence
     /// </summary>
     private protected void TryAgainRefusedBy(IObservableExpression observation)
     {
@@ -916,7 +916,7 @@ abstract class ObservableQuery :
     }
 
     /// <summary>
-    /// Tries again what the objects an observation is attached to, or any node it reads is attached to, refused before the specified marks, found through the observation itself, so that no code of an object's runs to find its record, no record the observation is not attached to is visited, and an object the element only leads to is reached as the element itself is (13.3(d))
+    /// Tries again what the objects an observation is attached to, or any node it reads is attached to, refused before the specified marks, found through the observation itself, so that no code of an object's runs to find its record, no record the observation is not attached to is visited, and an object the element only leads to is reached as the element itself is
     /// </summary>
     void TryAgainRefusedThrough(IObservableExpression observation, long refusedBefore, long directRefusedBefore)
     {
@@ -938,7 +938,7 @@ abstract class ObservableQuery :
         collectionObserver.Report(exception, ObserverFaultKind.ConsumerSynchronization, subject, MakeReportHandle(), true);
 
     /// <summary>
-    /// Reports what letting go of a handle to this query threw, which a handle's disposal reports rather than throws, as every disposal of the library does (R2-7)
+    /// Reports what letting go of a handle to this query threw, which a handle's disposal reports rather than throws, as every disposal of the library does
     /// </summary>
     internal void ReportTeardownFault(Exception exception) =>
         Report(exception, ObserverFaultKind.LibraryDefect);
@@ -975,7 +975,7 @@ abstract class ObservableQuery :
     }
 
     /// <summary>
-    /// Keeps an exception in the place specified where none is kept there, and otherwise reports it, by the role noted for it, on the collection observer naming this query, so that past the first one kept to be thrown, none is lost (R2-4)
+    /// Keeps an exception in the place specified where none is kept there, and otherwise reports it, by the role noted for it, on the collection observer naming this query, so that past the first one kept to be thrown, none is lost
     /// </summary>
     private protected void Keep(ref ExceptionDispatchInfo? thrown, Exception exception)
     {
@@ -1655,28 +1655,7 @@ abstract class ObservableQuery :
     /// <summary>
     /// Stores a property and announces its change as <c>SetBackedProperty</c> does, except that what a handler of its changing throws keeps the value from neither being stored nor announced, and is thrown once it has been
     /// </summary>
-    private protected bool SetBackedPropertyPastAThrow<T>(ref T field, in T value, PropertyChangingEventArgs changingEventArgs, PropertyChangedEventArgs changedEventArgs)
-    {
-        keepsWhatChangingThrows = true;
-        bool changed;
-        try
-        {
-            changed = SetBackedProperty(ref field, in value, changingEventArgs, changedEventArgs);
-        }
-        finally
-        {
-            keepsWhatChangingThrows = false;
-        }
-        var thrown = thrownWhileChanging;
-        thrownWhileChanging = null;
-        thrown?.Throw();
-        return changed;
-    }
-
-    /// <summary>
-    /// Stores a property and announces its change as <c>SetBackedPropertyPastAThrow</c> does, deciding by the comparer specified whether it changed
-    /// </summary>
-    private protected bool SetBackedPropertyByComparerPastAThrow<T>(ref T field, T value, IEqualityComparer<T> equalityComparer, PropertyChangingEventArgs changingEventArgs, PropertyChangedEventArgs changedEventArgs)
+    private protected bool SetBackedPropertyPastAThrow<T>(ref T field, T value, IEqualityComparer<T> equalityComparer, PropertyChangingEventArgs changingEventArgs, PropertyChangedEventArgs changedEventArgs)
     {
         keepsWhatChangingThrows = true;
         bool changed;

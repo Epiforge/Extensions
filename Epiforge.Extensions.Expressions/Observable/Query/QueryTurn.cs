@@ -343,9 +343,6 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
     }
 
     /// <summary>
-    /// Takes a change, what that throws being kept to be thrown into the call which entered it where the change is that call's own and the taker throws it to its caller, and otherwise reported
-    /// </summary>
-    /// <summary>
     /// Takes what is in the inbox and lets the turn go as <see cref="Release"/> does, where what that throws outside a take, which only a defect of the library can cause, is reported and the inbox taken again, so that no change handed meanwhile is left behind; a second throw at once leaves the turn to be abandoned, as one no catch keeps does
     /// </summary>
     Entry? ReleaseReporting(Entry? callers, ref ExceptionDispatchInfo? thrown)
@@ -361,6 +358,9 @@ sealed class QueryTurn<TChange>(IQueryTurnTaker<TChange> taker, MadeValues value
         return Release(callers, ref thrown);
     }
 
+    /// <summary>
+    /// Takes a change, what that throws being kept to be thrown into the call which entered it where the change is that call's own and the taker throws it to its caller, and otherwise reported
+    /// </summary>
     void Take(TChange change, EvaluationLink? line, bool isCallers, ref ExceptionDispatchInfo? thrown)
     {
         var kept = EvaluationLine.BeginTake(line);
