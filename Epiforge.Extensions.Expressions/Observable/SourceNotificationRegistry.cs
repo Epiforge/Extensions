@@ -48,9 +48,9 @@ class SourceNotificationAttachment
 
     internal Action<object?, EventArgs>? Handler;
     /// <summary>
-    /// The node whose handler this is, for what the handler throws to be reported naming the observation it serves
+    /// The node whose handler this is, for what the handler throws to be reported naming the observation it serves; let go of with the handler, since the first attachment is kept for as long as any other listens and would otherwise keep what the node last held and what its lambda captured
     /// </summary>
-    internal readonly ObservableExpression Node;
+    internal ObservableExpression? Node;
     internal volatile bool IsRemoved;
     internal volatile SourceNotificationAttachment? Next;
     internal SourceNotificationOwner? Owner;
@@ -71,6 +71,7 @@ sealed class SourceNotificationOwner :
     {
         this.kind = kind;
         this.source = source;
+        values = node.Engine.Values;
         Owner = this;
         last = this;
         Live = 1;
@@ -139,6 +140,10 @@ sealed class SourceNotificationOwner :
     readonly SourceNotificationKind kind;
     SourceNotificationAttachment last;
     readonly object source;
+    /// <summary>
+    /// The made values of the engine every attachment is of, which a change is counted against though the first attachment has let go of its node
+    /// </summary>
+    readonly MadeValues values;
 
     internal int Live;
 
@@ -166,6 +171,7 @@ sealed class SourceNotificationOwner :
             return;
         attachment.IsRemoved = true;
         attachment.Handler = null;
+        attachment.Node = null;
         --Live;
         if (ReferenceEquals(attachment, this))
             return;
@@ -184,19 +190,19 @@ sealed class SourceNotificationOwner :
     void NotifyAttachments(object? sender, EventArgs e, SourceNotificationAttachment? ahead = null)
     {
         using var unrefused = StackRoom.RefuseNothing();
-        using var propagation = new PropagationScope(Node.Engine.Values);
+        using var propagation = new PropagationScope(values);
         SourceNotificationAttachment? current = this;
         ExceptionDispatchInfo? thrown = null;
         while (current is not null && !ReferenceEquals(current, ahead))
         {
             var following = current.Next;
-            if (!current.IsRemoved && current.Handler is { } handler)
+            if (!current.IsRemoved && current.Handler is { } handler && current.Node is { } node)
                 try
                 {
-                    ObservationSeams.Notifying?.Invoke(current.Node);
+                    ObservationSeams.Notifying?.Invoke(node);
                     handler(sender, e);
                 }
-                catch (Exception ex) when (ex is not ThreadAbortException && current.Node.ReportsHousekeeping(ex))
+                catch (Exception ex) when (ex is not ThreadAbortException && node.ReportsHousekeeping(ex))
                 {
                 }
                 catch (Exception ex)
@@ -224,7 +230,7 @@ sealed class SourceNotificationOwner :
             SourceNotificationAttachment reading = this;
             while (reading.IsRemoved)
                 reading = reading.Next!;
-            return reading.Node.LastingReporter;
+            return reading.Node!.LastingReporter;
         }
     }
 
