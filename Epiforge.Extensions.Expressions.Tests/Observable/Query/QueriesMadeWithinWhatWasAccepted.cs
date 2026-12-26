@@ -212,7 +212,7 @@ public class QueriesMadeWithinWhatWasAccepted
     /// </summary>
     static int? RefusedAt(Action<int> make)
     {
-        for (var additions = 30; additions <= 510; additions += 20)
+        for (var additions = 30; additions <= 2_010; additions += 20)
             if (OnAThread(starved, () => make(additions)) is { } thrown)
                 return thrown is InsufficientExecutionStackException ? additions : throw thrown;
         return null;
