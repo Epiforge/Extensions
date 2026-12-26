@@ -23,9 +23,6 @@ global using Microsoft.Extensions.Logging.Abstractions;
 global using Microsoft.VisualStudio.TestTools.UnitTesting;
 #endif
 global using Nito.AsyncEx;
-#if !RELEASED_EXPRESSIONS
-global using NSubstitute;
-#endif
 global using Perfolizer.Horology;
 #if IS_NET_8_0_OR_GREATER
 global using System.Collections.Frozen;
