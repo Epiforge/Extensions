@@ -316,6 +316,7 @@ class DirectObservableExpression<TArgument, TResult> :
         this.argument = argument;
         comparesBeforeBoxing = typeof(TResult).IsValueType && evaluator.ResultType == typeof(TResult);
         this.evaluator = evaluator;
+        reporterOrRarely = evaluator.IsShared ? null : BuildingFor.Owner;
         this.state = state;
     }
 
@@ -582,15 +583,15 @@ class DirectObservableExpression<TArgument, TResult> :
     }
 
     /// <summary>
-    /// What a query, or the listener of one, built the observation for, or <c>null</c> where the consumer's own code did; or, once anything in <see cref="Rarely"/> is needed, that, which then holds the former, so that an observation a query builds costs no object for it
+    /// What a query, or the listener of one, built the observation for, or <c>null</c> where the consumer's own code did, or where the observation is of a shared subexpression, which reports through whichever of its dependents remain and may outlive the one it was built for; or, once anything in <see cref="Rarely"/> is needed, that, which then holds the former, so that an observation a query builds costs no object for it
     /// </summary>
-    object? reporterOrRarely = BuildingFor.Owner;
+    object? reporterOrRarely;
 
     Rarely? NeededRarely =>
         Volatile.Read(ref reporterOrRarely) as Rarely;
 
     /// <summary>
-    /// Gets what a query, or the listener of one, built the observation for, or <c>null</c> where the consumer's own code did
+    /// Gets what a query, or the listener of one, built the observation for, or <c>null</c> where the consumer's own code did or the observation is of a shared subexpression
     /// </summary>
     IHousekeepingReporter? BuiltFor =>
         Volatile.Read(ref reporterOrRarely) switch { Rarely made => made.Reporter, var held => (IHousekeepingReporter?)held };
