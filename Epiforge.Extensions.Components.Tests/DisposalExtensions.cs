@@ -20,6 +20,18 @@ public class DisposalExtensions
             true;
     }
 
+    static async Task<TimeSpan> TimeToDisposalAsync(params Dependency[] dependencies)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        var times = await Task.WhenAll(dependencies.Select(dependency =>
+        {
+            var disposal = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+            dependency.Disposed += (_, _) => disposal.TrySetResult(stopwatch.Elapsed);
+            return disposal.Task;
+        })).WaitAsync(TimeSpan.FromSeconds(30));
+        return times.Min();
+    }
+
     [TestMethod]
     public void DisposeWhenDependentDisposedNoFactoryArguments()
     {
@@ -34,9 +46,9 @@ public class DisposalExtensions
     {
         var dependency = new Dependency();
         var dependent = dependency.DisposeWhenDependentDisposed(() => new Dependent(), TimeSpan.FromSeconds(0.25));
+        var timeToDisposal = TimeToDisposalAsync(dependency);
         dependent.Dispose();
-        Assert.IsFalse(dependency.IsDisposed);
-        await Task.Delay(500);
+        Assert.IsGreaterThanOrEqualTo(TimeSpan.FromSeconds(0.2), await timeToDisposal);
         Assert.IsTrue(dependency.IsDisposed);
     }
 
@@ -70,9 +82,9 @@ public class DisposalExtensions
     {
         var dependency = new Dependency();
         var dependent = dependency.DisposeWhenDependentDisposed(_ => new Dependent(), TimeSpan.FromSeconds(0.25));
+        var timeToDisposal = TimeToDisposalAsync(dependency);
         dependent.Dispose();
-        Assert.IsFalse(dependency.IsDisposed);
-        await Task.Delay(500);
+        Assert.IsGreaterThanOrEqualTo(TimeSpan.FromSeconds(0.2), await timeToDisposal);
         Assert.IsTrue(dependency.IsDisposed);
     }
 
@@ -106,9 +118,9 @@ public class DisposalExtensions
     {
         var dependency = new Dependency();
         var dependent = await dependency.DisposeWhenDependentDisposedAsync(() => Task.FromResult(new Dependent()), TimeSpan.FromSeconds(0.25));
+        var timeToDisposal = TimeToDisposalAsync(dependency);
         dependent.Dispose();
-        Assert.IsFalse(dependency.IsDisposed);
-        await Task.Delay(500);
+        Assert.IsGreaterThanOrEqualTo(TimeSpan.FromSeconds(0.2), await timeToDisposal);
         Assert.IsTrue(dependency.IsDisposed);
     }
 
@@ -142,9 +154,9 @@ public class DisposalExtensions
     {
         var dependency = new Dependency();
         var dependent = await dependency.DisposeWhenDependentDisposedAsync(_ => Task.FromResult(new Dependent()), TimeSpan.FromSeconds(0.25));
+        var timeToDisposal = TimeToDisposalAsync(dependency);
         dependent.Dispose();
-        Assert.IsFalse(dependency.IsDisposed);
-        await Task.Delay(500);
+        Assert.IsGreaterThanOrEqualTo(TimeSpan.FromSeconds(0.2), await timeToDisposal);
         Assert.IsTrue(dependency.IsDisposed);
     }
 
@@ -181,9 +193,9 @@ public class DisposalExtensions
     {
         var dependency = new Dependency();
         var dependent = dependency.DisposeAsyncWhenDependentDisposed(() => new Dependent(), TimeSpan.FromSeconds(0.25));
+        var timeToDisposal = TimeToDisposalAsync(dependency);
         dependent.Dispose();
-        Assert.IsFalse(dependency.IsDisposed);
-        await Task.Delay(500);
+        Assert.IsGreaterThanOrEqualTo(TimeSpan.FromSeconds(0.2), await timeToDisposal);
         Assert.IsTrue(dependency.IsDisposed);
     }
 
@@ -220,9 +232,9 @@ public class DisposalExtensions
     {
         var dependency = new Dependency();
         var dependent = dependency.DisposeAsyncWhenDependentDisposed(_ => new Dependent(), TimeSpan.FromSeconds(0.25));
+        var timeToDisposal = TimeToDisposalAsync(dependency);
         dependent.Dispose();
-        Assert.IsFalse(dependency.IsDisposed);
-        await Task.Delay(500);
+        Assert.IsGreaterThanOrEqualTo(TimeSpan.FromSeconds(0.2), await timeToDisposal);
         Assert.IsTrue(dependency.IsDisposed);
     }
 
@@ -259,9 +271,9 @@ public class DisposalExtensions
     {
         var dependency = new Dependency();
         var dependent = await dependency.DisposeAsyncWhenDependentDisposedAsync(() => Task.FromResult(new Dependent()), TimeSpan.FromSeconds(0.25));
+        var timeToDisposal = TimeToDisposalAsync(dependency);
         dependent.Dispose();
-        Assert.IsFalse(dependency.IsDisposed);
-        await Task.Delay(500);
+        Assert.IsGreaterThanOrEqualTo(TimeSpan.FromSeconds(0.2), await timeToDisposal);
         Assert.IsTrue(dependency.IsDisposed);
     }
 
@@ -298,9 +310,9 @@ public class DisposalExtensions
     {
         var dependency = new Dependency();
         var dependent = await dependency.DisposeAsyncWhenDependentDisposedAsync(_ => Task.FromResult(new Dependent()), TimeSpan.FromSeconds(0.25));
+        var timeToDisposal = TimeToDisposalAsync(dependency);
         dependent.Dispose();
-        Assert.IsFalse(dependency.IsDisposed);
-        await Task.Delay(500);
+        Assert.IsGreaterThanOrEqualTo(TimeSpan.FromSeconds(0.2), await timeToDisposal);
         Assert.IsTrue(dependency.IsDisposed);
     }
 
@@ -337,10 +349,9 @@ public class DisposalExtensions
         var dependency1 = new Dependency();
         var dependency2 = new Dependency();
         var dependent = new Dependent().DisposeDependenciesWhenDisposed(TimeSpan.FromSeconds(0.25), dependency1, dependency2);
+        var timeToDisposal = TimeToDisposalAsync(dependency1, dependency2);
         dependent.Dispose();
-        Assert.IsFalse(dependency1.IsDisposed);
-        Assert.IsFalse(dependency2.IsDisposed);
-        await Task.Delay(500);
+        Assert.IsGreaterThanOrEqualTo(TimeSpan.FromSeconds(0.2), await timeToDisposal);
         Assert.IsTrue(dependency1.IsDisposed);
         Assert.IsTrue(dependency2.IsDisposed);
     }
@@ -382,10 +393,9 @@ public class DisposalExtensions
         var dependency1 = new Dependency();
         var dependency2 = new Dependency();
         var dependent = new Dependent().DisposeAsyncDependenciesWhenDisposed(TimeSpan.FromSeconds(0.25), dependency1, dependency2);
+        var timeToDisposal = TimeToDisposalAsync(dependency1, dependency2);
         dependent.Dispose();
-        Assert.IsFalse(dependency1.IsDisposed);
-        Assert.IsFalse(dependency2.IsDisposed);
-        await Task.Delay(500);
+        Assert.IsGreaterThanOrEqualTo(TimeSpan.FromSeconds(0.2), await timeToDisposal);
         Assert.IsTrue(dependency1.IsDisposed);
         Assert.IsTrue(dependency2.IsDisposed);
     }
