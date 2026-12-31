@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <IsPackable>false</IsPackable>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+    </PropertyGroup>
+
+    <PropertyGroup Condition="'$(ReleasedExpressions)' != ''">
+        <DefineConstants>$(DefineConstants);RELEASED_EXPRESSIONS</DefineConstants>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Compile Include="..\Epiforge.Extensions.Expressions.Tests\Follower.cs;..\Epiforge.Extensions.Expressions.Tests\Race.cs;..\Epiforge.Extensions.Expressions.Tests\Runner.cs;..\Epiforge.Extensions.Expressions.Tests\Team.cs;..\Epiforge.Extensions.Expressions.Tests\Usings.cs;..\Epiforge.Extensions.Expressions.Tests\Wrapper.cs" LinkBase="Tests" />
+        <PackageReference Include="MSTest.TestFramework" Version="3.10.0" />
+        <PackageReference Include="Epiforge.Extensions.Expressions" Version="$(ReleasedExpressions)" Condition="'$(ReleasedExpressions)' != ''" />
+        <ProjectReference Include="..\Epiforge.Extensions.Expressions\Epiforge.Extensions.Expressions.csproj" Condition="'$(ReleasedExpressions)' == ''" />
+    </ItemGroup>
+
+</Project>
