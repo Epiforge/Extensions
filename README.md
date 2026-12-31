@@ -30,18 +30,19 @@ Supports `net6.0`, `net7.0`, `net8.0`, `net9.0`, and `net10.0`.
       - [When Evaluation Fails](#when-evaluation-fails)
       - [Disposing of an Observation](#disposing-of-an-observation)
       - [What a Getter May Do](#what-a-getter-may-do)
-      - [Changes From Other Threads](#changes-from-other-threads)
-      - [Fields Are Read Once](#fields-are-read-once)
-      - [Optimizing Expressions](#optimizing-expressions)
-      - [How an Expression Gets Observed](#how-an-expression-gets-observed)
+      - [One Thread Changes, or Many Read](#one-thread-changes-or-many-read)
+      - [Fields Announce Nothing](#fields-announce-nothing)
+      - [What an Expression May Contain](#what-an-expression-may-contain)
+      - [The Graph, a Model of Correctness](#the-graph-a-model-of-correctness)
     - [Observable Queries](#observable-queries)
       - [How Observable Queries Work and When to Use Them](#how-observable-queries-work-and-when-to-use-them)
       - [What a Query Announces](#what-a-query-announces)
       - [When a Query Faults](#when-a-query-faults)
       - [When Your Code Throws](#when-your-code-throws)
+      - [When a Handler Makes Changes](#when-a-handler-makes-changes)
       - [Keys and Order](#keys-and-order)
       - [Enumerate Rather Than Index](#enumerate-rather-than-index)
-      - [Observing Elements Directly](#observing-elements-directly)
+      - [Showing a Query on Another Thread](#showing-a-query-on-another-thread)
       - [Patterns This Library Doesn't Support](#patterns-this-library-doesnt-support)
       - [Choosing a Library](#choosing-a-library)
       - [Measured Against Other Libraries](#measured-against-other-libraries)
@@ -186,13 +187,12 @@ This library provides a number of extension methods for collections and dictiona
 
 This library has useful tools for dealing with expressions:
 
-* `ExpressionEqualityComparer` - Defines methods to support the comparison of expression trees for equality
+* `ExpressionEqualityComparer` - Compares expression trees for equality; `ExpressionEqualityComparer.Default` is the one to use
 * `ExpressionExtensions`, providing:
-  * `Duplicate` - Duplicates the specified expression tree
   * `SubstituteMethods` - Recursively scans an expression tree to replace invocations of specific methods with replacement methods
 
 ### Observable Expressions
-Upgrading from 8.0.0? [UPGRADING.md](https://github.com/Epiforge/Extensions/blob/main/UPGRADING.md) tells you what to look out for, beside the release notes.
+Upgrading from 8.0.0? [UPGRADING.md](https://github.com/Epiforge/Extensions/blob/main/UPGRADING.md) tells you what to look out for, beside the release notes. Above all: a query may no longer be built or read while another thread changes what it is made from. Some things also take longer than in 8.0.0: a change which moves an element to another group about twice as long, and a change of a property which no lambda reads 1.6 to 1.7 times as long. A change which alters a filter, an ordering or a projection takes 0.46 to 0.55 times as long.
 
 An `ExpressionObserver` accepts a `LambdaExpression` and arguments to pass to it, dissects the lambda's body, and hooks into change notification events for properties (`INotifyPropertyChanged`), collections (`INotifyCollectionChanged`), and dictionaries (`Epiforge.Extensions.Collections.INotifyDictionaryChanged`).
 
@@ -239,9 +239,9 @@ expr.PropertyChanged += (sender, e) =>
 };
 ```
 
-While an expression is working out its new value it can pass through results that were never simultaneously true of its inputs; an addition whose two operands both derive from the same property has to compute one of them before the other. You are not told about those. A method your expression calls can also be called with such a result, so give it no side effects. Every event you receive carries a value the expression genuinely held, so a subscriber that redraws or broadcasts on one does that work once rather than twice, the second time only to correct the first.
+While an expression is working out its new value it can pass through results that were never simultaneously true of its inputs; an addition whose two operands both derive from the same property has to compute one of them before the other. You are not told about those. There is one exception: where one change reaches an expression through several queries, as in `() => fast.Count + slow.Count`, you can be told a result in between, and then the right one. A method your expression calls can also be called with such a result, so give it no side effects.
 
-Nor are you told anything at all when a change leaves the value where it found it. That is decided by a comparison, using the same equality the expression uses everywhere else, and it happens before `PropertyChanging` rather than after — so a handler for that event still reads the previous value, and a pair of events always means the value really moved.
+Nor are you told anything at all when a change leaves the value where it found it. A value counts as unchanged only if nothing could tell the two apart: an object if it's the same object, a text if it has the same letters, and a number or a structure if it holds the same, so that `1.0m` and `1.00m` differ. That is decided before `PropertyChanging` rather than after — so a handler for that event still reads the previous value, and a pair of events always means the value really moved.
 
 #### When Evaluation Fails
 An exception can arise long after an observable expression was created, because something it reads changed. It is not thrown; it becomes the `Fault` of the expression's evaluation.
@@ -255,9 +255,10 @@ elizabeth.Name = null;
 // expr.Evaluation.Fault is NullReferenceException
 ```
 
-An expression tree built at run time can also catch a fault with `Expression.TryCatch`, which C# will not write in a lambda. The body is evaluated first; while it faults, the first catch block whose type the fault is supplies the value instead, and that block is evaluated only then. A catch block whose body is `Expression.Rethrow` lets the fault through, so faults which should always spread can be listed ahead of one catching `Exception`. Catch blocks with a variable or a filter, and finally and fault blocks, are not supported.
+An expression tree built at run time can also catch a fault with `Expression.TryCatch`, which C# will not write in a lambda. Whatever the `try` and its catch blocks read is followed.
 
 #### Disposing of an Observation
+
 When you dispose of an observable expression, it disconnects from all the events it subscribed to.
 
 ```csharp
@@ -270,131 +271,103 @@ using (var expr = observer.Observe(e => e.Name.Length, elizabeth))
 // expr unsubscribed from elizabeth's PropertyChanged
 ```
 
-Observable expressions also try to dispose of disposable objects they create in the course of their evaluation, when and where it makes sense. Use the `ExpressionObserverOptions` class for more direct control over this behavior.
+What your expression makes is disposed of for you, once it's no longer needed. That goes for what it makes with `new`, and for what a method returns if the method says so:
 
-A value the observer made and is to dispose of is disposed of once the observer has let go of it, and not while the thread which let go of it is in a handler of a change of a query or an observation. So such a handler can go on using a value it has just removed until it returns. A handler of anything else, such as a button's click, your collection's own `CollectionChanged`, `Disposed` or `UnhandledException`, can't. Disposal can also come later. Don't rely on this from another thread: if one thread can replace or remove a value while another uses it, guard the value yourself, or make the changes on one thread. One you keep from a query can be disposed of once another change replaces it. A view made by one of the `Eventually` methods can still show such a value until its own context has run.
+```csharp
+[return: DisposeWhenDiscarded]
+public static Portrait LoadPortrait(string path) =>
+    new(path);
+```
 
-Don't have the key selector of `ObserveToLookup` make an object which needs disposing, as the key or as part of it. The lookup can go on showing such a key after the observer has disposed of it. Numbers, strings and tuples of them are never affected.
+What any other method returns is left alone, since the library can't know whom it belongs to. If you can't mark a method because it isn't yours, make an `ExpressionObserverOptions`, name the method with `AddMethodReturnValueDisposal`, and give the options to your observer. There are others for properties, constructors and whole expressions. The attribute goes on the getter of a property in the same way: `public Portrait Portrait { [return: DisposeWhenDiscarded] get => new(Path); }`. What it returned is kept until the property is announced, so raise `PropertyChanged` when there is another. What a method returned is kept until its object or its arguments are others. **Return something new at each call. If you hand out something shared, count each call as a use and each `Dispose` as its end,** since each call has its own `Dispose`, also if it returned the same object again. If the method implements one of an interface, mark it in both places. An expression which calls the method through the interface sees only the interface's mark.
+
+**Each element gets an object of its own,** also when the expression makes it from nothing of the element, as in `x => new Row(x, new Portrait(app.DefaultPath))`. The library disposes of the `Row` and of the `Portrait` by itself. So `Row` mustn't dispose of the portrait it was given: if only the row is made anew, the new one gets the same portrait. Only a query which your expression makes from nothing of the element is shared, and it lives until no element shows it any more.
+
+**An object which is to be disposed of stays as long as its constructor is given the same.** Any other is made anew whenever the expression is evaluated again. In `x => new Row(x.Name, new TabView(x, x.Items))`, another name makes a new `Row`. It gets the same `TabView` if that is to be disposed of, and a new one if not. So if an object's state matters, make it disposable, or make it from the element alone in an expression which reads nothing else, as in `x => new TabView(x)`.
+
+**It also stays while the expression doesn't get to it.** In `x => x.IsSelected ? new Details(x) : null`, the `Details` is kept when `x` is no longer selected, and shown again once it is. It's disposed of when `x` leaves the list, or when it's replaced. Queries which your expression makes there stay as well, and go on following what announces its changes. Nothing new is made there meanwhile.
+
+What changes inside `x.Items` makes neither anew, since it's still the same collection. **A captured collection counts as changed when its contents change,** since nobody else can say so: `x` can announce that there's another in `Items`, but nobody announces anything for a variable. So `x => new TabView(x, items)` with a captured `items` makes another `TabView` whenever an item is added. The same goes for the element or the argument itself, if that is a collection: `group => new Total(group)` makes another `Total` whenever the group changes. And it goes for a query which the expression makes: `x => new TabView(x, all.ObserveTake(9))` makes another `TabView` whenever that query changes.
+
+An old object which is replaced is disposed of only after everybody has been told of the change. So a handler can go on using a value it has just seen replaced until it returns.
+
+An object which copies a collection of the element as it's made goes on showing what was in it then: `new HashSet<int>(x.Items).Contains(9)` doesn't notice a 9 which is added later. Any of these does:
+* Call a method on the collection, as in `x.Items.Contains(9)`.
+* Give the constructor what a method makes of the collection, as in `new HashSet<int>(x.Items.ToList())`. The method is called again when the contents change, and also whenever the expression is evaluated for another reason. Each time it returns another list, so the object is made anew.
+* Have `x` announce another collection in `Items`.
+
+The library can't know that a method hands on what it was given: `new TabView(x, items.AsEnumerable())` with a captured `items` doesn't notice an added item, but `new TabView(x, items)` does.
+
+Three limits:
+* An object which implements `IAsyncDisposable` is disposed of asynchronously, on the thread which made the change, which doesn't wait for the end. With `PreferAsyncDisposal` set to `false` on the options, one which implements `IDisposable` as well is disposed of at once. With `BlockOnAsyncDisposal`, the change waits.
+* Something to be disposed of can't be made with an initializer, as in `new Portrait(e.Path) { Width = e.Width }`. This is refused too. Give the constructor what it needs instead.
+* Make a key which is to be disposed of in the expression of the `ObserveGroupBy` itself. Then it stays as long as the grouping. If a query below made it, it's disposed of when its element leaves, and the grouping goes on showing it.
 
 #### What a Getter May Do
-Reading a property should never change what a caller can see of an object. Loading or caching in a getter is fine, as long as nobody could tell. In `x => x.Rank + app.Prices.Total + app.Prices.LineCount`, suppose reading `LineCount` loads the prices, and `Total` shows 0 until something has. You can go on seeing that 0. Elsewhere, a condition can keep its old result, or a grouping can show an element in two groups.
+Reading a property should never change what a caller can see of an object. Loading or caching in a getter is fine, as long as nobody could tell. In `x => x.Rank + app.Prices.Total + app.Prices.LineCount`, suppose reading `LineCount` loads the prices, and `Total` shows 0 until something has. You can go on seeing that 0.
 
-Have `Total` load the prices too, or load them before you observe. If you can do neither, raise `PropertyChanged` for `Total` once the getter has returned, not from within it; the 0 shows until then. The same goes for a method your expression calls. 8.0.0 got some of these right, so check for them when you upgrade.
+Have `Total` load the prices too, or load them before you observe. If you can do neither, raise `PropertyChanged` for `Total` once the getter has returned, not from within it; the 0 shows until then. The same goes for a method your expression calls.
 
-#### Changes From Other Threads
-A source can change on any thread, including while an observation of it is being built or evaluated on another. As long as your sources do their part, which is told below, no change is lost: once the changes stop, every observation settles on what its expression gives over its sources as they then stand. You can dispose of an observation on any thread, too, even while another thread is evaluating it.
+A getter must not announce the very property it's read by. It would be read again for that, and announce it again, and never stop.
 
-An observation is evaluated on the thread which raised the change, unless another thread is evaluating it at that moment, in which case that thread evaluates it again before it finishes and the thread which raised the change carries on without waiting. So the `PropertyChanged` which follows a change can arrive on a different thread from the change, and a setter can return before an observation reflects it.
+#### One Thread Changes, or Many Read
+**Any number of threads may read and build observations and queries at the same time. Or one thread may change what they observe. Never both at once.** Separate lists may change at the same time, one list may not.
 
-Three things stay yours. While changes arrive on several threads at once, an observation can briefly report a value computed from reads taken at different moments, as any code reading shared state without a lock would, and it settles once they stop. And the observer reads your sources on whichever thread is evaluating, so a source must be safe to read while another thread changes it. `ObservableCollection<T>` is not: read in the middle of a change, it can throw, the observation reports that fault until the change's notification has it read again, and a `ConditionAsync` waiting on it completes with the fault.
+That goes for building too: a query made while another thread changes what it's made over may throw, such as an `IndexOutOfRangeException`, or, rarely, give wrong results from then on, which nothing tells you of. Build it under the same lock as the changes, or keep what each thread changes apart. 8.0.0 and 9.0.0 allowed this; 10.0.0 doesn't.
 
-The third is making a new value visible before announcing it. You can skip this if your objects change only on the thread which builds and evaluates your observations, or if you build observations and make changes under the same lock. You can also skip it if your setters use `SetBackedProperty` of `PropertyChangeNotifier` or `DynamicPropertyChangeNotifier`, which does it for you.
+Disposing is free of that rule: any thread may dispose of an observation or a query at any time. If another thread is then changing anything which the same observer observes, `Dispose` doesn't wait. What you disposed of may still tell until that change is over and all its handlers have returned, and what its expression made is disposed of then, on that thread. That goes also for a query which you dispose of together with an expression made over it, even if the two belong to different observers: the query's lambda may still be called until that change ends; afterward nothing calls it.
 
-Otherwise, here is what can go wrong. A setter stores a value and then raises its event. An observation does the reverse: it subscribes to the event and then reads the value. When the two happen on different threads at the same instant, a processor may let the setter look for handlers before other threads can see the value it stored. The setter finds no handler, the observation reads the old value, and nothing tells either of them. The observation keeps the old value until the property next changes. This can happen as an observation is built, and as a change gives it something new to watch, such as an element added to a list. It's rare and throws nothing.
+The rule goes for what a query or an observation reads, not for the observer: threads of one observer may each change lists and objects of their own at the same time, as long as nothing reads what two of them change. Meanwhile any thread, also a handler of such a change, may build, read and dispose of queries over what nobody is changing, equal ones too. What is disposed of while several threads change something is done with by whichever of them ends last, so what your lambdas made may be disposed of on another thread than the one which made it.
 
-One line prevents it. In a setter of your own, put it between storing the value and raising the event:
+The library takes no locks for you while something changes. A change is taken on the thread which makes it, and when your setter returns, every observation and query has taken it and every handler has been called.
 
-```csharp
-public string Name
-{
-    get => name;
-    set
-    {
-        if (name == value)
-            return;
-        name = value;
-        Interlocked.MemoryBarrier();
-        OnPropertyChanged(nameof(Name));
-    }
-}
-```
+In most apps everything happens on the user interface thread, and there is nothing to do. If several threads change your objects, or read what is made of them while they change, you have two ways:
+* **Hand every change to one thread,** such as that of the user interface, by posting it there.
+* **Take a lock of your own** around each change, and around whatever reads or builds meanwhile. A `ReaderWriterLockSlim` fits this rule exactly.
 
-If a base class from another library stores the value and raises the event for you, as `ObservableObject` of the Community Toolkit does, override the method which raises it:
+What breaks this rule isn't detected. Results can then be wrong from there on without a report.
 
-```csharp
-protected override void OnPropertyChanged(PropertyChangedEventArgs e)
-{
-    Interlocked.MemoryBarrier();
-    base.OnPropertyChanged(e);
-}
-```
+To show on one thread what another one changes, see [Showing a Query on Another Thread](#showing-a-query-on-another-thread).
 
-This makes a value visible in time. It doesn't make a class safe to use from several threads, so it isn't enough for `ObservableCollection<T>`.
-
-If you write the `add` and `remove` accessors of an event yourself, don't have them take a lock which your setters hold while they raise the event. An observer calls those accessors while it holds a lock of its own, and a change can make it want that same lock, so two threads can end up waiting for each other for good.
-
-If nothing an observer's observations read changes while another thread builds, evaluates or disposes of one of them, as when all of it happens on a user interface thread, you can say so by setting `IsThreadSafe` to `false` in the options you hand the observer. It then evaluates without the interlocked operations the promises above cost: a raise against a thousand observations of one object costs 0.86x what it otherwise would, and a property change in a filtered view of a thousand about 0.8x. It is `true` by default, and setting it where changes do cross threads gives those promises up: a change can be lost, an observation can be evaluated before it is built, and observations disposed of on several threads at once can leave parts of themselves cached.
-
-Queries keep the same promise once a `CollectionObserver` is observing what they are built over. When you ask a `CollectionObserver` to begin observing a sequence, whether an enumerable, a list or a dictionary, make sure nothing changes it until the call returns. From then on it can change on any thread, and a query built over it, or over another query, while it does misses none of those changes. So that what a query reads always matches what it has been told, observing a sequence which announces its changes keeps a copy of it, which costs 8 B per element, a reference to each, and, for a change far from the end of a long list, the time to move the rest of the copy: inserting and removing at the front of ten thousand elements costs 2.3 μs more, 1.6x what the list itself spends moving them. A list must announce its changes in the order it makes them, which one writer at a time ensures. A dictionary need not, because the observer reads each key a change names from the dictionary itself, so an `ObservableConcurrentDictionary<TKey, TValue>` can be changed by several threads at once. A dictionary's copy costs more for each key than a list's does for each element. The sequences an `ObserveSelectMany` selector returns which announce their changes are observed the same way from the moment the query first reads them, which is when it is built or when the selector first returns one, so one must not change while that happens. A second operand of `ObserveConcat` which is not a query of this library is observed the same way from the moment the concatenation is built, so it must not change while that happens. What `ObserveConcat`, `ObserveAppend`, `ObservePrepend`, `ObserveSkip`, `ObserveTake` and `ObserveSlice` return keeps no elements of its own, but reads those of the queries it is over as it is read. Its count and its elements are read separately, so copying one with `ToList` or `CopyTo`, or with LINQ, while another thread changes what it is over can throw, miss or repeat elements, or give you a copy which ends in empty places, even in its own handler. Copy it with a `foreach` loop over it instead.
-
-A query's results change on whichever thread evaluated the change, so reading them on another thread while they change is a race of yours rather than the query's: enumerating, indexing or copying one can throw, miss or repeat elements, or give you a copy which ends in empty places. A handler of `ObserveConcat`, or of an append, prepend, skip or take over it, isn't safe from this, if another thread can change one of the sequences joined. To copy the query there, use a `foreach` over the query itself, not `ToList` or LINQ. To read a query on another thread, observe it through `ObserveUsingSyncRoot` and take the same lock while you read, or through `ObserveUsingSynchronizationContext` so that it changes on the thread which reads it. With `ObserveUsingSynchronizationCallback`, have the callback either run the change on the thread which reads the query, or take a lock which you also take while you read. The two forms ending in `Eventually` apply changes later, on another thread, so this matters even if your program uses only one: do the same for `ObserveUsingSynchronizationCallbackEventually`, and with `ObserveUsingSyncRootEventually`, take the lock while you read. Otherwise, a read can find the query empty for a moment.
-
-A query runs your code while it holds locks of its own: your handlers, and the getters, selectors, comparers and accumulators it evaluates. So none of them may wait for another thread which may be using the query, changing or building over anything it is built over, or waiting for a lock your code holds. Sending work to a user interface thread and waiting for it does exactly that. If a handler or getter takes a lock of yours, every thread must take that lock before it changes or builds a query, never after. A handler of a group of `ObserveGroupBy` or `ObserveToLookup` must not wait on a thread which only reads the list of groups or the lookup, either. `ObserveUsingSynchronizationContext`, `ObserveUsingSyncRoot` and `ObserveUsingSynchronizationCallback` wait on their context, lock or callback only once those locks are released, so the thread they wait on can change what the query is built over while a change from another thread waits to be applied, and a change made within a handler of another query's announcements reaches them once that announcement is over. A query can be built over one synchronized with a context, eventually or not, on any thread.
-
-Changes made without rest can pile up without limit in a query shown through a `SynchronizationContext`, where your handlers are slower than the changes and you use `ObserveUsingSynchronizationContextEventually`, or a thread takes another thread's context as its own. They can also pile up where a context's `Send` waits for something else and then runs the work on the calling thread, if only some of the threads making changes have that context as their current one.
-
-Unless only one thread ever changes what your queries read, don't change it inside a handler: post the change and return, since a handler which changes what your queries read, while another thread is changing it too, can leave the two waiting for each other forever. Even with one thread, don't change it in a handler of a query's `PropertyChanging`: the query can be left holding the value or the fault it was about to take. Make the change in a handler of `PropertyChanged` instead. Don't build a query in a handler, either, over one which another thread may be changing: two threads which do this to each other can wait forever. Threads can also wait for each other forever with no handler of yours, while several of them change your collections, where a property your expressions read raises `PropertyChanged` from its own getter, or an object throws as its event is subscribed to. Raise the event once the getter has returned, and don't throw from `add`. If you set `Logger` in the options you hand the observer, threads which wait for each other this way are logged as critical, naming the threads and what each waits for, with the event `Epiforge_Extensions_Expressions_QueriesDeadlocked`; without it, nothing tells you. A freeze in which one of the threads waits for a lock of your own isn't logged, since the library can't see that lock.
-
-Don't interrupt a thread (`Thread.Interrupt`) while it uses this library: changes can be lost, and locks can stay held. To stop work early, use a `CancellationToken`.
-
-#### Fields Are Read Once
-A field is read once: what it held when an observation first read it is what that observation goes on using. That's so for a captured local, a field of your own class, and a static field alike. When it is first read isn't promised: most are read as the observation is built, but one your expression reads only behind a condition can be read when the condition first lets it be. Assigning the field after that doesn't reach the observation. A query with `ObservesElementsDirectly` on may read it again, though, so don't count on either. Static properties behave the same way, so `e => e.Hired < DateTime.Now` compares against the moment it was created for as long as it lives.
+#### Fields Announce Nothing
+Nobody is told when a field changes, so the library can't follow one. That's so for a captured local, a field of your own class and a static field alike, and also for a static property and for any property which doesn't announce its changes. When such a value is read again isn't promised: it may be once something else has your expression evaluated again, or later. Until then, the result is the old one.
 
 ```csharp
 var threshold = low;
 using var expr = observer.Observe(e => e.Salary > threshold.Amount, elizabeth);
-threshold = high;    // expr is still comparing against low
-low.Amount = 50000;  // expr re-evaluates
-high.Amount = 90000; // expr does not
+threshold = high;        // announces nothing: expr is still comparing against low,
+                         // and nothing says when it will compare against high
 ```
 
-If you want the comparison to follow the value, do not assign the field — make the thing it points at a property of an object that notifies, and read that instead.
+If you want the comparison to follow the value, make it a property of an object that notifies, and read that instead. If you want it to stay as it is, copy it to a local which nobody assigns again, and capture that.
 
-Dispose of a query before you assign a local or field it captured and make the same query again. While the first one stands, asking the same source for the same query gives you the first one back, still using what the field held when that query was made. If you need both at once, make them in a method which takes the value as a parameter, so that each captures a parameter of its own.
+The same goes for `e => e.Hired < DateTime.Now`: it's worked out when `Hired` changes, and not as time goes by.
 
-A method call is not kept that way. One which reads nothing that changes may still be made again each time your expression is evaluated. Where once is enough, make the call before you build the observation or the query, and capture what it returned.
+If an observation reads two others, and both of those read a fourth, it's evaluated once for each of the two when the fourth changes. Ten such levels on top of each other are 1,024 evaluations of the last, so read what they share in one expression where you can.
 
-What an observation holds of a structure is a copy. If a method changes the structure it is called on, calling it in your lambda may change the observation's copy and leave your field as it was, so keep such methods out of lambdas.
+A method is called again each time your expression is evaluated, unless it makes something to be disposed of. Where once is enough, make the call before you build the observation or the query, and capture what it returned. Properties of captured objects are different: when a query goes through all its elements, it reads one which announces its changes, such as `clock.Now`, once for all of them. If what is worked out from it alone stays the same, as the day does at most ticks of a clock, no element is evaluated again. An object which announces all its properties at once, by an empty name, has every element evaluated again whose expression calls methods, so name the one which changed.
 
-#### Optimizing Expressions
-The `Optimizer` property of `ExpressionObserverOptions` specifies a method to invoke on each expression as an observation of it is created. The library observes what that method returns and can't check it, so it must always give the same value as your expression. Test it with your own expressions before you rely on it.
+#### What an Expression May Contain
+Nearly everything C# lets you write in an expression tree is followed: properties, indexers, operators, conditions, method calls, constructors, and initializers of objects, arrays and lists. Three kinds of thing are worth knowing.
 
-#### How an Expression Gets Observed
-`Observe` takes a shortcut when it can and builds a graph when it cannot, deciding once when the observation is created. You receive the same values through the same events either way, as long as reading them changes nothing a caller can see; the shortcut is just faster and lighter.
+**Followed, though it's easy to miss:**
+* A collection your expression calls a method on or hands to one, as in `x => x.Items.Contains(9)` or `x => x.Items.Any()`. When its contents change, the method is called again.
+* A query you make inside the lambda, as in `x => collectionObserver.ObserveReadOnlyList(x.Items).ObserveCount(i => i > 3).Evaluation.Result`. It's kept as long as it's needed, and disposed of for you.
 
-The shortcut handles an expression built from these:
+**Refused with a `NotSupportedException`,** as you build the observation or the query:
+* A lambda inside the lambda, such as `x => x.Items.Any(i => i > 3)`. Use a query for it, as above.
+* Blocks, loops, `switch` and `goto`, which only an expression tree built at run time can contain.
 
-* the argument, constants, and captured locals
-* fields, on anything above — including static fields
-* static properties
-* properties and indexers whose target is one of the above
-* a property read through something which can change, such as `e => e.Name.Length` or `e => e.Manager.Rank`, which follows the value as it moves and re-subscribes where it lands
-* `?:`, `&&`, `||` and `??`, whose deferred operands take their subscriptions the first time an evaluation reaches them, which is where the graph attaches its nodes for them
-* a try built with `Expression.TryCatch`, whose catch blocks take their subscriptions the first time a fault selects them
-* a call to the get method of a property or an indexer, which is how an indexer written in C# arrives, read as the member or index access it stands for
-* object construction, object initializers and array initializers, including construction of a value the observer disposes of when nothing the constructor is given can change, made once and disposed once
-* an invocation of a literal lambda, as a formula or rule engine building expression trees at run time commonly emits, reduced to the body it would have evaluated when each parameter is read exactly once and, unless its argument is a constant or the argument, not inside a deferred operand or a try, and otherwise bound as a let, which evaluates each argument once and before the body, as the graph does, unless its body subscribes to anything but the one argument it binds, or does so inside an operand it defers
-* method calls and operators resolved to a method, unless the observer disposes of what one returned and what it is made on or given can change
-* a property whose change notifications you have told the observer to ignore, treated as a static property is: read once and kept, and read again when what it is read through moves to another object, when it is read again being unspecified
+**Accepted, but followed only in part:**
+* A method sees more than the library does. What `x.Describe()` reads inside isn't followed, only `x` itself and what you hand the method. Have the expression read what matters, as in `x => Describe(x.Name, x.Rank)`. Equal queries over the same list may share their work, so the result of a method should follow from what it's handed, and not from who asks. A method which looks something up in a place that announces nothing may show a second reader the earlier answer.
+* The same goes for a delegate which you call or pass on.
 
-What builds the graph instead: a let whose body subscribes to anything but the one argument it binds, or does so inside an operand it defers, because the graph rebuilds the body whenever an argument changes, detaching what the old body attached and attaching what the new one reaches; an indexer whose target can change; a member read on a value type which can notify; a call or operator whose return value the observer disposes of and whose target or arguments can change; a construction whose value the observer disposes of and whose arguments can change; a read of a property or an indexer you have registered for disposal, whatever it is read through, because the property can announce and the graph replaces and disposes of its value when it does; a read of an ignored property through a value type which can change; and an expression deferring more than 64 operands.
+**An expression you build yourself** is compiled once for all which are alike but for what they capture. A value written into the tree, as with `Expression.Constant("Smith")`, makes it another expression, which is compiled anew. If there are many such values, put them in an object and read its property instead.
 
-Where many observations are made of one lambda, as a query makes one for each element, a part of the expression which reads nothing of the argument and can change, such as a window computed from a clock against which every element is compared, is observed once for all of them, as the graph observes its node for that part once, and an observation is evaluated again only when that part's value changes by the equality of its type. It is taken when an evaluation first reaches it and kept for as long as an observation which reached it remains, its faults are thrown to exactly the observations reading it, and everything it causes happens inside the raise which changed it. What it reads through something which cannot announce is still pinned by each observation when that observation first reads it, so observations share it only where they pinned the same things. Which parts a lambda shares is written to the observer's logger at Debug level, under `EventIds.Epiforge_Extensions_Expressions_SubexpressionsShared`, when the lambda is first observed, so a test can confirm what is shared without counting reads.
+An observer keeps what it compiled, and the library keeps some of the types it has shown. So don't count on unloading an assembly whose types you have observed.
 
-Neither mechanism observes a lambda passed as an argument, such as the predicate handed to `Enumerable.Count`, or an array built from bounds, and asking to observe an expression containing either throws `NotSupportedException`.
-
-Only the shortcut can observe an expression holding a value of a by-ref-like type, such as `ReadOnlySpan<T>`, and only where the platform allows dynamic code. Otherwise, observing it throws `NotSupportedException` or gives a fault. C# 14 can write such values into ordinary code: `BitConverter.ToInt32(bytes)`, given an array, calls the overload which takes a span. Calls over arrays such as `names.Contains(person.Name)` are observed either way. Under Native AOT, though, an array of a value type allows only `Contains` and `SequenceEqual`, and only where the type is a common one such as `int`, `Guid` or `DateTime`, rather than a nullable, a tuple, an enum or a structure of your own.
-
-To find out about a particular expression, ask:
-
-```csharp
-var analysis = new DirectSubscriptionAnalyzer(options).Analyze(expression.Body);
-// analysis.IsEligible says whether the shortcut handles it
-// analysis.Ineligibility says why not, such as DirectSubscriptionIneligibility.ValueRequiresDisposal
-// analysis.IneligibleExpression is the part responsible
-```
-
-Hand the analyzer the same options you hand the observer, since some of them decide what gets subscribed to at all. Set `UseObservationAcceleration` to `false` if you would rather always have the graph for single observations; it is `true` by default. While it's `false`, every query builds an observation of each element, whatever `ObservesElementsDirectly` says.
+#### The Graph, a Model of Correctness
+With `UseObservationAcceleration = false` in the options, your expressions are observed by a graph with a node for each of their parts. It will perform poorly by comparison, and it's really there to serve as a model of correctness: what the library does by default is held against it at each release. [Its page](Design/graph.md) shows how to walk it, how to run the comparison, and where the two differ on purpose. Don't use it in production.
 
 ### Observable Queries
 This library provides re-implementations of LINQ operations, but instead of returning `IEnumerable<T>`s and simple values, these return `IObservableCollectionQuery<T>`s, `IObservableDictionaryQuery<TKey, TValue>`s, and `IObservableScalarQuery<T>`s.
@@ -426,7 +399,7 @@ notesViewControl.ItemsSource = shownNotes;
 
 From then on, as you add `Note`s to the `notes` observable collection, the `IObservableCollectionQuery<Note>` named `orderedNotes` will be kept ordered so that `notesViewControl` displays them in the preferred order.
 
-Bind a WPF or MAUI list control to `query.ObserveIndividualChanges()` rather than to the query. It announces one item at a time and keeps a copy of the elements for the control to read. A query by itself can announce several items at once, which WPF's list controls refuse, whatever they are bound to and in 8.0.0 as well, and a concatenation of two queries fed by one collection can show a control a change it hasn't announced yet.
+Bind a WPF or MAUI list control to `query.ObserveIndividualChanges()` rather than to the query. It announces one item at a time. A query by itself can announce several items at once, which WPF's list controls refuse. If you make a copy for the user interface's thread, `ObserveIndividualChanges()` goes before the copy, as in `query.ObserveIndividualChanges().ObserveUsingSynchronizationContextEventually(screen)`, and you bind to the copy.
 
 Since queries subscribe to events for you, you need to call `Dispose` on them when you no longer need them.
 
@@ -439,9 +412,7 @@ void Page_Unload(object? sender, EventArgs e)
 }
 ```
 
-Since the `ExpressionObserver` has a number of options governing its behavior, you may pass one you've made to the constructor of `CollectionObserver` to ensure those options are obeyed when observable expressions are created for your queries.
-
-By default, the observer disposes of what your lambdas construct and what the static methods they call return, once it has let go of it. An object handed out more than once is recognized and disposed of once. A disposable structure can't always be. One which a method is given and hands back is disposed of once, but a structure has no identity of its own, so one which a method of yours keeps and hands out more than once is disposed of each time. Have such a method return a class, or set `DisposeStaticMethodReturnValues` to `false` in the options.
+A query you build over another holds on to it. You can dispose of the lower one first, and it goes on working for those above it until they are disposed of, too. You can't build anything new over it, though. That throws an `ObjectDisposedException`.
 
 #### How Observable Queries Work and When to Use Them
 It is worth being plain about what kind of thing this is, because "LINQ, but observable" undersells it and sets the wrong expectations.
@@ -453,38 +424,41 @@ Three things that might otherwise look like arbitrary restrictions fall straight
 2. You have to dispose of a query because it is holding subscriptions to everything it depends on, and those subscriptions are the entire reason the answer stays right.
 3. Faults reach you through `OperationFault` instead of being thrown, because the evaluation that failed happened later, on whichever thread evaluated the change. By then there is no call of yours left on the stack to throw out of.
 
-What is not free is construction. Building the machine means reading every element, and usually building an observable expression for each, so it is proportional to the size of the collection. So build a query once and hold onto it. Do not build one per frame, per request, or per keystroke. The bargain is that you pay up front and then stop paying to read.
+What is not free is construction. Building the machine means reading every element and listening to it, so it is proportional to the size of the collection. So build a query once and hold onto it. Do not build one per frame, per request, or per keystroke. The bargain is that you pay up front and then stop paying to read.
 
-The same goes for the lambdas you hand it. The observer optimizes and analyzes a lambda once and remembers the result by the instance you gave it, and a lambda written inline is a new instance every time that line runs. Lambdas which differ only in the objects they captured are usually compiled once and share the result, but the rest is usually done again for each instance. So when you build queries over many collections, a query per row or per entity, keep each selector and predicate in a `static readonly` field and pass the same one every time. Over 256 one-element collections, with an `Optimizer` set, `ObserveWhere` given a held predicate took 220 μs, and given the same predicate written inline, 2,583 μs.
+If you need the same query in two places, build it once and use it in both where you can. If you build it twice over the same query, equal filters, orderings, casts, projections, flattenings, groupings and lookups still do their work only once, and each place disposes of its own. A query you make inside a handler shows what has been announced so far, so it does its work anew if an equal one hasn't heard of the change yet. That goes only for lambdas which read no captured local, field that can be assigned, static property or array, since those can change without anybody being told. Two of these aren't noticed, so a query built anew may show old values while an equal one is still there: an entry of an array of several dimensions, as in `x => x.Grid[0, 0]`, and what is read by a lambda which is kept in a `readonly` field and given to a method. A handler on a grouping may go on being called after you disposed of yours, until the last place which has an equal one does. Projections which make something with `new`, or get it from a query or from what is marked with `[DisposeWhenDiscarded]`, do their work each time, so that each place has objects of its own. An `ObserveSelectMany` is shared if its lambda is one call or property which is given only the element, what that has, and constants, as in `x => x.Rows` or `x => RowsOf(x)`. Then both places may be given the same rows, also where `RowsOf` makes them, and what it made is disposed of once neither needs it. A place which needs rows of its own makes them in its own lambda. Other queries, such as sums, do their work each time too. Building a filter anew doesn't refresh it while an equal one is still there: if `Limit` in `x => x.Rank > app.Limit` is a property which doesn't announce its changes, the new filter shows what the old one does. So it does if the lambda reads a `readonly HashSet<T>` in which something changed, or threw for an element. Have the property announce its changes, use a set that announces them, or dispose of the old filter before you build the new one. All queries over one list share how they listen to its elements, though: however many there are, each element has one handler for all of them.
 
-Reading is also cheaper than being told. A query subscribes to the one it is built on only while something is subscribed to it, and a filtered query works out where a change landed, and describes it, only when something will receive that description. So subscribe when you need to be told what changed, and simply read the query when you only need its answer to be right.
+The same goes for the lambdas you hand it. C# makes a new expression tree every time a line with a lambda written inline runs, and that takes time and memory before the library has even read it. An `ExpressionObserver` also remembers what it read of a lambda with arguments, but only by its instance. So when you build queries over many collections, a query per row or per entity, keep each selector and predicate in a `static readonly` field and pass the same one every time. Building a filter over each of a thousand lists of ten and disposing of it took 2.6 ms and 5.6 MB with a lambda kept, and 3.2 ms and 6.3 MB with one written inline, on one PC with .NET 10.
 
 Which is also how to decide whether you want one. If you compute a result once and move on, plain LINQ is cheaper and simpler, and you should use it. If a result has to stay correct across a long run of small changes, such as a list someone is looking at, a running total, or a filter someone is typing into, that is what these are for.
 
 #### What a Query Announces
-A query announces each change as a collection or dictionary which changes in place does, and you can read it while it does. `Count` is announced as changing while it still reads what it was and as changed once it reads what the change leaves, before the notification describing the change, and not at all when a change leaves it as it was. When one change of a source takes several notifications to describe, each is delivered while the query is as that notification leaves it, so a handler reading the query finds what the notifications so far describe rather than what the whole change will leave. `ObserveGroupBy`, `ObserveToLookup` and `ObserveToCollection` are exceptions, and so is an `ObserveConcat` where one collection feeds both of the sequences it joins: from the first of several notifications, each is already as the whole change leaves it. Don't begin a copy of any of them, or start a tally from `Count`, in the middle of a change. Where no notification could be true wherever it applies, as when a flattening holds a changed inner sequence in more than one place or a move crosses the edge of a slice, the change is announced as a reset. Otherwise `ObserveSkip`, `ObserveTake` and `ObserveSlice` announce only what entered or left them, and nothing for a change outside them.
+A query announces each change as a collection which changes in place does. `Count` is announced as changing while it still reads what it was, and as changed once it reads what the change leaves, before the notification describing the change. It isn't announced when a notification leaves it as it was. `Item[]` is announced each time, so a binding to `query[0]` keeps up. Whenever you're told something, the query reads as that notification leaves it.
 
-Where an element's property gets a new object equal to the one it had, a query may go on showing the old one. Don't dispose of the old object while a query can show it, or leave `Equals` as reference equality for types you dispose of.
+One change of your list can take a query several notifications. When something is inserted at the start of a list, `ObserveTake(10)` first tells of the element which leaves, and then of the one which joins. Whatever is worked out from a query, such as `ObserveSum` or an observed expression, is told once, after the last of them.
 
-A change whose source doesn't say where it happened is announced as a reset, since the query has to read the source again to find out. The exception is an `Add` with no index, which can be passed on without one, so have your own collections name the index.
+Elements next to each other which come, go or move together are told as one change. When the threshold in `x => x.Rank >= app.Threshold` moves, a filter tells of each run of neighbors which leaves, and not of each element.
 
-When several things an element depends on change together, the element can appear for a moment, or leave and come back, or a projection can announce a result for it and then another, before the query settles. Don't count on hearing the fewest announcements possible.
+A reset is told only when your list tells of one, or when it announces a change in a way which can't be followed, such as without an index. Then the query reads the list again. Where only one of the lists inside an `ObserveSelectMany` is reset, the query tells what differs.
 
-Where one change reaches several observations or queries which don't depend on each other, the order they're notified in isn't specified, and needn't be the order you made them in. Each one's own announcements stay in sequence, unless a handler changes what it is being told about: see "Patterns This Library Doesn't Support".
+When an element's property gets a new object equal to the one it had, by its own `Equals`, a projection tells nothing. It keeps the old one, and what is built on the projection goes on reading and hearing that. If your `Equals` ignores something which matters to your queries, have it say so. A new object which is to be disposed of is disposed of at once in that case. But where an equal one comes from another place, as `ObserveFirst` finds when the first element leaves, the old one may be disposed of. There the comparer decides only for types which can hold nothing to be disposed of: numbers, texts, dates, and structures and anonymous types of these. Any other object counts as the same only if it is the same one, so the new one is told and shown, equal records too.
 
 #### When a Query Faults
-The observable expressions a query builds are not yours to see, so their faults reach you through the query instead: every Observable Query has an `OperationFault` property.
-Subscribe to its `PropertyChanging` and `PropertyChanged` events to be told when one of its observable expressions, or the query as a whole, runs into a problem.
-If there is more than one fault in play, the value of `OperationFault` is an `AggregateException`.
+The expressions a query evaluates are not yours to see, so their faults reach you through the query instead: every collection and dictionary query has an `OperationFault` property. While an expression goes on throwing an exception of the same type with the same message, you are told once.
+Subscribe to its `PropertyChanging` and `PropertyChanged` events to be told when one of its expressions, or one of a query below it, runs into a problem.
+It is an `EvaluationFaultException`, whose `Element` is the element in question and whose `InnerException` is what your expression threw. If there is more than one fault in play, the value of `OperationFault` is an `AggregateException` of them.
 
-A collection or dictionary of your own which announces a change a query can't read, such as one naming something of another type, gets the exception back, out of its own announcement. By then the query has read it again, so the query is right, unless that reading failed too, in which case it reads it once more at the next change. Handlers added to it after the query's own may not hear of the change, though. That includes those of another query over it, which can then be out of step.
+An element whose fault keeps a query from placing it is left out: by a filter, an ordering, a grouping, or a dictionary. That includes a comparer, an `Equals`, a `GetHashCode` or a `CompareTo` of yours which throws. A projection shows the default of its type for the element. Once the expression no longer throws, the element is back where it belongs.
 
-A sum or an average of `decimal` which passes the range of its type shows a fault, and shows its value again once the elements fit. A sum of `int`, `long` or another integer type wraps instead, where LINQ's throws, and is right again once the elements fit. To be shown a fault there, sum as `decimal`. An average of `Int128`, `UInt128`, `Half`, `Complex`, `BigInteger` or a structure of your own can't be made. Building one over elements throws `InvalidCastException`. One built over an empty collection goes on showing the fault of having no elements, and reports the exception on `UnhandledException` as elements arrive, which ends the process if nothing handles it. Average as `double` or `decimal`.
+A query of one value, such as `ObserveSum` or `ObserveFirst`, has its fault in `Evaluation`. While there is one, the result is the default of its type, even if only one element of many is at fault. So look at `Evaluation.Fault` before you use `Evaluation.Result`, also in an expression which reads it.
+* A sum of whole numbers or of `decimal` which doesn't fit its type is an `OverflowException`, as in LINQ, and is right again once it fits.
+* The average, the first and the last of nothing are faults, and so are the greatest and the least, unless they can be `null`. They are `null` then.
+* An average has the type of its elements, so that of whole numbers is a whole number. For a more exact one, use `ObserveAverage(x => (double)x.Rank)`.
 
-Both keep a running total, so what a `double` or `float` rounds off stays lost, even after the element which caused it has gone, until the source is reset. Where that matters, use `decimal`. With two decimal places, it rounds only beside a value of about 7.9 × 10²⁶ or more.
+A sum of `double` or `float` keeps a running total, so what is rounded off stays lost, even after the element which caused it has gone. Where that matters, use `decimal`.
 
 #### When Your Code Throws
-An expression which throws is a fault, as above. But the library calls other code of yours too: the handlers of its events, the `Dispose` of values it made, the `add` and `remove` accessors of events it listens to, and the context or callback you synchronize a query with. When one of those throws, the library catches the exception, finishes what it was doing, and calls the handlers still to come. Whoever changed the data doesn't hear of it. The observer reports it to you instead:
+An expression which throws is a fault, as above. But the library calls other code of yours too: the handlers of its events, the `Dispose` of values it made, the `add` and `remove` accessors of events it listens to, and the context or callback you show a query with. When one of those throws, the library catches the exception, finishes what it was doing, and calls the handlers still to come. Whoever changed the data doesn't hear of it. The observer reports it to you instead:
 
 ```csharp
 var collectionObserver = new CollectionObserver();
@@ -497,110 +471,107 @@ collectionObserver.UnhandledException += (sender, e) =>
 
 **A report which no handler marks as `Handled` is thrown on the thread pool, which ends your program.** So subscribe as you create the observer. A `CollectionObserver` reports for its queries, and an `ExpressionObserver` for the observations you make with it.
 
-Comparisons are a little different. When a comparer, or an `Equals`, `GetHashCode` or `CompareTo` of yours, throws as a query takes a change, the query shows it as its fault, or the observer reports it, or both. When one throws as you build a grouping, a lookup or a dictionary, the build throws.
+`Kind` says what threw:
 
-`Kind` says what threw, or what the library found:
-
-* `ConsumerHandler`, `ValueDisposal`, `EventAccessor` and `ConsumerSynchronization` are the four above. After the last, the view can show the old result until the next change.
-* `HandlerLoop` means handlers keep changing what they're being told about, 1,024 changes deep and counting. The changes go on. Only orderings, and queries which observe their elements directly, can tell you this; with any other, such a loop overflows the stack.
-* `ConsumerComparison` means a comparer, or an `Equals`, `GetHashCode` or `CompareTo`, of yours threw.
-* `LibraryDefect` means the library has a bug, unless your handlers change the dictionary they're being told about, or a comparison of yours threw earlier. If it's the library, please report it.
-* `OwnerOutOfStep` means that a collection of yours announced a change it didn't make, such as one at the wrong index, or that the library has a bug. If it's the library, please report it.
+* `ConsumerHandler`: a handler of an event of a query or an observation.
+* `ValueDisposal`: the `Dispose` or `DisposeAsync` of something your expression made, also when nobody waits for the latter.
+* `EventAccessor`: the `add` or `remove` accessor of an event. An object which refused a handler isn't followed until something else reads it as well, since it's asked again then.
+* `ConsumerSynchronization`: the context or callback you show a query with. The changes wait for the next one.
+* `OwnerOutOfStep`: a collection of yours which couldn't be read. The query keeps what it had until the collection announces its next change.
 
 Later releases may add kinds, so have your handler expect one it doesn't know.
 
+#### When a Handler Makes Changes
+**Best not to change what a query reads from inside that query's own change handler.** Post the change instead, so that it's made after the handler has returned. Say that at most three tasks may be open:
+
+```csharp
+open.CollectionChanged += (_, _) =>
+    screen.Post(_ =>
+    {
+        foreach (var task in open.Take(open.Count - 3).ToList())
+            task.IsDone = true;
+    }, null);
+```
+
+If a handler does make such a change, the query tells of it next, once all its handlers have heard of the one under way, and your handler is called again. So all handlers of one query hear of both changes in the same order, and every query ends right. Until then the query which called the handler doesn't show the change.
+
+**So never write a loop which waits for it, because it never ends.** With `while (open.Count > 3) open[0].IsDone = true;` in a handler of `open`, the app hangs.
+
+The reason is that others look at the query while they are being told. A list control which hears of a new element at index 3 looks for it there. If the query already showed the next change, the element could be somewhere else by then, and the control might throw. So **a query never shows more than it has told.**
+
+There is no such order between the handlers of different queries, since a query which isn't telling of anything takes the change of an element at once, and shows it. Say that a handler of `all` selects each new element, and that `selected` is `all.ObserveWhere(item => item.IsSelected)`. Then the handlers of `selected` hear of that element before the other handlers of `all` hear that it's new. So have a handler go by the query which called it. A change of the list itself waits until every query over that list has told of the one before.
+
+A handler can only change the list itself as long as that allows it. An `ObservableCollection<T>` refuses to be changed while it tells of a change, once more than one handler listens to it. One `CollectionObserver` is one handler, however many queries it has, but a control bound to the list or a second observer is another. The change is lost then, and `UnhandledException` has an `InvalidOperationException`. That's one more reason to post it.
+
+A `PropertyChanged` or `CollectionChanged` handler of your own, which you added to an object before any query followed it, is called before the queries hear of the change. If it reads a query, it finds what was there before, and so may a query it builds, if an equal one exists already. So read queries in handlers of the queries themselves, or once the change is over.
+
+If handlers answer each change with another and never stop, the library ends it at some point, after far more rounds than an app has a use for. The change which began it then throws an `InvalidOperationException`, or, if a handler made that change, it's reported on `UnhandledException`. The queries over that list may be out of date then, so dispose of them and build them anew. How long it takes to get there depends on your handlers, and can be minutes. If each change is answered with more than one, what waits grows with each round, and the program runs out of memory instead.
+
 #### Keys and Order
-Dictionary queries adopt the key comparer of the dictionary they observe, so a query over a case-insensitive dictionary is itself case-insensitive, and so is every query built over it. They find the comparer through `Epiforge.Extensions.Collections.Generic.IHashKeys<TKey>`, or as the comparer of a `Dictionary<TKey, TValue>`, `ConcurrentDictionary<TKey, TValue>`, `ImmutableDictionary<TKey, TValue>` or, on .NET 8 and later, `FrozenDictionary<TKey, TValue>`. Over a `SortedDictionary<TKey, TValue>`, `SortedList<TKey, TValue>`, `ImmutableSortedDictionary<TKey, TValue>` or `ObservableSortedDictionary<TKey, TValue>`, keys its comparer orders alike are equal; that costs nothing when the comparer also determines equality, as every `StringComparer` does, and otherwise makes looking a key up take as long as the keys held. A projection given a comparer passes it on to the queries built over it. A dictionary which keeps its comparer to itself, such as a `ReadOnlyDictionary<TKey, TValue>` wrapped around one, is treated as using default equality.
+Everything stands where LINQ would put it:
+* `ObserveOrderBy` leaves elements with equal keys in the order they have in the list.
+* `ObserveGroupBy` and `ObserveToLookup` order groupings by the first element of each, and the elements of a grouping as the list has them. So a change near the start of a list can move a grouping.
+* `ObserveDistinct` shows the first of all elements which are equal, in its place.
 
-A query over a sorted dictionary which uses its default ordering needs keys whose `CompareTo` and `Equals` agree. Where `CompareTo` ties two keys which `Equals` tells apart, the query can hold a pair the dictionary has removed or replaced.
+The indexer of a lookup takes a key and never a place, even where keys are `int`. It yields the grouping of any key, also while no element has that key, and it's always the same one. The lookup itself shows only groupings which have elements. A lookup is a collection and a dictionary at once, so C# can't tell which you mean in `lookup.Select(...)`. Use a `foreach`, or say which with a cast.
 
-`ObserveGroupBy`, `ObserveToLookup`, and `ObserveDistinct` do not order their results the way LINQ does.
-Groupings are ordered by when they were created and the elements of a grouping by when they were added, rather than by where they occur in the source.
-This is deliberate: holding a grouping at the position of its key's first occurrence would mean moving that grouping every time an element was inserted ahead of it, announcing a change to something whose membership did not change, which is the opposite of what an Observable Query is for.
-Call `ObserveOrderBy` on the query, or on a grouping, when you want a defined order.
+Dictionary queries adopt the key comparer of the dictionary they observe, so a query over a case-insensitive dictionary is itself case-insensitive, and so is what `ObserveWhere` makes of it. `ObserveSelect` makes keys of its own, and takes a comparer for them. That goes for the dictionaries of `Epiforge.Extensions.Collections` and for those of .NET: `Dictionary<TKey, TValue>`, `ConcurrentDictionary<TKey, TValue>`, and the sorted, immutable and frozen ones. Any other dictionary is treated as using default equality.
 
-Among elements whose keys compare equal, `ObserveOrderBy` puts each one after those which were already there when it joined them, whether it was added or its key changed. An element whose key changes to one which compares equal to it stays where it is. Elements added together keep the order the source has them in, except that an object the source holds more than once is kept in one place. With equal keys, `a, b, a` becomes `a, a, b`. Where one change gives several elements the same key, the order they join in isn't specified.
+A dictionary query over a dictionary has its keys in the order in which they came, even if that dictionary is sorted. One made by `ObserveToDictionary` has them in the order of the list. For anything which needs an order, and for sums, counts and the like, go through a collection:
 
-What a reset of the source does to the order of elements whose keys are equal isn't promised. Give `ObserveOrderBy` a second key to decide between them yourself. With `ObserveGroupBy`, each grouping keeps its place on a reset, and its elements take the order the source then has them in.
+```csharp
+using var observedPrices = collectionObserver.ObserveReadOnlyDictionary(prices);
+using var pairs = observedPrices.ObserveToCollection((name, price) => new KeyValuePair<string, decimal>(name, price));
+using var byName = pairs.ObserveOrderBy(pair => pair.Key);
+using var total = pairs.ObserveSum(pair => pair.Value);
+```
+
+If several elements get the same key in `ObserveToDictionary`, the one which stands first in the list has it. The others are a fault in `OperationFault`, until they get other keys or that one leaves.
 
 #### Enumerate Rather Than Index
-Reach for `foreach` rather than the indexer, because the difference between them is larger than it looks and grows with the collection.
-An enumeration takes the query's lock once and then walks a list, while the indexer takes that lock again for every element you ask for; on a large collection it must also find each one in a tree, because a query keeps its elements' positions in one so that a change repairs only what it touched.
-A query does remember the position it handed out last and searches outward from there, so asking for positions in order, or near one another, costs a fraction of asking for them at random, and what remains is mostly the repeated locking rather than the search.
-Walking ten thousand elements by index instead of by enumerator measured 16x to 27x slower in order, and 74x to 128x out of order, depending on the query; at a hundred elements it was 9x to 14x in either order, and there the repeated locking is the whole of it.
-Where you do need elements by position more than once, copy the query's contents and index the copy.
+Reach for `foreach` rather than the indexer. An enumeration goes from one element to the next, while most queries have to search for the element at a place, which takes longer the larger the collection is. Walking a filter which shows ten thousand elements took 246 microseconds by index and 72 with `foreach`, on one PC with .NET 10. What `foreach` costs instead is memory: it walks a copy, here of 160 KB, where the indexer allocates nothing.
 
-#### Observing Elements Directly
-A query which filters, projects or orders a collection has to know when each element changes, and by default it builds an observation of each element to find out. Set `ObservesElementsDirectly` to `true` in the options you hand the observer, and `ObserveWhere`, `ObserveSelect` and `ObserveOrderBy` over a collection listen to the elements themselves instead, and evaluate your expression again for the one which changed. From version 10, queries will always work this way, and the option will be gone.
+#### Showing a Query on Another Thread
+Where one thread changes a list and another shows it, give the other a copy of its own:
 
-Observing elements directly is for large collections whose elements change little. What it costs is time on a common change: in our measurements, a change to an element which leaves the result as it was took 1.5x to 2.5x the time it takes with the option off, and 2.2x to 4.2x what it took in 8.0.0. What it saves is building and memory: a plain filter, projection or ordering of a thousand elements was built in 0.33x to 0.68x of the time, and it holds less. Over a handful of elements, such a query can hold more memory than it otherwise would. An app with many small queries and a few large ones can use two observers, one with `ObservesElementsDirectly` set, and start only the large queries from that one. A query keeps to the observer its source came from. To carry on from one observer to the other, hand the first one's query to the second's `ObserveReadOnlyList`.
+```csharp
+IObservableCollectionQuery<Runner> all, shown;
+lock (gate)
+{
+    all = collectionObserver.ObserveReadOnlyList(runners);
+    shown = all.ObserveUsingSynchronizationContextEventually(screen);
+}
+```
 
-Many expressions allow it, including those which follow a reference to another object, read a field, or share a part among the elements. A query which can't do it builds an observation of each element as it would have anyway, and writes a warning to the observer's `Logger` with the event ID `Epiforge_Extensions_Expressions_QueryNotObservingElementsDirectly`, saying why. The usual reasons are:
+Here another thread changes `runners`, each time under `gate`, and `screen` is the `SynchronizationContext` of the user interface. Each change is posted to that context and made to the copy there. The thread which makes the change doesn't wait for it.
 
-* the expression makes a value the observer must dispose of, from something which can change
-* it uses an indexer on something which can change
-* an ordering is of values rather than objects, or has more than 32 keys
-* the elements are of a value type which implements `INotifyPropertyChanged`
-* `UseObservationAcceleration` is `false`
+* **The copy, and whatever you build over it, belongs to its context.** Use it only there.
+* **Make the copy where the list is changed,** or under the lock which that takes, as above. Otherwise the copy can be wrong from then on, without a report.
+* **Copy once, and last.** Filter, order and project first, and copy what comes out.
+* **Dispose of the copy first,** in its context. Then dispose of the query below it where the list is changed:
 
-Which queries can do it may change in any release, so watch for the warning rather than learning the list. Queries of dictionaries and the other operators build their observations as before, and write no warning. So does every query under an `IExpressionObserver` of your own.
+```csharp
+shown.Dispose();
+lock (gate)
+    all.Dispose();
+```
 
-What the option trades, at a thousand elements on .NET 10, against the same query building an observation of each. The first figure is the time beside the option off, so above 1x is slower. The bytes are what was allocated, with the option on against off:
+**A copy holds up disposal.** A screen may still show an old object, so what the lambdas of a `CollectionObserver` made is disposed of only once the context of every copy made with that observer has run again, also of copies which never showed it. Copies whose context has stopped running hold it up until you dispose of them, and pile up changes meanwhile. So dispose of each copy you no longer need.
 
-| | Filter | Projection | Ordering |
-|---|---|---|---|
-| Building the query | 0.35x the time, 127,375 B against 554,345 B | 0.33x, 190,951 B against 638,897 B | 0.68x, 394,196 B against 736,838 B |
-| Adding and removing an element | 0.76x, 368 B against 768 B | 0.73x, 456 B against 872 B | 0.85x, 464 B against 808 B |
-| A change to an element | 1.02x, 120 B either way | 1.11x, 216 B either way | 0.97x, 216 B either way |
-| A change to an element which leaves the result as it was | 1.49x, 48 B either way | 1.63x, 48 B either way | 2.33x, 72 B either way |
-| A change to another object which a hundred of the elements refer to | 0.95x, 8,928 B against 7,248 B | 1.05x, 18,528 B against 16,848 B | 0.80x, 14,928 B against 13,247 B |
-| A change to a value every element's expression reads | 0.99x, 72,072 B either way | 1.11x, 168,072 B either way | 0.85x, 148,224 B against 132,072 B |
+A copy which a lambda made is kept in the same way while another copy may still show it. Any other query a lambda made is disposed of at once, since it belongs where the list is changed. So if a screen is to show what a query in your lambda holds, let the lambda make a copy of it. Nothing may come after the copy there: write `query.ObserveIndividualChanges().ObserveUsingSynchronizationContextEventually(screen)`, not the other way around.
 
-Some queries gain less, or lose. Where the expression makes a value to be disposed of, building took 1.36x for a filter and 1.27x for an ordering, and a change took 1.38x for a filter and 1.45x for a projection. Over elements which are structures holding a reference, building took 0.78x for a filter and 0.73x for a projection, but a change took 1.24x and 1.25x.
-
-Beside 8.0.0, the three queries in the table with the option on were built in 0.32x to 0.71x of the time, but adding and removing an element took 1.09x to 1.18x, and a change to one 1.31x to 1.42x.
-
-Either way, the query holds the same results once changes stop. What differs is how it gets there:
-
-* A handler which changes an element and reads the query at once can find its change missing from a query observing directly, where a filter or a projection building observations would have it. This is a limit, which orderings have either way. See the next section.
-* When a result is replaced by an equal one, a projection building observations announces the replacement. One observing directly doesn't, as a rule. It may where the result can be disposed of or announces its own changes, or is a tuple or a structure which holds something of the kind.
-* An element must raise its events with itself as the sender, or with none, for a query observing directly to hear them. That goes for `PropertyChanged`, and for `CollectionChanged` and `DictionaryChanged` where the element is itself a collection or a dictionary. A change which names some other object as the sender is not heard, and the query keeps its old result. A query building observations hears it either way. If your element wraps another object, have it raise the inner object's events as its own: `inner.PropertyChanged += (_, e) => PropertyChanged?.Invoke(this, e);`
-* When one change causes another, the announcements can come in a different order.
-* When something changes without announcing it, the two can hold different results, because they read it again at different times.
-* When a handler changes the list it is being told about, either ends right, but may announce a reset in place of the separate changes. See the next section.
-
-With `ObservesElementsDirectly`, a lambda which reads the same value both inside a branch and again outside it, such as `x => (x.IsOn ? x.Child.Value : 0) + x.Child.Value`, may not hear that value recover after its getter has thrown, even if `Child` announces it. The query stays at its fault until `x` announces a change of something the lambda reads, such as `Child`. Reading the value in one place avoids it.
-
-An expression you build yourself with a `try` in it can show an old value instead, with no fault.
-
-With `ObservesElementsDirectly`, an element whose getter throws while a lambda reads through it can stay faulted until the element itself announces a change. Announce one when the getter can be read again.
+`ObserveUsingSynchronizationCallbackEventually` does the same with a callback of yours, which is called on a thread of the pool and decides when the changes may be made. If several changes wait, it's called once for all of them.
 
 #### Patterns This Library Doesn't Support
 These are the things we know we can't handle well, what you'd see, and what to do instead.
 
-**A handler which changes the dictionary it is being told about.** Queries of that dictionary whose handlers come later hear the two changes in the wrong order, and can be wrong until the dictionary next resets. The library may also report a `LibraryDefect`, which ends your program if nothing handles it. Filters, projections and orderings of a list end right. They may announce a reset in place of the separate changes, though, and the order in which other handlers hear the two isn't promised. A handler which changes one of the lists a concatenation joins has a similar one: a copy you keep from its events can be left wrong. With `ObservesElementsDirectly` off, a handler of a query can do the same to a list. If it changes the list, or an element, the query's other handlers, and those of a filter or projection it is built over, can hear the second change before the first. A copy you keep from those events can then stay wrong, and so can a control bound to the query. What the queries themselves hold is right. Make the change after the announcement is over, by posting it to your context, for example.
-
-**Changing a list from a handler of its own `PropertyChanged`.** Don't. Make the change once the first one has returned, for example by posting it to your dispatcher. If you do it in the handler, a query over the list puts items in the wrong places or holds the wrong ones, and stays wrong until the list is reset. That's because `ObservableCollection<T>` raises `PropertyChanged` for `Count` and `Item[]` before `CollectionChanged`, so it announces your handler's change before the one which caused it. A handler of `CollectionChanged` is no way out: the list throws `InvalidOperationException` when it is changed there while a query listens too.
-
-**A handler which reads a query it has just changed.** If a handler changes an element or the source, the moment a query takes that change isn't promised. In this version, an ordering, a grouping or a lookup takes it only once every handler has been told of the one under way. With `ObservesElementsDirectly` on, so do filters, projections and what's built on them. Until then, your handler can read the old value or the old order, and sometimes so can another thread which has just changed an element. Take what the query holds from its events. Or post the work to your context, from a handler which runs on that context's own thread.
+**Changes on one thread while another reads.** Results can be wrong from then on, without a report. See [One Thread Changes, or Many Read](#one-thread-changes-or-many-read).
 
 **Changes nobody announces.** The library knows only what it's told. If a property changes without `PropertyChanged`, a query shows the new value whenever it next has a reason to read it, or never. Announce every change to what your expressions read.
 
-**A lambda which reads another query.** It can announce a result worked out before the other query caught up, and then the right one. Where you can, build the query being read first.
+**Changing a list from a handler of its own events.** An `ObservableCollection<T>` refuses that while anybody else listens to its `CollectionChanged`, and whatever observes the list does. See [When a Handler Makes Changes](#when-a-handler-makes-changes). A handler of the list's own `PropertyChanged` can change it, but runs before the list says what changed. Elements which are equal may then stand in another order in a query than in the list. Make such changes after the list has told of the first.
 
-**A query of one observer over a query of another.** The results are right once changes stop, but the two don't coordinate what they announce. Build related queries from one `CollectionObserver`.
-
-**A comparer, an `Equals`, a `GetHashCode` or a `CompareTo` which throws.** The query can be wrong afterward, often until its source resets. Have them return an answer for every value.
-
-**What a later release may change.** This version does the following, but a later one may not, so don't build on it:
-
-* reporting a chain of handlers' changes which doesn't end, rather than overflowing the stack
-* logging threads which wait for each other
-* noticing that a collection of yours announced a change it didn't make
-* calling no handler on one thread once the observation it listens to was disposed of on another
-* when a change made in a handler is taken, and in what order handlers hear it and the one under way
-* when a value read only behind a condition is read, and how often a call which reads nothing that changes is made
-* where a reset leaves elements whose keys are equal
+**A query of one observer over a query of another.** The results are right, but the two don't coordinate what they announce. Build related queries from one `CollectionObserver`.
 
 #### Choosing a Library
 Three other .NET libraries keep a derived collection correct as your data changes: [DynamicData](https://github.com/reactivemarbles/DynamicData), [NMF Expressions](https://github.com/NMFCode/NMF) and [ObservableComputations](https://github.com/IgorBuchelnikov/ObservableComputations). All four filter, sort, group, project and aggregate, and all four update the result when an element's property changes rather than only when the collection does. They are all good at what they set out to do, and they set out to do different things. Everything this section says one of them does, unless it says otherwise, is asserted by a test in `Epiforge.Extensions.Comparisons.Tests`, which exercises all four the same way, so a statement here that stops being true fails a test; what each offers beyond that is taken from its own documentation and public API.
@@ -614,8 +585,8 @@ Three other .NET libraries keep a derived collection correct as your data change
 | An element announcing that all its properties changed, without naming one | Followed | Followed only when told to refresh on any property | Ignored | Ignored |
 | A predicate or selector which throws while the view is built | The element is left out and the fault reported on the view; it returns once it stops throwing | The view ends | Building the view throws | Building the view throws |
 | A change which makes it throw | Your setter returns, the fault is reported on the view, and the view recovers | The view ends, and your setter throws if nothing handles its error; `TransformSafe` catches a projection's | Your setter throws; the view recovers | Your setter throws; the view afterward misses elements added to the collection |
-| A change on another thread while your handler is still handling the view's last change | Waits until your handler returns; for a sorted view, it can return at once, and is applied once your handler returns (no test here covers a sorted view) | Waits until your handler returns | Applied to the view underneath your handler | Returns at once, and is applied once your handler returns |
-| Values the view makes, when they are replaced or removed | Disposed of without being asked | Disposed of when asked, with `DisposeMany` | Not reliably disposed of | Disposed of when asked, with `CollectionDisposing` |
+| A change on another thread while your handler is still handling the view's last change | Not allowed; your app has to see to it that one thread at a time makes changes | Waits until your handler returns | Applied to the view underneath your handler | Returns at once, and is applied once your handler returns |
+| Values the view makes, when they are replaced or removed | Disposed of without being asked, if made with `new` or by a method marked for it | Disposed of when asked, with `DisposeMany` | Not reliably disposed of | Disposed of when asked, with `CollectionDisposing` |
 | Combining collections | `ObserveConcat`, chained | Union, intersection, difference, and merging a changing set of sources | Concatenation, union, intersection, difference and joins | Concatenation, union, intersection, difference and zipping |
 | Showing only what is on screen | A fixed slice that stays correct | Live paging and virtualization driven by a stream of requests | The first elements of an ordering, with `TopX` | Paging |
 | Composing with anything else reactive | Through its change events | Everything in Rx composes with it | Through its change events | Through its change events |
@@ -628,72 +599,83 @@ When a view observes a single value rather than a collection, three of them obse
 | does not change when what it reads does | Announces nothing | Announces nothing | Announces its unchanged result |
 | reads an element of a list by index | Follows the element there | Follows the element there | Does not follow it |
 | catches an exception with `try` and `catch` | Observes the try | Refuses it | Observes the try |
-| contains a query, such as a `Count` with a predicate | Refuses it; use a query such as `ObserveCount` instead | Follows it over a sequence given `WithUpdates()` | Follows its own operators, such as `Filtering(…).Count`, but not LINQ's |
+| contains a query, such as a `Count` with a predicate | Refuses it; make a query such as `ObserveCount` in the expression instead | Follows it over a sequence given `WithUpdates()` | Follows its own operators, such as `Filtering(…).Count`, but not LINQ's |
 
-**Use DynamicData if** you are already in Rx; you need to combine several collections by set operations; you need live paging, virtualization, size limits or expiry; you need asynchronous projections; or you want the reassurance of a large and long-established user base.
+**Use DynamicData if** you are already in Rx; you need to combine several collections by set operations; you need live paging, virtualization, size limits or expiry; you need asynchronous projections; you change your data from several threads at once; or you want the reassurance of a large and long-established user base.
 
-**Use NMF Expressions if** moving elements in sorted views, or into and out of filtered ones, is where your time goes and the allocation it trades for that suits you, or if you need what it offers beyond the others: transactions which apply several changes as one, a parallel execution engine, expressions which can be written back through, and incremental functions you can reuse.
+**Use NMF Expressions if** you need what it offers beyond the others: transactions which apply several changes as one, a parallel execution engine, expressions which can be written back through, and incremental functions you can reuse.
 
-**Use ObservableComputations if** sorting views of about a thousand elements, moving elements between groups in a view of up to about ten thousand, or property changes which leave a filtered view of up to about ten thousand as it was, are where your time goes, and the code your views run never throws; or if you want its dispatching of computations to other threads, pausing, paging or zipping.
+**Use ObservableComputations if** you want its dispatching of computations to other threads, pausing, paging or zipping, and the code your views run never throws.
 
-**Use this library if** you want a live view of a collection you already have with the least new vocabulary; if the code your views run may throw and your application has to keep going; if changes come from more than one thread; or if you care most about what a view allocates to build, or what a property change costs a filtered view of a hundred thousand elements or a grouped one of 65,536.
+**Use this library if** you want a live view of a collection you already have with the least new vocabulary; or if the code your views run may throw and your application has to keep going.
+
+**Where each is fastest and lightest,** in the measurements [below](#measured-against-other-libraries):
+* **This library** builds every view fastest and with the least memory, and is fastest when an element enters or leaves a filter. It is also fastest at moving an element in an ordering of a thousand or ten thousand, and when a change leaves a filter or a grouping of ten thousand or more as it is.
+* **DynamicData** is fastest at moving an element between groups when there are a hundred thousand elements.
+* **NMF Expressions** moves an element in an ordering of a hundred thousand as fast as this library does, and is second at it in smaller ones.
+* **ObservableComputations** is fastest when a change leaves an ordering as it is, or a filter or a grouping of a thousand elements, and at moving an element between groups up to ten thousand elements. It allocates the least for a move between groups.
 
 #### Measured Against Other Libraries
-These are from the benchmarks in this repository, against DynamicData 9.5.0, NMF Expressions 2.3.0 and ObservableComputations 2.3.0, at a thousand elements unless stated otherwise, all on one machine and .NET 10, with `ObservesElementsDirectly` off, as it is by default. Each propagation figure is per property change, above what the same changes cost with nothing observing them at all. The best in each row is in bold, unless the measurements can't tell the best two apart. This library's filter raises its events only when something handles them, and the others' raise theirs regardless, so where an element moves into or out of it, it's compared with something handling them.
+These are the times of three kinds of view in the four libraries, and the memory each allocates, on one PC (Intel Core Ultra 9 275HX, Windows 11) with .NET 10. The versions are DynamicData 9.5.0, NMF Expressions 2.3.0 and ObservableComputations 2.3.0. The benchmark is `ViewComparisonBenchmarks` in this repository. Each view goes by one property of its elements, and somebody listens to it, or to each of its 16 groups. Before anything was timed, each view was compared with what LINQ yields. DynamicData's views stand over a `SourceCache` which already holds the elements, since that is the form it leads with.
 
-| | This library | DynamicData | NMF Expressions | ObservableComputations |
-|---|---|---|---|---|
-| A property change that does not alter a filtered view | **0 B**, 29.2 ns | 576 B, 183.1 ns | 129 B, 27.7 ns | **0 B**, **11.3 ns** |
-| The same at ten thousand | **0 B**, 27.7 ns | 576 B, 199.8 ns | 128 B, 39.4 ns | **0 B**, **14.8 ns** |
-| The same at a hundred thousand | **0 B**, **29.7 ns** | 576 B, 249.9 ns | 128 B, 334.3 ns | **0 B**, 86.2 ns |
-| An element moving into or out of a filtered view | **72 B**, 172.1 ns, or 0 B and 127.7 ns with nothing handling its events | 672 B, 285.8 ns | 592 B, **131.6 ns** | 84 B, 581.9 ns |
-| The same at ten thousand | **72 B**, 200.3 ns, or 0 B and 146.1 ns with nothing handling its events | 672 B, 534.3 ns | 592 B, **183.2 ns** | 84 B, 6,785.7 ns |
-| Building a filtered view | **545 KB**, **252 μs** | 2,311 KB, 483 μs | 2,023 KB, 420 μs | 1,071 KB, 307 μs |
-| An element moving in a sorted view | 150 B, 536.2 ns | 382 B, 981.7 ns | 556 B, 321.9 ns | **72 B**, **277.2 ns** |
-| The same at ten thousand | 168 B, 720.1 ns | 400 B, 9,166.6 ns | 556 B, **348.4 ns** | **72 B**, 5,579.2 ns |
-| An element moving to a random place in a sorted view | 168 B, 993.7 ns | 400 B, 1,141.7 ns | 603 B, **552.7 ns** | **72 B**, 629.5 ns |
-| The same at ten thousand | 168 B, 1,688.9 ns | 400 B, 10,708.4 ns | 603 B, **1,068.0 ns** | **72 B**, 10,103.9 ns |
-| Building a sorted view | **728 KB**, 309 μs | 2,134 KB, 487 μs | 1,857 KB, 400 μs | 1,094 KB, 329 μs |
-| An element changing group | 168 B, 321.6 ns | 1,904 B, 619.1 ns | 640 B, 164.7 ns | **154 B**, **113.9 ns** |
-| The same at ten thousand | 168 B, 406.3 ns | 1,904 B, 632.3 ns | 640 B, 596.3 ns | **153 B**, **303.2 ns** |
-| The same at 65,536 | 168 B, **393.2 ns** | 1,904 B, 740.6 ns | 640 B, 10,998.5 ns | **153 B**, 1,277.2 ns |
-| Building a grouped view | **562 KB**, **236 μs** | 2,313 KB, 539 μs | 2,118 KB, 472 μs | 1,118 KB, 375 μs |
+Each time is the geometric mean of the medians of three runs. The fastest is in bold, and so is another where the runs overlap. KB and MB are thousands and millions of bytes. The element itself allocates 48 B of each change, to announce it.
 
-**Filtering.** A property change which does not move an element in or out of a filtered view allocates nothing here, at a thousand, ten thousand and a hundred thousand elements alike: the predicate is re-evaluated in place and the view stays silent when the answer has not moved. ObservableComputations also allocates nothing for it, and is faster at a thousand elements and at ten thousand, taking 0.39x and 0.53x this library's time; at a hundred thousand it takes 2.90x this library's time. NMF Expressions takes 1.42x this library's time at ten thousand and 11.2x at a hundred thousand. When the change does move the element in or out of the view, NMF Expressions takes 131.6 ns and 592 B. This library takes 172.1 ns and 72 B a change with something handling the view's events, as a bound view has, and 127.7 ns and nothing without. DynamicData takes 285.8 ns and 672 B. ObservableComputations allocates 84 B for it, and takes 581.9 ns at a thousand elements and 6,785.7 ns at ten thousand, 11.7x the time for ten times the elements. DynamicData's model is a stream of change sets, so a refresh has to materialize one; neither is a defect.
+| Filtered | Elements | This library | DynamicData | NMF Expressions | ObservableComputations |
+|---|---|---|---|---|---|
+| A change which leaves the view as it is | 1,000 | 34.0 ns, 48 B | 170 ns, 434 B | 48.7 ns, 176 B | **28.3 ns**, 48 B |
+|  | 10,000 | **36.0 ns**, 48 B | 224 ns, 437 B | 97.4 ns, 176 B | 53.3 ns, 48 B |
+|  | 100,000 | **53.3 ns**, 48 B | 285 ns, 437 B | 154 ns, 176 B | 88.7 ns, 48 B |
+| An element enters or leaves | 1,000 | **73.4 ns**, 120 B | 384 ns, 720 B | 235 ns, 872 B | 247 ns, 132 B |
+|  | 10,000 | **83.0 ns**, 120 B | 1.43 μs, 720 B | 368 ns, 872 B | 2.57 μs, 132 B |
+|  | 100,000 | **195 ns**, 120 B | 50.1 μs, 720 B | 501 ns, 872 B | 67.6 μs, 132 B |
+| Building the view | 1,000 | **73.8 μs**, 237 KB | 530 μs, 2.17 MB | 775 μs, 3.01 MB | 330 μs, 1.07 MB |
+|  | 10,000 | **1.30 ms**, 3.01 MB | 7.80 ms, 21.7 MB | 40.4 ms, 29.9 MB | 14.2 ms, 10.7 MB |
+|  | 100,000 | **31.8 ms**, 28.2 MB | 354 ms, 214 MB | 590 ms, 298 MB | 188 ms, 106 MB |
 
-**Sorting.** ObservableComputations moves an element in a sorted view of a thousand in 0.52x this library's time, allocating 72 B against 150 B, and NMF Expressions in 0.60x, allocating 556 B. ObservableComputations' cost grows fastest with the view, to 2.67x this library's time at four thousand and 7.75x at ten thousand. NMF Expressions' cost barely grows, and it takes 0.38x this library's time at four thousand and 0.48x at ten thousand, but it allocates 556 B a change and rebuilds its order whenever it is read: one walk of a sorted view of ten thousand allocates 371 KB there, against 78 KB here and next to nothing in either of the others. Even so, a view read after every thousand changes costs this library more: 1.61x NMF Expressions' time above the floor at a thousand elements, 2.19x at four thousand and 1.28x at ten thousand. When an element moves to a random place rather than a couple of places, NMF Expressions takes 0.56x this library's time among a thousand elements and 0.63x among ten thousand, ObservableComputations 0.63x and 5.98x, and DynamicData 1.15x and 6.34x. Building a sorted view of a thousand allocates 728 KB here and 1,094 KB in ObservableComputations, the next lowest.
+| Sorted | Elements | This library | DynamicData | NMF Expressions | ObservableComputations |
+|---|---|---|---|---|---|
+| A change which leaves the view as it is | 1,000 | 58.4 ns, 48 B | 999 ns, 402 B | 47.5 ns, 176 B | **29.9 ns**, 48 B |
+|  | 10,000 | 89.7 ns, 48 B | 9.57 μs, 393 B | 92.6 ns, 176 B | **59.1 ns**, 48 B |
+|  | 100,000 | 319 ns, 48 B | 199 μs, 379 B | 146 ns, 176 B | **95.2 ns**, 48 B |
+| An element goes elsewhere | 1,000 | **355 ns**, 120 B | 1.10 μs, 447 B | 432 ns, 732 B | 656 ns, 120 B |
+|  | 10,000 | **458 ns**, 120 B | 10.6 μs, 448 B | 585 ns, 692 B | 10.1 μs, 120 B |
+|  | 100,000 | **1.02 μs**, 120 B | 212 μs, 448 B | **1.01 μs**, 675 B | 190 μs, 120 B |
+| Building the view | 1,000 | **95.4 μs**, 285 KB | 552 μs, 2.19 MB | 612 μs, 2.18 MB | 689 μs, 1.12 MB |
+|  | 10,000 | **2.28 ms**, 3.44 MB | 20.3 ms, 21.7 MB | 30.8 ms, 21.7 MB | 43.3 ms, 11.3 MB |
+|  | 100,000 | **60.8 ms**, 32.7 MB | 361 ms, 214 MB | 549 ms, 216 MB | 8.63 s, 111 MB |
 
-**Grouping.** ObservableComputations moves an element between groups of a thousand in 0.35x and 0.36x this library's time in two benchmarks, allocating 154 B against 168 B, in 0.49x at four thousand and in 0.75x at ten thousand; at 65,536 it takes 3.25x this library's time, allocating 153 B to 198 B across the four sizes against this library's 168 B to 179 B. NMF Expressions takes 0.54x this library's time at a thousand, 0.74x at four thousand, 1.47x at ten thousand and 28.0x at 65,536. From a thousand elements to 65,536, this library's cost grows 1.25x, ObservableComputations' 11.3x, NMF Expressions' 65.3x and DynamicData's 1.19x.
+| Grouped | Elements | This library | DynamicData | NMF Expressions | ObservableComputations |
+|---|---|---|---|---|---|
+| A change which leaves the view as it is | 1,000 | 34.4 ns, 48 B | 522 ns, 2.06 KB | 46.8 ns, 176 B | **28.7 ns**, 48 B |
+|  | 10,000 | **36.8 ns**, 48 B | 606 ns, 2.06 KB | 94.8 ns, 176 B | 53.4 ns, 48 B |
+|  | 100,000 | **64.4 ns**, 48 B | 730 ns, 2.06 KB | 154 ns, 176 B | 93.2 ns, 48 B |
+| An element goes to another group | 1,000 | 509 ns, 257 B | 766 ns, 2.67 KB | 253 ns, 768 B | **219 ns**, 202 B |
+|  | 10,000 | 645 ns, 248 B | 870 ns, 2.67 KB | 660 ns, 768 B | **444 ns**, 201 B |
+|  | 100,000 | 1.66 μs, 248 B | **1.08 μs**, 2.67 KB | 11.1 μs, 768 B | 2.28 μs, 200 B |
+| Building the view | 1,000 | **75.8 μs**, 284 KB | 593 μs, 2.46 MB | 1.00 ms, 2.77 MB | 399 μs, 1.16 MB |
+|  | 10,000 | **1.17 ms**, 3.32 MB | 21.6 ms, 23.9 MB | 29.0 ms, 27.5 MB | 11.7 ms, 11.5 MB |
+|  | 100,000 | **34.7 ms**, 30.9 MB | 369 ms, 234 MB | 439 ms, 273 MB | 155 ms, 114 MB |
 
-**Against DynamicData, the size of the view moves the two rows differently.**
+ObservableComputations' ordering of a hundred thousand elements takes so long to build that only one build was timed in each of the three runs, which took 8.58 to 8.66 seconds. All other figures come from many repetitions.
 
-- **Sorting.** DynamicData's cost per move grows with the collection more than this library's does, so the gap widens with it: DynamicData takes 1.79x this library's time at a thousand elements, 5.13x at four thousand and 12.7x at ten thousand.
-- **Grouping.** Neither grows much, and the two do not cross at any size measured: DynamicData takes 1.99x this library's time at a thousand elements, 1.56x at ten thousand and 1.88x at 65,536.
+**Building a view** is where this library is furthest ahead: it takes 4.5 to 10 times as long in the next fastest, and allocates 3.3 to 4.5 times as much in the next lightest. It still isn't free: a view of a hundred thousand elements took 32 to 61 ms and allocated 28 to 33 MB. Build one and keep it.
 
-**The grouping cost depends on where in its group an element sits, and the benchmarks favor where they put it.** A grouping here keeps its elements in the order they were added, so moving one out of its old group means finding it first. It searches from both ends of the group at once, a comparison of references for each element passed, so an element which joined its group lately or long ago is found almost at once; the benchmarks move the same elements back and forth, so the element leaving a group is always one which joined it lately. One in the middle of a large group still costs a search of half of it. DynamicData's groups are keyed rather than positional, so a removal is a dictionary operation and costs the same wherever the element sits. If you need the elements of a group in a stable order, that search is what you are paying for. **A lookup built with `ObserveToLookup` is the same shape as a grouping here and behaves the same way.**
+**A filter** is where changes go best here. An element which enters or leaves takes 2.6 to 4.4 times as long in NMF Expressions, the next fastest. In DynamicData and ObservableComputations it takes longer the more elements there are, 50 and 68 μs at a hundred thousand, where this library takes 0.2. A change which leaves a filter as it is takes less in ObservableComputations at a thousand elements, 28 ns instead of 34, and less here from ten thousand on.
 
-**What decides both is the size of the view the operator sees, not the size of your collection.** Filter ten thousand elements down to a thousand and then sort, and you are on the small-view side of every sorting comparison above.
+**An ordering** moves an element fastest here at a thousand and at ten thousand elements, and as fast in NMF Expressions at a hundred thousand. In DynamicData and ObservableComputations that takes about 200 μs there, where the two others take 1. **A change which leaves the order as it is costs more here than in ObservableComputations,** 2.0 times as much at a thousand elements and 3.3 times at a hundred thousand. Beside NMF Expressions it costs 1.2 times as much at a thousand, about the same at ten thousand, and 2.2 times as much at a hundred thousand.
 
-**Against DynamicData, allocation does not cross.** At every size measured, this library allocates less for the same work: nothing at all for a change which leaves a filtered view as it was and 0.11x DynamicData's for one which moves an element into or out of it, 0.09x for grouping, and 0.39x to 0.42x for sorting. ObservableComputations allocates less than this library for sorting, and for grouping at a thousand, ten thousand and 65,536 elements but not at four thousand. To build a view, this library allocates the least of the four, whichever the view.
-
-**As views grow.** Per property change above the floor, a filtered view here costs 29.2 ns at a thousand elements, 27.7 ns at ten thousand and 29.7 ns at a hundred thousand, against DynamicData's 183.1, 199.8 and 249.9 ns, which is 6.3x, 7.2x and 8.4x this library's time. The allocation figure is unchanged across all three sizes.
-
-**Composition.** Ordering or grouping a filtered view costs each of this library and DynamicData about what ordering or grouping a view of the filtered size costs alone, or less. With ten thousand elements filtered to a thousand, and changes which leave the filter's result as it was, grouping on top of the filter costs this library 310.6 ns a change and DynamicData 502.3 ns, and ordering on top of it 524.8 ns and 859.5 ns; with the filter admitting five thousand, grouping costs 346.3 ns and 502.5 ns, and ordering 666.9 ns and 4,512.1 ns. So a chain does not change which one to prefer; only the size of the view arriving at each stage does.
-
-Two more things worth knowing before you weigh any of the above.
-
-**A live view is not free in any library.** Building a filtered view over ten thousand elements allocates 5.1 MB here, 10.6 MB in ObservableComputations, 19.6 MB in NMF Expressions and 22.9 MB in DynamicData, and over a hundred thousand 49.4 MB, 104.4 MB, 195.0 MB and 222.7 MB. What building a view allocates grows in proportion to the size of the collection in all four, and the time it takes grows faster: from a thousand elements to ten thousand, 21.2x here, 40.0x in ObservableComputations, 43.3x in DynamicData and 62.4x in NMF Expressions. What a view holds once built was not compared. Build one and keep it; none of them rewards building views casually.
-
-**`ToObservableChangeSet()` over an existing `ObservableCollection<T>` costs DynamicData 164x what its own `SourceCache` does** for the same property changes. That is the path you land on if you adopt it without changing where your data lives, and it is worth knowing about before you do.
+**A grouping is this library's weak side.** At a thousand elements, moving one to another group takes 2.3 times as long as in ObservableComputations and 2.0 times as long as in NMF Expressions. At ten thousand it takes 1.5 times as long as in ObservableComputations, and at a hundred thousand 1.5 times as long as in DynamicData, which is fastest there.
 
 These comparisons were written by someone who uses none of the other three, which is a real limitation on them. The harness and the tests are in this repository, the workloads are ordinary ones, and corrections are welcome.
 
 ### Ahead-of-Time Compilation
-Observable expressions and queries work where the runtime cannot generate code, as under Native AOT and on iOS. Both ways an expression gets observed work there, the shortcut and the graph, and they give the same values through the same events as they do with a JIT, with three limits. Most expressions holding a value of a by-ref-like type, such as `ReadOnlySpan<T>`, can't be observed there, as told above. Under Native AOT, unless your app keeps a structure's fields for reflection, and those of any structure in it, the library can take it for another of its type which holds something else. And a structure which isn't equal to itself, as one which holds a `NaN` and compares it with `==`, can be disposed of twice, or while it is still shown. This was checked under Native AOT on macOS on Apple Silicon and on Linux on x64, and in the iOS 26.5 simulator, where a .NET for iOS app is compiled ahead of time by Mono in Debug as well as in Release. Before 7.1.0, nearly every observation threw `PlatformNotSupportedException` in all of them. An app which turns on Mono's interpreter, as .NET MAUI does for Debug builds, can generate code by interpreting it, and it worked before 7.1.0 too.
+Observable expressions and queries work where the runtime cannot generate code, as under Native AOT and on iOS. This was checked under Native AOT on Windows on x64 and on macOS on Apple Silicon; in the iOS 26.5 simulator with .NET 10, where Mono compiles an app ahead of time; in the iOS 27.2 simulator with .NET 11; and in Mac Catalyst apps with both, all of them Release builds.
 
-The package is marked as compatible with ahead-of-time compilation, and trimming and AOT analysis report nothing for it, those limits included. Where it rebuilds a part of an expression you hand it, whatever that part needs from trimming or code generation, your own expression needed first.
+The package is marked as compatible with ahead-of-time compilation, and trimming and AOT analysis report nothing for it. An observation costs more there, because expressions are interpreted rather than compiled.
 
-Without code generation, an observation costs more, because the observer evaluates the expressions it would otherwise compile, reaching each property by reflection and each method without a generated method, and interprets any it cannot evaluate that way. `DirectSubscriptionAnalyzer` tells you whether an expression gets the shortcut or the graph. With a JIT, an observation takes none of these paths.
+Two things differ:
+* **An expression which uses a span faults.** `names.Contains(person.Name)` and `SequenceEqual` over arrays work, though C# 14 uses the methods for spans there. Others, such as `BitConverter.ToInt32(bytes)`, don't: C# calls the one for spans unless you say which you mean. If the elements are of a structure of your own, override `Equals(object)` as well as implementing `IEquatable<T>`, since the elements are compared by that there. Without it, `Contains` answers `false` for an element which is there, and nothing reports it.
+* **`ExpressionEqualityComparer` takes two constants for different if their type is a structure which holds references or has gaps between its fields,** such as a tuple with a text in it.
 
 ---
 
@@ -785,19 +767,19 @@ What a render does allocate is the expression tree the C# compiler builds for ev
 This library publishes under Native AOT without warnings of its own and works there, reading members through reflection rather than generating code; its tests also run with dynamic code disabled on .NET 8 and later.
 
 ### Measured Against Phork.Blazor.Reactivity
-These are from the benchmarks in this repository, against Phork.Blazor.Reactivity 1.1.3, on one machine. Each renders a table of 1,000 cells, 100 rows of 10, whose every cell observes three values: its bound value, that value's text, and its column's display type. Alongside the two libraries, the same table is rendered by cells deriving from `ComponentBase` which read the same values without observing anything, which is what Blazor itself costs, and by cells which also build the three expression trees the reactive cells pass, which is what the C# compiler costs whatever library receives them.
+These are from the benchmarks in this repository, against Phork.Blazor.Reactivity 1.1.3, on one machine. KB are thousands of bytes. Each renders a table of 1,000 cells, 100 rows of 10, whose every cell observes three values: its bound value, that value's text, and its column's display type. Alongside the two libraries, the same table is rendered by cells deriving from `ComponentBase` which read the same values without observing anything, which is what Blazor itself costs, and by cells which also build the three expression trees the reactive cells pass, which is what the C# compiler costs whatever library receives them.
 
 | | This library | Phork.Blazor.Reactivity | `ComponentBase`, observing nothing | `ComponentBase`, building the trees |
 |---|---|---|---|---|
-| Re-rendering every cell, each observing what it observed last time | **602.4 μs**, **961.1 KB** | 179,647.6 μs, 21,775.3 KB | 173.1 μs, 0.1 KB | 505.9 μs, 961.1 KB |
-| Every row entering the table and leaving it again | **1,363.8 μs**, **2,661.8 KB** | 466,764.7 μs, 47,015.1 KB | 694.9 μs, 818.0 KB | 1,019.1 μs, 1,779.0 KB |
-| Every cell's value changing in one turn of the dispatcher, each change announcing two properties a cell observes | **990.0 μs**, **992.7 KB**, in 1 batch | 271,290.1 μs, 43,503.4 KB, in 2,000 batches | 203.0 μs, 31.4 KB, re-rendering the table once, in 1 batch | |
+| Re-rendering every cell, each observing what it observed last time | **535.8 μs**, **984.1 KB** | 172,117.8 μs, 22,297.9 KB | 160.3 μs, 0.1 KB | 442.6 μs, 984.1 KB |
+| Every row entering the table and leaving it again | **1,267.6 μs**, **2,725.6 KB** | 471,742.4 μs, 48,143.5 KB | 657.9 μs, 837.6 KB | 945.4 μs, 1,821.6 KB |
+| Every cell's value changing in one turn of the dispatcher, each change announcing two properties a cell observes | **890.6 μs**, **1,016.6 KB**, in 1 batch | 268,066.6 μs, 44,930.3 KB, in 2,000 batches | 184.0 μs, 32.1 KB, re-rendering the table once, in 1 batch | |
 
-**Most of what re-rendering costs is building the expression trees.** This library re-renders the table in 1.19x the time it takes to render it and merely build the trees the cells pass, and allocates nothing beyond them; Phork takes 298x this library's time and 22.7x its allocation, because it compiles a lambda for every call to `Observed` on every render.
+**Most of what re-rendering costs is building the expression trees.** This library re-renders the table in 1.21x the time it takes to render it and merely build the trees the cells pass, and allocates nothing beyond them; Phork takes 321x this library's time and 22.7x its allocation, because it compiles a lambda for every call to `Observed` on every render.
 
-**Rows entering and leaving cost this library 883 KB per thousand cells above the trees**, which is what it remembers about three observations per cell and the subscriptions behind them, created and then released. Phork compiles delegates for every member of every chain in every new component, and takes 342x this library's time and 17.7x its allocation.
+**Rows entering and leaving cost this library 904 KB per thousand cells above the trees**, which is what it remembers about three observations per cell and the subscriptions behind them, created and then released. Phork compiles delegates for every member of every chain in every new component, and takes 372x this library's time and 17.7x its allocation.
 
-**When every value changes at once, this library renders each cell once, and all of them in one batch.** Phork renders a cell for each change announced, and outside an event handler each of those renders is a batch of its own: 2,000 batches for 1,000 cells, taking about 276x this library's time. In a hybrid application or on Blazor Server a batch is a message to the web view or the browser, which this measurement, made with a renderer that sends nothing, does not price.
+**When every value changes at once, this library renders each cell once, and all of them in one batch.** Phork renders a cell for each change announced, and outside an event handler each of those renders is a batch of its own: 2,000 batches for 1,000 cells, taking about 301x this library's time. In a hybrid application or on Blazor Server a batch is a message to the web view or the browser, which this measurement, made with a renderer that sends nothing, does not price.
 
 ### Coming From Phork.Blazor.Reactivity
 Replace the `Phork.Blazor` namespace with `Epiforge.Extensions.Blazor`.
