@@ -71,6 +71,7 @@ collectionObserver.UnhandledException += (sender, e) =>
 | `IObservableDictionaryQuery<string?, T>`, and any other type of key which allows `null` | A key can't be `null`. In a generic method or class of yours, add `where TKey : notnull` |
 | `IObservableScalarQuery<string>` for what `ObserveFirstOrDefault` and the others ending in `OrDefault` yield | `IObservableScalarQuery<string?>`. The compiler warns otherwise |
 | `observer.ObserveList(list)` with an `IList`, as a method of the observer | It's an extension method now. Without `using Epiforge.Extensions.Expressions.Observable.Query;` the compiler says that type arguments can't be inferred |
+| The name `constuctorParameterTypes`, written out as you call `AddConstructedTypeDisposal` or `RemoveConstructedTypeDisposal` | `constructorParameterTypes` |
 
 If you implement `IExpressionObserver` or `ICollectionObserver` yourself, both are much smaller now, and have new members.
 

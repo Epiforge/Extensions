@@ -69,14 +69,14 @@ public class ExpressionObserverOptions
     /// Has objects which a constructor made disposed of, which matters only if <see cref="DisposeConstructedObjects"/> is <c>false</c>
     /// </summary>
     /// <param name="type">The type</param>
-    /// <param name="constuctorParameterTypes">The types of the parameters of its constructor</param>
+    /// <param name="constructorParameterTypes">The types of the parameters of its constructor</param>
     /// <returns><c>true</c> if this is new, or <c>false</c> if it was there already or nothing it yields could ever be disposed of</returns>
-    public bool AddConstructedTypeDisposal(Type type, params Type[] constuctorParameterTypes)
+    public bool AddConstructedTypeDisposal(Type type, params Type[] constructorParameterTypes)
     {
-        ThrowIfNull(type, constuctorParameterTypes);
-        if (!MayBeDisposedOf(type) || IndexOf(type, constuctorParameterTypes) >= 0)
+        ThrowIfNull(type, constructorParameterTypes);
+        if (!MayBeDisposedOf(type) || IndexOf(type, constructorParameterTypes) >= 0)
             return false;
-        constructors.Add((type, [.. constuctorParameterTypes]));
+        constructors.Add((type, [.. constructorParameterTypes]));
         return true;
     }
 
@@ -160,12 +160,12 @@ public class ExpressionObserverOptions
     /// Whether objects which a constructor made are disposed of
     /// </summary>
     /// <param name="type">The type</param>
-    /// <param name="constuctorParameterTypes">The types of the parameters of its constructor</param>
+    /// <param name="constructorParameterTypes">The types of the parameters of its constructor</param>
     /// <returns><c>true</c> if it is to be disposed of</returns>
-    public bool IsConstructedTypeDisposed(Type type, params Type[] constuctorParameterTypes)
+    public bool IsConstructedTypeDisposed(Type type, params Type[] constructorParameterTypes)
     {
-        ThrowIfNull(type, constuctorParameterTypes);
-        return DisposeConstructedObjects || IndexOf(type, constuctorParameterTypes) >= 0;
+        ThrowIfNull(type, constructorParameterTypes);
+        return DisposeConstructedObjects || IndexOf(type, constructorParameterTypes) >= 0;
     }
 
     /// <summary>
@@ -214,12 +214,12 @@ public class ExpressionObserverOptions
     /// Takes back that objects which a constructor made are disposed of
     /// </summary>
     /// <param name="type">The type</param>
-    /// <param name="constuctorParameterTypes">The types of the parameters of its constructor</param>
+    /// <param name="constructorParameterTypes">The types of the parameters of its constructor</param>
     /// <returns><c>true</c> if it was there, or <c>false</c> if not</returns>
-    public bool RemoveConstructedTypeDisposal(Type type, params Type[] constuctorParameterTypes)
+    public bool RemoveConstructedTypeDisposal(Type type, params Type[] constructorParameterTypes)
     {
-        ThrowIfNull(type, constuctorParameterTypes);
-        if (IndexOf(type, constuctorParameterTypes) is not (>= 0 and var index))
+        ThrowIfNull(type, constructorParameterTypes);
+        if (IndexOf(type, constructorParameterTypes) is not (>= 0 and var index))
             return false;
         constructors.RemoveAt(index);
         return true;
