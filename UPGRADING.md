@@ -9,23 +9,24 @@ Stay on 8.0.0, or change your app before you upgrade, if:
 - you use `ObserveConcurrently`, which has nothing in its place.
 
 Some things cost more than in 8.0.0. Measured on one PC with .NET 10, over 10 and over 1,000 elements:
-- a change which moves an element to another group takes 1.9 to 2.0 times as long, 378 to 541 ns instead of 185 to 284.
-- a change of a property which no lambda reads takes 1.6 to 1.7 times as long, 23 to 30 ns instead of 14 to 18.
-- a change of a property which a lambda reads, but which leaves the result as it was, takes 1.1 to 1.3 times as long under a filter, a projection or a grouping, and 1.4 times under an ordering of a filter. Under an ordering alone, it takes 0.72 to 0.97 times as long.
-- a change which alters the result of a single observed expression takes 1.3 times as long, 88 ns instead of 67.
-- observing a lambda which you keep in a field, for another argument than it is observed for already, takes 2.6 times as long, 292 ns instead of 111, and allocates 3.1 times as much, 1,008 bytes instead of 328.
-- building a query when an equal one is there already allocates 1.5 to 1.8 times as much, such as 2.8 KB for a projection and 3.4 KB for a filter. It takes 0.61 to 0.81 times as long for a filter, a projection or a grouping, 0.88 to 1.00 for an ordering, and 1.0 to 1.1 for an ordering of a filter.
-- adding an element to an ordering and removing it again allocates 1.6 times as much, 1.3 KB instead of 0.8, though it takes less time. A change of a projection allocates 248 bytes instead of 216, and one of an ordering of a filter 536 instead of 445.
-- a list with no queries over it holds more memory, 57 KB instead of 9 KB for 1,000 elements. So does an `ObserveSelectMany`, 1.2 times as much where each of 1,000 elements has a list of ten.
+- a change which moves an element to another group takes 2.0 to 2.2 times as long, 419 to 604 ns instead of 210 to 277.
+- a change of a property which no lambda reads takes 2.5 to 2.9 times as long, 38 to 47 ns instead of 14 to 19.
+- a change of a property which a lambda reads, but which leaves the result as it was, takes 1.8 to 2.3 times as long under a filter, a projection or a grouping, and 1.8 to 1.9 times under an ordering of a filter. Under an ordering alone, it takes 0.82 to 1.14 times as long.
+- a change which alters the result of a single observed expression takes 1.5 times as long, 100 ns instead of 68.
+- observing a lambda which you keep in a field, for another argument than it is observed for already, takes 3.2 times as long, 362 ns instead of 115, and allocates 2.9 times as much, 936 bytes instead of 328.
+- adding an element to a grouping and removing it again takes 1.6 to 1.8 times as long, 631 to 675 ns instead of 365 to 385. Under a filter, an ordering or a projection of 10 elements it takes 1.1 to 1.2 times as long, but less time than in 8.0.0 over 1,000.
+- adding an element to an ordering and removing it again allocates 1.7 times as much, 1.4 KB instead of 0.8, and under an ordering of a filter 1,504 bytes instead of 1,456. A change of a projection allocates 256 bytes instead of 216, and one of an ordering of a filter 568 instead of 445.
+- a list with no queries over it holds more memory, 65 KB instead of 9 KB for 1,000 elements. So does an `ObserveSelectMany`, 1.5 times as much where each of 1,000 elements has a list of ten.
 
 We believe that part of the time pays for letting any thread dispose of a query while another makes a change, but that wasn't measured on its own.
 
-Other queries hold less memory. Over 1,000 elements it is 0.33 to 0.44 times as much for a filter, an ordering, a projection, a grouping or a sum, 0.66 for a dictionary, and 0.71 for an `ObserveDistinct` whose elements all differ.
+Other queries hold less memory. Over 1,000 elements it is 0.48 to 0.61 times as much for a filter, an ordering, a projection, a grouping or a sum, 0.80 for a dictionary, and 0.86 for an `ObserveDistinct` whose elements all differ.
 
 Other changes are faster:
-- a change which alters a filter, an ordering, a projection or an ordering of a filter takes 0.34 to 0.55 times as long, such as 68 ns instead of 142 for a filter over 1,000 elements.
-- adding an element and removing it again takes 0.32 to 0.52 times as long under those, and 0.81 to 0.85 times under a grouping.
-- observing a lambda written inline, where an equal one is observed already, takes 0.07 times as long, 1.6 μs instead of 22.6.
+- a change which alters a filter, an ordering, a projection or an ordering of a filter takes 0.38 to 0.78 times as long, such as 92 ns instead of 142 for a filter over 1,000 elements.
+- adding an element and removing it again takes 0.54 to 0.88 times as long under those over 1,000 elements.
+- building a query when an equal one is there already takes 0.31 to 0.54 times as long, and allocates 0.57 to 0.86 times as much, such as 1.2 KB instead of 2.0 for a filter.
+- observing a lambda written inline, where an equal one is observed already, takes 0.03 times as long, 0.9 μs instead of 30.1.
 
 What building a query takes beside 8.0.0 when no equal one is there wasn't measured for this version.
 

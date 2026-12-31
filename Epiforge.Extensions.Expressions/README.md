@@ -5,7 +5,7 @@
   * `SubstituteMethods` - Recursively scans an expression tree to replace invocations of specific methods with replacement methods
 
 # Observable Expressions
-Upgrading from 8.0.0? [UPGRADING.md](https://github.com/Epiforge/Extensions/blob/main/UPGRADING.md) tells you what to look out for, beside the release notes. Above all: a query may no longer be built or read while another thread changes what it is made from. Some things also take longer than in 8.0.0: a change which moves an element to another group about twice as long, and a change of a property which no lambda reads 1.6 to 1.7 times as long. A change which alters a filter, an ordering or a projection takes 0.46 to 0.55 times as long.
+Upgrading from 8.0.0? [UPGRADING.md](https://github.com/Epiforge/Extensions/blob/main/UPGRADING.md) tells you what to look out for, beside the release notes. Above all: a query may no longer be built or read while another thread changes what it is made from. Some things also take longer than in 8.0.0: a change which moves an element to another group about twice as long, adding an element to a grouping and removing it again 1.6 to 1.8 times as long, a change of a property which no lambda reads 2.5 to 2.9 times as long, and one which leaves the result of a filter, a projection or a grouping as it was 1.8 to 2.3 times as long. A change which alters a filter, an ordering or a projection takes 0.52 to 0.78 times as long.
 
 An `ExpressionObserver` accepts a `LambdaExpression` and arguments to pass to it, dissects the lambda's body, and hooks into change notification events for properties (`INotifyPropertyChanged`), collections (`INotifyCollectionChanged`), and dictionaries (`Epiforge.Extensions.Collections.INotifyDictionaryChanged`).
 
@@ -241,7 +241,7 @@ What is not free is construction. Building the machine means reading every eleme
 
 If you need the same query in two places, build it once and use it in both where you can. If you build it twice over the same query, equal filters, orderings, casts, projections, flattenings, groupings, lookups and all which are given no lambda, such as `ObserveConcat`, `ObserveTake` or `ObserveCount`, still do their work only once, and each place disposes of its own. Two queries over a list which doesn't announce its changes are over the same query only while it holds the same, and that is nothing at all or values such as numbers, times, strings and `Guid`s. An object of yours may have changed without a word, so there each reads the list and its elements anew. A query you make inside a handler shows what has been announced so far, so it does its work anew if an equal one hasn't heard of the change yet. That goes only for lambdas which read no captured local, field that can be assigned, static property or array, since those can change without anybody being told. Two of these aren't noticed, so a query built anew may show old values while an equal one is still there: an entry of an array of several dimensions, as in `x => x.Grid[0, 0]`, and what is read by a lambda which is kept in a `readonly` field and given to a method. A handler on a grouping may go on being called after you disposed of yours, until the last place which has an equal one does. Projections which make something with `new`, or get it from a query or from what is marked with `[DisposeWhenDiscarded]`, do their work each time, so that each place has objects of its own. An `ObserveSelectMany` is shared if its lambda is one call or property which is given only the element, what that has, and constants, as in `x => x.Rows` or `x => RowsOf(x)`. Then both places may be given the same rows, also where `RowsOf` makes them, and what it made is disposed of once neither needs it. A place which needs rows of its own makes them in its own lambda. Other queries which are given a lambda, such as sums, do their work each time too. So do those which are given none where a new one could get another answer: `ObserveSum` and `ObserveAverage` of anything but whole numbers, `ObserveMin` and `ObserveMax` of strings or of what can be equal without being the same, as a `decimal` or a `DateTimeOffset` can, whichever yields one value and still holds an old one beside an equal one which took its place, `ObserveDistinct` and the value for a key where the elements or keys are of a type of yours, and whichever of these is given a comparer of yours. An ordering by a comparer of yours is shared, so the comparer has to go on giving the same answers. Building a filter anew doesn't refresh it while an equal one is still there: if `Limit` in `x => x.Rank > app.Limit` is a property which doesn't announce its changes, the new filter shows what the old one does. So it does if the lambda reads a `readonly HashSet<T>` in which something changed, or threw for an element. Have the property announce its changes, use a set that announces them, or dispose of the old filter before you build the new one. All queries over one list share how they listen to its elements, though: however many there are, each element has one handler for all of them.
 
-The same goes for the lambdas you hand it. C# makes a new expression tree every time a line with a lambda written inline runs, and that takes time and memory before the library has even read it. An `ExpressionObserver` also remembers what it read of a lambda with arguments, but only by its instance. So when you build queries over many collections, a query per row or per entity, keep each selector and predicate in a `static readonly` field and pass the same one every time. Building a filter over each of a thousand lists of ten and disposing of it took 2.6 ms and 5.6 MB with a lambda kept, and 3.2 ms and 6.3 MB with one written inline, on one PC with .NET 10.
+The same goes for the lambdas you hand it. C# makes a new expression tree every time a line with a lambda written inline runs, and that takes time and memory before the library has even read it. An `ExpressionObserver` also remembers what it read of a lambda with arguments, but only by its instance. So when you build queries over many collections, a query per row or per entity, keep each selector and predicate in a `static readonly` field and pass the same one every time. Building a filter over each of a thousand lists of ten and disposing of it took 2.8 ms and 4.2 MB with a lambda kept, and 3.1 ms and 4.9 MB with one written inline, on one PC with .NET 10.
 
 Which is also how to decide whether you want one. If you compute a result once and move on, plain LINQ is cheaper and simpler, and you should use it. If a result has to stay correct across a long run of small changes, such as a list someone is looking at, a running total, or a filter someone is typing into, that is what these are for.
 
@@ -343,7 +343,7 @@ using var total = pairs.ObserveSum(pair => pair.Value);
 If several elements get the same key in `ObserveToDictionary`, the one which stands first in the list has it. The others are a fault in `OperationFault`, until they get other keys or that one leaves.
 
 ## Enumerate Rather Than Index
-Reach for `foreach` rather than the indexer. An enumeration goes from one element to the next, while most queries have to search for the element at a place, which takes longer the larger the collection is. Walking a filter which shows ten thousand elements took 246 microseconds by index and 72 with `foreach`, on one PC with .NET 10. What `foreach` costs instead is memory: it walks a copy, here of 160 KB, where the indexer allocates nothing.
+Reach for `foreach` rather than the indexer. An enumeration goes from one element to the next, while most queries have to search for the element at a place, which takes longer the larger the collection is. Walking a filter which shows ten thousand elements took 265 microseconds by index and 77 with `foreach`, on one PC with .NET 10. What `foreach` costs instead is memory: it walks a copy, here of 160 KB, where the indexer allocates nothing.
 
 ## Showing a Query on Another Thread
 Where one thread changes a list and another shows it, give the other a copy of its own:
@@ -424,9 +424,9 @@ When a view observes a single value rather than a collection, three of them obse
 **Use this library if** you want a live view of a collection you already have with the least new vocabulary; or if the code your views run may throw and your application has to keep going.
 
 **Where each is fastest and lightest,** in the measurements [below](#measured-against-other-libraries):
-* **This library** builds every view fastest and with the least memory, and is fastest when an element enters or leaves a filter. It is also fastest at moving an element in an ordering of a thousand or ten thousand, and when a change leaves a filter or a grouping of ten thousand or more as it is.
+* **This library** builds every view fastest and with the least memory, and is fastest when an element enters or leaves a filter. It is also fastest at moving an element in an ordering, and when a change leaves a filter of ten thousand or more, or a grouping of a hundred thousand, as it is.
 * **DynamicData** is fastest at moving an element between groups when there are a hundred thousand elements.
-* **NMF Expressions** moves an element in an ordering of a hundred thousand as fast as this library does, and is second at it in smaller ones.
+* **NMF Expressions** is second at moving an element in an ordering.
 * **ObservableComputations** is fastest when a change leaves an ordering as it is, or a filter or a grouping of a thousand elements, and at moving an element between groups up to ten thousand elements. It allocates the least for a move between groups.
 
 ## Measured Against Other Libraries
@@ -436,49 +436,49 @@ Each time is the geometric mean of the medians of three runs. The fastest is in 
 
 | Filtered | Elements | This library | DynamicData | NMF Expressions | ObservableComputations |
 |---|---|---|---|---|---|
-| A change which leaves the view as it is | 1,000 | 34.0 ns, 48 B | 170 ns, 434 B | 48.7 ns, 176 B | **28.3 ns**, 48 B |
-|  | 10,000 | **36.0 ns**, 48 B | 224 ns, 437 B | 97.4 ns, 176 B | 53.3 ns, 48 B |
-|  | 100,000 | **53.3 ns**, 48 B | 285 ns, 437 B | 154 ns, 176 B | 88.7 ns, 48 B |
-| An element enters or leaves | 1,000 | **73.4 ns**, 120 B | 384 ns, 720 B | 235 ns, 872 B | 247 ns, 132 B |
-|  | 10,000 | **83.0 ns**, 120 B | 1.43 μs, 720 B | 368 ns, 872 B | 2.57 μs, 132 B |
-|  | 100,000 | **195 ns**, 120 B | 50.1 μs, 720 B | 501 ns, 872 B | 67.6 μs, 132 B |
-| Building the view | 1,000 | **73.8 μs**, 237 KB | 530 μs, 2.17 MB | 775 μs, 3.01 MB | 330 μs, 1.07 MB |
-|  | 10,000 | **1.30 ms**, 3.01 MB | 7.80 ms, 21.7 MB | 40.4 ms, 29.9 MB | 14.2 ms, 10.7 MB |
-|  | 100,000 | **31.8 ms**, 28.2 MB | 354 ms, 214 MB | 590 ms, 298 MB | 188 ms, 106 MB |
+| A change which leaves the view as it is | 1,000 | 49.0 ns, 48 B | 171 ns, 434 B | 48.4 ns, 176 B | **28.7 ns**, 48 B |
+|  | 10,000 | **51.0 ns**, 48 B | 227 ns, 437 B | 96.6 ns, 176 B | 54.3 ns, 48 B |
+|  | 100,000 | **79.8 ns**, 48 B | 336 ns, 437 B | 162 ns, 176 B | 112 ns, 48 B |
+| An element enters or leaves | 1,000 | **95.1 ns**, 120 B | 390 ns, 720 B | 288 ns, 872 B | 253 ns, 132 B |
+|  | 10,000 | **99.7 ns**, 120 B | 1.46 μs, 720 B | 348 ns, 872 B | 2.57 μs, 132 B |
+|  | 100,000 | **177 ns**, 120 B | 38.5 μs, 720 B | 593 ns, 872 B | 59.0 μs, 132 B |
+| Building the view | 1,000 | **144 μs**, 315 KB | 481 μs, 2.17 MB | 829 μs, 3.01 MB | 352 μs, 1.07 MB |
+|  | 10,000 | **3.59 ms**, 3.28 MB | 7.80 ms, 21.7 MB | 41.5 ms, 29.9 MB | 14.3 ms, 10.7 MB |
+|  | 100,000 | **55.6 ms**, 32.0 MB | 358 ms, 214 MB | 593 ms, 298 MB | 186 ms, 106 MB |
 
 | Sorted | Elements | This library | DynamicData | NMF Expressions | ObservableComputations |
 |---|---|---|---|---|---|
-| A change which leaves the view as it is | 1,000 | 58.4 ns, 48 B | 999 ns, 402 B | 47.5 ns, 176 B | **29.9 ns**, 48 B |
-|  | 10,000 | 89.7 ns, 48 B | 9.57 μs, 393 B | 92.6 ns, 176 B | **59.1 ns**, 48 B |
-|  | 100,000 | 319 ns, 48 B | 199 μs, 379 B | 146 ns, 176 B | **95.2 ns**, 48 B |
-| An element goes elsewhere | 1,000 | **355 ns**, 120 B | 1.10 μs, 447 B | 432 ns, 732 B | 656 ns, 120 B |
-|  | 10,000 | **458 ns**, 120 B | 10.6 μs, 448 B | 585 ns, 692 B | 10.1 μs, 120 B |
-|  | 100,000 | **1.02 μs**, 120 B | 212 μs, 448 B | **1.01 μs**, 675 B | 190 μs, 120 B |
-| Building the view | 1,000 | **95.4 μs**, 285 KB | 552 μs, 2.19 MB | 612 μs, 2.18 MB | 689 μs, 1.12 MB |
-|  | 10,000 | **2.28 ms**, 3.44 MB | 20.3 ms, 21.7 MB | 30.8 ms, 21.7 MB | 43.3 ms, 11.3 MB |
-|  | 100,000 | **60.8 ms**, 32.7 MB | 361 ms, 214 MB | 549 ms, 216 MB | 8.63 s, 111 MB |
+| A change which leaves the view as it is | 1,000 | 72.5 ns, 48 B | 1.01 μs, 402 B | 47.4 ns, 176 B | **31.4 ns**, 48 B |
+|  | 10,000 | 86.7 ns, 48 B | 9.62 μs, 393 B | 108 ns, 176 B | **58.9 ns**, 48 B |
+|  | 100,000 | 166 ns, 48 B | 197 μs, 379 B | 144 ns, 176 B | **117 ns**, 48 B |
+| An element goes elsewhere | 1,000 | **400 ns**, 120 B | 1.12 μs, 447 B | 427 ns, 732 B | 668 ns, 120 B |
+|  | 10,000 | **504 ns**, 120 B | 10.6 μs, 448 B | 733 ns, 692 B | 9.97 μs, 120 B |
+|  | 100,000 | **803 ns**, 120 B | 219 μs, 448 B | 998 ns, 674 B | 142 μs, 120 B |
+| Building the view | 1,000 | **167 μs**, 363 KB | 578 μs, 2.19 MB | 592 μs, 2.18 MB | 682 μs, 1.12 MB |
+|  | 10,000 | **3.56 ms**, 3.71 MB | 18.5 ms, 21.7 MB | 32.6 ms, 21.7 MB | 45.4 ms, 11.3 MB |
+|  | 100,000 | **89.8 ms**, 36.5 MB | 368 ms, 214 MB | 548 ms, 216 MB | 7.82 s, 111 MB |
 
 | Grouped | Elements | This library | DynamicData | NMF Expressions | ObservableComputations |
 |---|---|---|---|---|---|
-| A change which leaves the view as it is | 1,000 | 34.4 ns, 48 B | 522 ns, 2.06 KB | 46.8 ns, 176 B | **28.7 ns**, 48 B |
-|  | 10,000 | **36.8 ns**, 48 B | 606 ns, 2.06 KB | 94.8 ns, 176 B | 53.4 ns, 48 B |
-|  | 100,000 | **64.4 ns**, 48 B | 730 ns, 2.06 KB | 154 ns, 176 B | 93.2 ns, 48 B |
-| An element goes to another group | 1,000 | 509 ns, 257 B | 766 ns, 2.67 KB | 253 ns, 768 B | **219 ns**, 202 B |
-|  | 10,000 | 645 ns, 248 B | 870 ns, 2.67 KB | 660 ns, 768 B | **444 ns**, 201 B |
-|  | 100,000 | 1.66 μs, 248 B | **1.08 μs**, 2.67 KB | 11.1 μs, 768 B | 2.28 μs, 200 B |
-| Building the view | 1,000 | **75.8 μs**, 284 KB | 593 μs, 2.46 MB | 1.00 ms, 2.77 MB | 399 μs, 1.16 MB |
-|  | 10,000 | **1.17 ms**, 3.32 MB | 21.6 ms, 23.9 MB | 29.0 ms, 27.5 MB | 11.7 ms, 11.5 MB |
-|  | 100,000 | **34.7 ms**, 30.9 MB | 369 ms, 234 MB | 439 ms, 273 MB | 155 ms, 114 MB |
+| A change which leaves the view as it is | 1,000 | 53.2 ns, 48 B | 532 ns, 2.06 KB | 47.5 ns, 176 B | **28.4 ns**, 48 B |
+|  | 10,000 | **50.9 ns**, 48 B | 598 ns, 2.06 KB | 93.1 ns, 176 B | **52.8 ns**, 48 B |
+|  | 100,000 | **86.6 ns**, 48 B | 910 ns, 2.06 KB | 181 ns, 176 B | 101 ns, 48 B |
+| An element goes to another group | 1,000 | 578 ns, 257 B | 778 ns, 2.67 KB | 261 ns, 768 B | **219 ns**, 202 B |
+|  | 10,000 | 728 ns, 248 B | 854 ns, 2.67 KB | 661 ns, 768 B | **460 ns**, 201 B |
+|  | 100,000 | 1.85 μs, 248 B | **1.36 μs**, 2.67 KB | 9.87 μs, 768 B | 2.44 μs, 200 B |
+| Building the view | 1,000 | **146 μs**, 363 KB | 708 μs, 2.46 MB | 979 μs, 2.77 MB | 411 μs, 1.16 MB |
+|  | 10,000 | **3.74 ms**, 3.59 MB | 22.1 ms, 23.9 MB | 29.3 ms, 27.5 MB | 12.0 ms, 11.5 MB |
+|  | 100,000 | **61.7 ms**, 34.7 MB | 371 ms, 234 MB | 471 ms, 273 MB | 159 ms, 114 MB |
 
-ObservableComputations' ordering of a hundred thousand elements takes so long to build that only one build was timed in each of the three runs, which took 8.58 to 8.66 seconds. All other figures come from many repetitions.
+ObservableComputations' ordering of a hundred thousand elements takes so long to build that only one build was timed in each of the three runs, which took 7.38 to 8.09 seconds. All other figures come from many repetitions.
 
-**Building a view** is where this library is furthest ahead: it takes 4.5 to 10 times as long in the next fastest, and allocates 3.3 to 4.5 times as much in the next lightest. It still isn't free: a view of a hundred thousand elements took 32 to 61 ms and allocated 28 to 33 MB. Build one and keep it.
+**Building a view** is faster here than in the others, and takes less memory: it takes 2.2 to 5.2 times as long in the next fastest, and allocates 3.0 to 3.4 times as much in the next lightest. It still isn't free: a view of a hundred thousand elements took 56 to 90 ms and allocated 32 to 37 MB. Build one and keep it.
 
-**A filter** is where changes go best here. An element which enters or leaves takes 2.6 to 4.4 times as long in NMF Expressions, the next fastest. In DynamicData and ObservableComputations it takes longer the more elements there are, 50 and 68 μs at a hundred thousand, where this library takes 0.2. A change which leaves a filter as it is takes less in ObservableComputations at a thousand elements, 28 ns instead of 34, and less here from ten thousand on.
+**A filter** is where changes go best here. An element which enters or leaves takes 2.7 to 3.5 times as long in the next fastest, which is ObservableComputations at a thousand elements and NMF Expressions from ten thousand on. In DynamicData and ObservableComputations it takes longer the more elements there are, 39 and 59 μs at a hundred thousand, where this library takes 0.2. A change which leaves a filter as it is takes less in ObservableComputations at a thousand elements, 29 ns instead of 49, and less here from ten thousand on.
 
-**An ordering** moves an element fastest here at a thousand and at ten thousand elements, and as fast in NMF Expressions at a hundred thousand. In DynamicData and ObservableComputations that takes about 200 μs there, where the two others take 1. **A change which leaves the order as it is costs more here than in ObservableComputations,** 2.0 times as much at a thousand elements and 3.3 times at a hundred thousand. Beside NMF Expressions it costs 1.2 times as much at a thousand, about the same at ten thousand, and 2.2 times as much at a hundred thousand.
+**An ordering** moves an element fastest here. At a thousand elements that takes 1.1 times as long in NMF Expressions, the next fastest, at ten thousand 1.5 times, and at a hundred thousand 1.2 times. In DynamicData and ObservableComputations it takes 219 and 142 μs there, where this library takes 0.8. **A change which leaves the order as it is costs more here than in ObservableComputations,** 2.3 times as much at a thousand elements and 1.4 times at a hundred thousand. Beside NMF Expressions it costs 1.5 times as much at a thousand, 0.8 times at ten thousand, and 1.2 times as much at a hundred thousand.
 
-**A grouping is this library's weak side.** At a thousand elements, moving one to another group takes 2.3 times as long as in ObservableComputations and 2.0 times as long as in NMF Expressions. At ten thousand it takes 1.5 times as long as in ObservableComputations, and at a hundred thousand 1.5 times as long as in DynamicData, which is fastest there.
+**A grouping is this library's weak side.** At a thousand elements, moving one to another group takes 2.6 times as long as in ObservableComputations and 2.2 times as long as in NMF Expressions. At ten thousand it takes 1.6 times as long as in ObservableComputations, and at a hundred thousand 1.4 times as long as in DynamicData, which is fastest there.
 
 These comparisons were written by someone who uses none of the other three, which is a real limitation on them. The harness and the tests are in this repository, the workloads are ordinary ones, and corrections are welcome.
 
