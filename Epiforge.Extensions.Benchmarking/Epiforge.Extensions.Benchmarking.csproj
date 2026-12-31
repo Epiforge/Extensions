@@ -39,11 +39,6 @@
 
     <ItemGroup Condition="!$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">
         <Compile Remove="ConstructorInvocationBenchmarks.cs" />
-        <Compile Remove="EvaluationRouteBenchmarks.cs" />
-    </ItemGroup>
-
-    <ItemGroup Condition="!$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net9.0'))">
-        <Compile Remove="MonitorAcquisitionBenchmarks.cs" />
     </ItemGroup>
 
     <ItemGroup>
@@ -57,7 +52,6 @@
         <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
         <PackageReference Include="DynamicData" Version="9.5.0" />
         <PackageReference Include="Epiforge.Extensions.Expressions" Version="$(ReleasedExpressions)" Condition="'$(ReleasedExpressions)' != ''" />
-        <PackageReference Include="Linq.Expression.Optimizer" Version="1.0.29" />
         <PackageReference Include="NMF-Expressions" Version="2.3.0" />
         <PackageReference Include="ObservableComputations" Version="2.3.0" />
         <PackageReference Include="Phork.Blazor.Reactivity" Version="1.1.3" />
