@@ -1,7 +1,7 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable;
 
-sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpression indexExpression, bool deferEvaluation) :
-    ObservableExpression(observer, indexExpression, deferEvaluation),
+sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpression indexExpression) :
+    ObservableExpression(observer, indexExpression),
     IObservableExpressionDependent
 {
     ReadOnlyCollection<ObservableExpression>? arguments;
@@ -12,7 +12,6 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
     string? conventionalIndexerName;
     SourceNotificationAttachment? contentsAttachment;
     SourceNotificationAttachment? propertyAttachment;
-    readonly bool couldHandBack = MadeInstance.CouldHandBack(indexExpression);
     MethodInfo? getMethod;
     FastInvoker? getMethodInvoker;
     PropertyInfo? indexer;
@@ -25,16 +24,6 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
 
     protected override bool DisposeCore() =>
         RetiredWhere(observer.ExpressionDisposed(this));
-
-    internal override void GatherRefused(RefusedRecords gathered)
-    {
-        @object?.GatherRefused(gathered);
-        if (arguments is { } operands)
-            foreach (var operand in operands)
-                operand?.GatherRefused(gathered);
-        gathered.Gather(Volatile.Read(ref propertyAttachment));
-        gathered.Gather(Volatile.Read(ref contentsAttachment));
-    }
 
     private protected override void TearDown()
     {
@@ -52,7 +41,6 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
         if (arguments is { } nonNullArguments)
             for (int i = 0, ii = nonNullArguments.Count; i < ii; ++i)
                 ReleaseOperand(nonNullArguments[i], argumentSubscriptions?[i], ref thrown);
-        RemovedFromCache();
         thrown?.Throw();
     }
 
@@ -64,12 +52,10 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
             if (objectFault is not null)
             {
                 Evaluation = (objectFault, defaultResult);
-                observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, objectFault, "{IndexExpression} object expression faulted: {Fault}", IndexExpression, objectFault);
             }
             else if (arguments is { } faultedArguments && FirstFault(faultedArguments) is { } argumentFault)
             {
                 Evaluation = (argumentFault, defaultResult);
-                observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, argumentFault, "{IndexExpression} argument expression faulted: {Fault}", IndexExpression, argumentFault);
             }
             else
             {
@@ -83,22 +69,22 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
                 {
                     var nullReference = new NullReferenceException();
                     Evaluation = (nullReference, defaultResult);
-                    observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, nullReference, "{IndexExpression} object was null: {Fault}", IndexExpression, nullReference);
                 }
                 else
                 {
-                    var value = getMethodInvoker is { } invoker ? arguments is { } evaluatedArguments ? couldHandBack ? InvokeHandingBack(invoker, this.objectResult, evaluatedArguments) : InvokeWithEach(invoker, this.objectResult, evaluatedArguments) : invoker.Invoke(this.objectResult) : null;
+                    var value = getMethodInvoker is { } invoker ? Invoke(invoker, CalledOn(IndexExpression.Object!, objectResult), arguments) : null;
                     Evaluation = (null, value);
-                    observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{IndexExpression} evaluated: {Value}", IndexExpression, value);
                 }
             }
         }
         catch (Exception ex)
         {
-            Evaluation = (SourceIdentityException.Unwrap(ex), defaultResult);
-            observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, ex, "{IndexExpression} faulted: {Fault}", IndexExpression, ex);
+            Evaluation = (ex, defaultResult);
         }
     }
+
+    private protected override bool IsWhereValuesComeFrom =>
+        true;
 
     protected override bool GetShouldValueBeDisposed() =>
         getMethod is not null && observer.IsMethodReturnValueDisposed(getMethod);
@@ -182,10 +168,12 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
     protected override void OnInitialization()
     {
         indexer = IndexExpression.Indexer;
-        getMethod = indexer!.GetMethod;
+        if (indexer is null)
+            throw new NotSupportedException($"{IndexExpression} reads an array as C# doesn't, which the graph doesn't follow");
+        getMethod = indexer.GetMethod;
         getMethodInvoker = getMethod?.GetFastInvoker();
         conventionalIndexerName = indexer.Name + "[]";
-        @object = observer.GetObservableExpression(IndexExpression.Object!, IsDeferringEvaluation);
+        @object = observer.GetObservableExpression(IndexExpression.Object!);
         if (@object.CanChange)
             objectSubscription = @object.SubscribeDependent(this);
         var indexedExpressionArguments = IndexExpression.Arguments;
@@ -196,12 +184,12 @@ sealed class ObservableIndexExpression(ExpressionObserver observer, IndexExpress
         for (var i = 0; i < indexedExpressionArguments.Count; ++i)
         {
             var indexExpressionArgument = indexedExpressionArguments[i];
-            var argument = observer.GetObservableExpression(indexExpressionArgument, IsDeferringEvaluation);
+            var argument = observer.GetObservableExpression(indexExpressionArgument);
             argumentsList.Add(argument);
             if (argument.CanChange)
                 subscriptions[i] = argument.SubscribeDependent(this);
         }
-        EvaluateIfNotDeferred();
+        EvaluateAsOwner();
     }
 
     void SubscribeToObjectValueNotifications()

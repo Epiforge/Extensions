@@ -1,26 +1,68 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable;
 
-sealed class ObservableMemberInitExpression(ExpressionObserver observer, MemberInitExpression memberInitExpression, bool deferEvaluation) :
-    ObservableExpression(observer, memberInitExpression, deferEvaluation),
+sealed class ObservableMemberInitExpression(ExpressionObserver observer, Expression initExpression) :
+    ObservableExpression(observer, initExpression),
     IObservableExpressionDependent
 {
-    (ObservableExpression Expression, MemberInfo Member, ObservableExpressionSubscription? Subscription)[]? memberAssignments;
+    (ObservableExpression Expression, ObservableExpressionSubscription? Subscription)[]? memberAssignments;
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     ObservableNewExpression? newObservableExpression;
     ObservableExpressionSubscription? newObservableExpressionSubscription;
 
-    internal readonly MemberInitExpression MemberInitExpression = memberInitExpression;
+    /// <summary>
+    /// The operands which the initializers are given, in the order in which <see cref="Initialize(object, IEnumerable{MemberBinding}, ref int)"/> takes them
+    /// </summary>
+    internal static IEnumerable<Expression> GivenTo(Expression initExpression) =>
+        initExpression is ListInitExpression list ? list.Initializers.SelectMany(one => one.Arguments) : ((MemberInitExpression)initExpression).Bindings.SelectMany(GivenTo);
+
+    static IEnumerable<Expression> GivenTo(MemberBinding binding) =>
+        binding switch
+        {
+            MemberAssignment assignment => [assignment.Expression],
+            MemberMemberBinding inside => inside.Bindings.SelectMany(GivenTo),
+            MemberListBinding list => list.Initializers.SelectMany(one => one.Arguments),
+            _ => throw new NotSupportedException($"{binding} is not supported")
+        };
+
+    static object? ValueOf(MemberInfo member, object target) =>
+        member is FieldInfo field ? field.GetValue(target) : ((PropertyInfo)member).GetValue(target, BindingFlags.DoNotWrapExceptions, null, null, null);
+
+    void Initialize(object target, IEnumerable<MemberBinding> bindings, ref int next)
+    {
+        foreach (var binding in bindings)
+            switch (binding)
+            {
+                case MemberAssignment { Member: FieldInfo field }:
+                    field.SetValue(target, memberAssignments![next++].Expression.Evaluation.Result);
+                    break;
+                case MemberAssignment { Member: PropertyInfo property }:
+                    property.SetValue(target, memberAssignments![next++].Expression.Evaluation.Result, BindingFlags.DoNotWrapExceptions, null, null, null);
+                    break;
+                default:
+                    var inside = ValueOf(binding.Member, target);
+                    if (binding is MemberMemberBinding { Bindings: { Count: > 0 } insideBindings })
+                        Initialize(inside ?? throw new NullReferenceException(), insideBindings, ref next);
+                    else if (binding is MemberListBinding { Initializers: { Count: > 0 } initializers })
+                        Initialize(inside ?? throw new NullReferenceException(), initializers, ref next);
+                    if (binding.Member is FieldInfo { FieldType.IsValueType: true } structure)
+                        structure.SetValue(target, inside);
+                    break;
+            }
+    }
+
+    void Initialize(object target, IEnumerable<ElementInit> initializers, ref int next)
+    {
+        foreach (var initializer in initializers)
+        {
+            var arguments = new object?[initializer.Arguments.Count];
+            for (var i = 0; i < arguments.Length; ++i)
+                arguments[i] = memberAssignments![next++].Expression.Evaluation.Result;
+            initializer.AddMethod.Invoke(target, BindingFlags.DoNotWrapExceptions, null, arguments, null);
+        }
+    }
 
     protected override bool DisposeCore() =>
         RetiredWhere(observer.ExpressionDisposed(this));
-
-    internal override void GatherRefused(RefusedRecords gathered)
-    {
-        newObservableExpression?.GatherRefused(gathered);
-        if (memberAssignments is { } assignments)
-            foreach (var assignment in assignments)
-                assignment.Expression?.GatherRefused(gathered);
-    }
 
     private protected override void TearDown()
     {
@@ -30,7 +72,6 @@ sealed class ObservableMemberInitExpression(ExpressionObserver observer, MemberI
         if (memberAssignments is { } disposingMemberAssignments)
             for (int i = 0, ii = disposingMemberAssignments.Length; i < ii; ++i)
                 ReleaseOperand(disposingMemberAssignments[i].Expression, disposingMemberAssignments[i].Subscription, ref thrown);
-        RemovedFromCache();
         thrown?.Throw();
     }
 
@@ -42,43 +83,34 @@ sealed class ObservableMemberInitExpression(ExpressionObserver observer, MemberI
             if (newObservableExpressionFault is not null)
             {
                 Evaluation = (newObservableExpressionFault, defaultResult);
-                observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, newObservableExpressionFault, "{MemberInitExpression} new faulted: {Fault}", MemberInitExpression, newObservableExpressionFault);
             }
             else if (FirstMemberAssignmentFault() is { } memberAssignmentObservableExpressionFault)
             {
                 Evaluation = (memberAssignmentObservableExpressionFault, defaultResult);
-                observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, memberAssignmentObservableExpressionFault, "{MemberInitExpression} member assignment faulted: {Fault}", MemberInitExpression, memberAssignmentObservableExpressionFault);
             }
             else
             {
                 var value = newObservableExpression?.Construct();
-                if (memberAssignments is { } evaluatingMemberAssignments)
+                if (value is not null)
                     try
                     {
-                        for (int i = 0, ii = evaluatingMemberAssignments.Length; i < ii; ++i)
-                        {
-                            var memberAssignment = evaluatingMemberAssignments[i];
-                            if (memberAssignment.Member is FieldInfo field)
-                                field.SetValue(value, memberAssignment.Expression.Evaluation.Result);
-                            else if (memberAssignment.Member is PropertyInfo property)
-                                property.FastSetValue(value, memberAssignment.Expression.Evaluation.Result);
-                            else
-                                throw new NotSupportedException("Cannot handle member that is not a field or property");
-                        }
+                        var next = 0;
+                        if (Expression is ListInitExpression list)
+                            Initialize(value, list.Initializers, ref next);
+                        else
+                            Initialize(value, ((MemberInitExpression)Expression).Bindings, ref next);
                     }
                     catch
                     {
-                        SetAside(null, value);
+                        SetAside(value);
                         throw;
                     }
                 Evaluation = (null, value);
-                observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{MemberInitExpression} evaluated: {Value}", MemberInitExpression, value);
             }
         }
         catch (Exception ex)
         {
             Evaluation = (ex, defaultResult);
-            observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, ex, "{MemberInitExpression} faulted: {Fault}", MemberInitExpression, ex);
         }
     }
 
@@ -98,38 +130,27 @@ sealed class ObservableMemberInitExpression(ExpressionObserver observer, MemberI
         return null;
     }
 
-    void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency) =>
-        EvaluateOnce();
-
-    /// <summary>
-    /// Throws where the observer refuses a member initialization by what it is rather than by what it holds, which it does for one of a value type, whose members would be assigned on a copy, and for one binding anything but an assignment of a member
-    /// </summary>
-    internal static void ThrowIfUnobservable(MemberInitExpression memberInitExpression)
+    void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency)
     {
-        if (memberInitExpression.NewExpression.Type.IsValueType)
-            throw new NotSupportedException("Member initialization expressions of value types are not supported");
-        foreach (var binding in memberInitExpression.Bindings)
-            if (binding is not MemberAssignment)
-                throw new NotSupportedException("Only member assignment bindings are supported in member init expressions");
+        if (!dependency.IsMerelyEqual)
+            EvaluateOnce();
     }
 
     protected override void OnInitialization()
     {
-        ThrowIfUnobservable(MemberInitExpression);
-        newObservableExpression = (ObservableNewExpression)observer.GetObservableExpression(MemberInitExpression.NewExpression, IsDeferringEvaluation);
+        newObservableExpression = (ObservableNewExpression)observer.GetObservableExpression(Expression is ListInitExpression list ? list.NewExpression : ((MemberInitExpression)Expression).NewExpression);
         if (newObservableExpression.CanChange)
             newObservableExpressionSubscription = newObservableExpression.SubscribeDependent(this);
-        var bindings = MemberInitExpression.Bindings;
-        var memberAssignments = new (ObservableExpression Expression, MemberInfo Member, ObservableExpressionSubscription? Subscription)[bindings.Count];
+        var given = GivenTo(Expression).ToArray();
+        var memberAssignments = new (ObservableExpression Expression, ObservableExpressionSubscription? Subscription)[given.Length];
         this.memberAssignments = memberAssignments;
-        for (int i = 0, ii = bindings.Count; i < ii; ++i)
+        for (int i = 0, ii = given.Length; i < ii; ++i)
         {
-            var memberAssignmentBinding = (MemberAssignment)bindings[i];
-            var memberAssignmentObservableExpression = observer.GetObservableExpression(memberAssignmentBinding.Expression, IsDeferringEvaluation);
-            memberAssignments[i] = (memberAssignmentObservableExpression, memberAssignmentBinding.Member, null);
+            var memberAssignmentObservableExpression = observer.GetObservableExpression(given[i]);
+            memberAssignments[i] = (memberAssignmentObservableExpression, null);
             if (memberAssignmentObservableExpression.CanChange)
                 memberAssignments[i].Subscription = memberAssignmentObservableExpression.SubscribeDependent(this);
         }
-        EvaluateIfNotDeferred();
+        EvaluateAsOwner();
     }
 }

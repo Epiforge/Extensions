@@ -1,10 +1,26 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable;
 
-sealed class ObservableInvocationExpression(ExpressionObserver observer, InvocationExpression invocationExpression, bool deferEvaluation) :
-    ObservableExpression(observer, invocationExpression, deferEvaluation),
-    IHousekeepingReporter,
+sealed class ObservableInvocationExpression(ExpressionObserver observer, InvocationExpression invocationExpression) :
+    ObservableExpression(observer, invocationExpression),
     IObservableExpressionDependent
 {
+    /// <summary>
+    /// Hears the arguments apart from the body, since both may be one node, as in Invoke(n => order.Lines, order.Lines)
+    /// </summary>
+    sealed class Arguments(ObservableInvocationExpression invocation) :
+        IObservableExpressionDependent
+    {
+        public ObservableExpression? Hearer =>
+            invocation;
+
+        void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency) =>
+            invocation.RebuildFor(argumentsChanged);
+
+        void IObservableExpressionDependent.OnDependencyValueContentsChanged(ObservableExpression dependency)
+        {
+        }
+    }
+
     const int argumentsChanged = 1;
     const int delegateChanged = 2;
 
@@ -37,20 +53,18 @@ sealed class ObservableInvocationExpression(ExpressionObserver observer, Invocat
         switch (InvocationExpression.Expression)
         {
             case LambdaExpression lambdaExpression when observableArguments is not null:
-                observableExpression = observer.GetObservableExpression(ExpressionObserver.ReplaceParametersWithoutOptimization(lambdaExpression, EvaluationResults(observableArguments))!, IsDeferringEvaluation);
+                observableExpression = observer.GetObservableExpression(ExpressionObserver.ReplaceParametersWithoutOptimization(lambdaExpression, EvaluationResults(observableArguments))!);
                 break;
             case Expression expression when typeof(Delegate).IsAssignableFrom(expression.Type):
                 if (observableDelegateExpression is null)
                 {
-                    observableDelegateExpression = observer.GetObservableExpression(expression, IsDeferringEvaluation);
+                    observableDelegateExpression = observer.GetObservableExpression(expression);
                     if (observableDelegateExpression.CanChange)
                         observableDelegateExpressionSubscription = observableDelegateExpression.SubscribeDependent(this);
                 }
                 var (delegateFault, delegateResult) = observableDelegateExpression.Evaluation;
-                if (delegateResult is Delegate @delegate)
-                    observableExpression = observer.GetObservableExpression(@delegate.Target is { } target ? Expression.Call(Expression.Constant(target), @delegate.Method, InvocationExpression.Arguments) : Expression.Call(@delegate.Method, InvocationExpression.Arguments), IsDeferringEvaluation);
-                else if (delegateFault is null)
-                    observableExpression = observer.GetObservableExpression(InvocationOfNoDelegate(expression.Type), IsDeferringEvaluation);
+                if (delegateFault is null)
+                    observableExpression = observer.GetObservableExpression(InvocationOf(expression.Type, delegateResult));
                 break;
         }
         if (observableExpression is not null && observableExpression.CanChange)
@@ -58,23 +72,14 @@ sealed class ObservableInvocationExpression(ExpressionObserver observer, Invocat
     }
 
     /// <summary>
-    /// Yields a call of the Invoke method of a null delegate of the type specified with the arguments of this invocation, which evaluates them and shows the fault of one of them before that of there being no delegate, as the invocation compiled throws
+    /// Yields a call of the Invoke method of a delegate with the arguments of this invocation, which for a null one evaluates them and shows the fault of one of them before that of there being no delegate, as the invocation compiled throws
     /// </summary>
     [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "The invocation this observes could only be made of a delegate type whose Invoke method was found the same way")]
-    MethodCallExpression InvocationOfNoDelegate(Type delegateType) =>
-        Expression.Call(Expression.Constant(null, delegateType), delegateType.GetMethod(nameof(Action.Invoke))!, InvocationExpression.Arguments);
+    MethodCallExpression InvocationOf(Type delegateType, object? @delegate) =>
+        Expression.Call(Expression.Constant(@delegate, delegateType), delegateType.GetMethod(nameof(Action.Invoke))!, InvocationExpression.Arguments);
 
     protected override bool DisposeCore() =>
         RetiredWhere(observer.ExpressionDisposed(this));
-
-    internal override void GatherRefused(RefusedRecords gathered)
-    {
-        observableDelegateExpression?.GatherRefused(gathered);
-        if (observableArguments is { } operands)
-            foreach (var operand in operands)
-                operand?.GatherRefused(gathered);
-        observableExpression?.GatherRefused(gathered);
-    }
 
     private protected override void TearDown()
     {
@@ -84,20 +89,18 @@ sealed class ObservableInvocationExpression(ExpressionObserver observer, Invocat
         if (observableArguments is not null)
             for (int i = 0, ii = observableArguments.Count; i < ii; i++)
                 ReleaseOperand(observableArguments[i], observableArgumentSubscriptions?[i], ref thrown);
-        RemovedFromCache();
         thrown?.Throw();
     }
 
     protected override void Evaluate()
     {
-        if (Volatile.Read(ref rebuilding) != 0 && Interlocked.Exchange(ref rebuilding, 0) is var rebuild and not 0 && !Rebuild(rebuild))
-            return;
+        if (Volatile.Read(ref rebuilding) != 0 && Interlocked.Exchange(ref rebuilding, 0) is var rebuild and not 0)
+            Rebuild(rebuild);
         while (observableExpression is null && observableDelegateExpression is not null)
         {
             if (observableDelegateExpression.Evaluation.Fault is { } delegateFault)
             {
                 Evaluation = (delegateFault, defaultResult);
-                observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, delegateFault, "{InvocationExpression} delegate is faulted: {Fault}", InvocationExpression, delegateFault);
                 return;
             }
             CreateObservableExpression();
@@ -106,58 +109,55 @@ sealed class ObservableInvocationExpression(ExpressionObserver observer, Invocat
         if (observableExpressionFault is not null)
         {
             Evaluation = (observableExpressionFault, defaultResult);
-            observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, observableExpressionFault, "{InvocationExpression} is faulted: {Fault}", InvocationExpression, observableExpressionFault);
         }
         else if (observableArguments is { } faultedArguments && FirstFault(faultedArguments) is { } observableArgumentFault)
         {
             Evaluation = (observableArgumentFault, defaultResult);
-            observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, observableArgumentFault, "{InvocationExpression} argument is faulted: {Fault}", InvocationExpression, observableArgumentFault);
         }
         else
         {
             Evaluation = (null, observableExpressionResult);
-            observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{InvocationExpression} evaluated: {Value}", InvocationExpression, observableExpressionResult);
         }
+    }
+
+    void IObservableExpressionDependent.OnDependencyValueContentsChanged(ObservableExpression dependency)
+    {
+        if (ReferenceEquals(dependency, observableExpression))
+            PassOnContentsOf(dependency);
     }
 
     void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency)
     {
         if (ReferenceEquals(dependency, observableExpression))
             EvaluateOnce();
-        else if (!IsEvaluatingOnThisThread)
-        {
-            Interlocked.Or(ref rebuilding, ReferenceEquals(dependency, observableDelegateExpression) ? delegateChanged : argumentsChanged);
-            EvaluateOnce();
-        }
+        else
+            RebuildFor(delegateChanged);
+    }
+
+    void RebuildFor(int change)
+    {
+        if (IsEvaluatingOnThisThread)
+            return;
+        Interlocked.Or(ref rebuilding, change);
+        EvaluateOnce();
     }
 
     /// <summary>
-    /// Rebuilds the body for what changed, yielding whether the evaluation which found the change should go on to evaluate, which it should not while evaluation is deferred; the body before is let go of and then unsubscribed from, and what letting go of it throws is reported once the new body is built, so that it neither keeps the body from being rebuilt nor becomes the node's fault; the body is let go of with this invocation as what reports for it, so that a teardown left to another thread evaluating the body reports what it meets rather than throwing it into that thread's change
+    /// Rebuilds the body for what changed; the body before is let go of and then unsubscribed from, and what letting go of it throws is reported once the new body is built, so that it neither keeps the body from being rebuilt nor becomes the node's fault; the body is let go of with this invocation as what reports for it, so that a teardown left to another thread evaluating the body reports what it meets rather than throwing it into that thread's change
     /// </summary>
-    bool Rebuild(int rebuild)
+    void Rebuild(int rebuild)
     {
         ExceptionDispatchInfo? thrown = null;
         if (observableExpression is not null)
         {
-            using (BuildingFor.Releasing(this))
-                ReleaseOperand(observableExpression, observableExpressionSubscription, ref thrown);
+            ReleaseOperand(observableExpression, observableExpressionSubscription, ref thrown);
             observableExpressionSubscription = null;
             observableExpression = null;
         }
         if ((rebuild & delegateChanged) != 0 || observableArguments is not { } faultCheckedArguments || FirstFault(faultCheckedArguments) is null)
             CreateObservableExpression();
-        if (thrown is not null && !ReportsHousekeeping(thrown.SourceException))
-            thrown.Throw();
-        return !IsDeferringEvaluation;
-    }
-
-    /// <summary>
-    /// Reports what tearing down a body this invocation let go of met, through the invocation's own dependents, where another thread evaluating the body was left to tear it down, so that it is reported rather than thrown into that thread's change; where nothing takes the report it is thrown, as it was before
-    /// </summary>
-    void IHousekeepingReporter.ReportHousekeeping(Exception exception, ObserverFaultKind kind, object? subject)
-    {
-        if (!ReportsHousekeeping(exception, kind, subject))
-            ExceptionDispatchInfo.Capture(exception).Throw();
+        if (thrown is not null)
+            ReportHousekeeping(thrown.SourceException);
     }
 
     protected override void OnInitialization()
@@ -173,14 +173,15 @@ sealed class ObservableInvocationExpression(ExpressionObserver observer, Invocat
             for (int i = 0, ii = invocationExpressionArguments.Count; i < ii; ++i)
             {
                 var invocationExpressionArgument = invocationExpressionArguments[i];
-                observableArgumentsList.Add(observer.GetObservableExpression(invocationExpressionArgument, IsDeferringEvaluation));
+                observableArgumentsList.Add(observer.GetObservableExpression(invocationExpressionArgument));
             }
+            var arguments = new Arguments(this);
             for (int i = 0, ii = observableArgumentsList.Count; i < ii; ++i)
                 if (observableArgumentsList[i] is { CanChange: true } observableArgument)
-                    subscriptions[i] = observableArgument.SubscribeDependent(this);
+                    subscriptions[i] = observableArgument.SubscribeDependent(arguments);
         }
         if (observableArguments is not { } faultCheckedArguments || FirstFault(faultCheckedArguments) is null)
             CreateObservableExpression();
-        EvaluateIfNotDeferred();
+        EvaluateAsOwner();
     }
 }

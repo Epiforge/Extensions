@@ -1,6 +1,7 @@
 global using Epiforge.Extensions.AotProbe;
 global using Epiforge.Extensions.Collections.ObjectModel;
 global using Epiforge.Extensions.Components;
+global using Epiforge.Extensions.Expressions;
 global using Epiforge.Extensions.Expressions.Observable;
 global using Epiforge.Extensions.Expressions.Observable.Query;
 global using System.Diagnostics;

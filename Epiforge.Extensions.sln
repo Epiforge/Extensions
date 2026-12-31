@@ -59,6 +59,14 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Epiforge.Extensions.Blazor.
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Epiforge.Extensions.Blazor.Workbench", "Epiforge.Extensions.Blazor.Workbench\Epiforge.Extensions.Blazor.Workbench.csproj", "{FC1B881F-029D-422F-ABC0-2E291F378B59}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Epiforge.Extensions.Expressions.Tests", "Epiforge.Extensions.Expressions.Tests\Epiforge.Extensions.Expressions.Tests.csproj", "{A8C7986C-CDD1-46D9-8840-B448B21B1E27}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Epiforge.Extensions.Expressions.WithoutDynamicCode.Tests", "Epiforge.Extensions.Expressions.WithoutDynamicCode.Tests\Epiforge.Extensions.Expressions.WithoutDynamicCode.Tests.csproj", "{CE174203-86F4-42F0-94F9-852CE8C5EB3C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Epiforge.Extensions.Expressions.WithoutAcceleration.Tests", "Epiforge.Extensions.Expressions.WithoutAcceleration.Tests\Epiforge.Extensions.Expressions.WithoutAcceleration.Tests.csproj", "{B078A7F7-B6B1-4FAF-8EFF-4C0998F3013B}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Epiforge.Extensions.Expressions.WithoutLatestLanguage.Tests", "Epiforge.Extensions.Expressions.WithoutLatestLanguage.Tests\Epiforge.Extensions.Expressions.WithoutLatestLanguage.Tests.csproj", "{89FE6E99-8E96-49F7-B3BB-8792B32F421F}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -125,6 +133,22 @@ Global
 		{FC1B881F-029D-422F-ABC0-2E291F378B59}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{FC1B881F-029D-422F-ABC0-2E291F378B59}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{FC1B881F-029D-422F-ABC0-2E291F378B59}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A8C7986C-CDD1-46D9-8840-B448B21B1E27}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A8C7986C-CDD1-46D9-8840-B448B21B1E27}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A8C7986C-CDD1-46D9-8840-B448B21B1E27}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A8C7986C-CDD1-46D9-8840-B448B21B1E27}.Release|Any CPU.Build.0 = Release|Any CPU
+		{CE174203-86F4-42F0-94F9-852CE8C5EB3C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{CE174203-86F4-42F0-94F9-852CE8C5EB3C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{CE174203-86F4-42F0-94F9-852CE8C5EB3C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{CE174203-86F4-42F0-94F9-852CE8C5EB3C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B078A7F7-B6B1-4FAF-8EFF-4C0998F3013B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B078A7F7-B6B1-4FAF-8EFF-4C0998F3013B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B078A7F7-B6B1-4FAF-8EFF-4C0998F3013B}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B078A7F7-B6B1-4FAF-8EFF-4C0998F3013B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{89FE6E99-8E96-49F7-B3BB-8792B32F421F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{89FE6E99-8E96-49F7-B3BB-8792B32F421F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{89FE6E99-8E96-49F7-B3BB-8792B32F421F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{89FE6E99-8E96-49F7-B3BB-8792B32F421F}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

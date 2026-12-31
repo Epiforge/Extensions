@@ -6,55 +6,68 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 public interface ICollectionObserver
 {
     /// <summary>
-    /// Gets the number of cached observable queries
+    /// Gets the observer of expressions which goes with this one: the one it was made with, or else one of its own with the same options
     /// </summary>
-    int CachedObservableQueries { get; }
-
-    /// <summary>
-    /// Gets the expression observer used to observe the elements of collections
-    /// </summary>
+    /// <remarks>
+    /// What that observes isn't counted or reported by this observer.
+    /// </remarks>
     IExpressionObserver ExpressionObserver { get; }
 
     /// <summary>
-    /// Observes the specified enumerable
+    /// Gets how many queries of this observer were handed out and not disposed of yet, those which lambdas made and which are still kept for them included
     /// </summary>
-    /// <param name="collection">The collection to observe</param>
-    IObservableCollectionQuery<object?> ObserveEnumerable(IEnumerable collection);
+    /// <remarks>
+    /// This is for finding leaks in tests. A query is no longer counted once its <see cref="IDisposable.Dispose"/> has returned. What lambdas made for it may be counted longer: until the end of a change under way, or until the last copy which a synchronization context or callback is told of no longer shows it.
+    /// </remarks>
+    int QueriesHeld { get; }
 
     /// <summary>
-    /// Observes the specified list
+    /// Occurs when the library caught an exception of code which is not its own, which it keeps from whoever made the change
     /// </summary>
-    /// <param name="collection">The list to observe</param>
-    IObservableCollectionQuery<object?> ObserveList(IList collection);
+    /// <remarks>
+    /// Handle this when you begin to use an observer. An exception which no handler marks as handled is thrown again on the thread pool, which ends the program.
+    /// </remarks>
+    event EventHandler<ObserverUnhandledExceptionEventArgs>? UnhandledException;
 
     /// <summary>
-    /// Observes the specified generic enumerable
+    /// Observes the specified sequence, which is read just once unless it announces its changes
     /// </summary>
-    /// <typeparam name="TElement">The type of elements being enumerated</typeparam>
-    /// <param name="enumerable">The enumerable to observe</param>
+    /// <param name="enumerable">The sequence to observe</param>
+    [return: DisposeWhenDiscarded]
+    IObservableCollectionQuery<object?> ObserveEnumerable(IEnumerable enumerable);
+
+    /// <summary>
+    /// Observes the specified sequence, which is read just once unless it announces its changes
+    /// </summary>
+    /// <param name="enumerable">The sequence to observe</param>
+    [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveEnumerable<TElement>(IEnumerable<TElement> enumerable);
 
     /// <summary>
-    /// Observes the specified generic list
+    /// Observes the specified list, which is read just once unless it announces its changes
     /// </summary>
-    /// <typeparam name="TElement">The type of elements in the list</typeparam>
     /// <param name="list">The list to observe</param>
+    [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveList<TElement>(IList<TElement> list);
+
+    /// <summary>
+    /// Observes the specified dictionary, which has to announce its changes for them to be followed
+    /// </summary>
+    /// <remarks>
+    /// One which announces nothing is read as it is now, and not followed. A lambda which observes one that it captured does so once for all elements, so that those which come later get what was in the dictionary when the lambda first observed it. If the dictionary is a query, what this yields belongs to the observer of that query, which counts it and reports for it.
+    /// </remarks>
+    /// <param name="dictionary">The dictionary to observe</param>
+    [return: DisposeWhenDiscarded]
+    IObservableDictionaryQuery<TKey, TValue> ObserveReadOnlyDictionary<TKey, TValue>(IReadOnlyDictionary<TKey, TValue> dictionary)
+        where TKey : notnull;
 
     /// <summary>
     /// Observes the specified read-only list
     /// </summary>
-    /// <typeparam name="TElement">The type of elements in the read-only list</typeparam>
+    /// <remarks>
+    /// A list which announces nothing is read as it is now, and not followed. A lambda which observes one that it captured does so once for all elements, so that those which come later get what was in the list when the lambda first observed it. If the list is a query, what this yields belongs to the observer of that query, which counts it and reports for it.
+    /// </remarks>
     /// <param name="readOnlyList">The read-only list to observe</param>
+    [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveReadOnlyList<TElement>(IReadOnlyList<TElement> readOnlyList);
-
-    /// <summary>
-    /// Observes the specified read-only dictionary
-    /// </summary>
-    /// <typeparam name="TKey">The type of keys in the dictionary</typeparam>
-    /// <typeparam name="TValue">The type of values in the dictionary</typeparam>
-    /// <param name="dictionary">The read-only dictionary to observe</param>
-    /// <exception cref="ArgumentException"><paramref name="dictionary"/> implements <see cref="ISortKeys{TKey}"/> and holds two keys which its comparer orders alike; where a change brings such keys later, or keys its comparer throws for, the query shows the exception as its <see cref="IObservableDictionaryQuery{TKey, TValue}.OperationFault"/> until they are gone, and what it holds meanwhile is not promised; where its comparer throws as a query built over it takes a change of an element, both show the exception until the dictionary next changes</exception>
-    IObservableDictionaryQuery<TKey, TValue> ObserveReadOnlyDictionary<TKey, TValue>(IReadOnlyDictionary<TKey, TValue> dictionary)
-        where TKey : notnull;
 }

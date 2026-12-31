@@ -59,7 +59,7 @@ fi
 if has_step suites; then
     frameworks=$(installed_frameworks)
     note "frameworks with an installed runtime: $frameworks"
-    for project in Components Collections Components.WithoutDynamicCode; do
+    for project in Components Collections Expressions Components.WithoutDynamicCode Expressions.WithoutDynamicCode; do
         name=Epiforge.Extensions.$project.Tests
         targets=$(grep -o '<TargetFrameworks>[^<]*' "$name/$name.csproj" | sed 's/<TargetFrameworks>//; s/;/ /g')
         for tfm in $targets; do

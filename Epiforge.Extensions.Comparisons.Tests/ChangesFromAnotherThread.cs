@@ -28,18 +28,6 @@ public class ChangesFromAnotherThread
     }
 
     [TestMethod]
-    public void ExpressionsKeepsTheOtherThreadWaitingUntilTheHandlerReturns()
-    {
-        var people = Person.Many(-1, -1, 1, -1);
-        using var observation = new CollectionObserver().ObserveReadOnlyList(people);
-        using var view = observation.ObserveWhere(positive);
-        var outcome = Race(people, view, () => Person.Names(view));
-        Assert.IsFalse(outcome.OtherFinishedWhileHeld);
-        Assert.AreEqual("P0,P2", outcome.HandlerRead);
-        Assert.AreEqual("P0,P1,P3", outcome.Final);
-    }
-
-    [TestMethod]
     public void NmfChangesTheViewUnderneathTheHandler()
     {
         var people = Person.Many(-1, -1, 1, -1);

@@ -1,9 +1,7 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable;
 
 abstract class ObservableExpression :
-    PlainSyncDisposable,
-    IHousekeepingReporter,
-    ILockOwner
+    PlainSyncDisposable
 {
     sealed class FaultedEvaluation(Exception fault)
     {
@@ -25,15 +23,7 @@ abstract class ObservableExpression :
     /// </summary>
     internal const int UnsettledEvaluationLimit = 8;
 
-    internal static readonly PropertyChangedEventArgs EvaluationPropertyChangedEventArgs = new(nameof(Evaluation));
-    internal static readonly PropertyChangingEventArgs EvaluationPropertyChangingEventArgs = new(nameof(Evaluation));
-
     static readonly ConcurrentDictionary<Type, object?> sharedDefaults = new();
-
-    /// <summary>
-    /// What each node left for the thread evaluating it to tear down was being released for, which that thread reports what tearing down throws to, since it tears down in the course of another change
-    /// </summary>
-    static readonly ConditionalWeakTable<ObservableExpression, IHousekeepingReporter> retiredFor = [];
 
     /// <summary>
     /// Yields the default value of a type, which for a value type is a box shared by every node of that type, since a default is never mutated and is only ever compared by value; a null entry means the type is not one for which a box may be shared, in which case a fresh one is made, and a type whose default is itself null costs nothing to make again
@@ -78,15 +68,6 @@ abstract class ObservableExpression :
         };
 
     /// <summary>
-    /// Invokes through the specified invoker with the specified operands' values, yielding the instance among them, or the very structure boxed as the operand holds it, which the invocation handed back, if any
-    /// </summary>
-    private protected static object? InvokeHandingBack(FastInvoker invoker, object? instance, IReadOnlyList<ObservableExpression> expressions)
-    {
-        var operands = EvaluationResults(expressions);
-        return MadeInstance.HandedBack(invoker.Invoke(instance, [.. operands]), instance, operands);
-    }
-
-    /// <summary>
     /// Yields the fault of the first of the specified expressions which has one, reading no further, which is what makes this equivalent to the lazy sequence it replaces
     /// </summary>
     internal static Exception? FirstFault<TExpressions>(TExpressions expressions)
@@ -104,65 +85,65 @@ abstract class ObservableExpression :
     private protected static bool IsNullable(Expression expression) =>
         Nullable.GetUnderlyingType(expression.Type) is not null;
 
+    /// <summary>
+    /// Yields what a member of an operand's value is called on, which is a copy of a structure, as in C#, unless that stands in a field or an array
+    /// </summary>
+    private protected static object? CalledOn(Expression operand, object? value) =>
+        operand.Type.IsValueType && !IsVariable(operand) ? RuntimeHelpers.GetObjectValue(value) : value;
+
+    /// <summary>
+    /// Yields what is listened to for changes inside a value: the value or, of a delegate, what it is called on
+    /// </summary>
+    private protected static object? WhatChangesInside(object? value) =>
+        value is Delegate { Target: { } target } ? target : value;
+
+    static bool IsVariable(Expression expression) =>
+        expression switch
+        {
+            BinaryExpression { NodeType: ExpressionType.ArrayIndex } => true,
+            MemberExpression { Member: FieldInfo { IsInitOnly: false } } field => field.Expression is not { Type.IsValueType: true } holder || IsVariable(holder),
+            _ => false
+        };
+
     static object? SharedDefaultsValueFactory(Type type) =>
-        ExpressionObserverOptions.CannotBeDisposed(type) ? type.FastDefault() : null;
+        !ExpressionObserverOptions.IsDisposable(type) ? type.FastDefault() : null;
 
-    static Expression Validated(Expression expression)
-    {
-        ArgumentNullException.ThrowIfNull(expression);
-        return expression;
-    }
-
-    protected ObservableExpression(ExpressionObserver observer, Expression expression, bool deferEvaluation) :
-        this(observer, Validated(expression).Type, deferEvaluation)
-    {
-        this.expression = expression;
-    }
-
-    private protected ObservableExpression(ExpressionObserver observer, Type type, bool deferEvaluation) :
-        this(observer, type, deferEvaluation, false)
-    {
-    }
-
-    private protected ObservableExpression(ExpressionObserver observer, Type type, bool deferEvaluation, bool hasSoleDependent)
+    protected ObservableExpression(ExpressionObserver observer, Expression expression)
     {
         ArgumentNullException.ThrowIfNull(observer);
-        if (!hasSoleDependent)
-            dependentsAccess = new();
+        ArgumentNullException.ThrowIfNull(expression);
         this.observer = observer;
-        defaultResult = DefaultResult(type);
-        resultEqualityComparer = FastEqualityComparer.Get(type);
-        deferringEvaluation = deferEvaluation ? 1 : 0;
+        Expression = expression;
+        defaultResult = DefaultResult(expression.Type);
         evaluation = defaultResult;
     }
 
+    readonly object contentsAccess = new();
+    SourceNotificationAttachment? contentsAttachment;
+    int contentsReaders;
+    object? contentsSource;
     protected readonly object? defaultResult;
-    int deferringEvaluation;
     /// <summary>
     /// The thread evaluating or building this node, shifted clear of five flags: that an evaluation was asked for while it did, that it is building rather than evaluating, that the node's last observation has been released, that the thread evaluating is to tear the node down when it lets go, and that the thread evaluating asked for one more evaluation itself
     /// </summary>
     int evaluating;
-    Expression? expression;
     /// <summary>
-    /// Serializes changes to the dependents, and is absent for a node which only ever has one dependent, since that dependent's subscription and unsubscription cannot meet another
+    /// Serializes changes to the dependents
     /// </summary>
 #if IS_NET_9_0_OR_GREATER
-    readonly Lock? dependentsAccess;
+    readonly Lock dependentsAccess = new();
 #else
-    readonly object? dependentsAccess;
+    readonly object dependentsAccess = new();
 #endif
     ObservableExpressionSubscription? firstDependent;
     ObservableExpressionSubscription? lastDependent;
     /// <summary>
-    /// What the node evaluated to, held as one reference so that a thread reading it while another writes it reads one evaluation or the other and never a fault from one with a result from the other: the result itself, or the fault wrapped; where observations are shared between threads and the node keeps a list of dependents, a new evaluation is written by an exchange, a full fence, so that the write is visible before the list is read to tell the dependents of it, as a dependent subscribing on another thread reads the node only behind a full fence after subscribing, and one of the two then sees the other; a node with one dependent only never reads a list, and announces through that dependent's own compare-exchange instead
+    /// What the node evaluated to, held as one reference so that a thread reading it while another writes it reads one evaluation or the other and never a fault from one with a result from the other: the result itself, or the fault wrapped; where observations are shared between threads and the node keeps a list of dependents, a new evaluation is written by an exchange, a full fence, so that the write is visible before the list is read to tell the dependents of it, as a dependent subscribing on another thread reads the node only behind a full fence after subscribing, and one of the two then sees the other
     /// </summary>
     object? evaluation;
     protected readonly ExpressionObserver observer;
+    SourceNotificationAttachment? wholeAttachment;
 
-    ILogger? ILockOwner.DeadlockLogger =>
-        observer.TraceLogger;
-
-    readonly FastEqualityComparer resultEqualityComparer;
     /// <summary>
     /// What taking a value threw, by telling a dependent, disposing of the value replaced or disposing of a value set aside, for each node this thread is evaluating or building, kept for it to throw once the evaluation has ended; made only once something throws, so that a node costs nothing for it
     /// </summary>
@@ -173,58 +154,85 @@ abstract class ObservableExpression :
     /// Is set once the observer has cached this node, which it does only once the node is built, so that a node built while another thread cached one for the same expression, and released for it, leaves that one in the cache
     /// </summary>
     internal bool IsCached;
+    /// <summary>
+    /// Whether what the node changed to last equals what it held before by its type's own word, so that whatever was made from that may stay
+    /// </summary>
+    internal bool IsMerelyEqual;
+    /// <summary>
+    /// What the node says changed inside its value, for the dependent being told, since telling one may have the node say something else in between
+    /// </summary>
+    internal Inside LastInside;
+    bool? isOrigin;
+    bool? mayEnd;
     internal int Observations;
+    /// <summary>
+    /// The nodes this one hears, each as often as it does
+    /// </summary>
+    readonly List<ObservableExpression> operands = [];
+    public ObservableExpression? Hearer =>
+        this;
+
+    /// <summary>
+    /// What the node reads and which refused to be heard as it asked, which only the registry touches, holding its lock
+    /// </summary>
+    internal List<SourceNotificationOwner>? Refused;
+    /// <summary>
+    /// What the node holds, if keys which were made with it hold it as well
+    /// </summary>
+    Shared? passed;
+
+    internal ExpressionObserver Observer =>
+        observer;
 
     internal virtual bool CanChange =>
         true;
 
-    internal DirectEngine Engine =>
-        observer.Engine;
-
-    internal Expression Expression =>
-        expression ??= Materialize();
-
-    private protected virtual Expression Materialize() =>
-        throw new NotSupportedException("this observation was constructed without an expression and cannot produce one");
+    internal Expression Expression { get; }
 
     public (Exception? Fault, object? Result) Evaluation
     {
-        get
-        {
-            EvaluateIfDeferred();
-            return CurrentEvaluation;
-        }
+        get => CurrentEvaluation;
         protected set
         {
             var (currentFault, currentResult) = CurrentEvaluation;
-            var isChanged = !ReferenceEquals(currentFault, value.Fault) || IsFirstMade(currentResult, value.Result) || DirectRemake.IsRetiring(currentResult, value.Result);
+            var isChanged = !AlikeFaults.Are(currentFault, value.Fault) || IsFirstMade(currentResult, value.Result);
             if (!isChanged)
                 try
                 {
-                    isChanged = !resultEqualityComparer.Equals(currentResult, value.Result);
+                    isChanged = !Alike.Are(currentResult, value.Result) && !(value.Result is (IDisposable or IAsyncDisposable) && GetShouldValueBeDisposed() && currentResult?.GetType() == value.Result.GetType() && FastEqualityComparer.Get(value.Result.GetType()).Equals(currentResult, value.Result));
                 }
                 catch
                 {
-                    SetAside(currentResult, value.Result);
+                    SetAside(value.Result);
                     throw;
                 }
             if (isChanged)
             {
+                IsMerelyEqual = currentFault is null && value.Fault is null && Equal(currentResult, value.Result);
                 var newEvaluation = value.Fault is { } fault ? new FaultedEvaluation(fault) : value.Result;
-                HoldIfDisposed(value.Result);
-                if (dependentsAccess is not null && observer.IsThreadSafe)
-                    Interlocked.Exchange(ref evaluation, newEvaluation);
-                else
-                    Volatile.Write(ref evaluation, newEvaluation);
+                Interlocked.Exchange(ref evaluation, newEvaluation);
+                HearContents(0);
                 Took(currentResult);
             }
             else
-                SetAside(currentResult, value.Result);
+                SetAside(value.Result);
         }
     }
 
-    protected bool IsDeferringEvaluation =>
-        Volatile.Read(ref deferringEvaluation) != 0;
+    /// <summary>
+    /// Whether two values are equal by their type's own word or, where a query may dispose of what they hold, by what they are made of; a comparison which throws tells them apart
+    /// </summary>
+    bool Equal(object? x, object? y)
+    {
+        try
+        {
+            return (mayEnd ??= EndingFinder.IsIn(Expression, observer.Options)) ? Alike.Stays(x, y) : x is not null && y is not null && x.GetType() == y.GetType() && FastEqualityComparer.Get(x.GetType()).Equals(x, y);
+        }
+        catch (Exception ex) when (ex is not ThreadAbortException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// Gets whether the node has been let go of by everything which read it
@@ -237,12 +245,6 @@ abstract class ObservableExpression :
     /// </summary>
     private protected bool IsEvaluatingOnThisThread =>
         (Volatile.Read(ref evaluating) & ~flags) == Environment.CurrentManagedThreadId << ownerShift;
-
-    /// <summary>
-    /// Determines whether a structure yielded again holds the very same as the one the node holds and may be that one, which a method keeps and hands out again, rather than another, as a constructed one always is; disposing of it would dispose of what the node holds
-    /// </summary>
-    bool IsPerhapsHandedOutAgain(object? current, object made) =>
-        made is ValueType && MadeInstance.IsSame(current, made) && IsToBeDisposed(made) && Expression is not (NewExpression or MemberInitExpression);
 
     /// <summary>
     /// Determines whether a value which can be disposed of takes the place of the default of its type, which nothing made, so that the node holds it however the two compare
@@ -262,42 +264,46 @@ abstract class ObservableExpression :
     void DisposeIfNecessaryAndPossible(object? value)
     {
         if (IsToBeDisposedWhereMade(value))
-            observer.Engine.Values.LetGoOf(value, LastingReporter);
+            observer.Discard(value);
+    }
+
+    protected void DisposeValueIfNecessaryAndPossible()
+    {
+        if (CurrentEvaluation.Result is var value && IsToBeDisposedWhereMade(value))
+            LetGo(value);
     }
 
     /// <summary>
-    /// Counts a value this node took as held, where it is to dispose of it
+    /// Disposes of what the node held, unless a key still holds it, which then does that
     /// </summary>
-    void HoldIfDisposed(object? value)
+    void LetGo(object? value)
     {
-        if (value is IDisposable or IAsyncDisposable && IsToBeDisposed(value))
-            HeldValues.Hold(value);
+        var held = passed;
+        passed = null;
+        if (held is null || --held.Holders == 0)
+            observer.Discard(value);
     }
 
-    protected void DisposeValueIfNecessaryAndPossible() =>
-        DisposeIfNecessaryAndPossible(CurrentEvaluation.Result);
+    /// <summary>
+    /// Has a key hold what the node made as well, since the node may be gone before it
+    /// </summary>
+    internal void Pass(List<Shared> to)
+    {
+        if (CurrentEvaluation.Result is not { } value || !IsToBeDisposedWhereMade(value))
+            return;
+        passed ??= new(value, null);
+        ++passed.Holders;
+        to.Add(passed);
+    }
 
     protected virtual void Evaluate()
     {
-    }
-
-    internal void EvaluateIfDeferred()
-    {
-        if (Volatile.Read(ref deferringEvaluation) != 0 && Interlocked.Exchange(ref deferringEvaluation, 0) != 0)
-            EvaluateAsOwner();
-    }
-
-    protected void EvaluateIfNotDeferred()
-    {
-        if (Volatile.Read(ref deferringEvaluation) == 0)
-            EvaluateAsOwner();
     }
 
     /// <summary>
     /// Evaluates unless this observation is already evaluating or being built, declining when that is on this thread and leaving it to evaluate once more when that is on another
     /// </summary>
     /// <remarks>
-    /// Reading a deferred observation's evaluation both resolves it and announces that its value changed, and the thing which read it is often a dependent part way through its own evaluation, on the line which reads it. Left alone, that announcement re-enters the dependent's evaluation, which completes against the now resolved dependency, after which the outer evaluation carries on and does the same work a second time. Both produce the same value, but for a node producing something the observer disposes of it makes and discards one more of them than the expression requires.
     /// An evaluation in progress on this thread has not yet finished reading what it depends on, so it will read what the announcement was telling it, which is what makes declining safe rather than a dropped notification; a source announcing during the evaluation which reads it is the exception, and asks to be read again instead. An evaluation in progress on another thread may already have read what changed, so a request from elsewhere is never declined: the thread evaluating evaluates again once it has finished, and before it lets go, so the last evaluation always begins after the last change it was told of. An evaluation another request has already asked for may be about to begin, having been asked for before this change was made, so where observations are shared between threads a request from another thread which finds one asked for looks again behind a full fence, as the thread evaluating takes the request up behind one of its own before it reads anything; either the request is seen taken up and is made again, or the evaluation it leaves standing reads what this change wrote. A node being built is treated the same way, so that nothing evaluates a node another thread has not finished building
     /// </remarks>
     private protected void EvaluateOnce() =>
@@ -305,7 +311,6 @@ abstract class ObservableExpression :
 
     private protected void EvaluateOnce(bool rerunOnReentry)
     {
-        observer.Engine.Values.Touch();
         var owner = Environment.CurrentManagedThreadId << ownerShift;
         while (true)
         {
@@ -326,8 +331,6 @@ abstract class ObservableExpression :
             }
             if ((state & evaluationRequested) != 0)
             {
-                if (!observer.IsThreadSafe)
-                    return;
                 Interlocked.MemoryBarrier();
                 if ((Volatile.Read(ref evaluating) & evaluationRequested) != 0)
                     return;
@@ -340,52 +343,10 @@ abstract class ObservableExpression :
     }
 
     /// <summary>
-    /// Does what a derived observation has to do which must not be done beside an evaluation, which is nothing unless it says otherwise
+    /// Replaces the evaluation state with the specified value if it is the specified comparand
     /// </summary>
-    private protected virtual void BetweenEvaluations()
-    {
-    }
-
-    /// <summary>
-    /// Has <see cref="BetweenEvaluations"/> done where no evaluation is under way, holding evaluations off meanwhile as an evaluation does and evaluating before letting go if one was asked for meanwhile, whatever it throws; yields <c>false</c>, having done nothing, where an evaluation is under way or the observation is retired
-    /// </summary>
-    private protected bool TryDoBetweenEvaluations()
-    {
-        var owner = Environment.CurrentManagedThreadId << ownerShift;
-        if (!ExchangeState(owner, 0))
-            return false;
-        ExceptionDispatchInfo? thrown = null;
-        try
-        {
-            BetweenEvaluations();
-        }
-        catch (Exception ex)
-        {
-            thrown = ExceptionDispatchInfo.Capture(ex);
-        }
-        Relinquish(owner, thrown);
-        return true;
-    }
-
-    /// <summary>
-    /// Replaces the evaluation state with the specified value if it is the specified comparand, interlocked unless the observer's observations are confined to one thread at a time
-    /// </summary>
-    bool ExchangeState(int value, int comparand)
-    {
-        if (observer.IsThreadSafe)
-            return Interlocked.CompareExchange(ref evaluating, value, comparand) == comparand;
-        if (evaluating != comparand)
-            return false;
-        evaluating = value;
-        return true;
-    }
-
-    /// <summary>
-    /// Disposes of what the evaluation just made let go of to be disposed of, on the thread which made it, once what the evaluation announces has been announced, which is nothing unless the observation makes values again
-    /// </summary>
-    private protected virtual void DisposeWaiting()
-    {
-    }
+    bool ExchangeState(int value, int comparand) =>
+        Interlocked.CompareExchange(ref evaluating, value, comparand) == comparand;
 
     void EvaluateAndRelinquish(int owner)
     {
@@ -417,27 +378,24 @@ abstract class ObservableExpression :
         ExceptionDispatchInfo? kept = null;
         TakeKept(ref kept);
         if (kept is not null)
-            ReportOrLog(kept.SourceException);
+            ReportHousekeeping(kept.SourceException);
         try
         {
             Abandon();
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
-            ReportOrLog(ex);
+            ReportHousekeeping(ex);
         }
     }
 
     /// <summary>
     /// Evaluates for the node itself rather than for something announcing to it, which while the node is being built on this thread means evaluating now
     /// </summary>
-    void EvaluateAsOwner()
+    protected void EvaluateAsOwner()
     {
         if ((Volatile.Read(ref evaluating) & ~(evaluationRequested | askedByOwner)) == (Environment.CurrentManagedThreadId << ownerShift | initializing))
-        {
             Evaluate();
-            DisposeWaiting();
-        }
         else
             EvaluateOnce();
     }
@@ -488,50 +446,24 @@ abstract class ObservableExpression :
     /// </summary>
     void TearDownLeftToThisThread(ref ExceptionDispatchInfo? thrown)
     {
-        if (!retiredFor.TryGetValue(this, out var releasing))
+        try
         {
-            try
-            {
-                TearDown();
-            }
-            catch (Exception ex)
-            {
-                Keep(ref thrown, ex);
-            }
-            return;
+            TearDown();
         }
-        retiredFor.Remove(this);
-        using (BuildingFor.Releasing(releasing))
-            try
-            {
-                TearDown();
-            }
-            catch (Exception ex) when (ex is not ThreadAbortException)
-            {
-                var (kind, subject) = HousekeepingFaults.RoleOf(ex, ObserverFaultKind.LibraryDefect);
-                releasing.ReportHousekeeping(ex, kind, subject);
-            }
+        catch (Exception ex)
+        {
+            Keep(ref thrown, ex);
+        }
     }
 
     /// <summary>
-    /// Holds the node as faulted because what it reads announced a change every time it was read, so that its evaluation never settled, and warns the observer's logger
+    /// Holds the node as faulted because what it reads announced a change every time it was read, so that its evaluation never settled
     /// </summary>
     void HoldAsNeverSettled()
     {
-        var described = TraceLogging.Described(this);
+        var described = this;
         var fault = new InvalidOperationException($"Something {described} reads announced a change to a member it read during every evaluation, so its evaluation never settled");
         Evaluation = (fault, defaultResult);
-        observer.TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_EvaluationNeverSettled, fault, "{Expression} is held as faulted because something it reads announced a change to a member it read during each of {Evaluations} evaluations in a row on the thread evaluating it, so its evaluation never settled", described, UnsettledEvaluationLimit);
-    }
-
-    /// <summary>
-    /// Takes a result without comparing it with the one held, for an observation which has already decided by a rule of its own that the result changed
-    /// </summary>
-    private protected void ReplaceResult(object? result)
-    {
-        var currentResult = CurrentEvaluation.Result;
-        Volatile.Write(ref evaluation, result);
-        Took(currentResult);
     }
 
     /// <summary>
@@ -541,8 +473,6 @@ abstract class ObservableExpression :
     {
         ExceptionDispatchInfo? thrown = null;
         var isLetGoOf = IsToBeDisposedWhereMade(replaced);
-        if (isLetGoOf)
-            DirectRemake.Retiring(replaced!);
         try
         {
             NotifyDependentsChanged();
@@ -554,67 +484,48 @@ abstract class ObservableExpression :
         try
         {
             if (isLetGoOf)
-                observer.Engine.Values.LetGoOf(replaced, LastingReporter);
-        }
-        catch (Exception ex) when (ex is not ThreadAbortException && ReportsHousekeeping(ex))
-        {
+                LetGo(replaced);
         }
         catch (Exception ex)
         {
-            Keep(ref thrown, ex);
+            ReportHousekeeping(ex);
         }
         if (thrown is not null)
             ThrowOrKeep(thrown);
     }
 
     /// <summary>
-    /// Disposes of a value made which this node never comes to hold, since it equals the one the node holds, or since the consumer's code threw as it was initialized or compared, where the node disposes of its values and the value is not the very one it holds; what that throws is thrown or kept as <see cref="Took"/> throws or keeps it
+    /// Disposes of a value made which this node never comes to hold, since it equals the one the node holds, or since the consumer's code threw as it was initialized or compared, where the node disposes of its values, also if a method handed out the very one the node holds, since each call is answered by a disposal; what that throws is thrown or kept as <see cref="Took"/> throws or keeps it
     /// </summary>
-    private protected void SetAside(object? current, object? made)
+    private protected void SetAside(object? made)
     {
-        if (made is not (IDisposable or IAsyncDisposable) || ReferenceEquals(current, made) || IsPerhapsHandedOutAgain(current, made))
+        if (made is not (IDisposable or IAsyncDisposable))
             return;
-        HoldIfDisposed(made);
         try
         {
             DisposeIfNecessaryAndPossible(made);
         }
-        catch (Exception ex) when (ex is not ThreadAbortException && ReportsHousekeeping(ex))
-        {
-        }
         catch (Exception ex)
         {
-            ThrowOrKeep(ExceptionDispatchInfo.Capture(ex));
+            ReportHousekeeping(ex);
         }
     }
 
     /// <summary>
-    /// Reports what the consumer's housekeeping code threw for this node, by the role noted for it, through the first of its dependents which takes reports, and yields whether one took it, an exception none takes being thrown or kept as before
+    /// Reports what the consumer's housekeeping code threw for this node
     /// </summary>
-    internal bool ReportsHousekeeping(Exception exception)
-    {
-        var (kind, subject) = HousekeepingFaults.RoleOf(exception, ObserverFaultKind.LibraryDefect);
-        return ReportsHousekeeping(exception, kind, subject);
-    }
+    internal void ReportHousekeeping(Exception exception) =>
+        observer.Report(exception, ObserverFaultKind.ValueDisposal, Expression);
 
     /// <summary>
-    /// Reports an exception as <see cref="ReportsHousekeeping(Exception)"/> does, and writes it to the observer's logger where nothing takes the report, or where only the consumer's observation being built could, which may never come to be
-    /// </summary>
-    void ReportOrLog(Exception exception)
-    {
-        if (!ReportsHousekeeping(exception) || BuildingFor.Current is ConsumerBuildReports)
-            observer.TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, exception, "{Expression} threw while something else it or its building threw was on its way out", this);
-    }
-
-    /// <summary>
-    /// Keeps an exception in the place specified where none is kept there, and otherwise reports it as <see cref="ReportsHousekeeping(Exception)"/> does, so that past the first one kept to be thrown, none is lost where anything takes reports, nor without a trace in the observer's log where nothing does
+    /// Keeps an exception in the place specified where none is kept there, and otherwise reports it as <see cref="ReportHousekeeping(Exception)"/> does, so that past the first one kept to be thrown, none is lost where anything takes reports, nor without a trace in the observer's log where nothing does
     /// </summary>
     private protected void Keep(ref ExceptionDispatchInfo? thrown, Exception exception)
     {
         if (thrown is null)
             thrown = ExceptionDispatchInfo.Capture(exception);
         else
-            ReportOrLog(exception);
+            ReportHousekeeping(exception);
     }
 
     /// <summary>
@@ -625,13 +536,13 @@ abstract class ObservableExpression :
         if (thrown is null)
             thrown = captured;
         else
-            ReportOrLog(captured.SourceException);
+            ReportHousekeeping(captured.SourceException);
     }
 
     /// <summary>
     /// Throws what taking a value, or setting one aside, threw, unless this thread is evaluating or building the node, in which case the first is kept for it to throw once the evaluation has ended and a later one for the node is reported, so that the node never takes it for its own fault
     /// </summary>
-    void ThrowOrKeep(ExceptionDispatchInfo thrown)
+    private protected void ThrowOrKeep(ExceptionDispatchInfo thrown)
     {
         if (!IsEvaluatingOnThisThread)
             thrown.Throw();
@@ -639,7 +550,7 @@ abstract class ObservableExpression :
         for (var i = 0; i < kept.Count; ++i)
             if (ReferenceEquals(kept[i].Node, this))
             {
-                ReportsHousekeeping(thrown.SourceException);
+                ReportHousekeeping(thrown.SourceException);
                 return;
             }
         kept.Add((this, thrown));
@@ -659,7 +570,6 @@ abstract class ObservableExpression :
         {
             evaluationThrew = ExceptionDispatchInfo.Capture(ex);
         }
-        DisposeWaiting();
         TakeKept(ref thrown);
         if (evaluationThrew is not null)
             Keep(ref thrown, evaluationThrew);
@@ -702,26 +612,23 @@ abstract class ObservableExpression :
     }
 
     /// <summary>
-    /// Tears the node down now that its last observation has been released, unless another thread is evaluating it, in which case that thread tears it down when it lets go, so that nothing the evaluation attaches to or makes outlives the node and nothing is disposed of twice
+    /// Tears the node down now that its last observation has been released, unless it is being evaluated, in which case whichever thread does that tears it down when it lets go, so that nothing the evaluation attaches to or makes outlives the node and nothing is disposed of twice
     /// </summary>
     /// <remarks>
     /// Waiting for the other thread instead would be simpler, and would deadlock wherever that thread's evaluation, or something it notifies, waits on the thread releasing, as a handler marshalling to a user interface thread which is disposing of an observation does
     /// </remarks>
     private protected void Retire()
     {
-        var owner = Environment.CurrentManagedThreadId << ownerShift;
         while (true)
         {
             var state = Volatile.Read(ref evaluating);
-            if (state == 0 || (state & ~flags) == owner)
+            if (state == 0)
             {
                 if (!ExchangeState(state | retired, state))
                     continue;
                 TearDown();
                 return;
             }
-            if (BuildingFor.Current is { } releasing)
-                retiredFor.AddOrUpdate(this, releasing);
             if (ExchangeState(state | retired | tearDownPending, state))
                 return;
         }
@@ -756,7 +663,6 @@ abstract class ObservableExpression :
     /// </summary>
     internal void Initialize()
     {
-        using var reports = new ObserverReports(observer.Engine.Values);
         var owner = Environment.CurrentManagedThreadId << ownerShift;
         Volatile.Write(ref evaluating, owner | initializing);
         var isBuilt = false;
@@ -772,54 +678,13 @@ abstract class ObservableExpression :
         }
         ExceptionDispatchInfo? thrown = null;
         TakeKept(ref thrown);
-        observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionInitialized, "Initialized observation of {Expression}", Expression);
         Relinquish(owner, thrown);
-    }
-
-    /// <summary>
-    /// Gets what <see cref="ReportsHousekeeping(Exception, ObserverFaultKind, object?)"/> would report through now, other than what keeps the reports of a build under way
-    /// </summary>
-    public virtual IHousekeepingReporter? HousekeepingReporter
-    {
-        get
-        {
-            for (var current = Volatile.Read(ref firstDependent); current is not null; current = current.Next)
-                if (!current.IsRemoved && current.Dependent.HousekeepingReporter is { } reporter)
-                    return reporter;
-            return BuildingFor.Owner;
-        }
-    }
-
-    /// <summary>
-    /// Gets what work this node leaves to be done later reports its faults through: what the node's housekeeping is reported through now, which may have let go of the node by then, or, where there is none yet, the node itself
-    /// </summary>
-    internal IHousekeepingReporter LastingReporter =>
-        HousekeepingReporter ?? this;
-
-    void IHousekeepingReporter.ReportHousekeeping(Exception exception, ObserverFaultKind kind, object? subject)
-    {
-        if (!ReportsHousekeeping(exception, kind, subject))
-            ObserverReports.Unclaimed(exception);
-    }
-
-    /// <summary>
-    /// Reports an exception of housekeeping through the first of this node's dependents, in the order they subscribed, which takes reports, or, where none does, to what the thread is building observations for, and yields whether either took it
-    /// </summary>
-    public virtual bool ReportsHousekeeping(Exception exception, ObserverFaultKind kind, object? subject)
-    {
-        for (var current = Volatile.Read(ref firstDependent); current is not null; current = current.Next)
-            if (!current.IsRemoved && current.Dependent.ReportsHousekeeping(exception, kind, subject))
-                return true;
-        if (BuildingFor.Current is not { } building)
-            return false;
-        building.ReportHousekeeping(exception, kind, subject);
-        return true;
     }
 
     /// <summary>
     /// Tells every dependent the evaluation changed, going past what telling one throws, throwing the first exception once every one has been told and reporting each later one
     /// </summary>
-    private protected virtual void NotifyDependentsChanged()
+    void NotifyDependentsChanged()
     {
         var current = Volatile.Read(ref firstDependent);
         ExceptionDispatchInfo? thrown = null;
@@ -841,10 +706,36 @@ abstract class ObservableExpression :
     }
 
     /// <summary>
+    /// Evaluates, and says that the contents of its value changed where that is a view of what changed, such as the keys of a dictionary
+    /// </summary>
+    /// <param name="isView">Whether the value is such a view if it is the same as before</param>
+    /// <param name="inside">What changed inside the value then</param>
+    private protected void EvaluateForContents(bool isView, Inside inside)
+    {
+        var before = CurrentEvaluation.Result;
+        EvaluateOnce();
+        if (isView && ReferenceEquals(before, CurrentEvaluation.Result))
+            NotifyDependentsOfValueContentsChanged(inside);
+    }
+
+    /// <summary>
+    /// Passes on that the contents of an operand's value changed where this node yields that very value, and otherwise evaluates
+    /// </summary>
+    private protected void PassOnContentsOf(ObservableExpression operand)
+    {
+        if (CurrentEvaluation.Result is { } result && ReferenceEquals(result, operand.CurrentEvaluation.Result))
+            NotifyDependentsOfValueContentsChanged(operand.LastInside);
+        else
+            EvaluateOnce();
+    }
+
+    /// <summary>
     /// Tells every dependent the contents of the value changed, going past what telling one throws, throwing the first exception once every one has been told and reporting each later one
     /// </summary>
-    private protected virtual void NotifyDependentsOfValueContentsChanged()
+    /// <param name="inside">What changed inside the value</param>
+    private protected void NotifyDependentsOfValueContentsChanged(Inside inside)
     {
+        IsMerelyEqual = false;
         var current = Volatile.Read(ref firstDependent);
         ExceptionDispatchInfo? thrown = null;
         while (current is not null)
@@ -853,6 +744,7 @@ abstract class ObservableExpression :
             if (!current.IsRemoved)
                 try
                 {
+                    LastInside = inside;
                     current.Dependent.OnDependencyValueContentsChanged(this);
                 }
                 catch (Exception ex)
@@ -866,9 +758,6 @@ abstract class ObservableExpression :
 
     internal (Exception? Fault, object? Result) CurrentEvaluation =>
         Decode(Volatile.Read(ref evaluation));
-
-    internal object? CurrentState =>
-        Volatile.Read(ref evaluation);
 
     internal (Exception? Fault, object? Result) Decode(object? state) =>
         state is FaultedEvaluation faulted ? (faulted.Fault, defaultResult) : (null, state);
@@ -890,7 +779,6 @@ abstract class ObservableExpression :
         {
             Keep(ref thrown, ex);
         }
-        ObservationSeams.ReleasingOperand?.Invoke(operand);
         if (subscription is not null)
             try
             {
@@ -917,24 +805,21 @@ abstract class ObservableExpression :
         }
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    protected void RemovedFromCache() =>
-        observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionDisposed, "Disposed observation of {Expression}", Expression);
-
     /// <summary>
-    /// Subscribes a dependent to be told of the node's changes; where observations are shared between threads, the subscription is made visible behind a full fence before the dependent goes on to read the node, so that a change of the node's evaluation made on another thread meanwhile is either told to it or found by its read, since that thread writes the evaluation behind a full fence before it reads the dependents; the fence is needed even where the link is made under a lock whose release fences already, for the link made with no lock where the node has one dependent only
+    /// Subscribes a dependent to be told of the node's changes; where observations are shared between threads, the subscription is made visible behind a full fence before the dependent goes on to read the node, so that a change of the node's evaluation made on another thread meanwhile is either told to it or found by its read, since that thread writes the evaluation behind a full fence before it reads the dependents
     /// </summary>
-    internal ObservableExpressionSubscription SubscribeDependent(IObservableExpressionDependent dependent)
+    internal ObservableExpressionSubscription SubscribeDependent(IObservableExpressionDependent dependent, bool readsContents = true)
     {
         ArgumentNullException.ThrowIfNull(dependent);
-        var subscription = new ObservableExpressionSubscription(dependent);
-        if (dependentsAccess is { } access)
-            using (ObservedLock.Enter(access, this, LockKind.Access))
-                LinkDependent(subscription);
-        else
+        var subscription = new ObservableExpressionSubscription(dependent, readsContents);
+        lock (dependentsAccess)
             LinkDependent(subscription);
-        if (observer.IsThreadSafe)
-            Interlocked.MemoryBarrier();
+        if (dependent.Hearer is { } above)
+            lock (above.operands)
+                above.operands.Add(this);
+        Interlocked.MemoryBarrier();
+        if (readsContents)
+            HearContents(1);
         return subscription;
     }
 
@@ -952,28 +837,16 @@ abstract class ObservableExpression :
         Expression.ToString();
 
     /// <summary>
-    /// Gathers the records of the objects which refused a handler of this node or of a node it reads, so that an observation tries again what it is itself attached to rather than the registries being searched for an object; a node which attaches to nothing and reads no other node gathers nothing
-    /// </summary>
-    internal virtual void GatherRefused(RefusedRecords gathered)
-    {
-    }
-
-    /// <summary>
     /// Releases one observation of this node, one release at a time, since the disposal a release ends in ignores a call made while another is under way, and a release ignored is an observation never released
     /// </summary>
-    internal virtual void Release()
+    internal void Release()
     {
-        if (!observer.IsThreadSafe || dependentsAccess is not { } access)
-        {
-            Dispose();
-            return;
-        }
-        using (ObservedLock.Enter(access, this, LockKind.Access))
+        lock (dependentsAccess)
             Dispose();
     }
 
     /// <summary>
-    /// Releases the one observation of a node whose building threw, tearing down what it built, while what building threw is on its way out, which nothing thrown here may take the place of: it is reported, and written to the observer's logger where nothing would tell of it
+    /// Releases the one observation of a node whose building threw, tearing down what it built, while what building threw is on its way out, which nothing thrown here may take the place of: it is reported
     /// </summary>
     internal void ReleaseUnbuilt()
     {
@@ -983,19 +856,92 @@ abstract class ObservableExpression :
         }
         catch (Exception ex) when (ex is not ThreadAbortException)
         {
-            ReportOrLog(ex);
+            ReportHousekeeping(ex);
         }
     }
 
     internal void UnsubscribeDependent(ObservableExpressionSubscription subscription)
     {
         ArgumentNullException.ThrowIfNull(subscription);
-        if (dependentsAccess is { } access)
-            using (ObservedLock.Enter(access, this, LockKind.Access))
-                UnlinkDependent(subscription);
-        else
+        lock (dependentsAccess)
             UnlinkDependent(subscription);
+        if (subscription.Dependent.Hearer is { } above)
+            lock (above.operands)
+                above.operands.Remove(this);
+        if (subscription.ReadsContents)
+            HearContents(-1);
     }
+
+    /// <summary>
+    /// Yields this node and all beneath it which it hears, each once
+    /// </summary>
+    internal HashSet<ObservableExpression> WithOperands()
+    {
+        var nodes = new HashSet<ObservableExpression> { this };
+        var toVisit = new Stack<ObservableExpression>(nodes);
+        while (toVisit.TryPop(out var node))
+            lock (node.operands)
+                foreach (var operand in node.operands)
+                    if (nodes.Add(operand))
+                        toVisit.Push(operand);
+        return nodes;
+    }
+
+    /// <summary>
+    /// Whether the node is where a value comes from, rather than one which passes on what an operand yields or makes something of it
+    /// </summary>
+    private protected virtual bool IsWhereValuesComeFrom =>
+        false;
+
+    /// <summary>
+    /// Hears what changes inside the value the node holds for as long as a dependent may read it: what is in a collection, or all of an object at once
+    /// </summary>
+    /// <param name="more">How many more dependents may read it</param>
+    private protected void HearContents(int more)
+    {
+        if (!IsWhereValuesComeFrom)
+            return;
+        SourceNotificationOwner? askedForContents = null, askedForWhole = null;
+        lock (contentsAccess)
+        {
+            contentsReaders += more;
+            var source = contentsReaders > 0 ? WhatChangesInside(CurrentEvaluation.Result) : null;
+            if (ReferenceEquals(source, contentsSource))
+                return;
+            contentsSource = source;
+            observer.SourceNotifications.Detach(contentsAttachment);
+            observer.SourceNotifications.Detach(wholeAttachment);
+            contentsAttachment = source switch
+            {
+                INotifyCollectionChanged => observer.SourceNotifications.Attach(source, SourceNotificationKind.CollectionChanged, ContentsChanged, this, out askedForContents),
+                INotifyDictionaryChanged => observer.SourceNotifications.Attach(source, SourceNotificationKind.DictionaryChanged, ContentsChanged, this, out askedForContents),
+                _ => null
+            };
+            wholeAttachment = source is INotifyPropertyChanged ? observer.SourceNotifications.Attach(source, SourceNotificationKind.PropertyChanged, WholeChanged, this, out askedForWhole) : null;
+        }
+        if (more < 0)
+            return;
+        askedForContents?.CatchUp();
+        askedForWhole?.CatchUp();
+    }
+
+    void ContentsChanged(object? sender, EventArgs e) =>
+        NotifyDependentsOfValueContentsChanged(IsOrigin ? Inside.Origin : Inside.Contents);
+
+    void WholeChanged(object? sender, EventArgs e)
+    {
+        if (string.IsNullOrEmpty(((PropertyChangedEventArgs)e).PropertyName))
+            NotifyDependentsOfValueContentsChanged(Inside.Anything);
+    }
+
+    /// <summary>
+    /// Whether the value is something of which nobody can announce that it is another: what was captured, the element, a query the lambda makes, and an entry of an array or a part of a structure which is such a thing
+    /// </summary>
+    bool IsOrigin =>
+        isOrigin ??= YieldsOrigin(Expression);
+
+    bool YieldsOrigin(Expression node) =>
+        Origins.Of(node) is var whole && (Origins.IsCaptured(whole) || Origins.IsQuery(whole) && observer.Options.IsDisposedOf(whole) || whole is NewArrayExpression { Expressions: var entries } && entries.Any(YieldsOrigin));
 
     void UnlinkDependent(ObservableExpressionSubscription subscription)
     {
@@ -1012,265 +958,4 @@ abstract class ObservableExpression :
             subscription.Next.Previous = subscription.Previous;
         subscription.Previous = null;
     }
-}
-
-abstract class ScopedObservableExpression :
-    IEvaluationAnnouncer,
-    IGathersRefused,
-    IHandlerFaultReporter,
-    IHousekeepingReporter,
-    IObservableExpressionDependent
-{
-    protected ScopedObservableExpression(ExpressionObserver observer, Expression? expression, ObservableExpression observableExpression, IReadOnlyList<object?>? arguments)
-    {
-        ArgumentNullException.ThrowIfNull(observer);
-        ArgumentNullException.ThrowIfNull(observableExpression);
-        this.arguments = arguments;
-        this.observer = observer;
-        this.expression = expression;
-        this.observableExpression = observableExpression;
-        reporter = BuildingFor.Owner;
-        if (this.observableExpression.CanChange)
-            subscription = this.observableExpression.SubscribeDependent(this);
-        EvaluationAnnouncement.TakeFirstEvaluation(observer, observableExpression, ref evaluationState);
-    }
-
-    private protected readonly ObservableExpression observableExpression;
-    readonly ExpressionObserver observer;
-    IReadOnlyList<object?>? arguments;
-    EventHandler[]? disposedHandlers;
-    EventHandler[]? disposingHandlers;
-    int disposed;
-    Expression? expression;
-    object? evaluationState = EvaluationAnnouncement.Unread;
-    bool notificationForced;
-    bool notificationPending;
-    /// <summary>
-    /// The handlers of <see cref="PropertyChanged"/>: nothing, one handler held as itself, or an array of two or more
-    /// </summary>
-    object? propertyChanged;
-    /// <summary>
-    /// The handlers of <see cref="PropertyChanging"/>, kept as those of <see cref="PropertyChanged"/> are
-    /// </summary>
-    object? propertyChanging;
-    readonly ObservableExpressionSubscription? subscription;
-    /// <summary>
-    /// What the observation was built for where a query, or the listener of one, built it, which it reports its housekeeping to, and otherwise nothing, the observation then reporting on its expression observer naming itself
-    /// </summary>
-    readonly IHousekeepingReporter? reporter;
-
-    private protected (Exception? Fault, object? Result) evaluation
-    {
-        get
-        {
-            using var unrefused = StackRoom.RefuseNothing();
-            ObserverReports.Reads(observer.Engine.Values);
-            return observableExpression.Decode(Volatile.Read(ref evaluationState));
-        }
-    }
-
-    internal Expression Expression =>
-        expression ??= observableExpression.Expression;
-
-    /// <summary>
-    /// Gets the arguments the expression is observed with, made when something asks for it where the observation was given its arguments singly, since one is made per element of a query and nothing within the library reads it
-    /// </summary>
-    public IReadOnlyList<object?> Arguments
-    {
-        get
-        {
-            if (arguments is { } made)
-                return made;
-            Interlocked.CompareExchange(ref arguments, MakeArguments(), null);
-            return arguments!;
-        }
-    }
-
-    public bool IsDisposed =>
-        disposed != 0;
-
-    public IExpressionObserver Observer =>
-        observer;
-
-    public event PropertyChangedEventHandler? PropertyChanged
-    {
-        add => EventHandlers.AddToLoneOrSeveral(ref propertyChanged, value);
-        remove => EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanged, value);
-    }
-
-    public event PropertyChangingEventHandler? PropertyChanging
-    {
-        add => EventHandlers.AddToLoneOrSeveral(ref propertyChanging, value);
-        remove => EventHandlers.RemoveFromLoneOrSeveral(ref propertyChanging, value);
-    }
-
-    public event EventHandler? Disposed
-    {
-        add => EventHandlers.Add(ref disposedHandlers, value);
-        remove => EventHandlers.Remove(ref disposedHandlers, value);
-    }
-
-    public event EventHandler? Disposing
-    {
-        add => EventHandlers.Add(ref disposingHandlers, value);
-        remove => EventHandlers.Remove(ref disposingHandlers, value);
-    }
-
-    public void Dispose()
-    {
-        if (Interlocked.Exchange(ref disposed, 1) != 0)
-            return;
-        using var unrefused = StackRoom.RefuseNothing();
-        var e = EventArgs.Empty;
-        EventHandlers.Raise(Volatile.Read(ref disposingHandlers), this, e, this);
-        try
-        {
-            using (BuildingFor.Releasing(this))
-                observableExpression.Release();
-        }
-        catch (Exception ex) when (ex is not ThreadAbortException)
-        {
-            var (kind, subject) = HousekeepingFaults.RoleOf(ex, ObserverFaultKind.LibraryDefect);
-            ReportsHousekeeping(ex, kind, subject);
-        }
-        ObservationSeams.Releasing?.Invoke(this);
-        if (subscription is { } dependency)
-            observableExpression.UnsubscribeDependent(dependency);
-        EventHandlers.Raise(Volatile.Read(ref disposedHandlers), this, e, this);
-    }
-
-    void IEvaluationAnnouncer.ClearPendingNotification() =>
-        Volatile.Write(ref notificationPending, false);
-
-    void IGathersRefused.GatherRefused(RefusedRecords gathered) =>
-        observableExpression.GatherRefused(gathered);
-
-    void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency)
-    {
-        if (IsDisposed)
-            return;
-        if (EvaluationAnnouncement.Enlisted(this, observer.IsThreadSafe, ref notificationPending))
-            return;
-        RaiseIfEvaluationChanged();
-    }
-
-    void IObservableExpressionDependent.OnDependencyValueContentsChanged(ObservableExpression dependency)
-    {
-        if (IsDisposed)
-            return;
-        notificationForced = true;
-        if (EvaluationAnnouncement.Enlisted(this, observer.IsThreadSafe, ref notificationPending))
-            return;
-        RaiseIfEvaluationChanged();
-    }
-
-    /// <summary>
-    /// Gets this observation as what it is to its consumers, which each observation of a type of result is
-    /// </summary>
-    private protected abstract IObservableExpression Observation { get; }
-
-    public IHousekeepingReporter HousekeepingReporter =>
-        reporter ?? this;
-
-    public bool ReportsHousekeeping(Exception exception, ObserverFaultKind kind, object? subject)
-    {
-        if (reporter is { } building)
-            building.ReportHousekeeping(exception, kind, subject);
-        else
-            observer.Report(exception, kind, subject, Observation);
-        return true;
-    }
-
-    void IHousekeepingReporter.ReportHousekeeping(Exception exception, ObserverFaultKind kind, object? subject) =>
-        ReportsHousekeeping(exception, kind, subject);
-
-    void IEvaluationAnnouncer.RaiseEvaluationChanged() =>
-        EventHandlers.RaiseLoneOrSeveral(Volatile.Read(ref propertyChanged), this, ObservableExpression.EvaluationPropertyChangedEventArgs, this);
-
-    void IEvaluationAnnouncer.RaiseEvaluationChanging() =>
-        EventHandlers.RaiseLoneOrSeveral(Volatile.Read(ref propertyChanging), this, ObservableExpression.EvaluationPropertyChangingEventArgs, this);
-
-    void IHandlerFaultReporter.ReportHandlerFault(Exception exception, Delegate handler)
-    {
-        if (handler.Target is Query.ObservableQuery query)
-            query.ReportTakingFault(exception);
-        else
-            observer.Report(exception, ObserverFaultKind.ConsumerHandler, handler.Target, Observation);
-    }
-
-    void RaiseIfEvaluationChanged() =>
-        EvaluationAnnouncement.RaiseIfEvaluationChanged(this, observer, observableExpression, ref evaluationState, ref notificationForced);
-
-    private protected virtual IReadOnlyList<object?> MakeArguments() =>
-        [];
-
-    private protected abstract bool ResultEquals(object? x, object? y);
-
-    bool IEvaluationAnnouncer.ResultEquals(object? x, object? y) =>
-        ResultEquals(x, y);
-
-    void IEvaluationAnnouncer.RaisePendingNotification()
-    {
-        if (!IsDisposed)
-            RaiseIfEvaluationChanged();
-    }
-
-    public override string ToString() =>
-        Expression.ToString();
-}
-
-class ScopedObservableExpression<TResult>(ExpressionObserver observer, Expression? expression, ObservableExpression observableExpression, IReadOnlyList<object?>? arguments) :
-    ScopedObservableExpression(observer, expression, observableExpression, arguments),
-    IObservableExpression<TResult>
-{
-    public (Exception? Fault, TResult Result) Evaluation
-    {
-        get
-        {
-            var (fault, result) = evaluation;
-            return (fault, (TResult)result!);
-        }
-    }
-
-    private protected override IObservableExpression Observation =>
-        this;
-
-    private protected override bool ResultEquals(object? x, object? y) =>
-        AnnouncedResults<TResult>.AreEqual(x, y);
-}
-
-class ScopedObservableExpression<TArgument, TResult>(ExpressionObserver observer, Expression? expression, ObservableExpression observableExpression, TArgument argument) :
-    ScopedObservableExpression<TResult>(observer, expression, observableExpression, null),
-    IObservableExpression<TArgument, TResult>
-{
-    public TArgument Argument { get; } = argument;
-
-    private protected override IReadOnlyList<object?> MakeArguments() =>
-        [Argument];
-}
-
-class ScopedObservableExpression<TArgument1, TArgument2, TResult>(ExpressionObserver observer, Expression expression, ObservableExpression observableExpression, TArgument1 argument1, TArgument2 argument2) :
-    ScopedObservableExpression<TResult>(observer, expression, observableExpression, null),
-    IObservableExpression<TArgument1, TArgument2, TResult>
-{
-    public TArgument1 Argument1 { get; } = argument1;
-
-    public TArgument2 Argument2 { get; } = argument2;
-
-    private protected override IReadOnlyList<object?> MakeArguments() =>
-        [Argument1, Argument2];
-}
-
-class ScopedObservableExpression<TArgument1, TArgument2, TArgument3, TResult>(ExpressionObserver observer, Expression expression, ObservableExpression observableExpression, TArgument1 argument1, TArgument2 argument2, TArgument3 argument3) :
-    ScopedObservableExpression<TResult>(observer, expression, observableExpression, null),
-    IObservableExpression<TArgument1, TArgument2, TArgument3, TResult>
-{
-    public TArgument1 Argument1 { get; } = argument1;
-
-    public TArgument2 Argument2 { get; } = argument2;
-
-    public TArgument3 Argument3 { get; } = argument3;
-
-    private protected override IReadOnlyList<object?> MakeArguments() =>
-        [Argument1, Argument2, Argument3];
 }

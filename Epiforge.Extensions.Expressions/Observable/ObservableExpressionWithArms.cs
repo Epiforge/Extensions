@@ -3,8 +3,8 @@ namespace Epiforge.Extensions.Expressions.Observable;
 /// <summary>
 /// A node which reads some of its operands, its arms, only where another operand says to, such as the branches of a conditional: the node for an arm is built, evaluated and subscribed to as an evaluation of this one first takes it, so that no node is ever cached which has not finished an evaluation, and no thread finds one to read the default of its type from
 /// </summary>
-abstract class ObservableExpressionWithArms(ExpressionObserver observer, Expression expression, bool deferEvaluation) :
-    ObservableExpression(observer, expression, deferEvaluation),
+abstract class ObservableExpressionWithArms(ExpressionObserver observer, Expression expression) :
+    ObservableExpression(observer, expression),
     IObservableExpressionDependent
 {
     /// <summary>
@@ -15,19 +15,18 @@ abstract class ObservableExpressionWithArms(ExpressionObserver observer, Express
     {
         internal readonly List<(ObservableExpression Constant, ObservableExpressionSubscription? Subscription)> Held = [];
 
-        public IHousekeepingReporter? HousekeepingReporter =>
-            node.HousekeepingReporter;
+        public ObservableExpression? Hearer =>
+            node;
 
         public void OnDependencyEvaluationChanged(ObservableExpression dependency)
         {
         }
 
-        public bool ReportsHousekeeping(Exception exception, ObserverFaultKind kind, object? subject) =>
-            node.ReportsHousekeeping(exception, kind, subject);
     }
 
     ArmConstants? constants;
     bool isBuilt;
+    bool isTakingArm;
 
     /// <summary>
     /// Refuses, where the node was built without taking the arm specified, what building the arm would refuse, and listens to the constants in it which are listened to, as an observation does from its start whichever arms it takes
@@ -43,23 +42,29 @@ abstract class ObservableExpressionWithArms(ExpressionObserver observer, Express
     /// </summary>
     private protected void EvaluateAsBuilt()
     {
-        EvaluateIfNotDeferred();
+        EvaluateAsOwner();
         isBuilt = true;
     }
 
+    /// <summary>
+    /// Evaluates, and once more where building an arm changed what had been read to choose it
+    /// </summary>
     void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency) =>
-        EvaluateOnce();
+        EvaluateOnce(isTakingArm);
+
+    void IObservableExpressionDependent.OnDependencyValueContentsChanged(ObservableExpression dependency) =>
+        PassOnContentsOf(dependency);
 
     /// <summary>
     /// Holds the node of a constant in an arm not taken where the observer listens to the constant's value
     /// </summary>
     internal void HoldIfListenedTo(ConstantExpression constantExpression)
     {
-        if (!ObservableConstantExpression.IsListenedTo(observer, constantExpression.Value))
+        if (!ObservableConstantExpression.IsListenedTo(constantExpression.Value))
             return;
-        var constant = observer.GetObservableExpression(constantExpression, false);
+        var constant = observer.GetObservableExpression(constantExpression);
         constants ??= new(this);
-        constants.Held.Add((constant, constant.SubscribeDependent(constants)));
+        constants.Held.Add((constant, constant.SubscribeDependent(constants, false)));
     }
 
     /// <summary>
@@ -82,25 +87,27 @@ abstract class ObservableExpressionWithArms(ExpressionObserver observer, Express
     {
         ObservableExpression taken;
         ObservableExpressionSubscription? takenSubscription;
-        using (BuildingFor.Releasing((HousekeepingReporter ?? BuildingFor.Current)!))
+        isTakingArm = true;
+        try
         {
-            try
-            {
-                taken = observer.GetObservableExpression(armExpression, false);
-            }
-            catch (Exception ex) when (isBuilt && ex is not ThreadAbortException)
-            {
-                return (ex, defaultResult);
-            }
-            takenSubscription = taken.CanChange ? taken.SubscribeDependent(this) : null;
-            if (IsRetired)
-            {
-                ExceptionDispatchInfo? thrown = null;
-                ReleaseOperand(taken, takenSubscription, ref thrown);
-                if (thrown is not null && !ReportsHousekeeping(thrown.SourceException))
-                    thrown.Throw();
-                return CurrentEvaluation;
-            }
+            taken = observer.GetObservableExpression(armExpression);
+        }
+        catch (Exception ex) when (isBuilt && ex is not ThreadAbortException)
+        {
+            return (ex, defaultResult);
+        }
+        finally
+        {
+            isTakingArm = false;
+        }
+        takenSubscription = taken.CanChange ? taken.SubscribeDependent(this) : null;
+        if (IsRetired)
+        {
+            ExceptionDispatchInfo? thrown = null;
+            ReleaseOperand(taken, takenSubscription, ref thrown);
+            if (thrown is not null)
+                ReportHousekeeping(thrown.SourceException);
+            return CurrentEvaluation;
         }
         armSubscription = takenSubscription;
         Volatile.Write(ref arm, taken);

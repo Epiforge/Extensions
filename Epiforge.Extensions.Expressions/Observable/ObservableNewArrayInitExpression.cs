@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Observable;
 
-sealed class ObservableNewArrayInitExpression(ExpressionObserver observer, NewArrayExpression newArrayExpression, bool deferEvaluation) :
-    ObservableExpression(observer, newArrayExpression, deferEvaluation),
+sealed class ObservableNewArrayInitExpression(ExpressionObserver observer, NewArrayExpression newArrayExpression) :
+    ObservableExpression(observer, newArrayExpression),
     IObservableExpressionDependent
 {
     Type? elementType;
@@ -13,20 +13,12 @@ sealed class ObservableNewArrayInitExpression(ExpressionObserver observer, NewAr
     protected override bool DisposeCore() =>
         RetiredWhere(observer.ExpressionDisposed(this));
 
-    internal override void GatherRefused(RefusedRecords gathered)
-    {
-        if (initializers is { } operands)
-            foreach (var operand in operands)
-                operand?.GatherRefused(gathered);
-    }
-
     private protected override void TearDown()
     {
         ExceptionDispatchInfo? thrown = null;
         if (initializers is not null)
             for (int i = 0, ii = initializers.Count; i < ii; ++i)
                 ReleaseOperand(initializers[i], initializerSubscriptions?[i], ref thrown);
-        RemovedFromCache();
         thrown?.Throw();
     }
 
@@ -36,16 +28,29 @@ sealed class ObservableNewArrayInitExpression(ExpressionObserver observer, NewAr
         if (initializers is { } faultedInitializers && FirstFault(faultedInitializers) is { } initializerFault)
         {
             Evaluation = (initializerFault, defaultResult);
-            observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, initializerFault, "{NewArrayExpression} initializer faulted: {Fault}", NewArrayExpression, initializerFault);
         }
         else
         {
+            if (NewArrayExpression.NodeType is ExpressionType.NewArrayBounds)
+            {
+                Evaluation = EvaluationOfSized();
+                return;
+            }
             var array = Array.CreateInstance(elementType!, initializers?.Count ?? 0);
             for (int i = 0, ii = initializers?.Count ?? 0; i < ii; ++i)
                 array.SetValue(initializers?[i].Evaluation.Result, i);
             Evaluation = (null, array);
-            observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{NewArrayExpression} evaluated: {Value}", NewArrayExpression, array);
         }
+    }
+
+    /// <summary>
+    /// Makes an array of a size, whose operands say how long it is in each dimension
+    /// </summary>
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The array is of the type the caller's expression already created with Expression.NewArrayBounds")]
+    (Exception? Fault, object? Result) EvaluationOfSized()
+    {
+        var lengths = initializers!.Select(length => Convert.ToInt64(length.Evaluation.Result, CultureInfo.InvariantCulture)).ToArray();
+        return Array.Exists(lengths, static length => length is < 0 or > int.MaxValue) ? (new OverflowException(), defaultResult) : (null, Array.CreateInstance(elementType!, lengths));
     }
 
     void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency) =>
@@ -62,11 +67,11 @@ sealed class ObservableNewArrayInitExpression(ExpressionObserver observer, NewAr
         for (int i = 0, ii = newArrayExpressionInitializers.Count; i < ii; ++i)
         {
             var newArrayExpressionInitializer = newArrayExpressionInitializers[i];
-            var initializer = observer.GetObservableExpression(newArrayExpressionInitializer, IsDeferringEvaluation);
+            var initializer = observer.GetObservableExpression(newArrayExpressionInitializer);
             initializersList.Add(initializer);
             if (initializer.CanChange)
                 subscriptions[i] = initializer.SubscribeDependent(this);
         }
-        EvaluateIfNotDeferred();
+        EvaluateAsOwner();
     }
 }

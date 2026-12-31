@@ -1,16 +1,12 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable;
 
-sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpression memberExpression, bool deferEvaluation) :
-    ObservableExpression(observer, memberExpression, deferEvaluation),
+sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpression memberExpression) :
+    ObservableExpression(observer, memberExpression),
     IObservableExpressionDependent
 {
-    SourceNotificationAttachment? contentsAttachment;
-    readonly bool couldHandBack = MadeInstance.CouldHandBack(memberExpression);
-    bool doNotListenForPropertyChanges;
     FieldInfo? field;
     MethodInfo? getMethod;
     FastInvoker? getMethodInvoker;
-    bool isFieldOfCompilerGeneratedType;
     MemberInfo? member;
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     ObservableExpression? observableExpression;
@@ -23,30 +19,19 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
     protected override bool DisposeCore() =>
         RetiredWhere(observer.ExpressionDisposed(this));
 
-    internal override void GatherRefused(RefusedRecords gathered)
-    {
-        observableExpression?.GatherRefused(gathered);
-        gathered.Gather(Volatile.Read(ref propertyAttachment));
-        gathered.Gather(Volatile.Read(ref contentsAttachment));
-    }
-
     private protected override void TearDown()
     {
         ExceptionDispatchInfo? thrown = null;
         DisposeValueIfNecessaryAndPossible(ref thrown);
         try
         {
-            if (getMethod is not null)
-                UnsubscribeFromExpressionValueNotifications();
-            else if (field is not null)
-                UnsubscribeFromValueNotifications();
+            UnsubscribeFromExpressionValueNotifications();
         }
         catch (Exception ex)
         {
             Keep(ref thrown, ex);
         }
         ReleaseOperand(observableExpression, observableExpressionSubscription, ref thrown);
-        RemovedFromCache();
         thrown?.Throw();
     }
 
@@ -58,7 +43,6 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
             if (observableExpressionFault is not null)
             {
                 Evaluation = (observableExpressionFault, defaultResult);
-                observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, observableExpressionFault, "{MemberExpression} faulted: {Fault}", MemberExpression, observableExpressionFault);
             }
             else if (getMethod is not null)
             {
@@ -72,48 +56,42 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
                 {
                     var nullReference = new NullReferenceException();
                     Evaluation = (nullReference, defaultResult);
-                    observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, nullReference, "{MemberExpression} object was null: {Fault}", MemberExpression, nullReference);
                 }
                 else
                 {
-                    var value = getMethodInvoker!.Invoke(observableExpressionResult);
-                    if (couldHandBack)
-                        value = MadeInstance.HandedBack(value, observableExpressionResult);
-                    Evaluation = (null, value);
-                    observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{MemberExpression} evaluated: {Value}", MemberExpression, value);
+                    Evaluation = (null, getMethodInvoker!.Invoke(observableExpression is null ? null : CalledOn(MemberExpression.Expression!, observableExpressionResult)));
                 }
             }
             else if (field is { IsStatic: false } && observableExpressionResult is null)
             {
                 var nullReference = new NullReferenceException();
                 Evaluation = (nullReference, defaultResult);
-                observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, nullReference, "{MemberExpression} object was null: {Fault}", MemberExpression, nullReference);
             }
             else if (field is not null)
             {
-                var (previousFault, previousValue) = Evaluation;
-                var value = field.GetValue(observableExpressionResult);
-                if (previousFault is not null || !ReferenceEquals(previousValue, value))
-                {
-                    UnsubscribeFromValueNotifications();
-                    Evaluation = (null, value);
-                    observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{MemberExpression} evaluated: {Value}", MemberExpression, value);
-                    SubscribeToValueNotifications();
-                }
+                Evaluation = (null, field.GetValue(observableExpressionResult));
             }
         }
         catch (Exception ex)
         {
-            Evaluation = (SourceIdentityException.Unwrap(ex), defaultResult);
-            observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, ex, "{MemberExpression} faulted: {Fault}", MemberExpression, ex);
+            Evaluation = (ex, defaultResult);
         }
     }
+
+    private protected override bool IsWhereValuesComeFrom =>
+        true;
 
     protected override bool GetShouldValueBeDisposed() =>
         getMethod is not null && observer.IsMethodReturnValueDisposed(getMethod);
 
     void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency) =>
         EvaluateOnce();
+
+    void IObservableExpressionDependent.OnDependencyValueContentsChanged(ObservableExpression dependency)
+    {
+        if (!GetShouldValueBeDisposed())
+            EvaluateForContents(CurrentEvaluation.Result is IEnumerable and not string, Origins.IsOfContents(MemberExpression) ? dependency.LastInside : Inside.Anything);
+    }
 
     void ObservableExpressionValuePropertyChanged(object? sender, EventArgs eventArgs)
     {
@@ -123,13 +101,13 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
     }
 
     /// <summary>
-    /// Reads the member as the operand it is in is first evaluated: a fixed member read in a branch not yet taken is read, and what it reads through attached to, when the branch is first reached, which is when direct subscription reads it too
+    /// Reads the member as the operand it is in is first evaluated: a fixed member read in a branch not yet taken is read, and what it reads through attached to, when the branch is first reached
     /// </summary>
     protected override void OnInitialization()
     {
         if (MemberExpression.Expression is { } memberExpressionExpression)
         {
-            observableExpression = observer.GetObservableExpression(memberExpressionExpression, IsDeferringEvaluation);
+            observableExpression = observer.GetObservableExpression(memberExpressionExpression);
             if (observableExpression.CanChange)
                 observableExpressionSubscription = observableExpression.SubscribeDependent(this);
         }
@@ -138,35 +116,19 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
         {
             case FieldInfo field:
                 this.field = field;
-                isFieldOfCompilerGeneratedType = MemberExpression.Expression?.Type.Name.StartsWith('<') ?? false;
                 break;
             case PropertyInfo property:
-                doNotListenForPropertyChanges = observer.IsIgnoredPropertyChangeNotification(property);
                 getMethod = property.GetMethod;
                 getMethodInvoker = getMethod?.GetFastInvoker();
-                isFieldOfCompilerGeneratedType = false;
                 break;
         }
-        EvaluateIfNotDeferred();
+        EvaluateAsOwner();
     }
 
     void SubscribeToExpressionValueNotifications()
     {
-        if (doNotListenForPropertyChanges)
-            return;
         if (observableExpressionResult is INotifyPropertyChanged)
             propertyAttachment = observer.SourceNotifications.Attach(observableExpressionResult, SourceNotificationKind.PropertyChanged, ObservableExpressionValuePropertyChanged, this);
-    }
-
-    void SubscribeToValueNotifications()
-    {
-        if (isFieldOfCompilerGeneratedType && Evaluation.Result is { } value)
-        {
-            if (observer.MemberExpressionsListenToGeneratedTypesFieldValuesForDictionaryChanged && value is INotifyDictionaryChanged)
-                contentsAttachment = observer.SourceNotifications.Attach(value, SourceNotificationKind.DictionaryChanged, ValueChanged, this);
-            else if (observer.MemberExpressionsListenToGeneratedTypesFieldValuesForCollectionChanged && value is INotifyCollectionChanged)
-                contentsAttachment = observer.SourceNotifications.Attach(value, SourceNotificationKind.CollectionChanged, ValueChanged, this);
-        }
     }
 
     void UnsubscribeFromExpressionValueNotifications()
@@ -174,13 +136,4 @@ sealed class ObservableMemberExpression(ExpressionObserver observer, MemberExpre
         observer.SourceNotifications.Detach(propertyAttachment);
         propertyAttachment = null;
     }
-
-    void UnsubscribeFromValueNotifications()
-    {
-        observer.SourceNotifications.Detach(contentsAttachment);
-        contentsAttachment = null;
-    }
-
-    void ValueChanged(object? sender, EventArgs e) =>
-        NotifyDependentsOfValueContentsChanged();
 }

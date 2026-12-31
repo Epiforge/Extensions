@@ -7,37 +7,6 @@ enum SourceNotificationKind
     PropertyChanged
 }
 
-/// <summary>
-/// Where a test may act as an observation is told of a change of what it reads, which nothing but a test sets
-/// </summary>
-static class ObservationSeams
-{
-    /// <summary>
-    /// Done with the observation a registry is about to tell of a change, which a test uses to stand for a defect of the library in that observation
-    /// </summary>
-    internal static Action<object>? Notifying = null;
-
-    /// <summary>
-    /// Done with the observation announcing its evaluation and the name of the step of the announcement about to run, "changing" or "changed", which a test uses to stand for a defect of the library in that step
-    /// </summary>
-    internal static Action<object, string>? Announcing = null;
-
-    /// <summary>
-    /// Done with a consumer's observation being disposed of, between letting go of its node and unsubscribing from it, which a test uses to hold that moment open while another thread changes what the node reads
-    /// </summary>
-    internal static Action<object>? Releasing = null;
-
-    /// <summary>
-    /// Done with an observation being built, once the subexpressions it shares have pinned their inputs and before it attaches to what it reads, which a test uses to hold that moment open while another thread moves a value nothing announces
-    /// </summary>
-    internal static Action<object>? Attaching = null;
-
-    /// <summary>
-    /// Done with an operand a node is letting go of, between letting go of it and unsubscribing from it, which a test uses to hold that moment open while another thread changes what the operand reads
-    /// </summary>
-    internal static Action<object>? ReleasingOperand = null;
-}
-
 class SourceNotificationAttachment
 {
     internal SourceNotificationAttachment(Action<object?, EventArgs>? handler, ObservableExpression? node)
@@ -71,18 +40,17 @@ sealed class SourceNotificationOwner :
     {
         this.kind = kind;
         this.source = source;
-        values = node.Engine.Values;
+        observer = node.Observer;
         Owner = this;
         last = this;
         Live = 1;
     }
 
     /// <summary>
-    /// Adds the handler to the source's event, which marks the list as heard; where the source refuses it, what it threw is noted as the accessor's and thrown, and the list stays a record of the refused object, whose attachments hear nothing until a later attachment adds the handler
+    /// Adds the handler to the source's event, reporting what the source throws if it refuses, and yields whether it didn't
     /// </summary>
-    internal void Register()
+    internal bool Register()
     {
-        var noted = HousekeepingFaults.Noted;
         try
         {
             switch (kind)
@@ -97,55 +65,41 @@ sealed class SourceNotificationOwner :
                     ((INotifyPropertyChanged)source).PropertyChanged += SourcePropertyChanged;
                     break;
             }
+            RefusedAt = 0;
+            return true;
         }
-        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, source, noted))
+        catch (Exception ex)
         {
-            throw;
+            observer.Report(ex, ObserverFaultKind.EventAccessor, source);
+            return false;
         }
-        Refused = false;
     }
 
     /// <summary>
-    /// Whether the source refused the handler and the list is a record of the refused object rather than a registration, in which case letting go of it removes nothing
+    /// Has whoever reads the source see what it announced while nobody heard it
     /// </summary>
-    internal bool Refused = true;
-
-    /// <summary>
-    /// The registry's count of refusals as the source last refused the handler, by which a refusal recorded before an arrival is told from one the arrival itself met
-    /// </summary>
-    internal long RefusedAt;
-
-    /// <summary>
-    /// The hash code of a source of a value type, taken once as it was first attached, by which the registry finds the record without running the source's code again
-    /// </summary>
-    internal int Hash;
-
-    internal object Source =>
-        source;
-
-    /// <summary>
-    /// Tells every attachment listed ahead of the one specified that the source may have changed in every respect, as the handler a later attachment added is on at last, so that every node which reads the refused object is evaluated once it is heard
-    /// </summary>
-    internal void HeardAtLast(SourceNotificationAttachment? ahead)
-    {
-        EventArgs e = kind switch
+    internal void CatchUp() =>
+        NotifyAttachments(source, kind switch
         {
             SourceNotificationKind.DictionaryChanged => new NotifyDictionaryChangedEventArgs<object?, object?>(NotifyDictionaryChangedAction.Reset),
             SourceNotificationKind.CollectionChanged => new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset),
             _ => new PropertyChangedEventArgs(null)
-        };
-        NotifyAttachments(source, e, ahead);
-    }
+        });
 
     readonly SourceNotificationKind kind;
     SourceNotificationAttachment last;
     readonly object source;
     /// <summary>
-    /// The made values of the engine every attachment is of, which a change is counted against though the first attachment has let go of its node
+    /// The observer every attachment is of
     /// </summary>
-    readonly MadeValues values;
+    readonly ExpressionObserver observer;
 
     internal int Live;
+
+    /// <summary>
+    /// Which of all refusals was the last of the source, or zero if it lets this hear it
+    /// </summary>
+    internal int RefusedAt;
 
     internal (object Source, SourceNotificationKind Kind) Key =>
         (source, kind);
@@ -170,6 +124,7 @@ sealed class SourceNotificationOwner :
         if (attachment.IsRemoved)
             return;
         attachment.IsRemoved = true;
+        attachment.Node?.Refused?.Remove(this);
         attachment.Handler = null;
         attachment.Node = null;
         --Live;
@@ -185,58 +140,30 @@ sealed class SourceNotificationOwner :
     }
 
     /// <remarks>
-    /// What a handler throws is reported naming the first observation handed to a consumer which depends on its node, and the handlers after it are still called; where no such observation depends on the node, the first such exception is thrown once every handler has been called
+    /// What a handler throws is reported, and the handlers after it are still called
     /// </remarks>
-    void NotifyAttachments(object? sender, EventArgs e, SourceNotificationAttachment? ahead = null)
+    void NotifyAttachments(object? sender, EventArgs e)
     {
-        using var unrefused = StackRoom.RefuseNothing();
-        using var propagation = new PropagationScope(values);
+        using var propagation = new PropagationScope(source);
         SourceNotificationAttachment? current = this;
-        ExceptionDispatchInfo? thrown = null;
-        while (current is not null && !ReferenceEquals(current, ahead))
+        while (current is not null)
         {
             var following = current.Next;
             if (!current.IsRemoved && current.Handler is { } handler && current.Node is { } node)
                 try
                 {
-                    ObservationSeams.Notifying?.Invoke(node);
                     handler(sender, e);
-                }
-                catch (Exception ex) when (ex is not ThreadAbortException && node.ReportsHousekeeping(ex))
-                {
                 }
                 catch (Exception ex)
                 {
-                    thrown ??= ExceptionDispatchInfo.Capture(ex);
+                    node.ReportHousekeeping(ex);
                 }
             current = following;
-        }
-        thrown?.Throw();
-    }
-
-    internal void Release()
-    {
-        if (!Refused)
-            Unregister();
-    }
-
-    /// <summary>
-    /// Gets what the first attachment which has not been let go of reports its faults through, which the registry asks only while holding its own lock and one is live
-    /// </summary>
-    internal IHousekeepingReporter Reading
-    {
-        get
-        {
-            SourceNotificationAttachment reading = this;
-            while (reading.IsRemoved)
-                reading = reading.Next!;
-            return reading.Node!.LastingReporter;
         }
     }
 
     internal void Unregister()
     {
-        var noted = HousekeepingFaults.Noted;
         try
         {
             switch (kind)
@@ -252,9 +179,9 @@ sealed class SourceNotificationOwner :
                     break;
             }
         }
-        catch (Exception ex) when (HousekeepingFaults.Note(ex, ObserverFaultKind.EventAccessor, source, noted))
+        catch (Exception ex)
         {
-            throw;
+            observer.Report(ex, ObserverFaultKind.EventAccessor, source);
         }
     }
 
@@ -282,19 +209,6 @@ sealed class SourceNotificationRegistry
             HashCode.Combine(RuntimeHelpers.GetHashCode(obj.Source), obj.Kind);
     }
 
-    internal SourceNotificationRegistry(bool fences) =>
-        this.fences = fences;
-
-    /// <summary>
-    /// Records that a source did not take a record's handler
-    /// </summary>
-    void Refuse(SourceNotificationOwner owner) =>
-        owner.RefusedAt = Interlocked.Increment(ref refusals);
-
-    /// <summary>
-    /// Whether an attachment fences once it is listed, before the node reads its source, so that a change the source made visible before raising it is either heard by the attachment or read by the node; an observer used on one thread need not pay for it
-    /// </summary>
-    readonly bool fences;
 #if IS_NET_9_0_OR_GREATER
     readonly Lock ownersAccess = new();
 #else
@@ -302,149 +216,96 @@ sealed class SourceNotificationRegistry
 #endif
     readonly Dictionary<(object Source, SourceNotificationKind Kind), SourceNotificationOwner> owners = new(KeyComparer.Default);
     /// <summary>
-    /// The records of sources of a value type, each boxing of which is another object, indexed by the hash code the source gave as it was first attached and found within that bucket by the source's own equality and what its fields hold, the hash code and the equality running there inside the evaluation attaching, so that what they throw faults that evaluation, and let go of by the record itself, so that letting go never runs the source's code; kept apart from the table, whose removal would hash the source again
+    /// How many sources don't let this hear them
     /// </summary>
-    Dictionary<int, List<SourceNotificationOwner>>? valueOwners;
-    /// <summary>
-    /// How many refusals the registry has recorded, which marks when each record was last refused; only written under the owners' lock
-    /// </summary>
-    long refusals;
-    /// <summary>
-    /// How many records of refused objects are listed, so that trying a source again costs one read where there are none; only written under the owners' lock
-    /// </summary>
-    int refusedOwners;
+    int refused;
 
     /// <summary>
-    /// Yields a bucket of records of sources of a value type which have one hash code, listing it under that hash code as a record is first put in it, so that a bucket is listed only while it holds a record
+    /// How often sources refused to be heard, by which one which did before is told from one which just did
     /// </summary>
-    static List<T> Hold<T>(Dictionary<int, List<T>> buckets, int hash, List<T> bucket)
+    internal int Refusals { get; private set; }
+
+    /// <summary>
+    /// Asks the sources again which a node or those beneath it read and which refused to be heard before, and has all who read one catch up which no longer refuses
+    /// </summary>
+    /// <param name="node">The node</param>
+    /// <param name="refusals">How many refusals there were before</param>
+    internal void AskAgain(ObservableExpression node, int refusals)
     {
-        if (bucket.Count == 0)
-            buckets[hash] = bucket;
-        return bucket;
-    }
-
-    /// <summary>
-    /// Gets the count of refusals recorded so far, which a query reads before it builds the observation of an occurrence, so that it tries again only what was refused before that occurrence arrived
-    /// </summary>
-    internal long RefusalMark =>
-        Interlocked.Read(ref refusals);
-
-    /// <summary>
-    /// Gets whether any record of a refused object is held, so that an arrival gathers nothing to try again where none is
-    /// </summary>
-    internal bool HoldsRefusals =>
-        Volatile.Read(ref refusedOwners) != 0;
-
-    /// <summary>
-    /// Tries again the handlers the records specified were refused before the specified mark, as an occurrence of an element arrives at an observation attached to them: where the add succeeds, the record is heard and every node reading the source is evaluated, as when a later attachment adds it; where it is refused again, that is reported for the record's node and every node reading the source is evaluated all the same, since what it announced meanwhile was heard by none. The records are those the observation is attached to, found by reference, so that no code of the source's runs to find them and no other record is visited
-    /// </summary>
-    internal void TryAgain(List<SourceNotificationOwner> candidates, long before)
-    {
-        List<(SourceNotificationOwner Owner, Exception? Refusal, IHousekeepingReporter Reading)>? tried = null;
-        using (ObservedLock.Enter(ownersAccess, null, LockKind.Registry))
-            foreach (var owner in candidates)
-                if (owner.Refused && owner.RefusedAt <= before && owner.Live > 0)
-                {
-                    Exception? refusal = null;
-                    var reading = owner.Reading;
-                    try
-                    {
-                        owner.Register();
-                        --refusedOwners;
-                    }
-                    catch (Exception ex) when (ex is not ThreadAbortException)
-                    {
-                        Refuse(owner);
-                        refusal = ex;
-                    }
-                    (tried ??= []).Add((owner, refusal, reading));
-                }
-        if (tried is null)
+        if (refusals == 0 || refused == 0)
             return;
-        foreach (var (owner, refusal, reading) in tried)
+        var nodes = node.WithOperands();
+        var asked = new HashSet<SourceNotificationOwner>();
+        lock (ownersAccess)
         {
-            if (refusal is not null)
-                DirectSubscriptionRegistry.Report(refusal, reading);
-            owner.HeardAtLast(null);
+            foreach (var one in nodes)
+                foreach (var owner in one.Refused ?? [])
+                    if (owner.RefusedAt > 0 && owner.RefusedAt <= refusals)
+                        asked.Add(owner);
+            asked.RemoveWhere(owner => !Ask(owner));
         }
+        foreach (var owner in asked)
+            owner.CatchUp();
+    }
+
+    /// <remarks>
+    /// A source which refused may have taken the handler all the same, so that is removed first
+    /// </remarks>
+    bool Ask(SourceNotificationOwner owner)
+    {
+        if (owner.RefusedAt > 0)
+        {
+            --refused;
+            owner.Unregister();
+        }
+        if (owner.Register())
+            return true;
+        owner.RefusedAt = ++Refusals;
+        ++refused;
+        return false;
     }
 
     /// <summary>
-    /// Attaches a node to an object's notifications of a kind. Where the object refuses the handler and the refusal is reported for the node, the attachment is listed in a record of the refused object and hears nothing, and the handler is tried again as the next node attaches to the object, every node listed ahead of it being told once the handler is on; a refusal nothing takes a report of is thrown as before
+    /// Attaches a node to an object's notifications of a kind, and asks the object again if it refused before, unless that was what the node reads it by
     /// </summary>
     internal SourceNotificationAttachment? Attach(object source, SourceNotificationKind kind, Action<object?, EventArgs> handler, ObservableExpression node)
     {
+        var attachment = Attach(source, kind, handler, node, out var asked);
+        asked?.CatchUp();
+        return attachment;
+    }
+
+    /// <summary>
+    /// Attaches a node, leaving it to the caller to have those who read an object catch up which was asked again, for one which holds a lock that they or the app's handlers may wait for
+    /// </summary>
+    internal SourceNotificationAttachment? Attach(object source, SourceNotificationKind kind, Action<object?, EventArgs> handler, ObservableExpression node, out SourceNotificationOwner? asked)
+    {
         SourceNotificationAttachment attachment;
-        SourceNotificationOwner? heardAtLast = null;
-        using (ObservedLock.Enter(ownersAccess, null, LockKind.Registry))
+        asked = null;
+        lock (ownersAccess)
         {
             var key = (source, kind);
-            SourceNotificationOwner? owner = null;
-            List<SourceNotificationOwner>? valued = null;
-            var hash = 0;
-            if (source is ValueType)
-            {
-                hash = DirectSubscriptionRegistry.IdentityOf(source);
-                valueOwners ??= [];
-                if (!valueOwners.TryGetValue(hash, out valued))
-                    valued = [];
-                foreach (var candidate in valued)
-                    if (candidate.Key.Kind == kind && (ReferenceEquals(candidate.Source, source) || DirectSubscriptionRegistry.IdentityEquals(source, candidate.Source)))
-                    {
-                        owner = candidate;
-                        break;
-                    }
-            }
-            else
-                owners.TryGetValue(key, out owner);
+            owners.TryGetValue(key, out var owner);
             if (owner is null)
             {
                 owner = new SourceNotificationOwner(source, kind, handler, node);
-                try
-                {
-                    owner.Register();
-                }
-                catch (Exception ex) when (ex is not ThreadAbortException && node.ReportsHousekeeping(ex))
-                {
-                    Refuse(owner);
-                    ++refusedOwners;
-                }
-                if (valued is null)
-                    owners.Add(key, owner);
-                else
-                {
-                    owner.Hash = hash;
-                    Hold(valueOwners!, hash, valued).Add(owner);
-                }
+                Ask(owner);
+                owners.Add(key, owner);
                 attachment = owner;
             }
             else
             {
+                if (owner.RefusedAt > 0 && !node.WithOperands().Any(one => one.Refused?.Contains(owner) is true))
+                    asked = owner;
                 attachment = new SourceNotificationAttachment(handler, node);
                 owner.Attach(attachment);
-                if (owner.Refused)
-                    try
-                    {
-                        owner.Register();
-                        heardAtLast = owner;
-                        --refusedOwners;
-                    }
-                    catch (Exception ex) when (ex is not ThreadAbortException && node.ReportsHousekeeping(ex))
-                    {
-                        Refuse(owner);
-                        heardAtLast = owner;
-                    }
-                    catch
-                    {
-                        owner.Detach(attachment);
-                        throw;
-                    }
+                if (asked is not null && !Ask(asked))
+                    asked = null;
             }
+            if (owner.RefusedAt > 0)
+                (node.Refused ??= []).Add(owner);
         }
-        if (fences)
-            Interlocked.MemoryBarrier();
-        heardAtLast?.HeardAtLast(attachment);
+        Interlocked.MemoryBarrier();
         return attachment;
     }
 
@@ -452,7 +313,7 @@ sealed class SourceNotificationRegistry
     {
         if (attachment?.Owner is not { } owner)
             return;
-        using (ObservedLock.Enter(ownersAccess, null, LockKind.Registry))
+        lock (ownersAccess)
             DetachWithAccess(owner, attachment);
     }
 
@@ -461,16 +322,9 @@ sealed class SourceNotificationRegistry
         owner.Detach(attachment);
         if (owner.Live > 0)
             return;
-        if (owner.Source is not ValueType)
-            owners.Remove(owner.Key);
-        else if (valueOwners!.TryGetValue(owner.Hash, out var bucket))
-        {
-            bucket.Remove(owner);
-            if (bucket.Count == 0)
-                valueOwners.Remove(owner.Hash);
-        }
-        if (owner.Refused)
-            --refusedOwners;
-        owner.Release();
+        owners.Remove(owner.Key);
+        if (owner.RefusedAt > 0)
+            --refused;
+        owner.Unregister();
     }
 }

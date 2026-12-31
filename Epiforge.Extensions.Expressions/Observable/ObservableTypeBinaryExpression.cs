@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Observable;
 
-sealed class ObservableTypeBinaryExpression(ExpressionObserver observer, TypeBinaryExpression typeBinaryExpression, bool deferEvaluation) :
-    ObservableExpression(observer, typeBinaryExpression, deferEvaluation),
+sealed class ObservableTypeBinaryExpression(ExpressionObserver observer, TypeBinaryExpression typeBinaryExpression) :
+    ObservableExpression(observer, typeBinaryExpression),
     IObservableExpressionDependent
 {
     #region Delegates
@@ -16,10 +16,6 @@ sealed class ObservableTypeBinaryExpression(ExpressionObserver observer, TypeBin
     {
         var parameter = Expression.Parameter(typeof(object));
         var lambda = Expression.Lambda<TypeIsDelegate>(BooleanBoxes.Convert(Expression.TypeIs(parameter, type)), parameter);
-#if IS_NET_8_0_OR_GREATER
-        if (!RuntimeFeature.IsDynamicCodeSupported && ClosureCompiler.TryCompile(lambda) is { } closures)
-            return closures.Invoke;
-#endif
         return lambda.Compile();
     }
 
@@ -27,23 +23,16 @@ sealed class ObservableTypeBinaryExpression(ExpressionObserver observer, TypeBin
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     ObservableExpression? expression;
     ObservableExpressionSubscription? expressionSubscription;
-    Type? typeOperand;
 
     internal readonly TypeBinaryExpression TypeBinaryExpression = typeBinaryExpression;
 
     protected override bool DisposeCore() =>
         RetiredWhere(observer.ExpressionDisposed(this));
 
-    internal override void GatherRefused(RefusedRecords gathered)
-    {
-        expression?.GatherRefused(gathered);
-    }
-
     private protected override void TearDown()
     {
         ExceptionDispatchInfo? thrown = null;
         ReleaseOperand(expression, expressionSubscription, ref thrown);
-        RemovedFromCache();
         thrown?.Throw();
     }
 
@@ -53,13 +42,11 @@ sealed class ObservableTypeBinaryExpression(ExpressionObserver observer, TypeBin
         if (expressionFault is not null)
         {
             Evaluation = (expressionFault, defaultResult);
-            observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, expressionFault, "{TypeBinaryExpression} expression faulted: {Fault}", TypeBinaryExpression, expressionFault);
         }
         else
         {
             var value = @delegate?.Invoke(expressionValue);
             Evaluation = (null, value);
-            observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{TypeBinaryExpression} evaluated: {Value}", TypeBinaryExpression, value);
         }
     }
 
@@ -68,11 +55,10 @@ sealed class ObservableTypeBinaryExpression(ExpressionObserver observer, TypeBin
 
     protected override void OnInitialization()
     {
-        expression = observer.GetObservableExpression(TypeBinaryExpression.Expression, IsDeferringEvaluation);
+        expression = observer.GetObservableExpression(TypeBinaryExpression.Expression);
         if (expression.CanChange)
             expressionSubscription = expression.SubscribeDependent(this);
-        typeOperand = TypeBinaryExpression.TypeOperand;
-        @delegate = delegates.GetOrAdd(typeOperand, CreateDelegate);
-        EvaluateIfNotDeferred();
+        @delegate = delegates.GetOrAdd(TypeBinaryExpression.TypeOperand, CreateDelegate);
+        EvaluateAsOwner();
     }
 }

@@ -3,8 +3,8 @@ namespace Epiforge.Extensions.Expressions.Observable;
 /// <summary>
 /// Observes a conditional logical operator over a type which defines operators true and false: each evaluation reads the left operand and asks the one of them which applies whether it decides alone, in which case it is passed on, and otherwise reads the right operand and calls the operator which combines the two
 /// </summary>
-sealed class ObservableConditionalLogicalExpression(ExpressionObserver observer, BinaryExpression binaryExpression, bool deferEvaluation) :
-    ObservableBinaryExpression(observer, binaryExpression, deferEvaluation)
+sealed class ObservableConditionalLogicalExpression(ExpressionObserver observer, BinaryExpression binaryExpression) :
+    ObservableBinaryExpression(observer, binaryExpression)
 {
     sealed record Operators(Func<object?, object?> Decides, Func<object?, object?, object?> Combine);
 
@@ -32,10 +32,6 @@ sealed class ObservableConditionalLogicalExpression(ExpressionObserver observer,
         var isAnd = key.NodeType is ExpressionType.AndAlso;
         var decides = Expression.Lambda<Func<object?, object?>>(BooleanBoxes.Convert(Deciding(left, key.Method, isAnd)), left);
         var combine = Expression.Lambda<Func<object?, object?, object?>>(Expression.Convert(isAnd ? Expression.And(leftConversion, rightConversion, key.Method) : Expression.Or(leftConversion, rightConversion, key.Method), typeof(object)), left, right);
-#if IS_NET_8_0_OR_GREATER
-        if (!RuntimeFeature.IsDynamicCodeSupported && ClosureCompiler.TryCompile(decides) is { } decidesClosures && ClosureCompiler.TryCompile(combine) is { } combineClosures)
-            return new(decidesClosures.Invoke, combineClosures.Invoke);
-#endif
         return new(decides.Compile(), combine.Compile());
     }
 
@@ -55,7 +51,6 @@ sealed class ObservableConditionalLogicalExpression(ExpressionObserver observer,
         if (leftFault is not null)
         {
             Take(leftFault, defaultResult, false);
-            observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, leftFault, "{BinaryExpression} left-hand operand faulted: {Fault}", BinaryExpression, leftFault);
             return;
         }
         var isLifted = BinaryExpression.IsLifted;
@@ -64,7 +59,6 @@ sealed class ObservableConditionalLogicalExpression(ExpressionObserver observer,
             if (isLifted && leftResult is null || operatorsOfType!.Decides(leftResult) is true)
             {
                 Take(null, leftResult, false);
-                observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{BinaryExpression} evaluated: {Value}", BinaryExpression, leftResult);
                 return;
             }
         }
@@ -79,16 +73,12 @@ sealed class ObservableConditionalLogicalExpression(ExpressionObserver observer,
         if (rightFault is not null)
         {
             Take(rightFault, defaultResult, false);
-            observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, rightFault, "{BinaryExpression} right-hand operand faulted: {Fault}", BinaryExpression, rightFault);
             return;
         }
         try
         {
             var value = isLifted && rightResult is null ? null : operatorsOfType.Combine(leftResult, rightResult);
-            if (couldHandBack)
-                value = MadeInstance.HandedBack(MadeInstance.HandedBack(value, rightResult), leftResult);
             Take(null, value, !ReferenceEquals(value, leftResult) && !ReferenceEquals(value, rightResult));
-            observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{BinaryExpression} evaluated: {Value}", BinaryExpression, value);
         }
         catch (Exception ex)
         {
@@ -99,7 +89,6 @@ sealed class ObservableConditionalLogicalExpression(ExpressionObserver observer,
     void Fault(Exception fault)
     {
         Take(fault, defaultResult, false);
-        observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, fault, "{BinaryExpression} faulted: {Fault}", BinaryExpression, fault);
     }
 
     private protected override bool IsToBeDisposed(object value) =>

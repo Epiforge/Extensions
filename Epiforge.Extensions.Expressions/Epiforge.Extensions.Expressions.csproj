@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Product>Epiforge.Extensions.Expressions</Product>
-        <Version>9.0.0</Version>
+        <Version>10.0.0</Version>
         <PackageValidationBaselineVersion>8.0.0</PackageValidationBaselineVersion>
         <Description>This package assists in operating with expressions.</Description>
     </PropertyGroup>
@@ -15,17 +15,8 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <Compile Include="..\Epiforge.Extensions.Components\GuardedLogger.cs" Link="GuardedLogger.cs" />
-        <Compile Include="..\Epiforge.Extensions.Components\TraceLogging.cs" Link="TraceLogging.cs" />
-    </ItemGroup>
-
-    <ItemGroup>
         <ProjectReference Include="..\Epiforge.Extensions.Collections\Epiforge.Extensions.Collections.csproj" />
         <ProjectReference Include="..\Epiforge.Extensions.Components\Epiforge.Extensions.Components.csproj" />
-    </ItemGroup>
-
-    <ItemGroup>
-        <PackageReference Include="System.Collections.Immutable" Version="8.0.0" />
     </ItemGroup>
 
 </Project>

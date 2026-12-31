@@ -1,7 +1,7 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable;
 
-sealed class ObservableConditionalExpression(ExpressionObserver observer, ConditionalExpression conditionalExpression, bool deferEvaluation) :
-    ObservableExpressionWithArms(observer, conditionalExpression, deferEvaluation)
+sealed class ObservableConditionalExpression(ExpressionObserver observer, ConditionalExpression conditionalExpression) :
+    ObservableExpressionWithArms(observer, conditionalExpression)
 {
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
     ObservableExpression? ifFalse;
@@ -18,13 +18,6 @@ sealed class ObservableConditionalExpression(ExpressionObserver observer, Condit
     protected override bool DisposeCore() =>
         RetiredWhere(observer.ExpressionDisposed(this));
 
-    internal override void GatherRefused(RefusedRecords gathered)
-    {
-        test?.GatherRefused(gathered);
-        ifTrue?.GatherRefused(gathered);
-        ifFalse?.GatherRefused(gathered);
-    }
-
     private protected override void TearDown()
     {
         ExceptionDispatchInfo? thrown = null;
@@ -32,7 +25,6 @@ sealed class ObservableConditionalExpression(ExpressionObserver observer, Condit
         ReleaseOperand(ifTrue, ifTrueSubscription, ref thrown);
         ReleaseOperand(ifFalse, ifFalseSubscription, ref thrown);
         ReleaseArmConstants(ref thrown);
-        RemovedFromCache();
         thrown?.Throw();
     }
 
@@ -42,7 +34,6 @@ sealed class ObservableConditionalExpression(ExpressionObserver observer, Condit
         if (testFault is not null)
         {
             Evaluation = (testFault, defaultResult);
-            observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, testFault, "{ConditionalExpression} test faulted: {Fault}", ConditionalExpression, testFault);
         }
         else if (testResult is bool testBool)
         {
@@ -50,19 +41,17 @@ sealed class ObservableConditionalExpression(ExpressionObserver observer, Condit
                 Evaluation = ifTrue is { } taken ? taken.Evaluation : TakeArm(ConditionalExpression.IfTrue, ref ifTrue, ref ifTrueSubscription);
             else
                 Evaluation = ifFalse is { } taken ? taken.Evaluation : TakeArm(ConditionalExpression.IfFalse, ref ifFalse, ref ifFalseSubscription);
-            observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{ConditionalExpression} test: {TestResult}", ConditionalExpression, testBool);
         }
         else
         {
             Evaluation = (new InvalidCastException(), defaultResult);
-            observer.TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_ConditionalExpressionTestInvalidType, "{ConditionalExpression} test is of type {TestResultType} when a boolean is required", ConditionalExpression, testResult?.GetType());
         }
     }
 
     protected override void OnInitialization()
     {
         var conditionalExpression = ConditionalExpression;
-        test = observer.GetObservableExpression(conditionalExpression.Test, IsDeferringEvaluation);
+        test = observer.GetObservableExpression(conditionalExpression.Test);
         if (test.CanChange)
             testSubscription = test.SubscribeDependent(this);
         EvaluateAsBuilt();

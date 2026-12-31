@@ -1,7 +1,7 @@
 namespace Epiforge.Extensions.Expressions.Observable;
 
-sealed class ObservableCoalesceExpression(ExpressionObserver observer, BinaryExpression binaryExpression, bool deferEvaluation) :
-    ObservableBinaryExpression(observer, binaryExpression, deferEvaluation)
+sealed class ObservableCoalesceExpression(ExpressionObserver observer, BinaryExpression binaryExpression) :
+    ObservableBinaryExpression(observer, binaryExpression)
 {
     #region Delegates
 
@@ -18,10 +18,6 @@ sealed class ObservableCoalesceExpression(ExpressionObserver observer, BinaryExp
     {
         var parameter = Expression.Parameter(typeof(object));
         var conversion = Expression.Lambda<UnaryOperationDelegate>(BooleanBoxes.Convert(Expression.Invoke(lambdaExpression, Expression.Convert(parameter, lambdaExpression.Parameters[0].Type))), parameter);
-#if IS_NET_8_0_OR_GREATER
-        if (!RuntimeFeature.IsDynamicCodeSupported && ClosureCompiler.TryCompile(conversion) is { } closures)
-            return closures.Invoke;
-#endif
         return conversion.Compile();
     }
 
@@ -36,7 +32,6 @@ sealed class ObservableCoalesceExpression(ExpressionObserver observer, BinaryExp
             if (leftFault is not null)
             {
                 Evaluation = (leftFault, defaultResult);
-                observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, leftFault, "{BinaryExpression} left-hand operand faulted: {Fault}", BinaryExpression, leftFault);
             }
             else
             {
@@ -44,7 +39,6 @@ sealed class ObservableCoalesceExpression(ExpressionObserver observer, BinaryExp
                 {
                     var value = conversionDelegate is null ? leftResult : conversionDelegate(leftResult);
                     Evaluation = (null, value);
-                    observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{BinaryExpression} evaluated: {Value}", BinaryExpression, value);
                 }
                 else
                 {
@@ -54,12 +48,10 @@ sealed class ObservableCoalesceExpression(ExpressionObserver observer, BinaryExp
                     if (rightFault is not null)
                     {
                         Evaluation = (rightFault, defaultResult);
-                        observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, rightFault, "{BinaryExpression} right-hand operand faulted: {Fault}", BinaryExpression, rightFault);
                     }
                     else
                     {
                         Evaluation = (null, rightResult);
-                        observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{BinaryExpression} evaluated: {Value}", BinaryExpression, rightResult);
                     }
                 }
             }
@@ -67,15 +59,17 @@ sealed class ObservableCoalesceExpression(ExpressionObserver observer, BinaryExp
         catch (Exception ex) when (!isTakingRightArm)
         {
             Evaluation = (ex, defaultResult);
-            observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, ex, "{BinaryExpression} faulted: {Fault}", BinaryExpression, ex);
         }
     }
 
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Both types are in the caller's expression, and the lambda is interpreted where no code can be generated")]
     protected override void OnInitialization()
     {
         base.OnInitialization();
         if (BinaryExpression.Conversion is { } conversion)
             conversionDelegate = conversionDelegates.GetValue(conversion, ConversionDelegatesFactory);
+        else if ((Nullable.GetUnderlyingType(BinaryExpression.Left.Type) ?? BinaryExpression.Left.Type) is var type && type.IsValueType && type != (Nullable.GetUnderlyingType(BinaryExpression.Type) ?? BinaryExpression.Type))
+            conversionDelegate = ConversionDelegatesFactory(Expression.Lambda(Expression.Convert(Expression.Parameter(type) is var given ? given : given, BinaryExpression.Type), given));
         EvaluateAsBuilt();
         ThrowIfUntakenAndUnobservable(right, BinaryExpression.Right);
     }

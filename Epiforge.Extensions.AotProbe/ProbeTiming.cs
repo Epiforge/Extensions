@@ -1,10 +1,10 @@
 namespace Epiforge.Extensions.AotProbe;
 
 /// <summary>
-/// Times what an evaluation costs on each mechanism, so that one build run with and without an interpreter, or with and without dynamic code, can be compared one route at a time
+/// Times what an evaluation costs, so that one build run with and without an interpreter, or with and without dynamic code, can be compared one route at a time
 /// </summary>
 /// <remarks>
-/// Each measure warms up for at least a second and then runs fifteen timed rounds, and reports the median, least and greatest time and the median bytes allocated per element. The raising measure changes one person observed a thousand times on direct subscription, so it is a thousand evaluations; the changing measures change each of a thousand people observed once, on direct subscription and on the graph; the unobserved measure is the floor beneath those two; the components measures invoke, construct, compare and default a thousand times through the components library, and the reflection measures invoke and construct the same members through the runtime's invokers, as the components library does without dynamic code; the member path measures read and write a thousand people's ranks through dynamic methods emitted as Blazor's member paths emit them, and through reflection as Blazor's member paths reflect them
+/// Each measure warms up for at least a second and then runs fifteen timed rounds, and reports the median, least and greatest time and the median bytes allocated per element. The raising measure changes one person observed a thousand times, so it is a thousand evaluations; the changing measure changes each of a thousand people observed once; the unobserved measure is the floor beneath that; the components measures invoke, construct, compare and default a thousand times through the components library, and the reflection measures invoke and construct the same members through the runtime's invokers, as the components library does without dynamic code; the member path measures read and write a thousand people's ranks through dynamic methods emitted as Blazor's member paths emit them, and through reflection as Blazor's member paths reflect them
 /// </remarks>
 static class ProbeTiming
 {
@@ -86,22 +86,19 @@ static class ProbeTiming
     internal static void Run(List<string> lines)
     {
         var raised = new ProbePerson { Name = "Raised", Rank = 1 };
-        var raisingObserver = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = true });
+        var raisingObserver = new ExpressionObserver();
         var raising = Enumerable.Range(0, elementCount).Select(_ => raisingObserver.Observe(rankIsPositive, raised)).ToList();
-        lines.Add(Measure("direct raise", () => raised.Rank ^= 2));
+        lines.Add(Measure("observed raise", () => raised.Rank ^= 2));
         foreach (var observation in raising)
             observation.Dispose();
         var unobserved = People();
         lines.Add(Measure("unobserved change", () => ChangeEveryRank(unobserved)));
-        foreach (var direct in new[] { true, false })
-        {
-            var people = People();
-            var observer = new ExpressionObserver(new ExpressionObserverOptions { UseObservationAcceleration = direct });
-            var observations = people.Select(person => observer.Observe(rankIsPositive, person)).ToList();
-            lines.Add(Measure(direct ? "direct change" : "graph change", () => ChangeEveryRank(people)));
-            foreach (var observation in observations)
-                observation.Dispose();
-        }
+        var people = People();
+        var observer = new ExpressionObserver();
+        var observations = people.Select(person => observer.Observe(rankIsPositive, person)).ToList();
+        lines.Add(Measure("observed change", () => ChangeEveryRank(people)));
+        foreach (var observation in observations)
+            observation.Dispose();
         var rankGetter = typeof(ProbePerson).GetProperty(nameof(ProbePerson.Rank))!.GetMethod!;
         var invoker = rankGetter.GetFastInvoker();
         var invoked = People();

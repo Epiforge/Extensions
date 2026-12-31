@@ -3,13 +3,18 @@ namespace Epiforge.Extensions.Expressions.Observable.Query;
 /// <summary>
 /// Represents an observable collection which can be used to generate observable queries
 /// </summary>
-/// <typeparam name="TElement">The type of elements in the collection</typeparam>
+/// <remarks>
+/// A query may tell of one change of its list in several steps, since an event of a collection describes one place alone: where an element joins <see cref="ObserveTake"/> at the start, another leaves it at the end. Whoever handles its events sees each step. A value made over the query, or an observed expression which reads it, changes once the last step is taken. Where one change reaches it by several paths, it may tell a state in between; the last one told is right.
+/// <para>A handler may change what the query is made from. The query tells of that change once it has told all its handlers of the one under way. Another query, which isn't telling of anything, may tell of it before. If handlers answer each change with another without end, the chain is ended, and that is reported to <see cref="ICollectionObserver.UnhandledException"/> as <see cref="ObserverFaultKind.HandlerLoop"/>. The queries over that list may then be out of date: dispose of them all, and make them anew. Chains which go through a synchronization context or a synchronization callback aren't counted, since they let others have their turn. A chain which ends by itself is only taken for an endless one after far more rounds than an app has a use for. If each change is answered with more than one, what waits grows with each round, and the chain ends in running out of memory instead.</para>
+/// <para>A lambda expression is followed through what it reads itself: properties, indexers, and the collections it calls a method on or gives to one. What a method or a delegate reads inside isn't seen. What can't be followed is refused with a <see cref="NotSupportedException"/> when the query is made: a lambda which isn't given to a query, a block, a loop or a switch, and an initializer of something to be disposed of.</para>
+/// <para>The list itself may not be changed by a handler of its own <see cref="INotifyPropertyChanged.PropertyChanged"/>, which runs before the list says what changed: elements which are equal may then end up in another order here than there.</para>
+/// </remarks>
 public interface IObservableCollectionQuery<TElement> :
     IObservableQuery,
     IReadOnlyObservableRangeCollection<TElement>
 {
     /// <summary>
-    /// Gets the exception encountered while performing the operation
+    /// Gets what an expression of this query, or of a query it is made over, threw for an element, as the inner exception of an <see cref="EvaluationFaultException"/>, as long as it still would; an <see cref="AggregateException"/> if there are several
     /// </summary>
     Exception? OperationFault { get; }
 
@@ -22,6 +27,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// <param name="func">An accumulator method to be invoked on each element</param>
     /// <param name="resultSelector">A method to transform the final accumulator value into the result value</param>
     /// <returns>The transformed final accumulator value</returns>
+    /// <remarks>The three functions are delegates, so what they read can't be followed: the result is found anew from all elements when the collection changes, but not when a property of an element does</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TResult> ObserveAggregate<TAccumulate, TResult>(Func<TAccumulate> seedFactory, Func<TAccumulate, TElement, TAccumulate> func, Func<TAccumulate, TResult> resultSelector);
 
@@ -36,7 +42,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// <summary>
     /// Continuously determines whether the collection contains any elements
     /// </summary>
-    /// <returns>><c>true</c> if the collection contains any elements; otherwise, <c>false</c></returns>
+    /// <returns><c>true</c> if the collection contains any elements; otherwise, <c>false</c></returns>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<bool> ObserveAny();
 
@@ -60,7 +66,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// Continuously computes the average of the values in the collection
     /// </summary>
     /// <returns>The average value of the collection</returns>
-    /// <remarks>The average is of the same type as the elements, so a collection of an integral type yields an integral average</remarks>
+    /// <remarks>The average is of the same type as the elements, so a collection of an integral type yields an integral average. Null values are passed over. While the collection is empty, <see cref="IObservableScalarQuery{TResult}.Evaluation"/> has an <see cref="InvalidOperationException"/> as its fault, or just <c>null</c> if <typeparamref name="TElement"/> can be null</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TElement> ObserveAverage();
 
@@ -70,7 +76,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// <typeparam name="TResult">The type of the values being averaged</typeparam>
     /// <param name="selector">A transform function to apply to each element</param>
     /// <returns>The average value of the collection</returns>
-    /// <remarks>The average is of type <typeparamref name="TResult"/>, so select a fractional type if a fractional average is wanted</remarks>
+    /// <remarks>The average is of type <typeparamref name="TResult"/>, so select a fractional type if a fractional average is wanted. Null values are passed over. While the collection is empty, <see cref="IObservableScalarQuery{TResult}.Evaluation"/> has an <see cref="InvalidOperationException"/> as its fault, or just <c>null</c> if <typeparamref name="TResult"/> can be null</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TResult> ObserveAverage<TResult>(Expression<Func<TElement, TResult>> selector);
 
@@ -79,15 +85,16 @@ public interface IObservableCollectionQuery<TElement> :
     /// </summary>
     /// <typeparam name="TResult">The type to cast the elements</typeparam>
     /// <returns>Each element of the collection cast to the specified type</returns>
+    /// <remarks>
+    /// An element which can't be cast is a fault, and the default of the type stands in its place.
+    /// </remarks>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TResult> ObserveCast<TResult>();
 
     /// <summary>
-    /// Continuously concatenates a second collection to the collection
+    /// Continuously yields the elements of this collection and then those of another
     /// </summary>
-    /// <param name="second">The collection to concatenate to this collection</param>
-    /// <returns>The concatenated elements of this and the specified collection</returns>
-    /// <remarks>This query keeps no elements of its own, but reads those of its two sources as it is read; its count and its elements are read separately, so copying it with <see cref="Enumerable.ToList{TSource}(IEnumerable{TSource})"/> or <see cref="ICollection{T}.CopyTo(T[], int)"/>, or with LINQ, while another thread changes either source can throw, miss or repeat elements, or give a copy which ends in empty places, even in its own handler. Copy it with a <c>foreach</c> loop over it instead. Because its two sources may change independently of one another, this query holds a lock while raising its notifications so that the indices it reports stay consistent with its contents; changing one source from within a handler for one of those notifications, while another thread is changing that source, may therefore deadlock</remarks>
+    /// <param name="second">The other collection</param>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveConcat(IObservableCollectionQuery<TElement> second);
 
@@ -107,19 +114,17 @@ public interface IObservableCollectionQuery<TElement> :
     IObservableScalarQuery<int> ObserveCount(Expression<Func<TElement, bool>> predicate);
 
     /// <summary>
-    /// Continuously returns distinct elements from the collection by using the default equality comparer to compare values
+    /// Observes the first of all elements which are equal
     /// </summary>
-    /// <returns>The distinct elements from the collection</returns>
-    /// <remarks>An element appears when its value first occurs and is withdrawn when its last occurrence is removed, so the elements are ordered by when they appeared, which does not necessarily match the order of the collection as <see cref="Enumerable.Distinct{TSource}(IEnumerable{TSource})"/> would; use <see cref="ObserveOrderBy(Expression{Func{TElement, IComparable}})"/> where a specific order is required</remarks>
+    /// <remarks>Elements are compared as they are when they join</remarks>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveDistinct();
 
     /// <summary>
-    /// Continuously returns distinct elements from the collection by using a specified <see cref="IEqualityComparer{T}"/> to compare values
+    /// Observes the first of all elements which are equal
     /// </summary>
-    /// <param name="comparer">An <see cref="IEqualityComparer{T}"/> to compare values</param>
-    /// <returns>The distinct elements from the collection</returns>
-    /// <remarks>An element appears when its value first occurs and is withdrawn when its last occurrence is removed, so the elements are ordered by when they appeared, which does not necessarily match the order of the collection as <see cref="Enumerable.Distinct{TSource}(IEnumerable{TSource})"/> would; use <see cref="ObserveOrderBy(Expression{Func{TElement, IComparable}})"/> where a specific order is required</remarks>
+    /// <param name="comparer">What compares the elements</param>
+    /// <remarks>Elements are compared as they are when they join</remarks>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveDistinct(IEqualityComparer<TElement> comparer);
 
@@ -127,7 +132,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// Continuously returns the element at a specified index in the collection
     /// </summary>
     /// <param name="index">The zero-based index of the element to retrieve</param>
-    /// <returns>>The element at the specified position in the collection</returns>
+    /// <returns>The element at the specified position in the collection</returns>
     /// <remarks>A negative index counts back from the end of the collection, so -1 is the last element</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TElement> ObserveElementAt(int index);
@@ -137,7 +142,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// </summary>
     /// <param name="indexForCount">A function which is given the number of elements in the collection and returns the zero-based index of the element to retrieve</param>
     /// <returns>The element at the computed position in the collection</returns>
-    /// <remarks>The index is computed afresh whenever the collection changes, in the same evaluation which reads the element, so the two never disagree about the count. <paramref name="indexForCount"/> is not called while the collection is empty, which faults as <see cref="ObserveFirst()"/> does; an index outside the collection faults as <see cref="ObserveElementAt(int)"/> does. Queries are cached by the delegate given, so a caller wanting its observations shared passes the same delegate</remarks>
+    /// <remarks>The index is computed afresh whenever the collection changes, in the same evaluation which reads the element, so the two never disagree about the count. <paramref name="indexForCount"/> is not called while the collection is empty, which faults as <see cref="ObserveFirst()"/> does; an index outside the collection is a fault, and so is a negative one, which isn't counted from the end as by <see cref="ObserveElementAt(int)"/>.</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TElement> ObserveElementAt(Func<int, int> indexForCount);
 
@@ -148,7 +153,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// <returns><c>default</c>(<typeparamref name="TElement"/>) if the index is outside the bounds of the collection; otherwise, the element at the specified position in the collection</returns>
     /// <remarks>A negative index counts back from the end of the collection, so -1 is the last element</remarks>
     [return: DisposeWhenDiscarded]
-    IObservableScalarQuery<TElement> ObserveElementAtOrDefault(int index);
+    IObservableScalarQuery<TElement?> ObserveElementAtOrDefault(int index);
 
     /// <summary>
     /// Continuously returns the first element of the collection
@@ -161,7 +166,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// Continuously returns the first element in the collection that satisfies a specified condition
     /// </summary>
     /// <param name="predicate">A function to test each element for a condition</param>
-    /// <returns>The first element in the collection that passes the test in the spredicate function</returns>
+    /// <returns>The first element in the collection that passes the test in the predicate function</returns>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TElement> ObserveFirst(Expression<Func<TElement, bool>> predicate);
 
@@ -170,7 +175,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// </summary>
     /// <returns><c>default</c>(<typeparamref name="TElement"/>) if the collection is empty; otherwise, the first element in the collection</returns>
     [return: DisposeWhenDiscarded]
-    IObservableScalarQuery<TElement> ObserveFirstOrDefault();
+    IObservableScalarQuery<TElement?> ObserveFirstOrDefault();
 
     /// <summary>
     /// Continuously returns the first element of the collection that satisfies a condition or a default value if no such element is found
@@ -178,36 +183,31 @@ public interface IObservableCollectionQuery<TElement> :
     /// <param name="predicate">A function to test each element for a condition</param>
     /// <returns><c>default</c>(<typeparamref name="TElement"/>) if the collection is empty or if no element passes the test specified by <paramref name="predicate"/>; otherwise, the first element in the collection that passes the test specified by <paramref name="predicate"/></returns>
     [return: DisposeWhenDiscarded]
-    IObservableScalarQuery<TElement> ObserveFirstOrDefault(Expression<Func<TElement, bool>> predicate);
+    IObservableScalarQuery<TElement?> ObserveFirstOrDefault(Expression<Func<TElement, bool>> predicate);
+
+    /// <summary>
+    /// Observes the elements grouped by key, as LINQ orders them: by the first element of each
+    /// </summary>
+    /// <param name="keySelector">What yields the key of an element</param>
+    /// <remarks>A grouping stays the same object for as long as it has elements, and ends when its last one leaves. Equal ones are one query, so a handler on a grouping may go on being called after you disposed of yours, until the last of those who have an equal one does.</remarks>
+    [return: DisposeWhenDiscarded]
+    IObservableCollectionQuery<IObservableGrouping<TKey, TElement>> ObserveGroupBy<TKey>(Expression<Func<TElement, TKey>> keySelector);
+
+    /// <summary>
+    /// Observes the elements grouped by key, as LINQ orders them: by the first element of each
+    /// </summary>
+    /// <param name="keySelector">What yields the key of an element</param>
+    /// <param name="keyEqualityComparer">What compares the keys</param>
+    /// <remarks>A grouping stays the same object for as long as it has elements, and ends when its last one leaves. Equal ones are one query, so a handler on a grouping may go on being called after you disposed of yours, until the last of those who have an equal one does.</remarks>
+    [return: DisposeWhenDiscarded]
+    IObservableCollectionQuery<IObservableGrouping<TKey, TElement>> ObserveGroupBy<TKey>(Expression<Func<TElement, TKey>> keySelector, IEqualityComparer<TKey> keyEqualityComparer);
 
     /// <summary>
     /// Creates a collection that is kept consistent with this collection, translating batch collection change notifications into individual element change notifications
     /// </summary>
     /// <returns>A collection kept consistent with this collection which raises collection change notifications only for individual element changes</returns>
-    /// <remarks>It keeps a copy of the elements, and makes another as it is enumerated after a change</remarks>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveIndividualChanges();
-
-    /// <summary>
-    /// Continuously groups the elements of the collection according to a specified key selector function
-    /// </summary>
-    /// <typeparam name="TKey">The type of the key returned by <paramref name="keySelector"/></typeparam>
-    /// <param name="keySelector">A function to extract the key for each element</param>
-    /// <returns>A collection where each element is an <see cref="IObservableGrouping{TKey, TElement}"/> object which contains a sequence of objects and a key</returns>
-    /// <remarks>A grouping is created when its key first occurs and discarded when its last element is removed, so groupings are ordered by creation and the elements of a grouping by addition, neither of which necessarily matches the order of the collection as <see cref="Enumerable.GroupBy{TSource, TKey}(IEnumerable{TSource}, Func{TSource, TKey})"/> would; use <see cref="ObserveOrderBy(Expression{Func{TElement, IComparable}})"/> where a specific order is required</remarks>
-    [return: DisposeWhenDiscarded]
-    IObservableCollectionQuery<IObservableGrouping<TKey, TElement>> ObserveGroupBy<TKey>(Expression<Func<TElement, TKey>> keySelector);
-
-    /// <summary>
-    /// Continuously groups the elements of the collection according to a specified key selector function
-    /// </summary>
-    /// <typeparam name="TKey">The type of the key returned by <paramref name="keySelector"/></typeparam>
-    /// <param name="keySelector">A function to extract the key for each element</param>
-    /// <param name="keyEqualityComparer">An <see cref="IEqualityComparer{T}"/> to compare keys</param>
-    /// <returns>A collection where each element is an <see cref="IObservableGrouping{TKey, TElement}"/> object which contains a sequence of objects and a key</returns>
-    /// <remarks>A grouping is created when its key first occurs and discarded when its last element is removed, so groupings are ordered by creation and the elements of a grouping by addition, neither of which necessarily matches the order of the collection as <see cref="Enumerable.GroupBy{TSource, TKey}(IEnumerable{TSource}, Func{TSource, TKey})"/> would; use <see cref="ObserveOrderBy(Expression{Func{TElement, IComparable}})"/> where a specific order is required</remarks>
-    [return: DisposeWhenDiscarded]
-    IObservableCollectionQuery<IObservableGrouping<TKey, TElement>> ObserveGroupBy<TKey>(Expression<Func<TElement, TKey>> keySelector, IEqualityComparer<TKey> keyEqualityComparer);
 
     /// <summary>
     /// Continuously returns the last element of the collection
@@ -229,7 +229,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// </summary>
     /// <returns><c>default</c>(<typeparamref name="TElement"/>) if the collection is empty; otherwise, the last element in the collection</returns>
     [return: DisposeWhenDiscarded]
-    IObservableScalarQuery<TElement> ObserveLastOrDefault();
+    IObservableScalarQuery<TElement?> ObserveLastOrDefault();
 
     /// <summary>
     /// Continuously returns the last element of the collection that satisfies a condition or a default value if no such element is found
@@ -237,14 +237,14 @@ public interface IObservableCollectionQuery<TElement> :
     /// <param name="predicate">A function to test each element for a condition</param>
     /// <returns><c>default</c>(<typeparamref name="TElement"/>) if the collection is empty or if no elements pass the test in the predicate function; otherwise, the last element that passes the test in the predicate function</returns>
     [return: DisposeWhenDiscarded]
-    IObservableScalarQuery<TElement> ObserveLastOrDefault(Expression<Func<TElement, bool>> predicate);
+    IObservableScalarQuery<TElement?> ObserveLastOrDefault(Expression<Func<TElement, bool>> predicate);
 
     /// <summary>
     /// Continuously returns the maximum value in the collection
     /// </summary>
     /// <returns>The maximum value in the collection</returns>
-    /// <exception cref="ArgumentException"><typeparamref name="TElement"/>, or the type a nullable <typeparamref name="TElement"/> holds, is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
-    /// <remarks>Null values are passed over, unless there are no others, where the maximum is null. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <exception cref="ArgumentException"><typeparamref name="TElement"/> is sealed or a value type, isn't nullable, and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
+    /// <remarks>Null values are passed over, unless there are no others, where the maximum is null. A change of one element takes no more than about two comparisons for each time the number of elements can be halved. While the collection is empty, <see cref="IObservableScalarQuery{TResult}.Evaluation"/> has an <see cref="InvalidOperationException"/> as its fault, or just <c>null</c> if <typeparamref name="TElement"/> can be null</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TElement> ObserveMax();
 
@@ -253,7 +253,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// </summary>
     /// <param name="comparer">An <see cref="IComparer{T}"/> to compare values</param>
     /// <returns>The maximum value in the collection</returns>
-    /// <remarks>Null values are passed over, and never given to the comparer, unless there are no others, where the maximum is null. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <remarks>Null values are passed over, and never given to the comparer, unless there are no others, where the maximum is null. A change of one element takes no more than about two comparisons for each time the number of elements can be halved. While the collection is empty, <see cref="IObservableScalarQuery{TResult}.Evaluation"/> has an <see cref="InvalidOperationException"/> as its fault, or just <c>null</c> if <typeparamref name="TElement"/> can be null</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TElement> ObserveMax(IComparer<TElement> comparer);
 
@@ -263,8 +263,8 @@ public interface IObservableCollectionQuery<TElement> :
     /// <typeparam name="TResult">The type of the maximum value</typeparam>
     /// <param name="selector">A transform function to apply to each element</param>
     /// <returns>The maximum value in the collection</returns>
-    /// <exception cref="ArgumentException"><typeparamref name="TResult"/>, or the type a nullable <typeparamref name="TResult"/> holds, is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
-    /// <remarks>Null values are passed over, unless there are no others, where the maximum is null. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <exception cref="ArgumentException"><typeparamref name="TResult"/> is sealed or a value type, isn't nullable, and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
+    /// <remarks>Null values are passed over, unless there are no others, where the maximum is null. A change of one element takes no more than about two comparisons for each time the number of elements can be halved. While the collection is empty, <see cref="IObservableScalarQuery{TResult}.Evaluation"/> has an <see cref="InvalidOperationException"/> as its fault, or just <c>null</c> if <typeparamref name="TResult"/> can be null</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TResult> ObserveMax<TResult>(Expression<Func<TElement, TResult>> selector);
 
@@ -275,7 +275,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// <param name="selector">A transform function to apply to each element</param>
     /// <param name="comparer">An <see cref="IComparer{T}"/> to compare values</param>
     /// <returns>The maximum value in the collection</returns>
-    /// <remarks>Null values are passed over, and never given to the comparer, unless there are no others, where the maximum is null. The comparer is given only the values the selector produced, and a value is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <remarks>Null values are passed over, and never given to the comparer, unless there are no others, where the maximum is null. The comparer is given only the values the selector produced, and a value is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. A change of one element takes no more than about two comparisons for each time the number of elements can be halved. While the collection is empty, <see cref="IObservableScalarQuery{TResult}.Evaluation"/> has an <see cref="InvalidOperationException"/> as its fault, or just <c>null</c> if <typeparamref name="TResult"/> can be null</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TResult> ObserveMax<TResult>(Expression<Func<TElement, TResult>> selector, IComparer<TResult> comparer);
 
@@ -285,8 +285,8 @@ public interface IObservableCollectionQuery<TElement> :
     /// <typeparam name="TKey">The type of the key</typeparam>
     /// <param name="keySelector">A function to extract the key for each element</param>
     /// <returns>The element with the maximum key</returns>
-    /// <exception cref="ArgumentException"><typeparamref name="TKey"/>, or the type a nullable <typeparamref name="TKey"/> holds, is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
-    /// <remarks>An element whose key is null is passed over, unless every key is null, where the first element is returned. Where more than one element has the maximum key and it is not null, which of them is returned is not specified; a caller which needs one in particular supplies a comparer which breaks the tie. The comparer is given only the keys the selector produced, and a key is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type, isn't nullable, and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
+    /// <remarks>An element whose key is null is passed over, unless every key is null, where the first element is returned. Where more than one element has the maximum key and it is not null, which of them is returned is not specified; a caller which needs one in particular supplies a comparer which breaks the tie. The comparer is given only the keys the selector produced, and a key is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. A change of one element takes no more than about two comparisons for each time the number of elements can be halved. While the collection is empty, <see cref="IObservableScalarQuery{TResult}.Evaluation"/> has an <see cref="InvalidOperationException"/> as its fault, or just <c>null</c> if <typeparamref name="TElement"/> can be null</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TElement> ObserveMaxBy<TKey>(Expression<Func<TElement, TKey>> keySelector);
 
@@ -297,7 +297,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// <param name="keySelector">A function to extract the key for each element</param>
     /// <param name="comparer">An <see cref="IComparer{T}"/> to compare keys</param>
     /// <returns>The element with the maximum key</returns>
-    /// <remarks>An element whose key is null is passed over, its key never given to the comparer, unless every key is null, where the first element is returned. Where more than one element has the maximum key and it is not null, which of them is returned is not specified; a caller which needs one in particular supplies a comparer which breaks the tie. The comparer is given only the keys the selector produced, and a key is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <remarks>An element whose key is null is passed over, its key never given to the comparer, unless every key is null, where the first element is returned. Where more than one element has the maximum key and it is not null, which of them is returned is not specified; a caller which needs one in particular supplies a comparer which breaks the tie. The comparer is given only the keys the selector produced, and a key is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. A change of one element takes no more than about two comparisons for each time the number of elements can be halved. While the collection is empty, <see cref="IObservableScalarQuery{TResult}.Evaluation"/> has an <see cref="InvalidOperationException"/> as its fault, or just <c>null</c> if <typeparamref name="TElement"/> can be null</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TElement> ObserveMaxBy<TKey>(Expression<Func<TElement, TKey>> keySelector, IComparer<TKey> comparer);
 
@@ -305,8 +305,8 @@ public interface IObservableCollectionQuery<TElement> :
     /// Continuously returns the minimum value in the collection
     /// </summary>
     /// <returns>The minimum value in the collection</returns>
-    /// <exception cref="ArgumentException"><typeparamref name="TElement"/>, or the type a nullable <typeparamref name="TElement"/> holds, is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
-    /// <remarks>Null values are passed over, unless there are no others, where the minimum is null. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <exception cref="ArgumentException"><typeparamref name="TElement"/> is sealed or a value type, isn't nullable, and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
+    /// <remarks>Null values are passed over, unless there are no others, where the minimum is null. A change of one element takes no more than about two comparisons for each time the number of elements can be halved. While the collection is empty, <see cref="IObservableScalarQuery{TResult}.Evaluation"/> has an <see cref="InvalidOperationException"/> as its fault, or just <c>null</c> if <typeparamref name="TElement"/> can be null</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TElement> ObserveMin();
 
@@ -315,7 +315,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// </summary>
     /// <param name="comparer">An <see cref="IComparer{T}"/> to compare values</param>
     /// <returns>The minimum value in the collection</returns>
-    /// <remarks>Null values are passed over, and never given to the comparer, unless there are no others, where the minimum is null. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <remarks>Null values are passed over, and never given to the comparer, unless there are no others, where the minimum is null. A change of one element takes no more than about two comparisons for each time the number of elements can be halved. While the collection is empty, <see cref="IObservableScalarQuery{TResult}.Evaluation"/> has an <see cref="InvalidOperationException"/> as its fault, or just <c>null</c> if <typeparamref name="TElement"/> can be null</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TElement> ObserveMin(IComparer<TElement> comparer);
 
@@ -325,8 +325,8 @@ public interface IObservableCollectionQuery<TElement> :
     /// <typeparam name="TResult">The type of the minimum value</typeparam>
     /// <param name="selector">A transform function to apply to each element</param>
     /// <returns>The minimum value in the collection</returns>
-    /// <exception cref="ArgumentException"><typeparamref name="TResult"/>, or the type a nullable <typeparamref name="TResult"/> holds, is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
-    /// <remarks>Null values are passed over, unless there are no others, where the minimum is null. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <exception cref="ArgumentException"><typeparamref name="TResult"/> is sealed or a value type, isn't nullable, and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
+    /// <remarks>Null values are passed over, unless there are no others, where the minimum is null. A change of one element takes no more than about two comparisons for each time the number of elements can be halved. While the collection is empty, <see cref="IObservableScalarQuery{TResult}.Evaluation"/> has an <see cref="InvalidOperationException"/> as its fault, or just <c>null</c> if <typeparamref name="TResult"/> can be null</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TResult> ObserveMin<TResult>(Expression<Func<TElement, TResult>> selector);
 
@@ -337,7 +337,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// <param name="selector">A transform function to apply to each element</param>
     /// <param name="comparer">An <see cref="IComparer{T}"/> to compare values</param>
     /// <returns>The minimum value in the collection</returns>
-    /// <remarks>Null values are passed over, and never given to the comparer, unless there are no others, where the minimum is null. The comparer is given only the values the selector produced, and a value is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <remarks>Null values are passed over, and never given to the comparer, unless there are no others, where the minimum is null. The comparer is given only the values the selector produced, and a value is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. A change of one element takes no more than about two comparisons for each time the number of elements can be halved. While the collection is empty, <see cref="IObservableScalarQuery{TResult}.Evaluation"/> has an <see cref="InvalidOperationException"/> as its fault, or just <c>null</c> if <typeparamref name="TResult"/> can be null</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TResult> ObserveMin<TResult>(Expression<Func<TElement, TResult>> selector, IComparer<TResult> comparer);
 
@@ -347,8 +347,8 @@ public interface IObservableCollectionQuery<TElement> :
     /// <typeparam name="TKey">The type of the key</typeparam>
     /// <param name="keySelector">A function to extract the key for each element</param>
     /// <returns>The element with the minimum key</returns>
-    /// <exception cref="ArgumentException"><typeparamref name="TKey"/>, or the type a nullable <typeparamref name="TKey"/> holds, is sealed or a value type and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
-    /// <remarks>An element whose key is null is passed over, unless every key is null, where the first element is returned. Where more than one element has the minimum key and it is not null, which of them is returned is not specified; a caller which needs one in particular supplies a comparer which breaks the tie. The comparer is given only the keys the selector produced, and a key is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <exception cref="ArgumentException"><typeparamref name="TKey"/> is sealed or a value type, isn't nullable, and implements neither <see cref="IComparable{T}"/> for itself nor <see cref="IComparable"/>, so that no two of its values could be compared without a comparer</exception>
+    /// <remarks>An element whose key is null is passed over, unless every key is null, where the first element is returned. Where more than one element has the minimum key and it is not null, which of them is returned is not specified; a caller which needs one in particular supplies a comparer which breaks the tie. The comparer is given only the keys the selector produced, and a key is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. A change of one element takes no more than about two comparisons for each time the number of elements can be halved. While the collection is empty, <see cref="IObservableScalarQuery{TResult}.Evaluation"/> has an <see cref="InvalidOperationException"/> as its fault, or just <c>null</c> if <typeparamref name="TElement"/> can be null</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TElement> ObserveMinBy<TKey>(Expression<Func<TElement, TKey>> keySelector);
 
@@ -359,7 +359,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// <param name="keySelector">A function to extract the key for each element</param>
     /// <param name="comparer">An <see cref="IComparer{T}"/> to compare keys</param>
     /// <returns>The element with the minimum key</returns>
-    /// <remarks>An element whose key is null is passed over, its key never given to the comparer, unless every key is null, where the first element is returned. Where more than one element has the minimum key and it is not null, which of them is returned is not specified; a caller which needs one in particular supplies a comparer which breaks the tie. The comparer is given only the keys the selector produced, and a key is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. Each change to the collection costs a number of comparisons logarithmic in the number of distinct values, whether or not it disturbs the result, and constructing the query costs as many for each element; the query holds each distinct value once</remarks>
+    /// <remarks>An element whose key is null is passed over, its key never given to the comparer, unless every key is null, where the first element is returned. Where more than one element has the minimum key and it is not null, which of them is returned is not specified; a caller which needs one in particular supplies a comparer which breaks the tie. The comparer is given only the keys the selector produced, and a key is re-read only when something the selector reads announces a change, so a comparer which consults anything else is not told when that changes. A change of one element takes no more than about two comparisons for each time the number of elements can be halved. While the collection is empty, <see cref="IObservableScalarQuery{TResult}.Evaluation"/> has an <see cref="InvalidOperationException"/> as its fault, or just <c>null</c> if <typeparamref name="TElement"/> can be null</remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TElement> ObserveMinBy<TKey>(Expression<Func<TElement, TKey>> keySelector, IComparer<TKey> comparer);
 
@@ -374,25 +374,22 @@ public interface IObservableCollectionQuery<TElement> :
     /// <summary>
     /// Continuously sorts the elements of the collection in ascending order according to a key
     /// </summary>
-    /// <param name="selector">An expression to extract a key from an element</param>
-    /// <returns>A collection whose elements are sorted according to the key selector</returns>
+    /// <param name="selector">An expression to extract a key from an element; the key may be <c>null</c>, less than any other key</param>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveOrderBy(Expression<Func<TElement, IComparable>> selector);
 
     /// <summary>
     /// Continuously sorts the elements of the collection in the specified order according to a key
     /// </summary>
-    /// <param name="selector">An expression to extract a key from an element</param>
+    /// <param name="selector">An expression to extract a key from an element; the key may be <c>null</c>, less than any other key</param>
     /// <param name="isDescending"><c>true</c> to sort in descending order; otherwise, sort in ascending order</param>
-    /// <returns>A collection whose elements are sorted according to the key selector in descending order</returns>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveOrderBy(Expression<Func<TElement, IComparable>> selector, bool isDescending);
 
     /// <summary>
     /// Continuously sorts the elements of the collection according to a series of key selectors and directions
     /// </summary>
-    /// <param name="selectorsAndDirections">A series of key selectors and directions, the position of each determining its ordering priority</param>
-    /// <returns>A collection whose elements are sorted according to key selectors and directions</returns>
+    /// <param name="selectorsAndDirections">A series of key selectors and directions, the position of each determining its ordering priority; a key may be <c>null</c>, less than any other key</param>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveOrderBy(params (Expression<Func<TElement, IComparable>> selector, bool isDescending)[] selectorsAndDirections);
 
@@ -405,41 +402,27 @@ public interface IObservableCollectionQuery<TElement> :
     IObservableCollectionQuery<TElement> ObservePrepend(TElement element);
 
     /// <summary>
-    /// Continuously counts the elements of the collection which sort ahead of an element and those which sort level with it, according to a key
-    /// </summary>
-    /// <param name="element">The element to rank</param>
-    /// <param name="selector">An expression to extract a key from an element</param>
-    /// <param name="isDescending"><c>true</c> to rank in descending order; otherwise, rank in ascending order</param>
-    /// <returns>The number of elements whose keys sort strictly ahead of the element's, and the number whose keys sort level with it, which includes the element itself</returns>
-    /// <remarks>An element occurring more than once is counted once for each occurrence. A rank which shares places among ties is one more than the number ahead; one which averages them is the number ahead plus half of one more than the number level. The ordering is the one <see cref="ObserveOrderBy(Expression{Func{TElement, IComparable}}, bool)"/> maintains for the same key and direction, and is shared with it. The rank faults while the element is not in the collection</remarks>
-    [return: DisposeWhenDiscarded]
-    IObservableScalarQuery<(int Ahead, int Tied)> ObserveRank(TElement element, Expression<Func<TElement, IComparable>> selector, bool isDescending);
-
-    /// <summary>
-    /// Continuously counts the elements of the collection which sort ahead of an element and those which sort level with it, according to a series of key selectors and directions
-    /// </summary>
-    /// <param name="element">The element to rank</param>
-    /// <param name="selectorsAndDirections">A series of key selectors and directions, the position of each determining its ordering priority</param>
-    /// <returns>The number of elements which sort strictly ahead of the element, and the number which sort level with it on every key, which includes the element itself</returns>
-    /// <remarks>An element occurring more than once is counted once for each occurrence. The ordering is the one <see cref="ObserveOrderBy(ValueTuple{Expression{Func{TElement, IComparable}}, bool}[])"/> maintains for the same selectors and directions, and is shared with it. The rank faults while the element is not in the collection</remarks>
-    [return: DisposeWhenDiscarded]
-    IObservableScalarQuery<(int Ahead, int Tied)> ObserveRank(TElement element, params (Expression<Func<TElement, IComparable>> selector, bool isDescending)[] selectorsAndDirections);
-
-    /// <summary>
     /// Continuously projects each element of the collection into a new form
     /// </summary>
     /// <typeparam name="TResult">The type of the value returned by <paramref name="selector"/></typeparam>
     /// <param name="selector">A transform function to apply to each element</param>
     /// <returns>A collection the elements of which are the result of invoking the transform function on each element of this collection</returns>
+    /// <remarks>
+    /// Where the function throws for an element that is a fault, and the default of the type stands in its place. A new object is told of though it equals the old one.
+    /// Whoever asks for an equal projection gets the same objects, also from a method. An object of a class which the function makes with <c>new</c>, or what it gets from a query or from what is marked with <see cref="DisposeWhenDiscardedAttribute" />, is made for each, since each disposes of theirs or changes it on their own.
+    /// </remarks>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TResult> ObserveSelect<TResult>(Expression<Func<TElement, TResult>> selector);
 
     /// <summary>
     /// Continuously projects each element of the collection to an <see cref="IEnumerable{TResult}"/> and flattens the resulting sequences into one collection
     /// </summary>
-    /// <typeparam name="TResult">The type of the value returned by <paramref name="selector"/></typeparam>
+    /// <remarks>
+    /// A sequence which announces its changes is followed. Any other is read again when something changes that <paramref name="selector"/> reads. An element for which the sequence is <c>null</c>, or for which <paramref name="selector"/> throws, has no elements here.
+    /// </remarks>
+    /// <typeparam name="TResult">The type of the elements of the sequences returned by <paramref name="selector"/></typeparam>
     /// <param name="selector">A transform function to apply to each element</param>
-    /// <returns>An colelction the elements of which are the result of invoking the one-to-many transform function on each element of this collection</returns>
+    /// <returns>A collection the elements of which are the result of invoking the one-to-many transform function on each element of this collection</returns>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TResult> ObserveSelectMany<TResult>(Expression<Func<TElement, IEnumerable<TResult>>> selector);
 
@@ -451,7 +434,7 @@ public interface IObservableCollectionQuery<TElement> :
     IObservableScalarQuery<TElement> ObserveSingle();
 
     /// <summary>
-    /// Continuously returns the only element of the collection that satisfies a specified condition, and becomes faulted if more than one such element exists
+    /// Continuously returns the only element of the collection that satisfies a specified condition, and becomes faulted if there is not exactly one such element
     /// </summary>
     /// <param name="predicate">A function to test an element for a condition</param>
     /// <returns>The single element of the collection that satisfies a condition</returns>
@@ -463,7 +446,7 @@ public interface IObservableCollectionQuery<TElement> :
     /// </summary>
     /// <returns>The single element of the collection, or <c>default</c>(<typeparamref name="TElement"/>) if the collection contains no elements</returns>
     [return: DisposeWhenDiscarded]
-    IObservableScalarQuery<TElement> ObserveSingleOrDefault();
+    IObservableScalarQuery<TElement?> ObserveSingleOrDefault();
 
     /// <summary>
     /// Continuously returns the only element of the collection that satisfies a specified condition or a default value if no such element exists; becomes faulted if more than one element satisfies the condition
@@ -471,22 +454,22 @@ public interface IObservableCollectionQuery<TElement> :
     /// <param name="predicate">A function to test an element for a condition</param>
     /// <returns>The single element of the collection that satisfies the condition, or <c>default</c>(<typeparamref name="TElement"/>) if no such element is found</returns>
     [return: DisposeWhenDiscarded]
-    IObservableScalarQuery<TElement> ObserveSingleOrDefault(Expression<Func<TElement, bool>> predicate);
+    IObservableScalarQuery<TElement?> ObserveSingleOrDefault(Expression<Func<TElement, bool>> predicate);
 
     /// <summary>
     /// Continuously bypasses a specified number of elements in the collection and then returns the remaining elements
     /// </summary>
     /// <param name="count">The number of elements to skip before returning the remaining elements</param>
-    /// <returns>An collection that contains the elements that occur after the specified index in the input sequence</returns>
+    /// <returns>A collection that contains the elements that occur after the specified index in the input sequence</returns>
     /// <remarks>A negative <paramref name="count"/> counts back from the end of the collection, so -1 yields only the last element</remarks>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveSkip(int count);
 
     /// <summary>
-    /// Continuously returns the range of elements in the collection 
+    /// Continuously returns the range of elements in the collection
     /// </summary>
     /// <param name="range">The range of elements to return</param>
-    /// <returns>An collection that contains the range of elements that occur in the specified range</returns>
+    /// <returns>A collection that contains the range of elements that occur in the specified range</returns>
     /// <remarks><paramref name="range"/> is clamped to the bounds of the collection, which may change over the life of the query</remarks>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveSlice(Range range);
@@ -494,7 +477,9 @@ public interface IObservableCollectionQuery<TElement> :
     /// <summary>
     /// Continuously computes the sum of the values in the collection
     /// </summary>
-    /// <returns>The sum of the values in the collection</returns>
+    /// <remarks>
+    /// Whole numbers whose sum doesn't fit are a fault. Floating point is added up in <see cref="double"/> as a running total, which can drift by what rounding loses while elements come and go; with none left it is 0.
+    /// </remarks>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TElement> ObserveSum();
 
@@ -503,7 +488,26 @@ public interface IObservableCollectionQuery<TElement> :
     /// </summary>
     /// <typeparam name="TResult">The type of the values being summed</typeparam>
     /// <param name="selector">A transform function to apply to each element</param>
-    /// <returns>The sum of the projected values</returns>
+    /// <remarks>
+    /// <para>Whole numbers whose sum doesn't fit are a fault. Floating point is added up in <see cref="double"/> as a running total, which can drift by what rounding loses while elements come and go; with none left it is 0.</para>
+    /// <para>Any structure which has <c>+</c> and <c>-</c> can be summed, starting from its default. That keeps a total of anything that can be taken back out of it, at the cost of one addition and one subtraction for each change.</para>
+    /// </remarks>
+    /// <example>
+    /// An average in which some elements count for more than others:
+    /// <code>
+    /// readonly record struct Weighted(decimal Total, decimal Weight)
+    /// {
+    ///     public static Weighted operator +(Weighted x, Weighted y) =&gt;
+    ///         new(x.Total + y.Total, x.Weight + y.Weight);
+    ///
+    ///     public static Weighted operator -(Weighted x, Weighted y) =&gt;
+    ///         new(x.Total - y.Total, x.Weight - y.Weight);
+    /// }
+    ///
+    /// var sum = items.ObserveSum(item =&gt; new Weighted(item.Price * item.Amount, item.Amount));
+    /// var average = sum.ObserveTransform(sum =&gt; sum.Total / sum.Weight);
+    /// </code>
+    /// </example>
     [return: DisposeWhenDiscarded]
     IObservableScalarQuery<TResult> ObserveSum<TResult>(Expression<Func<TElement, TResult>> selector);
 
@@ -511,142 +515,119 @@ public interface IObservableCollectionQuery<TElement> :
     /// Continuously returns a specified number of contiguous elements from the start of a sequence
     /// </summary>
     /// <param name="count">The number of elements to return</param>
-    /// <returns>An collection that contains the specified number of elements from the start of the input sequence</returns>
+    /// <returns>A collection that contains the specified number of elements from the start of the input sequence</returns>
     /// <remarks>A negative <paramref name="count"/> counts back from the end of the collection, so -1 yields all but the last element; a <paramref name="count"/> which exceeds the number of elements in the collection yields all of them</remarks>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveTake(int count);
 
     /// <summary>
-    /// Creates a dictionary which continuously projects each element of the collection into a key/value pair
+    /// Observes the elements by their keys
     /// </summary>
-    /// <typeparam name="TKey">The type of the keys in the <see cref="IObservableDictionaryQuery{TKey, TElement}"/></typeparam>
-    /// <param name="keySelector">A transform function to apply to each element to produce a key for it</param>
-    /// <returns>A dictionary the key/value pairs of which are the result of invoking the transform function on each element of the collection</returns>
+    /// <param name="keySelector">What yields the key of an element</param>
+    /// <remarks>Where several elements have the same key, the first has it and the others are a fault, until they get other keys or the first leaves</remarks>
     [return: DisposeWhenDiscarded]
     IObservableDictionaryQuery<TKey, TElement> ObserveToDictionary<TKey>(Expression<Func<TElement, TKey>> keySelector)
         where TKey : notnull;
 
     /// <summary>
-    /// Creates a dictionary which continuously projects each element of the collection into a key/value pair
+    /// Observes the elements by their keys
     /// </summary>
-    /// <typeparam name="TKey">The type of the keys in the <see cref="IObservableDictionaryQuery{TKey, TElement}"/></typeparam>
-    /// <param name="keySelector">A transform function to apply to each element to produce a key for it</param>
-    /// <param name="equalityComparer">The equality comparer to use to compare keys in the dictionary</param>
-    /// <returns>A dictionary the key/value pairs of which are the result of invoking the transform function on each element of the collection</returns>
+    /// <param name="keySelector">What yields the key of an element</param>
+    /// <param name="equalityComparer">What compares the keys</param>
+    /// <remarks>Where several elements have the same key, the first has it and the others are a fault, until they get other keys or the first leaves</remarks>
     [return: DisposeWhenDiscarded]
     IObservableDictionaryQuery<TKey, TElement> ObserveToDictionary<TKey>(Expression<Func<TElement, TKey>> keySelector, IEqualityComparer<TKey> equalityComparer)
         where TKey : notnull;
 
     /// <summary>
-    /// Creates a dictionary which continuously projects each element of the collection into a key/value pair
+    /// Observes a dictionary of what two functions yield for each element
     /// </summary>
-    /// <typeparam name="TKey">The type of the keys in the <see cref="IObservableDictionaryQuery{TKey, TValue}"/></typeparam>
-    /// <typeparam name="TValue">The type of the values in the <see cref="IObservableDictionaryQuery{TKey, TValue}"/></typeparam>
-    /// <param name="keySelector">A transform function to apply to each element to produce a key for it</param>
-    /// <param name="valueSelector">A transform function to apply to each element to produce a value for it</param>
-    /// <returns>A dictionary the key/value pairs of which are the result of invoking the transform functions on each element of the collection</returns>
+    /// <param name="keySelector">What yields the key of an element</param>
+    /// <param name="valueSelector">What yields the value of an element</param>
+    /// <remarks>Where several elements have the same key, the first has it and the others are a fault, until they get other keys or the first leaves</remarks>
     [return: DisposeWhenDiscarded]
     IObservableDictionaryQuery<TKey, TValue> ObserveToDictionary<TKey, TValue>(Expression<Func<TElement, TKey>> keySelector, Expression<Func<TElement, TValue>> valueSelector)
         where TKey : notnull;
 
     /// <summary>
-    /// Creates a dictionary which continuously projects each element of the collection into a key/value pair
+    /// Observes a dictionary of what two functions yield for each element
     /// </summary>
-    /// <typeparam name="TKey">The type of the keys in the <see cref="IObservableDictionaryQuery{TKey, TValue}"/></typeparam>
-    /// <typeparam name="TValue">The type of the values in the <see cref="IObservableDictionaryQuery{TKey, TValue}"/></typeparam>
-    /// <param name="keySelector">A transform function to apply to each element to produce a key for it</param>
-    /// <param name="valueSelector">A transform function to apply to each element to produce a value for it</param>
-    /// <param name="equalityComparer">The equality comparer to use to compare keys in the dictionary</param>
-    /// <returns>A dictionary the key/value pairs of which are the result of invoking the transform functions on each element of the collection</returns>
+    /// <param name="keySelector">What yields the key of an element</param>
+    /// <param name="valueSelector">What yields the value of an element</param>
+    /// <param name="equalityComparer">What compares the keys</param>
+    /// <remarks>Where several elements have the same key, the first has it and the others are a fault, until they get other keys or the first leaves</remarks>
     [return: DisposeWhenDiscarded]
     IObservableDictionaryQuery<TKey, TValue> ObserveToDictionary<TKey, TValue>(Expression<Func<TElement, TKey>> keySelector, Expression<Func<TElement, TValue>> valueSelector, IEqualityComparer<TKey> equalityComparer)
         where TKey : notnull;
 
     /// <summary>
-    /// Creates a collection of keys each continuously mapped to one or more values
+    /// Observes the elements grouped by key, to be found by it
     /// </summary>
-    /// <typeparam name="TKey">The type of the key returned by <paramref name="keySelector"/></typeparam>
-    /// <param name="keySelector">A function to extract the key for each element</param>
-    /// <returns>A dictionary where each value is an <see cref="IObservableGrouping{TKey, TElement}"/> object which contains a sequence of objects and a key</returns>
-    /// <remarks>Groupings are retained once created, including for a key which is requested but not present, so a grouping may be empty; groupings are ordered by creation and the elements of a grouping by addition, neither of which necessarily matches the order of the collection as <see cref="Enumerable.ToLookup{TSource, TKey}(IEnumerable{TSource}, Func{TSource, TKey})"/> would; use <see cref="ObserveOrderBy(Expression{Func{TElement, IComparable}})"/> where a specific order is required. An element whose key is <c>null</c> is left out of the lookup and reported by <see cref="OperationFault"/> in an <see cref="EvaluationFaultException"/> naming the element, as one whose key selector faults is, until its key is no longer <c>null</c> or it leaves the collection</remarks>
+    /// <param name="keySelector">What yields the key of an element</param>
+    /// <remarks>The grouping of any key can be asked for, also while no element has that key. Equal ones are one query, so a handler on a grouping may go on being called after you disposed of yours, until the last of those who have an equal one does.</remarks>
     [return: DisposeWhenDiscarded]
     IObservableLookupQuery<TKey, TElement> ObserveToLookup<TKey>(Expression<Func<TElement, TKey>> keySelector)
         where TKey : notnull;
 
     /// <summary>
-    /// Creates a collection of keys each continuously mapped to one or more values
+    /// Observes the elements grouped by key, to be found by it
     /// </summary>
-    /// <typeparam name="TKey">The type of the key returned by <paramref name="keySelector"/></typeparam>
-    /// <param name="keySelector">A function to extract the key for each element</param>
-    /// <param name="keyEqualityComparer">An <see cref="IEqualityComparer{T}"/> to compare keys</param>
-    /// <returns>A dictionary where each value is an <see cref="IObservableGrouping{TKey, TElement}"/> object which contains a sequence of objects and a key</returns>
-    /// <remarks>Groupings are retained once created, including for a key which is requested but not present, so a grouping may be empty; groupings are ordered by creation and the elements of a grouping by addition, neither of which necessarily matches the order of the collection as <see cref="Enumerable.ToLookup{TSource, TKey}(IEnumerable{TSource}, Func{TSource, TKey})"/> would; use <see cref="ObserveOrderBy(Expression{Func{TElement, IComparable}})"/> where a specific order is required. An element whose key is <c>null</c> is left out of the lookup and reported by <see cref="OperationFault"/> in an <see cref="EvaluationFaultException"/> naming the element, as one whose key selector faults is, until its key is no longer <c>null</c> or it leaves the collection. <paramref name="keyEqualityComparer"/> decides which grouping an element joins, whether a change of its key moves it, and which grouping a requested key finds. A key is re-read only when something the selector reads announces a change, so an element whose property raises no notification for a value equal to the one it held is not moved, whatever the comparer makes of the two; and a comparer which tells apart keys that default equality holds equal is told of such a change only where the observer subscribes directly to what the selector reads, as <see cref="ExpressionObserverOptions.UseObservationAcceleration"/> has it do where it can</remarks>
+    /// <param name="keySelector">What yields the key of an element</param>
+    /// <param name="keyEqualityComparer">What compares the keys</param>
+    /// <remarks>The grouping of any key can be asked for, also while no element has that key. Equal ones are one query, so a handler on a grouping may go on being called after you disposed of yours, until the last of those who have an equal one does.</remarks>
     [return: DisposeWhenDiscarded]
     IObservableLookupQuery<TKey, TElement> ObserveToLookup<TKey>(Expression<Func<TElement, TKey>> keySelector, IEqualityComparer<TKey> keyEqualityComparer)
         where TKey : notnull;
 
     /// <summary>
-    /// Creates a collection that is kept consistent with this collection via a mechanism other than a simple lock (use <see cref="ObserveUsingSynchronizationCallbackEventually(object, CollectionSynchronizationCallback)"/> instead when this method may produce a deadlock and/or only eventual consistency is required)
+    /// Continuously copies the collection, with each change made to the copy later by a thread of the pool, inside a callback
     /// </summary>
-    /// <param name="context">An object that is passed to the callback</param>
-    /// <param name="synchronizationCallback">The callback that is invoked whenever access to the collection is required; you can use it to ensure that the collection is accessed by one thread at a time</param>
-    /// <returns>A collection that is kept consistent with this collection via a mechanism other than a simple lock</returns>
-    /// <remarks>Only a change of this collection has the callback called: no read, making of a query or an observation, addition or removal of a handler, disposal or change of anything else calls the callback for it, so that none waits for a callback whose thread needs a lock the caller holds</remarks>
-    [return: DisposeWhenDiscarded]
-    IObservableCollectionQuery<TElement> ObserveUsingSynchronizationCallback(object context, CollectionSynchronizationCallback synchronizationCallback);
-
-    /// <summary>
-    /// Creates a collection that is eventually kept consistent with this collection via a mechanism other than a simple lock (use this method instead of <see cref="ObserveUsingSynchronizationCallback(object, CollectionSynchronizationCallback)"/> when the same may produce a deadlock and/or only eventual consistency is required)
-    /// </summary>
-    /// <param name="context">An object that is passed to the callback</param>
-    /// <param name="synchronizationCallback">The callback that is invoked whenever access to the collection is required; you can use it to ensure that the collection is accessed by one thread at a time</param>
-    /// <returns>A collection that is kept consistent with this collection via a mechanism other than a simple lock</returns>
+    /// <param name="context">An object which is passed to the callback</param>
+    /// <param name="synchronizationCallback">Gets the copy and a method which makes the changes, to be called once the copy may be written to</param>
+    /// <remarks>
+    /// The callback may put the call off or leave it to another thread. If it throws, that is reported, and the changes wait for the next one which reaches the copy.
+    /// The copy and what is over it belong to whoever the callback lets in, and may only be used there. For making and disposing of it, and for a callback which never makes the changes, all holds that is said of <see cref="ObserveUsingSynchronizationContextEventually"/>.
+    /// </remarks>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveUsingSynchronizationCallbackEventually(object context, CollectionSynchronizationCallback synchronizationCallback);
 
     /// <summary>
-    /// Creates a collection that is kept consistent on a specified <see cref="SynchronizationContext"/> with this collection (use <see cref="ObserveUsingSynchronizationContextEventually(SynchronizationContext)"/> instead when this method may produce a deadlock and/or only eventual consistency is required)
+    /// Continuously copies the collection, with each change made to the copy later in a synchronization context
     /// </summary>
-    /// <param name="synchronizationContext">The <see cref="SynchronizationContext"/> on which to perform consistency operations</param>
-    /// <returns>A collection that is kept consistent with this collection on <paramref name="synchronizationContext"/></returns>
+    /// <param name="synchronizationContext">The context, to which the changes are posted</param>
     /// <remarks>
-    /// With a context which has no thread of its own, such as the base context, which runs what is posted on the thread pool and what is sent on the sending thread, reads are not serialized with deliveries, so reading element by element while a delivery runs can see a count and elements which disagree
+    /// <para>The copy and what is over it belong to the context, and may only be used there.</para>
+    /// <para>Make the copy on the thread which changes the list, or under the lock which that takes for its changes. Otherwise making it may throw, or the copy may be wrong from then on without a word.</para>
+    /// <para>The copy itself may be disposed of in its context or where the list is changed, also while the other side is at work. This query has to be held until then, and has to be disposed of where the list is changed, after the copy: if the copy is the last to hold it, a change under way may throw.</para>
+    /// <para>If the context refuses a post, that is reported, and the changes wait for the next one which reaches the copy. A copy whose context never runs again piles up its changes, and holds up the disposal of the app's own objects which lambdas of the same observer made, until it is disposed of.</para>
+    /// <para>Such an object is disposed of only once the context of each copy made with the observer has run past the moment it wasn't needed any more, on the thread which got there last. A copy which is disposed of isn't waited for. If disposing of it disposes of queries in turn, that has to be done where their list is changed.</para>
+    /// <para>That goes for a copy which a lambda made, too. It hears nothing more once it isn't needed, and can be used as long as a copy above which the app made with the same observer may show it. Any other query a lambda made is disposed of at once, where the list is changed. If a copy still shows it, it can be read, but nothing can be made over it.</para>
+    /// <para>The copy of a query of groupings shows the groupings themselves, which go on changing where the list does. To show what is in one elsewhere, copy that grouping, too.</para>
+    /// <para>So copy last, also in a lambda, which may not make anything over a copy: <see cref="ObserveIndividualChanges"/> and the like go below it.</para>
     /// </remarks>
-    [return: DisposeWhenDiscarded]
-    IObservableCollectionQuery<TElement> ObserveUsingSynchronizationContext(SynchronizationContext synchronizationContext);
-
-    /// <summary>
-    /// Creates collection that is eventually made consistent on a specified <see cref="SynchronizationContext"/> with this collection (use this method instead of <see cref="ObserveUsingSynchronizationContext(SynchronizationContext)"/> when the same may produce a deadlock and/or only eventual consistency is required)
-    /// </summary>
-    /// <param name="synchronizationContext">The <see cref="SynchronizationContext"/> on which to perform consistency operations</param>
-    /// <returns>A collection that is eventually made consistent with this collection on <paramref name="synchronizationContext"/></returns>
-    /// <remarks>
-    /// With a context which has no thread of its own, such as the base context, which runs what is posted on the thread pool and what is sent on the sending thread, reads are not serialized with deliveries, so reading element by element while a delivery runs can see a count and elements which disagree
-    /// </remarks>
+    /// <example>
+    /// Another thread changes <c>runners</c>, each time under <c>gate</c>:
+    /// <code>
+    /// lock (gate)
+    /// {
+    ///     all = observer.ObserveReadOnlyList(runners);
+    ///     shown = all.ObserveUsingSynchronizationContextEventually(screen);
+    /// }
+    /// </code>
+    /// Once the screen no longer needs it, on the thread of the screen:
+    /// <code>
+    /// shown.Dispose();
+    /// lock (gate)
+    ///     all.Dispose();
+    /// </code>
+    /// </example>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveUsingSynchronizationContextEventually(SynchronizationContext synchronizationContext);
-
-    /// <summary>
-    /// Creates a collection that is kept consistent with this collection via monitored access to the specified lock object (use <see cref="ObserveUsingSyncRootEventually(object)"/> instead when this method may produce a deadlock and/or only eventual consistency is required)
-    /// </summary>
-    /// <param name="lockObject">The lock object</param>
-    /// <returns>A collection that is kept consistent with this collection via monitored access to the specified lock object</returns>
-    [return: DisposeWhenDiscarded]
-    IObservableCollectionQuery<TElement> ObserveUsingSyncRoot(object lockObject);
-
-    /// <summary>
-    /// Creates a collection that is eventually kept consistent with this collection via monitored access to the specified lock object (use this method instead of <see cref="ObserveUsingSyncRoot(object)"/> when the same may produce a deadlock and/or only eventual consistency is required)
-    /// </summary>
-    /// <param name="lockObject">The lock object</param>
-    /// <returns>A collection that is kept consistent with this collection via monitored access to the specified lock object</returns>
-    [return: DisposeWhenDiscarded]
-    IObservableCollectionQuery<TElement> ObserveUsingSyncRootEventually(object lockObject);
 
     /// <summary>
     /// Continuously filters the collection based on a predicate
     /// </summary>
     /// <param name="predicate">A function to test each element for a condition</param>
-    /// <returns>A collection that contains elements from this collection that satisfy the condition</returns>
     [return: DisposeWhenDiscarded]
     IObservableCollectionQuery<TElement> ObserveWhere(Expression<Func<TElement, bool>> predicate);
 }

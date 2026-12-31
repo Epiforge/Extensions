@@ -1,473 +1,402 @@
 namespace Epiforge.Extensions.Expressions.Observable.Query;
 
-/// <inheritdoc/>
-public class CollectionObserver :
-    ICollectionObserver,
-    IHousekeepingReporter,
-    ILockOwner
+/// <summary>
+/// Observes collections
+/// </summary>
+public sealed class CollectionObserver :
+    ICollectionObserver
 {
     /// <summary>
-    /// Initializes a new instance of <see cref="CollectionObserver"/>
+    /// Initializes a new instance of the <see cref="CollectionObserver"/> class
     /// </summary>
     public CollectionObserver() :
-        this(new ExpressionObserver())
+        this(new ExpressionObserverOptions())
     {
     }
 
     /// <summary>
-    /// Initializes a new instance of <see cref="CollectionObserver"/> using the specified <paramref name="expressionObserver"/> for predicates, selectors, and transforms
+    /// Initializes a new instance of the <see cref="CollectionObserver"/> class with options
     /// </summary>
-    /// <param name="expressionObserver">The expression observer to use for predicates, selectors, and transforms</param>
-    public CollectionObserver(IExpressionObserver expressionObserver)
+    /// <param name="options">The options, which are copied</param>
+    public CollectionObserver(ExpressionObserverOptions options)
     {
-        ArgumentNullException.ThrowIfNull(expressionObserver);
-        ExpressionObserver = expressionObserver;
-        Engine = expressionObserver is ExpressionObserver observer ? observer.Engine : new(expressionObserver);
-        TraceLogger = Engine.TraceLogger;
+        ArgumentNullException.ThrowIfNull(options);
+        Hearings = new(this);
+        Options = new(options);
+        Twins = new(Options.UseObservationAcceleration);
+        Plans = new(Options, this);
     }
 
     /// <summary>
-    /// Gets the engine which compiles and builds what the queries observe by subscribing directly to their change sources, which is that of the expression observer where it is this library's own, so that the queries and that observer's own observations share what either compiled and registered, and otherwise one of this collection observer's own reading that observer's policy
+    /// Initializes a new instance of the <see cref="CollectionObserver"/> class with the options of an observer of expressions
     /// </summary>
-    internal readonly DirectEngine Engine;
+    /// <param name="expressionObserver">The observer of expressions, which must be an <see cref="Observable.ExpressionObserver"/>, since the options of any other aren't known</param>
+    public CollectionObserver(IExpressionObserver expressionObserver) :
+        this(OptionsOf(expressionObserver)) =>
+        this.expressionObserver = expressionObserver;
 
     /// <summary>
-    /// Gets the logger the queries' own traces are written through, which is the expression observer's logger made unable to throw
+    /// The copies which hear of changes later, and may still show what a lambda made and no longer needs, by their number
     /// </summary>
-    internal readonly ILogger? TraceLogger;
+    readonly SortedSet<(int Number, ICopy? Copy)> copies = new(Comparer<(int Number, ICopy? Copy)>.Create(static (one, other) => one.Number.CompareTo(other.Number)));
 
-    ILogger? ILockOwner.DeadlockLogger =>
-        TraceLogger;
+    int copiesLeft;
+    int copiesMade;
+    IExpressionObserver? expressionObserver;
+    int queriesHeld;
+
+    readonly Dictionary<object, object> sources = new(ReferenceEqualityComparer.Instance);
+
+    /// <inheritdoc/>
+    public event EventHandler<ObserverUnhandledExceptionEventArgs>? UnhandledException;
+
+    /// <inheritdoc/>
+    public IExpressionObserver ExpressionObserver =>
+        LazyInitializer.EnsureInitialized(ref expressionObserver, () => new ExpressionObserver(Options));
 
     /// <summary>
-    /// Occurs when a query this observer made, or this observer, catches an exception rather than let it leave a change, or makes one to report a condition: a handler of the query's events which threw; the disposal of a value it let go of; an event accessor of an object it listens to; the synchronization context or callback a synchronizing query was given, which threw as the query delivered to it; a defect of the library; the query out of step with its source; or a chain of handlers' changes past the library's bound, each reported as its <see cref="ObserverFaultKind"/>; it is raised once for each exception, while no lock of the library is held, though when and on which thread is not promised, and an exception no handler marks as handled is thrown on the thread pool
+    /// That of all which isn't changed where a consumer wants it to be
     /// </summary>
-    public event EventHandler<CollectionObserverUnhandledExceptionEventArgs>? UnhandledException;
+    internal Gate Gate { get; } = new();
 
-    internal void OnUnhandledException(CollectionObserverUnhandledExceptionEventArgs e) =>
-        UnhandledException?.Invoke(this, e);
+    internal Hearings Hearings { get; }
 
     /// <summary>
-    /// Reports an exception a query of this observer caught rather than let it leave a change
+    /// The observers of which a query was ever read here, each of which hears of a change by a way of its own
     /// </summary>
-    internal void Report(Exception exception, ObserverFaultKind kind, object? subject, IObservableQuery? query, bool ownsQuery = false)
+    internal ImmutableArray<WeakReference<CollectionObserver>> OthersRead { get; private set; } = [];
+
+    internal void NoteReading(CollectionObserver other)
     {
-        HousekeepingFaults.Reported(exception, kind, subject);
-        ObserverReports.Report(new CollectionObserverUnhandledExceptionEventArgs(this, exception, kind, subject, query, ownsQuery));
+        if (other == this || IsRead(other))
+            return;
+        lock (Hearings)
+            if (!IsRead(other))
+                OthersRead = [.. OthersRead.Where(static one => one.TryGetTarget(out _)), new(other)];
     }
 
-    void IHousekeepingReporter.ReportHousekeeping(Exception exception, ObserverFaultKind kind, object? subject) =>
-        Report(exception, kind, subject, null);
+    bool IsRead(CollectionObserver other)
+    {
+        foreach (var one in OthersRead)
+            if (one.TryGetTarget(out var known) && known == other)
+                return true;
+        return false;
+    }
 
-    readonly Dictionary<IEnumerable, ObservableQuery> cachedEnumerableObservableCollections = new(ReferenceEqualityComparer.Instance);
-    readonly Dictionary<IEnumerable, ObservableQuery> cachedGenericEnumerableObservableCollections = new(ReferenceEqualityComparer.Instance);
-    readonly Dictionary<IEnumerable, ObservableQuery> cachedGenericListObservableCollections = new(ReferenceEqualityComparer.Instance);
-    readonly Dictionary<IEnumerable, ObservableQuery> cachedListObservableCollections = new(ReferenceEqualityComparer.Instance);
-    readonly Dictionary<IEnumerable, ObservableQuery> cachedReadOnlyDictionaryObservableDictionaries = new(ReferenceEqualityComparer.Instance);
-    readonly Dictionary<IEnumerable, ObservableQuery> cachedReadOnlyListObservableCollections = new(ReferenceEqualityComparer.Instance);
-#if IS_NET_9_0_OR_GREATER
-    readonly Lock cachedEnumerableObservableCollectionsAccess = new();
-    readonly Lock cachedGenericEnumerableObservableCollectionsAccess = new();
-    readonly Lock cachedGenericListObservableCollectionsAccess = new();
-    readonly Lock cachedListObservableCollectionsAccess = new();
-    readonly Lock cachedReadOnlyDictionaryObservableDictionariesAccess = new();
-    readonly Lock cachedReadOnlyListObservableCollectionsAccess = new();
+    internal ExpressionObserverOptions Options { get; }
+
+    internal Plans Plans { get; }
+
+    /// <summary>
+    /// The queries which may stand for equal ones
+    /// </summary>
+    internal Twins Twins { get; }
+
+    /// <inheritdoc/>
+    public int QueriesHeld =>
+        Volatile.Read(ref queriesHeld);
+
+    internal void Add(ICopy copy)
+    {
+        lock (copies)
+            copies.Add((copy.Number, copy));
+    }
+
+    /// <summary>
+    /// Counts what consumers hold, on whichever threads they take it and let go of it
+    /// </summary>
+    internal void CountHeld(int more) =>
+        Interlocked.Add(ref queriesHeld, more);
+
+    /// <summary>
+    /// Yields a sequence as a list if it announces its changes
+    /// </summary>
+    internal static IReadOnlyList<TElement>? Announcing<TElement>(IEnumerable<TElement> sequence) =>
+        sequence is INotifyCollectionChanged notifier ? sequence as IReadOnlyList<TElement> ?? new Announced<TElement>(sequence, notifier) : null;
+
+    /// <summary>
+    /// Calls each handler there is, whether or not those before it threw
+    /// </summary>
+    internal void Call<THandler, TArgs>(THandler handlers, object sender, TArgs e, Action<THandler, object, TArgs> call)
+        where THandler : Delegate
+    {
+#if NET9_0_OR_GREATER
+        if (!handlers.HasSingleTarget)
+        {
+            foreach (var handler in Delegate.EnumerateInvocationList(handlers))
+                CallOne(handler, sender, e, call);
+            return;
+        }
+        CallOne(handlers, sender, e, call);
 #else
-    readonly object cachedEnumerableObservableCollectionsAccess = new();
-    readonly object cachedGenericEnumerableObservableCollectionsAccess = new();
-    readonly object cachedGenericListObservableCollectionsAccess = new();
-    readonly object cachedListObservableCollectionsAccess = new();
-    readonly object cachedReadOnlyDictionaryObservableDictionariesAccess = new();
-    readonly object cachedReadOnlyListObservableCollectionsAccess = new();
+        foreach (var handler in handlers.GetInvocationList())
+            CallOne((THandler)handler, sender, e, call);
 #endif
+    }
 
-    /// <inheritdoc/>
-    public int CachedObservableQueries
+    void CallOne<THandler, TArgs>(THandler handler, object sender, TArgs e, Action<THandler, object, TArgs> call)
+        where THandler : Delegate
     {
-        get
+        try
         {
-            var count = 0;
-            using (ObservedLock.Enter(cachedEnumerableObservableCollectionsAccess, this, LockKind.Cache))
-                count += cachedEnumerableObservableCollections.Values.Sum(query => 1 + query.CachedObservableQueries);
-            using (ObservedLock.Enter(cachedGenericEnumerableObservableCollectionsAccess, this, LockKind.Cache))
-                count += cachedGenericEnumerableObservableCollections.Values.Sum(query => 1 + query.CachedObservableQueries);
-            using (ObservedLock.Enter(cachedGenericListObservableCollectionsAccess, this, LockKind.Cache))
-                count += cachedGenericListObservableCollections.Values.Sum(query => 1 + query.CachedObservableQueries);
-            using (ObservedLock.Enter(cachedListObservableCollectionsAccess, this, LockKind.Cache))
-                count += cachedListObservableCollections.Values.Sum(query => 1 + query.CachedObservableQueries);
-            using (ObservedLock.Enter(cachedReadOnlyDictionaryObservableDictionariesAccess, this, LockKind.Cache))
-                count += cachedReadOnlyDictionaryObservableDictionaries.Values.Sum(query => 1 + query.CachedObservableQueries);
-            using (ObservedLock.Enter(cachedReadOnlyListObservableCollectionsAccess, this, LockKind.Cache))
-                count += cachedReadOnlyListObservableCollections.Values.Sum(query => 1 + query.CachedObservableQueries);
-            return count;
+            call(handler, sender, e);
+        }
+        catch (Exception ex)
+        {
+            Report(ex, ObserverFaultKind.ConsumerHandler, handler.Target);
         }
     }
 
-    /// <inheritdoc/>
-    public IExpressionObserver ExpressionObserver { get; }
-
     /// <summary>
-    /// Yields what evaluates a lambda where nothing it reads can change but named members of its argument, announced by the argument's own property changes, and subexpressions reading nothing of the argument, which are shared, and where one state serves every argument, so that whoever listens to each argument and to what is shared, and evaluates again, observes the lambda without an observation of each argument; otherwise nothing
+    /// Finds the oldest copy which is younger than that of a number, and which didn't leave before something else did
     /// </summary>
-    /// <remarks>
-    /// Whether a query observes its elements itself is said by <see cref="DirectEngine.ObservesElementsDirectly"/>, which follows the expression observer's option for this library's own observer and is false for any other. What is asked here is something only the engine of this library's own observer has: a lambda compiled so that one state can serve every argument. A query asks this only where <see cref="DirectEngine.ObservesElementsDirectly"/> says it may, which only that engine does, and observes its elements itself where this says it can
-    /// </remarks>
-    internal DirectEvaluator<TArgument, TResult>? ElementSourcedEvaluator<TArgument, TResult>(Expression<Func<TArgument, TResult>> lambdaExpression, out string? ineligibility)
+    internal ICopy? CopyAfter(int number, int left)
     {
-        ineligibility = null;
-        if (!Engine.UseObservationAcceleration)
-        {
-            ineligibility = "its observer does not subscribe directly to change sources";
-            return null;
-        }
-        var compiled = Engine.CompiledLambda(lambdaExpression, false);
-        if (compiled is not DirectEvaluator<TArgument, TResult> { Sites: { } sites } evaluator)
-        {
-            ineligibility = $"{Named(lambdaExpression)} cannot be observed by subscribing directly to its change sources";
-            return null;
-        }
-        if ((evaluator.KeepsFieldsOfItsTargets || evaluator.IgnoredSlots.Length != 0 || evaluator.DisposedHeldSlots.Length != 0) && Array.Exists(sites, site => site.SendsAUnitApart) || evaluator.RecordCanDrift && (evaluator.FixedSubexpressions.Length != 0 || evaluator.LinkCount != 0 || !Array.TrueForAll(sites, site => site.IsOfArgumentAlone)))
-        {
-            ineligibility = $"{Named(lambdaExpression)} reads a value nothing announces a change to through its element, or makes a value it must hold, which each occurrence of an element would read or make again";
-            return null;
-        }
-        if (typeof(TArgument).IsValueType && typeof(INotifyPropertyChanged).IsAssignableFrom(typeof(TArgument)))
-        {
-            ineligibility = "its elements are of a value type which announces its changes, which a query observing its elements itself does not listen to";
-            return null;
-        }
-        for (var i = 0; i < sites.Length; ++i)
-            if (!sites[i].IsOfArgumentAlone && sites[i].Link < 0 && sites[i].DeferredGroup == 0 && !sites[i].IsContentsOfPin && !sites[i].IsContentsOfConstant)
-            {
-                ineligibility = $"{Named(lambdaExpression)} reads something other than members of its element and subexpressions which read nothing of its element";
-                return null;
-            }
-        var fixedSubexpressions = evaluator.FixedSubexpressions;
-        for (var i = 0; i < fixedSubexpressions.Length; ++i)
-            if (fixedSubexpressions[i] is MemberExpression && ReadsParameter(fixedSubexpressions[i]))
-            {
-                ineligibility = $"{Named(lambdaExpression)} reads a value nothing announces a change to through its element";
-                return null;
-            }
-        return evaluator;
+        lock (copies)
+            foreach (var (_, copy) in copies.GetViewBetween((number + 1, null), (int.MaxValue, null)))
+                if (copy!.Left == 0 || copy.Left > left)
+                    return copy;
+        return null;
     }
 
     /// <summary>
-    /// Observes an expression, without optimizing it, for a consumer within the library which decides by a comparer of its own whether a result differs from the one before it, so that the observation announces every result the comparer tells apart from the last and none it holds equal to it. The consumer keeps what the observations of its expression share, which is made the first time it asks. An expression observed by a graph of observable expressions, or by an expression observer other than this library's, announces as it does for any consumer
+    /// Disposes of something a lambda made and no longer needs: at once if it is a query which belongs where the list is changed, and otherwise once no copy shows it any more
     /// </summary>
+    internal void Discard(object value)
+    {
+        if (value is Kept kept)
+        {
+            kept.GoOn();
+            return;
+        }
+        var left = 0;
+        if (value is IMade made)
+        {
+            if (made.Discard() is not { } leaving)
+                return;
+            left = leaving;
+        }
+        new Kept(this, value, left).GoOn();
+    }
+
+    internal void DisposeOf(object value)
+    {
+        try
+        {
+            if (value is not IAsyncDisposable slow || value is IDisposable && !Options.PreferAsyncDisposal)
+                ((IDisposable)value).Dispose();
+            else if (!Options.BlockOnAsyncDisposal)
+                _ = DisposeOfAsync(slow);
+            else if (SynchronizationContext.Current is null && TaskScheduler.Current == TaskScheduler.Default)
+                DisposeOfAsync(slow).Wait();
+            else
+                Task.Run(() => DisposeOfAsync(slow)).Wait();
+        }
+        catch (Exception ex)
+        {
+            Report(ex, ObserverFaultKind.ValueDisposal, value);
+        }
+    }
+
+    async Task DisposeOfAsync(IAsyncDisposable value)
+    {
+        try
+        {
+            await value.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Report(ex, ObserverFaultKind.ValueDisposal, value);
+        }
+    }
+
+    internal void Forget(ICopy copy)
+    {
+        lock (copies)
+            copies.Remove((copy.Number, copy));
+    }
+
+    /// <summary>
+    /// Forgets a source which was let go of, unless another took its place already
+    /// </summary>
+    internal void Forget(object list, object source)
+    {
+        lock (sources)
+            if (sources.TryGetValue(list, out var known) && known == source)
+                sources.Remove(list);
+    }
+
+    internal int NumberLeft() =>
+        Interlocked.Increment(ref copiesLeft);
+
+    internal int NumberCopy() =>
+        Interlocked.Increment(ref copiesMade);
+
+    /// <summary>
+    /// Reports an exception, and ends the program if nobody takes charge of it
+    /// </summary>
+    internal void Report(Exception exception, ObserverFaultKind kind, object? subject)
+    {
+        var e = new ObserverUnhandledExceptionEventArgs(exception, kind, subject);
+        try
+        {
+            UnhandledException?.Invoke(this, e);
+        }
+        catch (Exception ex)
+        {
+            exception = new AggregateException(exception, ex);
+            e.Handled = false;
+        }
+        if (!e.Handled)
+            ThreadPool.QueueUserWorkItem(_ => ExceptionDispatchInfo.Capture(exception).Throw());
+    }
+
+    /// <inheritdoc/>
     [return: DisposeWhenDiscarded]
-    internal IObservableExpression<TArgument, TResult> ObserveComparingBy<TArgument, TResult>(Expression<Func<TArgument, TResult>> expression, TArgument argument, IEqualityComparer<TResult> resultComparer, ref DirectEvaluator? comparing)
-    {
-        if (!Engine.UseObservationAcceleration)
-            return ExpressionObserver.ObserveWithoutOptimization(expression, argument);
-        comparing ??= Engine.CompiledLambda(expression, false) is DirectEvaluator<TArgument, TResult> { Sites: not null } compiled ? compiled.ComparingBy(resultComparer) : DirectEvaluator.Ineligible;
-        if (comparing.Sites is null)
-            return ExpressionObserver.ObserveWithoutOptimization(expression, argument);
-        using (new BuildingObservation())
-            return Engine.ObserveComparing<TArgument, TResult>(comparing, argument);
-    }
-
-    /// <inheritdoc/>
     public IObservableCollectionQuery<object?> ObserveEnumerable(IEnumerable enumerable)
     {
         ArgumentNullException.ThrowIfNull(enumerable);
-        ObservableCollectionQueryEnumerable enumerableObservableCollection;
-        using (ObservedLock.Enter(cachedEnumerableObservableCollectionsAccess, this, LockKind.Cache))
-        {
-            if (cachedEnumerableObservableCollections.TryGetValue(enumerable, out var cachedCollectionObservableCollection))
-            {
-                enumerableObservableCollection = (ObservableCollectionQueryEnumerable)cachedCollectionObservableCollection;
-                ++enumerableObservableCollection.Observations;
-                return enumerableObservableCollection.AsScoped();
-            }
-        }
-        var built = new ObservableCollectionQueryEnumerable(this, enumerable);
-        built.Observations = 1;
-        built.Initialize();
-        using (ObservedLock.Enter(cachedEnumerableObservableCollectionsAccess, this, LockKind.Cache))
-        {
-            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedEnumerableObservableCollections, enumerable, out var exists);
-            if (!exists)
-            {
-                cached = built;
-                built.IsCached = true;
-                return built.AsScoped();
-            }
-            enumerableObservableCollection = (ObservableCollectionQueryEnumerable)cached!;
-            ++enumerableObservableCollection.Observations;
-        }
-        return ObservableQuery.ReleaseLosingBuild(built, enumerableObservableCollection.AsScoped());
+        return enumerable is not IEnumerable<object?> && enumerable is INotifyCollectionChanged notifier ? ObserveReadOnlyList(new Announced<object?>(enumerable.Cast<object?>(), notifier)) : ObserveEnumerable(enumerable.Cast<object?>());
     }
 
     /// <inheritdoc/>
-    public IObservableCollectionQuery<object?> ObserveList(IList list)
-    {
-        ArgumentNullException.ThrowIfNull(list);
-        ObservableCollectionQueryList listObservableCollection;
-        using (ObservedLock.Enter(cachedListObservableCollectionsAccess, this, LockKind.Cache))
-        {
-            if (cachedListObservableCollections.TryGetValue(list, out var cachedCollectionObservableCollection))
-            {
-                listObservableCollection = (ObservableCollectionQueryList)cachedCollectionObservableCollection;
-                ++listObservableCollection.Observations;
-                return listObservableCollection.AsScoped();
-            }
-        }
-        var built = new ObservableCollectionQueryList(this, list);
-        built.Observations = 1;
-        built.Initialize();
-        using (ObservedLock.Enter(cachedListObservableCollectionsAccess, this, LockKind.Cache))
-        {
-            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedListObservableCollections, list, out var exists);
-            if (!exists)
-            {
-                cached = built;
-                built.IsCached = true;
-                return built.AsScoped();
-            }
-            listObservableCollection = (ObservableCollectionQueryList)cached!;
-            ++listObservableCollection.Observations;
-        }
-        return ObservableQuery.ReleaseLosingBuild(built, listObservableCollection.AsScoped());
-    }
-
-    /// <inheritdoc/>
-    public IObservableCollectionQuery<TElement> ObserveEnumerable<TElement>(IEnumerable<TElement> enumerable)
-    {
-        ArgumentNullException.ThrowIfNull(enumerable);
-        ObservableCollectionQueryGenericEnumerable<TElement> enumerableObservableCollection;
-        using (ObservedLock.Enter(cachedGenericEnumerableObservableCollectionsAccess, this, LockKind.Cache))
-        {
-            if (cachedGenericEnumerableObservableCollections.TryGetValue(enumerable, out var cachedEnumerableObservableCollection))
-            {
-                enumerableObservableCollection = (ObservableCollectionQueryGenericEnumerable<TElement>)cachedEnumerableObservableCollection;
-                ++enumerableObservableCollection.Observations;
-                return enumerableObservableCollection.AsScoped();
-            }
-        }
-        var built = new ObservableCollectionQueryGenericEnumerable<TElement>(this, enumerable);
-        built.Observations = 1;
-        built.Initialize();
-        using (ObservedLock.Enter(cachedGenericEnumerableObservableCollectionsAccess, this, LockKind.Cache))
-        {
-            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedGenericEnumerableObservableCollections, enumerable, out var exists);
-            if (!exists)
-            {
-                cached = built;
-                built.IsCached = true;
-                return built.AsScoped();
-            }
-            enumerableObservableCollection = (ObservableCollectionQueryGenericEnumerable<TElement>)cached!;
-            ++enumerableObservableCollection.Observations;
-        }
-        return ObservableQuery.ReleaseLosingBuild(built, enumerableObservableCollection.AsScoped());
-    }
-
-    /// <inheritdoc/>
+    [return: DisposeWhenDiscarded]
     public IObservableCollectionQuery<TElement> ObserveList<TElement>(IList<TElement> list)
     {
         ArgumentNullException.ThrowIfNull(list);
-        ObservableCollectionQueryGenericList<TElement> listObservableCollection;
-        using (ObservedLock.Enter(cachedGenericListObservableCollectionsAccess, this, LockKind.Cache))
-        {
-            if (cachedGenericListObservableCollections.TryGetValue(list, out var cachedListObservableCollection))
-            {
-                listObservableCollection = (ObservableCollectionQueryGenericList<TElement>)cachedListObservableCollection;
-                ++listObservableCollection.Observations;
-                return listObservableCollection.AsScoped();
-            }
-        }
-        var built = new ObservableCollectionQueryGenericList<TElement>(this, list);
-        built.Observations = 1;
-        built.Initialize();
-        using (ObservedLock.Enter(cachedGenericListObservableCollectionsAccess, this, LockKind.Cache))
-        {
-            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedGenericListObservableCollections, list, out var exists);
-            if (!exists)
-            {
-                cached = built;
-                built.IsCached = true;
-                return built.AsScoped();
-            }
-            listObservableCollection = (ObservableCollectionQueryGenericList<TElement>)cached!;
-            ++listObservableCollection.Observations;
-        }
-        return ObservableQuery.ReleaseLosingBuild(built, listObservableCollection.AsScoped());
-    }
-
-    internal ObservableCollectionQueryReadOnlyList<TElement> GetObservableCollectionQuery<TElement>(IReadOnlyList<TElement> readOnlyList, ObservableQuery? changeLockHolder = null)
-    {
-        ArgumentNullException.ThrowIfNull(readOnlyList);
-        ObservableCollectionQueryReadOnlyList<TElement> readOnlyListObservableCollection;
-        using (ObservedLock.Enter(cachedReadOnlyListObservableCollectionsAccess, this, LockKind.Cache))
-        {
-            if (cachedReadOnlyListObservableCollections.TryGetValue(readOnlyList, out var cachedReadOnlyListObservableCollection))
-            {
-                readOnlyListObservableCollection = (ObservableCollectionQueryReadOnlyList<TElement>)cachedReadOnlyListObservableCollection;
-                ++readOnlyListObservableCollection.Observations;
-                return readOnlyListObservableCollection;
-            }
-        }
-        var built = new ObservableCollectionQueryReadOnlyList<TElement>(this, readOnlyList, changeLockHolder);
-        built.Observations = 1;
-        built.Initialize();
-        using (ObservedLock.Enter(cachedReadOnlyListObservableCollectionsAccess, this, LockKind.Cache))
-        {
-            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedReadOnlyListObservableCollections, readOnlyList, out var exists);
-            if (!exists)
-            {
-                cached = built;
-                built.IsCached = true;
-                return built;
-            }
-            readOnlyListObservableCollection = (ObservableCollectionQueryReadOnlyList<TElement>)cached!;
-            ++readOnlyListObservableCollection.Observations;
-        }
-        return ObservableQuery.ReleaseLosingBuild(built, readOnlyListObservableCollection);
+        return ObserveEnumerable(list);
     }
 
     /// <inheritdoc/>
-    public IObservableCollectionQuery<TElement> ObserveReadOnlyList<TElement>(IReadOnlyList<TElement> readOnlyList)
+    [return: DisposeWhenDiscarded]
+    public IObservableCollectionQuery<TElement> ObserveEnumerable<TElement>(IEnumerable<TElement> enumerable)
     {
-        return GetObservableCollectionQuery(readOnlyList).AsScoped();
+        ArgumentNullException.ThrowIfNull(enumerable);
+        if (Announcing(enumerable) is { } announcing)
+            return ObserveReadOnlyList(announcing);
+        if (enumerable is IReadOnlyList<TElement> list and not IMade { IsDiscarded: true })
+            return ObserveReadOnlyList(list);
+        var source = SourceOf<IEnumerable<TElement>, TElement, Source<TElement>>(enumerable, false, static (observer, enumerable) => new(observer, [.. enumerable], enumerable));
+        try
+        {
+            return Handle<TElement>.For(source);
+        }
+        finally
+        {
+            source.LetGo();
+        }
     }
 
     /// <inheritdoc/>
+    [return: DisposeWhenDiscarded]
     public IObservableDictionaryQuery<TKey, TValue> ObserveReadOnlyDictionary<TKey, TValue>(IReadOnlyDictionary<TKey, TValue> dictionary)
         where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(dictionary);
-        ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue> readOnlyDictionaryObservableDictionary;
-        using (ObservedLock.Enter(cachedReadOnlyDictionaryObservableDictionariesAccess, this, LockKind.Cache))
+        if (dictionary is DictionaryHandle<TKey, TValue> handle)
+            return handle.Another();
+        var source = SourceOf<IReadOnlyDictionary<TKey, TValue>, KeyValuePair<TKey, TValue>, DictionarySource<TKey, TValue>>(dictionary, dictionary is INotifyDictionaryChanged<TKey, TValue> or INotifyDictionaryChanged or INotifyCollectionChanged, static (observer, dictionary) => new(observer, dictionary));
+        try
         {
-            if (cachedReadOnlyDictionaryObservableDictionaries.TryGetValue(dictionary, out var cachedReadOnlyDictionaryObservableDictionary))
+            return DictionaryHandle<TKey, TValue>.For(source, source);
+        }
+        finally
+        {
+            source.LetGo();
+        }
+    }
+
+    /// <inheritdoc/>
+    [return: DisposeWhenDiscarded]
+    public IObservableCollectionQuery<TElement> ObserveReadOnlyList<TElement>(IReadOnlyList<TElement> readOnlyList)
+    {
+        ArgumentNullException.ThrowIfNull(readOnlyList);
+        return Using(readOnlyList, Handle<TElement>.For);
+    }
+
+    static ExpressionObserverOptions OptionsOf(IExpressionObserver expressionObserver)
+    {
+        ArgumentNullException.ThrowIfNull(expressionObserver);
+        return expressionObserver is ExpressionObserver known ? known.Options : throw new ArgumentException($"The options of {expressionObserver.GetType()} aren't known; make a {nameof(CollectionObserver)} with options in its place", nameof(expressionObserver));
+    }
+
+    /// <summary>
+    /// Yields the source for a list or dictionary, which the caller lets go of once done with it
+    /// </summary>
+    /// <remarks>
+    /// One which announces nothing is read anew each time, since what an earlier source holds of it may be out of date. If it holds the same values of .NET itself, that is the one which is used, whereas an object of the app's may say something else by now.
+    /// Reading a list runs the app's code, so it happens under no lock. Threads which meet at a new list each read it, and the first source is kept.
+    /// </remarks>
+    TSource SourceOf<TList, TElement, TSource>(TList list, bool announces, Func<CollectionObserver, TList, TSource> read)
+        where TList : class
+        where TSource : Query<TElement>
+    {
+        if (announces && Known<TElement, TSource>(list, out _) is { } known)
+            return known;
+        var source = read(this, list);
+        source.TryUse();
+        if (!announces)
+        {
+            object? earlier;
+            lock (sources)
+                sources.TryGetValue(list, out earlier);
+            if (earlier is TSource same && same.TryUse())
             {
-                readOnlyDictionaryObservableDictionary = (ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>)cachedReadOnlyDictionaryObservableDictionary;
-                ++readOnlyDictionaryObservableDictionary.Observations;
-                return readOnlyDictionaryObservableDictionary.AsScoped();
+                var isTheSame = same.Count == source.Count && (source.Count == 0 || Same<TElement>.Are is not null);
+                for (var i = 0; isTheSame && i < source.Count; ++i)
+                    isTheSame = Same<TElement>.Are!(same[i], source[i]);
+                (isTheSame ? source : same).LetGo();
+                if (isTheSame)
+                    return same;
             }
+            lock (sources)
+                sources[list] = source;
+            return source;
         }
-        var built = new ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>(this, dictionary);
-        built.Observations = 1;
-        built.Initialize();
-        using (ObservedLock.Enter(cachedReadOnlyDictionaryObservableDictionariesAccess, this, LockKind.Cache))
+        while (true)
         {
-            ref var cached = ref CollectionsMarshal.GetValueRefOrAddDefault(cachedReadOnlyDictionaryObservableDictionaries, dictionary, out var exists);
-            if (!exists)
+            if (Known<TElement, TSource>(list, out var unfit) is { } first)
             {
-                cached = built;
-                built.IsCached = true;
-                return built.AsScoped();
+                source.LetGo();
+                return first;
             }
-            readOnlyDictionaryObservableDictionary = (ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue>)cached!;
-            ++readOnlyDictionaryObservableDictionary.Observations;
-        }
-        return ObservableQuery.ReleaseLosingBuild(built, readOnlyDictionaryObservableDictionary.AsScoped());
-    }
-
-    internal bool QueryDisposed(ObservableCollectionQueryEnumerable enumerableObservableCollection)
-    {
-        using (ObservedLock.Enter(cachedEnumerableObservableCollectionsAccess, this, LockKind.Cache))
-        {
-            if (!enumerableObservableCollection.ReleaseObservation())
-                return false;
-            if (enumerableObservableCollection.IsCached)
-                cachedEnumerableObservableCollections.Remove(enumerableObservableCollection.Enumerable);
-            return true;
-        }
-    }
-
-    internal bool QueryDisposed(ObservableCollectionQueryList listObservableCollection)
-    {
-        using (ObservedLock.Enter(cachedListObservableCollectionsAccess, this, LockKind.Cache))
-        {
-            if (!listObservableCollection.ReleaseObservation())
-                return false;
-            if (listObservableCollection.IsCached)
-                cachedListObservableCollections.Remove(listObservableCollection.List);
-            return true;
-        }
-    }
-
-    internal bool QueryDisposed<TElement>(ObservableCollectionQueryGenericEnumerable<TElement> enumerableObservableCollection)
-    {
-        using (ObservedLock.Enter(cachedGenericEnumerableObservableCollectionsAccess, this, LockKind.Cache))
-        {
-            if (!enumerableObservableCollection.ReleaseObservation())
-                return false;
-            if (enumerableObservableCollection.IsCached)
-                cachedGenericEnumerableObservableCollections.Remove(enumerableObservableCollection.Enumerable);
-            return true;
-        }
-    }
-
-    internal bool QueryDisposed<TElement>(ObservableCollectionQueryGenericList<TElement> listObservableCollection)
-    {
-        using (ObservedLock.Enter(cachedGenericListObservableCollectionsAccess, this, LockKind.Cache))
-        {
-            if (!listObservableCollection.ReleaseObservation())
-                return false;
-            if (listObservableCollection.IsCached)
-                cachedGenericListObservableCollections.Remove(listObservableCollection.List);
-            return true;
-        }
-    }
-
-    internal bool QueryDisposed<TElement>(ObservableCollectionQueryReadOnlyList<TElement> readOnlyListObservableCollection)
-    {
-        using (ObservedLock.Enter(cachedReadOnlyListObservableCollectionsAccess, this, LockKind.Cache))
-        {
-            if (!readOnlyListObservableCollection.ReleaseObservation())
-                return false;
-            if (readOnlyListObservableCollection.IsCached)
-                cachedReadOnlyListObservableCollections.Remove(readOnlyListObservableCollection.ReadOnlyList);
-            return true;
-        }
-    }
-
-    internal bool QueryDisposed<TKey, TValue>(ObservableDictionaryQueryReadOnlyDictionary<TKey, TValue> readOnlyDictionaryObservableDictionary)
-        where TKey : notnull
-    {
-        using (ObservedLock.Enter(cachedReadOnlyDictionaryObservableDictionariesAccess, this, LockKind.Cache))
-        {
-            if (!readOnlyDictionaryObservableDictionary.ReleaseObservation())
-                return false;
-            if (readOnlyDictionaryObservableDictionary.IsCached)
-                cachedReadOnlyDictionaryObservableDictionaries.Remove(readOnlyDictionaryObservableDictionary.ReadOnlyDictionary);
-            return true;
+            lock (sources)
+                if (sources.GetValueOrDefault(list) == unfit)
+                {
+                    sources[list] = source;
+                    return source;
+                }
         }
     }
 
     /// <summary>
-    /// Names a lambda in what is written to the observer's logger, which nothing is worked out for where there is none
+    /// Yields what is known for a list as a source of the type which is wanted, and uses it, or null if what is known can't be that
     /// </summary>
-    string Named(LambdaExpression lambdaExpression) =>
-        TraceLogger is null ? "it" : TraceLogging.Described(lambdaExpression);
+    TSource? Known<TElement, TSource>(object list, out object? known)
+        where TSource : Query<TElement>
+    {
+        lock (sources)
+            sources.TryGetValue(list, out known);
+        return known is TSource source ? source.TryUse() ? source : null : (known as ISource)?.As<TElement>() as TSource;
+    }
 
     /// <summary>
-    /// Warns that a query built while <see cref="IExpressionObserver.ObservesElementsDirectly"/> is on builds an observation of each element instead, naming the query and why
+    /// Makes something over the query a list stands for: its own if it is a consumer's handle, what is left in it if a lambda made that and no longer needs it, or else the one source there is for the list
     /// </summary>
-    internal void WarnElementsNotObservedDirectly(string query, string ineligibility, params LambdaExpression[] lambdas) =>
-        TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_QueryNotObservingElementsDirectly, "{Query} builds an observation of each element rather than observing its elements itself, as its observer's ObservesElementsDirectly asks, because {Ineligibility}", $"{query}({string.Join(", ", lambdas.Select(TraceLogging.Described))})", ineligibility);
-
-    /// <summary>
-    /// Warns that a chain of changes a query took, each made by a handler of the change before it, has passed the library's bound on generations
-    /// </summary>
-    internal void WarnHandlerLoop(string query, int generations) =>
-        TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_HandlerLoop, "{Query} has taken a chain of {Generations} changes, each made by a handler of the change before it; the chain goes on, and is reported again each time its length doubles", query, generations);
-
-    /// <summary>
-    /// Warns that a query found what it holds out of step with its source, which a defect of the library alone can cause; the query follows no change of its source until a copy of it puts the query right
-    /// </summary>
-    internal void WarnQueryOutOfStep(string query) =>
-        TraceLogger?.LogWarning(EventIds.Epiforge_Extensions_Expressions_QueryOutOfStep, "{Query} found what it holds out of step with its source, which only a defect of the library can cause; it follows its source again from a copy of it at the source's next change", query);
-
-    static bool ReadsParameter(Expression? expression) =>
-        expression switch
+    internal TResult Using<TElement, TResult>(IReadOnlyList<TElement> list, Func<Query<TElement>, TResult> make)
+    {
+        if (list is IMade { IsDiscarded: true })
+            list = [.. list];
+        if (list is Handle<TElement> handle)
+            return make(handle.Usable);
+        var source = SourceOf<IReadOnlyList<TElement>, TElement, Query<TElement>>(list, list is INotifyCollectionChanged, static (observer, list) => new Source<TElement>(observer, list, list));
+        try
         {
-            ParameterExpression => true,
-            MemberExpression memberExpression => ReadsParameter(memberExpression.Expression),
-            UnaryExpression unaryExpression => ReadsParameter(unaryExpression.Operand),
-            _ => false
-        };
+            return make(source);
+        }
+        finally
+        {
+            source.LetGo();
+        }
+    }
 }

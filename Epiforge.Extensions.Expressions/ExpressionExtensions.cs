@@ -1,335 +1,96 @@
 namespace Epiforge.Extensions.Expressions;
 
 /// <summary>
-/// Provides extension methods for performing operations on expression trees
+/// Provides methods which make expression trees of others
 /// </summary>
 public static class ExpressionExtensions
 {
     /// <summary>
-    /// Duplicates the specified expression tree
+    /// Makes an expression tree which calls other methods in the place of some
     /// </summary>
-    /// <param name="expression">The expression tree</param>
-    /// <exception cref="InsufficientExecutionStackException"><paramref name="expression"/> is nested too deeply for the stack of the calling thread</exception>
-    public static Expression Duplicate(this Expression expression)
-    {
-        ArgumentNullException.ThrowIfNull(expression);
-        using var walk = StackRoom.BeginWalk();
-        return new DuplicateExpressionVisitor().Visit(expression);
-    }
-
-    /// <summary>
-    /// Determines whether a method declared by one type can be called on a value of another without a cast, which it can when the value is of that type, or of a reference type deriving from it or implementing it
-    /// </summary>
-    static bool IsValidInstance(Type instanceType, Type declaringType) =>
-        instanceType == declaringType || !instanceType.IsValueType && declaringType.IsAssignableFrom(instanceType);
-
-    static MemberBinding SubstituteMethodsInBinding(MemberBinding memberBinding, (MethodInfo replace, MethodInfo substitution)[] substitutions)
-    {
-        StackRoom.Ensure();
-        return memberBinding switch
-        {
-            MemberAssignment memberAssignment =>
-                Expression.Bind
-                (
-                    memberAssignment.Member,
-                    SubstituteMethodsImplementation(memberAssignment.Expression, substitutions)
-                ),
-            MemberListBinding memberListBinding =>
-                Expression.ListBind
-                (
-                    memberListBinding.Member,
-                    memberListBinding.Initializers.Select(i => Expression.ElementInit(SubstituteMethod(i.AddMethod, substitutions), i.Arguments.Select(e => SubstituteMethodsImplementation(e, substitutions))))
-                ),
-            MemberMemberBinding memberMemberBinding =>
-                Expression.MemberBind
-                (
-                    memberMemberBinding.Member,
-                    memberMemberBinding.Bindings.Select(b => SubstituteMethodsInBinding(b, substitutions))
-                ),
-            _ => memberBinding
-        };
-    }
-
-    static MethodInfo SubstituteMethod(MethodInfo methodInfo, (MethodInfo replace, MethodInfo substitution)[] substitutions)
-    {
-        if (substitutions.FirstOrDefault(s => s.replace == methodInfo).substitution is { } substitution)
-            return substitution;
-        return methodInfo;
-    }
-
-    /// <summary>
-    /// Subtitutes method calls in an expression tree with that of other methods
-    /// </summary>
-    /// <param name="expression">The expression tree</param>
-    /// <param name="substitutions">The substitutions to perform</param>
-    /// <exception cref="ArgumentException">One or more of the elements in <paramref name="substitutions"/> do not have matching signatures</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="expression"/> or <paramref name="substitutions"/> is <c>null</c></exception>
+    /// <param name="expression">The expression tree, which stays as it is</param>
+    /// <param name="substitutions">The methods to replace, each with the one to call instead</param>
+    /// <returns>The tree with the other methods, or the same tree if it calls none of those to replace</returns>
+    /// <remarks>
+    /// Operators, conversions, comparisons of a <c>switch</c> and what adds elements to a new collection are methods as well. An expression which is a constant of another is looked through, too. If the other method belongs to a type which the target isn't known to be, the target is converted.
+    /// </remarks>
+    /// <exception cref="ArgumentException">A method takes or returns something else than the one it is to replace</exception>
     /// <exception cref="InsufficientExecutionStackException"><paramref name="expression"/> is nested too deeply for the stack of the calling thread</exception>
     public static Expression SubstituteMethods(this Expression expression, params (MethodInfo replace, MethodInfo substitution)[] substitutions)
     {
         ArgumentNullException.ThrowIfNull(expression);
         ArgumentNullException.ThrowIfNull(substitutions);
-        if (substitutions.Length == 0)
-            return expression;
-        if (substitutions.Any(s => !new Type[] { s.replace.ReturnType }.Concat(s.replace.GetParameters().Select(p => p.ParameterType)).SequenceEqual(new Type[] { s.substitution.ReturnType }.Concat(s.substitution.GetParameters().Select(p => p.ParameterType)))))
-            throw new ArgumentException("One or more substitutions do not have matching signatures", nameof(substitutions));
-        using var walk = StackRoom.BeginWalk();
-        return SubstituteMethodsImplementation(expression, substitutions);
+        foreach (var (replace, substitution) in substitutions)
+            if (replace.ReturnType != substitution.ReturnType || !replace.GetParameters().Select(parameter => parameter.ParameterType).SequenceEqual(substitution.GetParameters().Select(parameter => parameter.ParameterType)))
+                throw new ArgumentException($"{substitution} takes or returns something else than {replace}", nameof(substitutions));
+        return new Substituter(substitutions).Visit(expression);
     }
 
-    [SuppressMessage("Code Analysis", "CA1506: Avoid excessive class coupling")]
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Rebuilds a node the caller's expression already contains, with the same types and members, so whatever this needs the caller's own expression needed first")]
-    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Rebuilds a node the caller's expression already contains, with the same types and members, so whatever this needs the caller's own expression needed first")]
-    static Expression SubstituteMethodsImplementation(Expression expression, (MethodInfo replace, MethodInfo substitution)[] substitutions)
+    sealed class Substituter((MethodInfo Replace, MethodInfo Substitution)[] substitutions) :
+        ExpressionVisitor
     {
-        StackRoom.Ensure();
-        try
+        /// <summary>
+        /// Whether two are the same method, by whichever type that inherits it they were reached
+        /// </summary>
+        static bool AreSame(MethodInfo one, MethodInfo other) =>
+            one == other || one.DeclaringType == other.DeclaringType && one.ReflectedType != other.ReflectedType && one.HasSameMetadataDefinitionAs(other) && one.GetGenericArguments().SequenceEqual(other.GetGenericArguments());
+
+        [return: NotNullIfNotNull(nameof(method))]
+        MethodInfo? For(MethodInfo? method)
         {
-            return expression switch
-            {
-                BinaryExpression binaryExpression when binaryExpression.Conversion is { } binaryExpressionConversion =>
-                    Expression.MakeBinary
-                    (
-                        binaryExpression.NodeType,
-                        SubstituteMethodsImplementation(binaryExpression.Left, substitutions),
-                        SubstituteMethodsImplementation(binaryExpression.Right, substitutions),
-                        binaryExpression.IsLiftedToNull,
-                        SubstituteMethod(binaryExpression.Method!, substitutions),
-                        (LambdaExpression)SubstituteMethodsImplementation(binaryExpressionConversion, substitutions)
-                    ),
-                BinaryExpression binaryExpression when binaryExpression.Method is { } binaryExpressionMethod =>
-                    Expression.MakeBinary
-                    (
-                        binaryExpression.NodeType,
-                        SubstituteMethodsImplementation(binaryExpression.Left, substitutions),
-                        SubstituteMethodsImplementation(binaryExpression.Right, substitutions),
-                        binaryExpression.IsLiftedToNull,
-                        SubstituteMethod(binaryExpressionMethod, substitutions)
-                    ),
-                BinaryExpression binaryExpression =>
-                    Expression.MakeBinary
-                    (
-                        binaryExpression.NodeType,
-                        SubstituteMethodsImplementation(binaryExpression.Left, substitutions),
-                        SubstituteMethodsImplementation(binaryExpression.Right, substitutions),
-                        binaryExpression.IsLiftedToNull,
-                        null
-                    ),
-                BlockExpression blockExpression =>
-                    Expression.Block
-                    (
-                        ExpressionDiagramGenerator.TypeOf(blockExpression),
-                        blockExpression.Variables.Select(e => (ParameterExpression)SubstituteMethodsImplementation(e, substitutions)),
-                        blockExpression.Expressions.Select(e => SubstituteMethodsImplementation(e, substitutions))
-                    ),
-                ConditionalExpression conditionalExpression =>
-                    Expression.Condition
-                    (
-                        SubstituteMethodsImplementation(conditionalExpression.Test, substitutions),
-                        SubstituteMethodsImplementation(conditionalExpression.IfTrue, substitutions),
-                        SubstituteMethodsImplementation(conditionalExpression.IfFalse, substitutions),
-                        conditionalExpression.Type
-                    ),
-                ConstantExpression constantExpression =>
-                    Expression.Constant
-                    (
-                        constantExpression.Value is Expression constantExpressionValue
-                        ?
-                        SubstituteMethodsImplementation(constantExpressionValue, substitutions)
-                        :
-                        constantExpression.Value,
-                        constantExpression.Type
-                    ),
-                DynamicExpression dynamicExpression =>
-                    Expression.Dynamic
-                    (
-                        dynamicExpression.Binder,
-                        dynamicExpression.Type,
-                        dynamicExpression.Arguments.Select(e => SubstituteMethodsImplementation(e, substitutions))
-                    ),
-                GotoExpression gotoExpression when gotoExpression.Value is { } gotoExpressionValue =>
-                    Expression.MakeGoto
-                    (
-                        gotoExpression.Kind,
-                        gotoExpression.Target,
-                        SubstituteMethodsImplementation(gotoExpressionValue, substitutions),
-                        gotoExpression.Type
-                    ),
-                GotoExpression gotoExpression =>
-                    Expression.MakeGoto
-                    (
-                        gotoExpression.Kind,
-                        gotoExpression.Target,
-                        null,
-                        gotoExpression.Type
-                    ),
-                IndexExpression indexExpression =>
-                    Expression.MakeIndex
-                    (
-                        SubstituteMethodsImplementation(indexExpression.Object!, substitutions),
-                        indexExpression.Indexer,
-                        indexExpression.Arguments.Select(e => SubstituteMethodsImplementation(e, substitutions))
-                    ),
-                InvocationExpression invocationExpression =>
-                    Expression.Invoke
-                    (
-                        SubstituteMethodsImplementation(invocationExpression.Expression, substitutions),
-                        invocationExpression.Arguments.Select(e => SubstituteMethodsImplementation(e, substitutions))
-                    ),
-                LabelExpression labelExpression when labelExpression.DefaultValue is { } labelExpressionDefaultValue =>
-                    Expression.Label
-                    (
-                        labelExpression.Target,
-                        SubstituteMethodsImplementation(labelExpressionDefaultValue, substitutions)
-                    ),
-                LambdaExpression lambdaExpression =>
-                    Expression.Lambda
-                    (
-                        lambdaExpression.Type,
-                        SubstituteMethodsImplementation(lambdaExpression.Body, substitutions),
-                        lambdaExpression.Name,
-                        lambdaExpression.TailCall,
-                        lambdaExpression.Parameters.Select(e => (ParameterExpression)SubstituteMethodsImplementation(e, substitutions))
-                    ),
-                ListInitExpression listInitExpression =>
-                    Expression.ListInit
-                    (
-                        (NewExpression)SubstituteMethodsImplementation(listInitExpression.NewExpression, substitutions),
-                        listInitExpression.Initializers.Select(i => Expression.ElementInit(SubstituteMethod(i.AddMethod, substitutions), i.Arguments.Select(e => SubstituteMethodsImplementation(e, substitutions))))
-                    ),
-                LoopExpression loopExpression =>
-                    Expression.Loop
-                    (
-                        SubstituteMethodsImplementation(loopExpression.Body, substitutions),
-                        loopExpression.BreakLabel,
-                        loopExpression.ContinueLabel
-                    ),
-                MemberExpression memberExpression =>
-                    Expression.MakeMemberAccess
-                    (
-                        SubstituteMethodsImplementation(memberExpression.Expression!, substitutions),
-                        memberExpression.Member
-                    ),
-                MemberInitExpression memberInitExpression =>
-                    Expression.MemberInit
-                    (
-                        (NewExpression)SubstituteMethodsImplementation(memberInitExpression.NewExpression, substitutions),
-                        memberInitExpression.Bindings.Select(b => SubstituteMethodsInBinding(b, substitutions))
-                    ),
-                MethodCallExpression methodCallExpression when SubstituteMethod(methodCallExpression.Method, substitutions) is { } method && methodCallExpression.Object is { } methodCallExpressionObject =>
-                    Expression.Call
-                    (
-                        SubstituteMethodsImplementation(IsValidInstance(methodCallExpressionObject.Type, method.DeclaringType!) ? methodCallExpressionObject : Expression.Convert(methodCallExpressionObject, method.DeclaringType!), substitutions),
-                        method,
-                        methodCallExpression.Arguments.Select(e => SubstituteMethodsImplementation(e, substitutions))
-                    ),
-                MethodCallExpression methodCallExpression =>
-                    Expression.Call
-                    (
-                        SubstituteMethod(methodCallExpression.Method, substitutions),
-                        methodCallExpression.Arguments.Select(e => SubstituteMethodsImplementation(e, substitutions))
-                    ),
-                NewArrayExpression newArrayExpression when newArrayExpression.NodeType is ExpressionType.NewArrayBounds =>
-                    Expression.NewArrayBounds
-                    (
-                        newArrayExpression.Type.IsArray ? newArrayExpression.Type.GetElementType()! : newArrayExpression.Type!,
-                        newArrayExpression.Expressions.Select(e => SubstituteMethodsImplementation(e, substitutions))
-                    ),
-                NewArrayExpression newArrayExpression =>
-                    Expression.NewArrayInit
-                    (
-                        newArrayExpression.Type.IsArray ? newArrayExpression.Type.GetElementType()! : newArrayExpression.Type!,
-                        newArrayExpression.Expressions.Select(e => SubstituteMethodsImplementation(e, substitutions))
-                    ),
-                NewExpression newExpression when newExpression.Constructor is null =>
-                    newExpression,
-                NewExpression newExpression when newExpression.Members is { } newExpressionMembers =>
-                    Expression.New
-                    (
-                        newExpression.Constructor!,
-                        newExpression.Arguments.Select(e => SubstituteMethodsImplementation(e, substitutions)),
-                        newExpressionMembers
-                    ),
-                NewExpression newExpression =>
-                    Expression.New
-                    (
-                        newExpression.Constructor!,
-                        newExpression.Arguments.Select(e => SubstituteMethodsImplementation(e, substitutions))
-                    ),
-                SwitchExpression switchExpression when switchExpression.Comparison is { } switchExpressionComparison =>
-                    Expression.Switch
-                    (
-                        switchExpression.Type,
-                        SubstituteMethodsImplementation(switchExpression.SwitchValue, substitutions),
-                        SubstituteMethodsImplementation(switchExpression.DefaultBody!, substitutions),
-                        SubstituteMethod(switchExpressionComparison, substitutions),
-                        switchExpression.Cases.Select(c => Expression.SwitchCase(SubstituteMethodsImplementation(c.Body, substitutions), c.TestValues.Select(e => SubstituteMethodsImplementation(e, substitutions))))
-                    ),
-                SwitchExpression switchExpression when switchExpression.DefaultBody is { } switchExpressionDefaultBody =>
-                    Expression.Switch
-                    (
-                        switchExpression.Type,
-                        SubstituteMethodsImplementation(switchExpression.SwitchValue, substitutions),
-                        SubstituteMethodsImplementation(switchExpressionDefaultBody, substitutions),
-                        null,
-                        [..switchExpression.Cases.Select(c => Expression.SwitchCase(SubstituteMethodsImplementation(c.Body, substitutions), c.TestValues.Select(e => SubstituteMethodsImplementation(e, substitutions))))]
-                    ),
-                SwitchExpression switchExpression =>
-                    Expression.Switch
-                    (
-                        switchExpression.Type,
-                        SubstituteMethodsImplementation(switchExpression.SwitchValue, substitutions),
-                        null,
-                        null,
-                        [..switchExpression.Cases.Select(c => Expression.SwitchCase(SubstituteMethodsImplementation(c.Body, substitutions), c.TestValues.Select(e => SubstituteMethodsImplementation(e, substitutions))))]
-                    ),
-                TryExpression tryExpression =>
-                    Expression.MakeTry
-                    (
-                        tryExpression.Type,
-                        SubstituteMethodsImplementation(tryExpression.Body, substitutions),
-                        SubstituteMethodsImplementation(tryExpression.Finally!, substitutions),
-                        SubstituteMethodsImplementation(tryExpression.Fault!, substitutions),
-                        tryExpression.Handlers.Select(h => Expression.MakeCatchBlock(h.Test, (ParameterExpression)SubstituteMethodsImplementation(h.Variable!, substitutions), SubstituteMethodsImplementation(h.Body, substitutions), SubstituteMethodsImplementation(h.Filter!, substitutions)))
-                    ),
-                TypeBinaryExpression typeBinaryExpression when typeBinaryExpression.NodeType is ExpressionType.TypeIs =>
-                    Expression.TypeIs
-                    (
-                        SubstituteMethodsImplementation(typeBinaryExpression.Expression, substitutions),
-                        typeBinaryExpression.TypeOperand
-                    ),
-                TypeBinaryExpression typeBinaryExpression when typeBinaryExpression.NodeType is ExpressionType.TypeEqual =>
-                    Expression.TypeEqual
-                    (
-                        SubstituteMethodsImplementation(typeBinaryExpression.Expression, substitutions),
-                        typeBinaryExpression.TypeOperand
-                    ),
-                UnaryExpression unaryExpression when unaryExpression.Method is { } unaryExpressionMethod =>
-                    Expression.MakeUnary
-                    (
-                        unaryExpression.NodeType,
-                        SubstituteMethodsImplementation(unaryExpression.Operand, substitutions),
-                        unaryExpression.Type,
-                        SubstituteMethod(unaryExpressionMethod, substitutions)
-                    ),
-                UnaryExpression unaryExpression =>
-                    Expression.MakeUnary
-                    (
-                        unaryExpression.NodeType,
-                        SubstituteMethodsImplementation(unaryExpression.Operand, substitutions),
-                        unaryExpression.Type
-                    ),
-                _ => expression,
-            };
+            foreach (var (replace, substitution) in substitutions)
+                if (method is not null && AreSame(replace, method))
+                    return substitution;
+            return method;
         }
-        catch (ExpressionProcessingException ex)
+
+        [return: NotNullIfNotNull(nameof(node))]
+        public override Expression? Visit(Expression? node)
         {
-            ExceptionDispatchInfo.Capture(ex).Throw();
-            throw;
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            return base.Visit(node);
         }
-        catch (Exception ex) when (ex is not InsufficientExecutionStackException)
+
+        protected override Expression VisitBinary(BinaryExpression node)
         {
-            throw new ExpressionProcessingException(expression, ex);
+            var visited = (BinaryExpression)base.VisitBinary(node);
+            var method = For(node.Method);
+            return method == node.Method ? visited : Expression.MakeBinary(visited.NodeType, visited.Left, visited.Right, visited.IsLiftedToNull, method, visited.Conversion);
+        }
+
+        protected override Expression VisitConstant(ConstantExpression node) =>
+            node.Value is Expression held && Visit(held) is var other && other != held ? Expression.Constant(other, node.Type) : node;
+
+        protected override ElementInit VisitElementInit(ElementInit node)
+        {
+            var visited = base.VisitElementInit(node);
+            var method = For(node.AddMethod);
+            return method == node.AddMethod ? visited : Expression.ElementInit(method, visited.Arguments);
+        }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            var visited = (MethodCallExpression)base.VisitMethodCall(node);
+            var method = For(node.Method);
+            if (method == node.Method)
+                return visited;
+            var target = visited.Object is { } known && !method.DeclaringType!.IsAssignableFrom(known.Type) ? Expression.Convert(known, method.DeclaringType) : visited.Object;
+            return Expression.Call(target, method, visited.Arguments);
+        }
+
+        [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "It makes again what there is already, with the same types")]
+        protected override Expression VisitSwitch(SwitchExpression node)
+        {
+            var visited = (SwitchExpression)base.VisitSwitch(node);
+            var method = For(node.Comparison);
+            return method == node.Comparison ? visited : Expression.Switch(visited.Type, visited.SwitchValue, visited.DefaultBody, method, visited.Cases);
+        }
+
+        protected override Expression VisitUnary(UnaryExpression node)
+        {
+            var visited = (UnaryExpression)base.VisitUnary(node);
+            var method = For(node.Method);
+            return method == node.Method ? visited : Expression.MakeUnary(visited.NodeType, visited.Operand, visited.Type, method);
         }
     }
 }

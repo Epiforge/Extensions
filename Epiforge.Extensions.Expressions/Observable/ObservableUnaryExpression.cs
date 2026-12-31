@@ -1,7 +1,7 @@
 ﻿namespace Epiforge.Extensions.Expressions.Observable;
 
-sealed class ObservableUnaryExpression(ExpressionObserver observer, UnaryExpression unaryExpression, bool deferEvaluation) :
-    ObservableExpression(observer, unaryExpression, deferEvaluation),
+sealed class ObservableUnaryExpression(ExpressionObserver observer, UnaryExpression unaryExpression) :
+    ObservableExpression(observer, unaryExpression),
     IObservableExpressionDependent
 {
     #region Delegates
@@ -20,14 +20,9 @@ sealed class ObservableUnaryExpression(ExpressionObserver observer, UnaryExpress
         var operandConversion = Expression.Convert(operandParameter, key.OperandType);
         var operation = key.Method is null ? Expression.MakeUnary(key.NodeType, operandConversion, key.ReturnValueType) : Expression.MakeUnary(key.NodeType, operandConversion, key.ReturnValueType, key.Method);
         var lambda = Expression.Lambda<UnaryOperationDelegate>(BooleanBoxes.Convert(operation), operandParameter);
-#if IS_NET_8_0_OR_GREATER
-        if (!RuntimeFeature.IsDynamicCodeSupported && ClosureCompiler.TryCompile(lambda) is { } closures)
-            return closures.Invoke;
-#endif
         return lambda.Compile();
     }
 
-    readonly bool couldHandBack = MadeInstance.CouldHandBack(unaryExpression);
     UnaryOperationDelegate? @delegate;
     MethodInfo? method;
     [SuppressMessage("Usage", "CA2213: Disposable fields should be disposed")]
@@ -39,11 +34,6 @@ sealed class ObservableUnaryExpression(ExpressionObserver observer, UnaryExpress
     protected override bool DisposeCore() =>
         RetiredWhere(observer.ExpressionDisposed(this));
 
-    internal override void GatherRefused(RefusedRecords gathered)
-    {
-        operand?.GatherRefused(gathered);
-    }
-
     private protected override void TearDown()
     {
         ExceptionDispatchInfo? thrown = null;
@@ -52,7 +42,6 @@ sealed class ObservableUnaryExpression(ExpressionObserver observer, UnaryExpress
             ReleaseOperand(operand, operandSubscription, ref thrown);
             DisposeValueIfNecessaryAndPossible(ref thrown);
         }
-        RemovedFromCache();
         thrown?.Throw();
     }
 
@@ -64,21 +53,16 @@ sealed class ObservableUnaryExpression(ExpressionObserver observer, UnaryExpress
             if (operandFault is not null)
             {
                 Evaluation = (operandFault, defaultResult);
-                observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, operandFault, "{UnaryExpression} operand faulted: {Fault}", UnaryExpression, operandFault);
             }
             else
             {
                 var value = @delegate?.Invoke(operandResult);
-                if (couldHandBack)
-                    value = MadeInstance.HandedBack(value, operandResult);
                 Evaluation = (null, value);
-                observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionEvaluated, "{UnaryExpression} evaluated: {Value}", UnaryExpression, value);
             }
         }
         catch (Exception ex)
         {
             Evaluation = (ex, defaultResult);
-            observer.TraceLogger.WhenTracing()?.LogTrace(EventIds.Epiforge_Extensions_Expressions_ExpressionFaulted, ex, "{UnaryExpression} faulted: {Fault}", UnaryExpression, ex);
         }
     }
 
@@ -87,14 +71,17 @@ sealed class ObservableUnaryExpression(ExpressionObserver observer, UnaryExpress
 
     protected override void OnInitialization()
     {
-        operand = observer.GetObservableExpression(UnaryExpression.Operand, IsDeferringEvaluation);
+        operand = observer.GetObservableExpression(UnaryExpression.Operand);
         if (operand.CanChange)
             operandSubscription = operand.SubscribeDependent(this);
         method = UnaryExpression.Method;
         @delegate = implementations.GetOrAdd(new(UnaryExpression.NodeType, UnaryExpression.Operand.Type, UnaryExpression.Type, UnaryExpression.Method), ImplementationsValueFactory);
-        EvaluateIfNotDeferred();
+        EvaluateAsOwner();
     }
 
     void IObservableExpressionDependent.OnDependencyEvaluationChanged(ObservableExpression dependency) =>
         EvaluateOnce();
+
+    void IObservableExpressionDependent.OnDependencyValueContentsChanged(ObservableExpression dependency) =>
+        PassOnContentsOf(dependency);
 }
